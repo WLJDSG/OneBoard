@@ -17,8 +17,7 @@ struct TextToolsView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(L10n.tr(model.tool.rawValue)).font(.system(size: 24, weight: .semibold))
-                            Text(model.tool == .ip ? L10n.tr("出口地址与本机网络") : model.tool.usesAI ? L10n.tr("选择供应商，点击处理后发送文本") : L10n.tr("在本机处理文本"))
-                                .font(.system(size: 13)).foregroundStyle(.secondary)
+
                         }
                         Spacer()
                         if model.tool != .crypto {
@@ -80,7 +79,7 @@ struct TextToolsView: View {
                                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
                         }
-                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), selected: model.tool == tool) { model.tool = tool }
+                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), selected: model.tool == tool) { NSApp.keyWindow?.makeFirstResponder(nil); model.tool = tool }
                     }
                 }
             }.scrollIndicators(.hidden)
@@ -97,7 +96,7 @@ struct TextToolsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(model.tool == .jwt && model.jwtMode == .generate ? "Payload JSON" : L10n.tr("输入")).font(.system(size: 12, weight: .semibold))
-                if model.input.isEmpty && model.images.isEmpty {
+                if model.input.isEmpty && model.images.isEmpty && (model.tool == .explainError || model.tool == .jwt && model.jwtMode == .generate) {
                     Text(model.tool == .explainError ? L10n.tr("文本或报错截图") : model.tool == .jwt && model.jwtMode == .generate ? L10n.tr("输入 JSON 对象") : L10n.tr("粘贴或输入文本"))
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }

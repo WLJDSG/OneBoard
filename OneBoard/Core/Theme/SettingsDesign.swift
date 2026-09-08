@@ -216,7 +216,6 @@ struct WorkspaceSidebarBrand: View {
                 .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text("OneBoard").font(.system(size: 18, weight: .bold))
-                Text(L10n.tr("你的桌面工作空间")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }.padding(.horizontal, 12).padding(.bottom, 22)
     }

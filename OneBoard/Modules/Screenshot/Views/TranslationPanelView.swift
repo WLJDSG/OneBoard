@@ -15,7 +15,7 @@ struct TranslationPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("翻译"), subtitle: L10n.tr("选择语言，输入文字"), icon: "character.bubble") {
+            FeaturePanelHeader(title: L10n.tr("翻译"), subtitle: "", icon: "character.bubble") {
                 FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
             }.background(TranslationPanelDragHandle())
             VStack(spacing: 14) {
@@ -139,13 +139,13 @@ struct TranslationPanelView: View {
                     .buttonStyle(SettingsActionStyle(prominent: true)).keyboardShortcut(.return, modifiers: .command)
                     .disabled(viewModel.isTranslating || viewModel.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (viewModel.translationServiceType == .deepSeek && !ConfiguredAISelectionService.isAvailable(viewModel.selectedProviderID, profiles: providers.configuredToolProfiles)))
             }
-            // 错误占固定空间，不挤动原文、译文及操作按钮。
-            ScrollView {
-                if let error = viewModel.errorMessage {
+            // 只有真实错误才占用空间，正常状态将底部空间归还文本区。
+            if let error = viewModel.errorMessage {
+                ScrollView {
                     Label(error, systemImage: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(.red)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }.frame(height: 30)
+                }.frame(height: 30)
+            }
         }
     }
 

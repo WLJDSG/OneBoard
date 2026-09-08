@@ -151,7 +151,7 @@ final class CloudSyncViewModel: ObservableObject {
                 lastSync = date
                 UserDefaults.standard.set(date, forKey: Constants.UserDefaultsKeys.iCloudLastSync)
             }
-            let message = restoring ? "已恢复或创建 iCloud 配置备份" : "配置已备份到 iCloud Drive/app/oneboard"
+            let message = restoring ? "已恢复或创建 iCloud 配置备份" : "备份已完成"
             if statusMessage != message { statusMessage = message }
         } catch {
             statusMessage = error.localizedDescription

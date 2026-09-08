@@ -30,6 +30,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             print("[AppDelegate] 数据库初始化失败: \(error)")
         }
 
+        MouseScrollService.shared.start()
         HotkeyManager.registerAll()
         TodoServiceProvider.register()
         PasteboardMonitor.shared.start()
@@ -98,6 +99,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        MenuBarOrganizer.shared.stop()
+        MouseScrollService.shared.stop()
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         PasteboardMonitor.shared.stop()

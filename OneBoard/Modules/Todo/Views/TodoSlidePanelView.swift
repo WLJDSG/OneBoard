@@ -33,7 +33,7 @@ struct TodoSlidePanelView: View {
     }
 
     private var header: some View {
-        FeaturePanelHeader(title: L10n.tr("待办"), subtitle: L10n.tr("记录下来，逐件完成"), icon: "checklist") {
+        FeaturePanelHeader(title: L10n.tr("待办"), subtitle: "", icon: "checklist") {
             FeaturePanelIconButton(icon: isPinned ? "pin.fill" : "pin", title: isPinned ? L10n.tr("取消固定") : L10n.tr("固定面板"), selected: isPinned) {
                 isPinned.toggle()
                 TodoSlidePanelWindowManager.shared.setPinned(isPinned)

@@ -6,9 +6,9 @@ struct CryptoOptionsView: View {
     @State private var showEncodingHelp = false
     @State private var showBusy = false
     @State private var showAdvanced = false
-    @State private var parameterHeight: CGFloat = 190
+    @State private var showKeyRecords = false
     @State private var showsKey = false
-    @FocusState private var keyFocused: Bool
+
     private var op: CryptoOperation { model.cryptoOperation }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -17,6 +17,7 @@ struct CryptoOptionsView: View {
                     ForEach(CryptoCategory.allCases) { category in
                         Button(L10n.tr(category.rawValue)) {
                             if let first = CryptoAlgorithm.all.first(where: { $0.category == category }), algorithm.category != category {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 model.cryptoOperation = first.forward
                             }
                         }.buttonStyle(SettingsActionStyle(prominent: algorithm.category == category))
@@ -24,6 +25,8 @@ struct CryptoOptionsView: View {
                     }
                 }
                 Spacer()
+                Button(L10n.tr("密钥记录")) { showKeyRecords = true }
+                    .buttonStyle(SettingsActionStyle())
                 // 预留固定位置，执行中不改变格式栏宽度或触发换行。
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -74,18 +77,17 @@ struct CryptoOptionsView: View {
             }.padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
             if !op.isEncoding && !op.isHash {
-                ScrollView {
-                    parameters.fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                            parameterHeight = $0
-                        }
-                }
-                .frame(height: min(190, max(1, parameterHeight)))
+                parameters.fixedSize(horizontal: false, vertical: true)
             }
         }.onChange(of: algorithm.id) { _, _ in showAdvanced = false; showsKey = false }
         .onDisappear { showsKey = false }
-        .sheet(item: $model.generatedKeyPair) { pair in
-            GeneratedKeyPairView(pair: pair) { model.key = $0 }
+        .sheet(item: $model.generatedKeyRecord) { record in
+            CryptoKeyDetailView(record: record, isSaved: model.generatedKeyWasSaved, initialError: model.keyRecordError) { model.applySavedKey(record, value: $0) }
+        }
+        .sheet(isPresented: $showKeyRecords) {
+            CryptoKeyRecordsView { record, value in
+                model.applySavedKey(record, value: value)
+            }
         }
         .task(id: model.busy) {
             showBusy = false
@@ -143,7 +145,7 @@ struct CryptoOptionsView: View {
 
     private var parameters: some View {
         ToolParameterSection(title: algorithm.category == .signature ? L10n.tr("签名与验签参数") : L10n.tr("密钥与参数"),
-                             detail: op.asymmetric ? (algorithm.category == .signature ? L10n.tr("签名用私钥，验签用公钥") : L10n.tr("加密用公钥，解密用私钥")) : L10n.tr("仅在本机使用")) {
+                             detail: op.asymmetric ? (algorithm.category == .signature ? L10n.tr("签名用私钥，验签用公钥") : L10n.tr("加密用公钥，解密用私钥")) : "") {
             if op.asymmetric {
                 Text(L10n.tr("密钥 · PEM 或 DER Base64")).font(.system(size: 11, weight: .medium))
                 TextEditor(text: $model.key).font(.system(.caption, design: .monospaced))
@@ -155,12 +157,7 @@ struct CryptoOptionsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L10n.tr("密钥")).font(.system(size: 11, weight: .medium))
                         HStack(spacing: 6) {
-                            Group {
-                                if showsKey { TextField(L10n.tr("输入密钥"), text: $model.key) }
-                                else { SecureField(L10n.tr("输入密钥"), text: $model.key) }
-                            }.textFieldStyle(.plain).font(.system(size: 12, design: .monospaced))
-                                .lineLimit(1).frame(height: 30)
-                                .focused($keyFocused).onExitCommand { keyFocused = false }
+                            SecretKeyField(text: $model.key, revealed: showsKey).frame(height: 30)
                             Button { showsKey.toggle() } label: {
                                 Image(systemName: showsKey ? "eye.slash" : "eye").frame(width: 30, height: 30)
                             }.buttonStyle(.plain)
@@ -168,7 +165,7 @@ struct CryptoOptionsView: View {
                                 .accessibilityLabel(L10n.tr(showsKey ? "隐藏密钥" : "显示密钥"))
                         }.frame(height: 30).padding(.leading, 10)
                             .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(keyFocused ? FeaturePalette.accent.opacity(0.55) : FeaturePalette.border))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
                     }
                     format(L10n.tr("密钥格式"), selection: $model.cryptoOptions.keyFormat)
                 }
@@ -185,18 +182,28 @@ struct CryptoOptionsView: View {
                 }
             }
             Divider()
-            DisclosureGroup(isExpanded: $showAdvanced) {
-                advancedParameters.padding(.top, 10)
-            } label: {
-                Text(model.cryptoOptions.separateAEAD && op.isAEAD ? L10n.tr("高级选项 · 已启用分离模式") : L10n.tr("高级选项"))
-                    .font(.system(size: 11, weight: .medium))
+            HStack {
+                keyGeneration
+                Spacer(minLength: 0)
+                Button { showAdvanced = true } label: {
+                Label(model.cryptoOptions.separateAEAD && op.isAEAD ? L10n.tr("高级选项 · 已启用分离模式") : L10n.tr("高级选项"), systemImage: "slider.horizontal.3")
+            }.buttonStyle(SettingsActionStyle())
+                .sheet(isPresented: $showAdvanced) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack {
+                            Text(L10n.tr("高级选项") + " · " + algorithm.title).font(.headline)
+                            Spacer()
+                            Button(L10n.tr("完成")) { showAdvanced = false }
+                                .buttonStyle(SettingsActionStyle()).keyboardShortcut(.cancelAction)
+                        }
+                        advancedParameters
+                    }.padding(20).frame(width: 620).background(FeaturePalette.surface)
+                }
             }
         }
     }
 
-    private var advancedParameters: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.tr("密钥生成")).font(.system(size: 11, weight: .semibold))
+    private var keyGeneration: some View {
             HStack {
                 if op.asymmetric {
                     if !op.isSM2 {
@@ -205,7 +212,6 @@ struct CryptoOptionsView: View {
                         }.frame(width: 190)
                     }
                     Button(L10n.tr("生成密钥对")) { model.generateKeyPair() }.disabled(model.busy)
-                    Text(L10n.tr("生成后可分别复制或填入")).font(.caption).foregroundStyle(.secondary)
                 } else {
                     if op.rawValue.hasPrefix("AES") {
                         Picker(L10n.tr("长度"), selection: $model.keyBits) {
@@ -214,13 +220,15 @@ struct CryptoOptionsView: View {
                     }
                     Button(L10n.tr("生成密钥")) {
                         let count = op.rawValue.hasPrefix("SM4") ? 16 : op.rawValue.hasPrefix("AES") ? model.keyBits / 8 : 32
-                        model.cryptoOptions.keyFormat = .base64
-                        model.key = TextToolService.generateKey(bytes: count)
-                    }
+                        model.generateSymmetricKey(bytes: count)
+                    }.disabled(model.busy)
                     Button(L10n.tr("复制密钥")) { copy(model.key) }.disabled(model.key.isEmpty)
                 }
-                Spacer(minLength: 0)
             }
+    }
+
+    private var advancedParameters: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if op.needsIV && !op.rawValue.contains("CTR") || op == .sm4ECBEncrypt || op == .sm4ECBDecrypt {
                 Toggle(L10n.tr("PKCS#7 Padding（关闭使用 NoPadding）"), isOn: $model.cryptoOptions.padding)
             }
@@ -312,69 +320,5 @@ private struct CryptoPopup<Value: Hashable>: NSViewRepresentable {
             guard parent.options.indices.contains(sender.indexOfSelectedItem) else { return }
             parent.selection = parent.options[sender.indexOfSelectedItem].0
         }
-    }
-}
-
-/// 密钥对使用独立弹窗，避免覆盖待处理文本和运算结果。
-private struct GeneratedKeyPairView: View {
-    let pair: TextToolsViewModel.GeneratedKeyPair
-    let apply: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var showsPrivateKey = false
-    @State private var copied: String?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.tr("密钥对")).font(.headline)
-                    Text(pair.title + " · PEM").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(L10n.tr("完成")) { dismiss() }.buttonStyle(SettingsActionStyle())
-                    .keyboardShortcut(.cancelAction)
-            }
-            keyCard(title: "公钥", value: pair.publicKey, privateKey: false)
-            keyCard(title: "私钥", value: pair.privateKey, privateKey: true)
-        }.padding(20).frame(width: 600)
-            .background(FeaturePalette.surface)
-    }
-
-    private func keyCard(title: String, value: String, privateKey: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(L10n.tr(title)).font(.system(size: 12, weight: .semibold))
-                Spacer()
-                if privateKey {
-                    Button {
-                        showsPrivateKey.toggle()
-                    } label: {
-                        Image(systemName: showsPrivateKey ? "eye.slash" : "eye")
-                    }.buttonStyle(.borderless)
-                        .accessibilityLabel(L10n.tr(showsPrivateKey ? "隐藏密钥" : "显示密钥"))
-                }
-                Button(L10n.tr(copied == title ? "已复制" : "复制")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(value, forType: .string)
-                    copied = title
-                }.buttonStyle(SettingsActionStyle())
-                Button(L10n.tr("填入密钥")) { apply(value); dismiss() }
-                    .buttonStyle(SettingsActionStyle())
-            }
-            Group {
-                if privateKey && !showsPrivateKey {
-                    Text(L10n.tr("私钥已隐藏，可直接复制或填入"))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView([.horizontal, .vertical]) {
-                        Text(value).font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled).fixedSize(horizontal: true, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }.frame(height: 140).padding(10)
-                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-        }.padding(12)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
     }
 }

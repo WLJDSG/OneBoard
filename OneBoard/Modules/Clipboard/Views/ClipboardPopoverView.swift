@@ -10,7 +10,7 @@ struct ClipboardPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("剪贴板"), subtitle: L10n.tr("分类筛选 · 点击预览 · 复制或粘贴"), icon: "doc.on.clipboard") {
+            FeaturePanelHeader(title: L10n.tr("剪贴板"), subtitle: "", icon: "doc.on.clipboard") {
                 Button(showTemplates ? L10n.tr("返回历史") : L10n.tr("常用模板")) { showTemplates.toggle() }
             }
 

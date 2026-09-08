@@ -7,7 +7,7 @@ struct TodoHistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("待办历史"), subtitle: L10n.tr("完成趋势与来源统计"), icon: "clock.arrow.circlepath") {
+            FeaturePanelHeader(title: L10n.tr("待办历史"), subtitle: "", icon: "clock.arrow.circlepath") {
                 FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭")) { dismiss() }
             }
 

@@ -165,12 +165,44 @@ struct ToolResultContent: View {
     var body: some View {
         if tool == .json && !showSource {
             FoldableJSONView(source: output)
+        } else if tool == .timestamp {
+            TimestampResultView(output: output)
         } else if tool.usesAI && !showSource {
             ScrollView { ToolMarkdownView(text: output).padding(20) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ToolResultTextView(text: output)
         }
+    }
+}
+
+/// 标签宽度由最长一项决定，避免中英文字符宽度不同导致冒号错位。
+private struct TimestampResultView: View {
+    let output: String
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(Array(output.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                        if let separator = line.firstIndex(where: { $0 == "：" || $0 == ":" }) {
+                            GridRow {
+                                Text(String(line[..<separator])).gridColumnAlignment(.trailing)
+                                Text(":")
+                                Text(String(line[line.index(after: separator)...]).trimmingCharacters(in: .whitespaces))
+                            }
+                        } else {
+                            Text(line).gridCellColumns(3)
+                        }
+                    }
+                }
+                .font(.system(size: 13, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(20)
+                .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

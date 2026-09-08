@@ -66,7 +66,10 @@ final class HoverCardController: ObservableObject {
     }
     func hide() { panel?.orderOut(nil); outsideSince = nil; isEditing = false }
     func setPinned(_ value: Bool) { pinned = value; panel?.level = value ? .statusBar : .floating; panel?.hidesOnDeactivate = false }
-    private func pollPointer() { updatePointer(NSEvent.mouseLocation, now: Date()) }
+    private func pollPointer() {
+        guard !MenuBarOrganizerSystem.isSynthesizingPointer, !MenuBarOrganizerSystem.isDraggingMenuItem else { hoverSince = nil; return }
+        updatePointer(NSEvent.mouseLocation, now: Date())
+    }
     func updatePointer(_ point: CGPoint, now: Date) {
         let rect = anchor.flatMap { view in view.window.map { $0.convertToScreen(view.convert(view.bounds, to: nil)) } }
         let onIcon = rect?.contains(point) == true

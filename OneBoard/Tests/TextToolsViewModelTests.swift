@@ -17,7 +17,7 @@ final class TextToolsViewModelTests: XCTestCase {
 
     @MainActor
     func testGeneratingKeysPreservesWorkUntilExplicitlyApplied() async throws {
-        let model = TextToolsViewModel(tool: .crypto, input: "test")
+        let model = TextToolsViewModel(tool: .crypto, input: "test", keyHistoryLimit: { 0 })
         model.cryptoOperation = .rsaSign
         model.key = "existing key"
         model.output = "existing result"

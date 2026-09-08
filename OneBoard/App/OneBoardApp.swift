@@ -19,7 +19,9 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case files
     case todo
     case calendar
+    case mouseScrolling
     case macStatus
+    case menuBarOrganizer
     case iCloud
     case about
 
@@ -39,7 +41,9 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .translation: return L10n.tr("翻译")
         case .files: return L10n.tr("文件与 Finder")
         case .todo: return L10n.tr("待办")
+        case .mouseScrolling: return L10n.tr("鼠标滚动")
         case .calendar: return L10n.tr("日历")
+        case .menuBarOrganizer: return L10n.tr("菜单栏管理")
         case .macStatus: return L10n.tr("Mac 状态")
         case .iCloud: return L10n.tr("iCloud 同步")
         case .about: return L10n.tr("关于")
@@ -60,7 +64,9 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .translation: return L10n.tr("设置默认翻译服务、API Key 和语言。")
         case .files: return L10n.tr("暂存常用文件，配置 Finder 右键新建类型。")
         case .todo: return L10n.tr("管理待办提醒、历史保留和面板收起行为。")
+        case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
+        case .menuBarOrganizer: return L10n.tr("选择常驻图标和展开栏样式。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
@@ -81,7 +87,9 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "globe"
         case .files: return "tray.full"
         case .todo: return "checklist"
+        case .mouseScrolling: return "computermouse"
         case .calendar: return "calendar"
+        case .menuBarOrganizer: return "menubar.rectangle"
         case .macStatus: return "gauge.with.dots.needle.50percent"
         case .iCloud: return "icloud"
         case .about: return "info.circle"
@@ -169,8 +177,9 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.general, .recognition, .translation, .todo, .calendar, .files])
-                        navigationGroup(L10n.tr("连接与账号"), tabs: [.aiModels, .codexAccounts, .claudeAccounts, .gateway])
-                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .macStatus, .iCloud, .hotkeys, .authorization, .about])
+                        navigationGroup(L10n.tr("系统增强"), tabs: [.menuBarOrganizer, .mouseScrolling, .macStatus, .gateway])
+                        navigationGroup(L10n.tr("模型与账号"), tabs: [.aiModels, .codexAccounts, .claudeAccounts])
+                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
                     }
                 }.scrollIndicators(.hidden)
                 Spacer(minLength: 12)
@@ -193,9 +202,6 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(selectedSettingsTab.title)
                             .font(.system(size: 24, weight: .semibold))
-                        Text(selectedSettingsTab.subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: selectedSettingsTab.systemImage)
@@ -220,6 +226,7 @@ struct SettingsView: View {
             systemCapabilities.refresh()
             gatewayViewModel.refreshHelperStatus()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in systemCapabilities.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .permissionFlowCompleted)) { _ in systemCapabilities.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .systemCapabilityStatusDidChange)) { _ in systemCapabilities.refresh(); gatewayViewModel.refreshHelperStatus() }
     }
@@ -267,8 +274,12 @@ struct SettingsView: View {
             FileSettingsView()
         case .todo:
             TodoSettingsView()
+        case .mouseScrolling:
+            MouseScrollSettingsView()
         case .calendar:
             CalendarSettingsView()
+        case .menuBarOrganizer:
+            MenuBarOrganizerSettingsView()
         case .macStatus:
             MacStatusSettingsView()
         case .iCloud:
@@ -300,40 +311,41 @@ struct SettingsView: View {
     private var authorizationSettings: some View {
         SettingsForm {
             Section {
-                permissionRow(title: L10n.tr("辅助功能"), description: L10n.tr("用于自动粘贴、读取选中文字、全局交互"), isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { systemCapabilities.setAccessibilityEnabled(false) })
-                permissionRow(title: L10n.tr("屏幕录制"), description: L10n.tr("用于截图、OCR 和截图翻译"), isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { systemCapabilities.setScreenRecordingEnabled(false) })
-                permissionRow(title: L10n.tr("通知"), description: L10n.tr("用于待办事项到期提醒"), isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { todoShowNotifications = false; systemCapabilities.setNotificationEnabled(false) })
+                permissionRow(title: L10n.tr("辅助功能"), icon: "accessibility", description: L10n.tr("用于自动粘贴、读取选中文字、全局交互"), isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .accessibility) })
+                permissionRow(title: L10n.tr("屏幕录制"), icon: "record.circle", description: L10n.tr("用于截图、OCR 和截图翻译"), isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .screenRecording) })
+                permissionRow(title: L10n.tr("通知"), icon: "bell", description: L10n.tr("用于待办事项到期提醒"), isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(L10n.tr("完全磁盘访问权限")).font(.system(size: 13, weight: .semibold))
-                        Spacer()
-                        Text(L10n.tr("在系统设置中管理")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(L10n.tr("可选授权：统一访问下载、桌面、文稿等受保护位置，权限范围较大。实际文件访问被拒绝时会提示授权，不在启动时探测文件。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Button(L10n.tr("管理完全磁盘访问权限")) { PermissionManager.shared.openFullDiskAccessSettings() }
-                        Button(L10n.tr("在 Finder 中显示 OneBoard")) { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-                    }
-                    Text(L10n.tr("在系统列表中开启 OneBoard；未列出时点击 + 添加当前应用。开启后退出并重新打开。截图、辅助功能和备份目录选择仍单独管理。"))
-                        .font(.caption).foregroundStyle(.secondary)
+                AuthorizationRow(title: "完全磁盘访问权限", icon: "internaldrive", detail: "可选，用于访问受保护文件；开启后需重启应用。", status: "系统管理") {
+                    Button(L10n.tr("管理")) { PermissionManager.shared.openFullDiskAccessSettings() }
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } label: {
+                        Image(systemName: "folder").frame(width: 16, height: 16)
+                    }.help(L10n.tr("在 Finder 中显示 OneBoard"))
                 }
                 FolderAuthorizationView()
+                DisclosureGroup(L10n.tr("其他系统权限")) {
+                    ForEach([("文件与文件夹", "folder", "Privacy_FilesAndFolders"), ("App 管理", "app.badge", "Privacy_AppBundles"), ("本地网络", "network", "Privacy_LocalNetwork")], id: \.0) { title, icon, pane in
+                        AuthorizationRow(title: title, icon: icon, detail: "按实际操作由系统请求", status: "系统管理") {
+                            Button(L10n.tr("管理")) {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) { NSWorkspace.shared.open(url) }
+                            }
+                        }
+                    }
+                }
             } header: { Text(L10n.tr("文件访问与其他授权")) }
 
             Section {
-                Text(L10n.tr("Touch ID 或登录密码会在切换网关、卸载 Helper 和彻底卸载时由系统验证，无需预先授权。Codex 使用官方浏览器 OAuth；账号凭据和 AI API Key 在各自设置页管理。"))
+                Text(L10n.tr("网关与卸载操作会按需验证 Touch ID 或登录密码。"))
                     .font(.callout).foregroundStyle(.secondary)
-                Button(L10n.tr("管理 Codex 账号授权")) { selectedTabRawValue = SettingsTab.codexAccounts.rawValue }
+                Button { selectedTabRawValue = SettingsTab.codexAccounts.rawValue } label: { Label(L10n.tr("Codex 账号"), systemImage: "person.2") }
+
                 Button(L10n.tr("管理 Claude Code 账号授权")) { selectedTabRawValue = SettingsTab.claudeAccounts.rawValue }
                 Button(L10n.tr("管理供应商 API Key")) { selectedTabRawValue = SettingsTab.aiModels.rawValue }
             } header: { Text(L10n.tr("身份验证与服务授权")) }
 
             Section {
-                capabilityRow(title: L10n.tr("网关安全 Helper"), description: L10n.tr("首次安装需管理员授权；后续切换与卸载使用 Touch ID 或登录密码确认"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
+                capabilityRow(title: L10n.tr("网关安全 Helper"), description: L10n.tr("网关切换所需，安装时由系统验证"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
                 Toggle(L10n.tr("开机自启"), isOn: Binding(get: { systemCapabilities.launchAtLoginEnabled }, set: { systemCapabilities.setLaunchAtLoginEnabled($0) }))
             } header: { Text(L10n.tr("系统能力")) }
 
@@ -344,7 +356,7 @@ struct SettingsView: View {
             } header: { Text(L10n.tr("Finder 扩展")) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     if let m = systemCapabilities.errorMessage ?? systemCapabilities.statusMessage ?? gatewayViewModel.statusMessage { Text(m) }
-                    Text(L10n.tr("Finder 右键新建文件需要先启用 OneBoard Finder 扩展。启用后，可在受支持的本地 Finder 文件夹空白处右键选择“新建文件”；iCloud Drive 与启用 iCloud 同步的桌面不受 Finder Sync 支持。"))
+                    Text(L10n.tr("用于本地 Finder 右键新建文件；iCloud 桌面请用主菜单新建。"))
                         .font(.caption).foregroundColor(SettingsPalette.muted)
                 }
             }
@@ -352,68 +364,19 @@ struct SettingsView: View {
     }
 
     /// 按钮式权限行：状态 + 操作 分离
-    private func permissionRow(title: String, description: String, isGranted: Bool, isRequesting: Bool, onRequest: @escaping () -> Void, onRevoke: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: isGranted ? "checkmark.circle.fill" : (isRequesting ? "hourglass" : "lock.fill"))
-                .font(.system(size: 18))
-                .foregroundColor(isGranted ? OneBoardColors.success : (isRequesting ? SettingsPalette.accent : SettingsPalette.muted.opacity(0.65)))
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(title).fontWeight(.medium)
-                    statusBadge(isGranted: isGranted, isRequesting: isRequesting)
-                }
-                Text(description).font(.caption).foregroundColor(SettingsPalette.muted)
-            }
-
-            Spacer()
-
-            if isGranted {
-                Button(L10n.tr("撤销授权")) { onRevoke() }
-                    .buttonStyle(SettingsActionStyle())
-            } else {
-                Button(isRequesting ? L10n.tr("请求中...") : L10n.tr("去开启")) { onRequest() }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-                    .disabled(isRequesting)
-            }
-        }.padding(.vertical, 4)
-    }
-
-    private func statusBadge(isGranted: Bool, isRequesting: Bool) -> some View {
-        Text(isGranted ? L10n.tr("已授权") : (isRequesting ? L10n.tr("请求中...") : L10n.tr("未授权")))
-            .font(.system(size: 10, weight: .medium))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(isGranted ? OneBoardColors.success.opacity(0.12) : (isRequesting ? SettingsPalette.accent.opacity(0.12) : OneBoardColors.warning.opacity(0.12)))
-            )
-            .foregroundColor(isGranted ? OneBoardColors.success : (isRequesting ? SettingsPalette.accent : OneBoardColors.warning))
+    private func permissionRow(title: String, icon: String, description: String, isGranted: Bool, isRequesting: Bool, onRequest: @escaping () -> Void, onRevoke: @escaping () -> Void) -> some View {
+        AuthorizationRow(title: title, icon: icon, detail: description,
+                         status: isGranted ? "已授权" : isRequesting ? "等待授权" : "未授权", connected: isGranted) {
+            Button(L10n.tr(isGranted ? "管理" : "开启")) { isGranted ? onRevoke() : onRequest() }
+                .buttonStyle(SettingsActionStyle(prominent: !isGranted)).disabled(isRequesting)
+        }
     }
 
     /// 系统能力行
     private func capabilityRow(title: String, description: String, isGranted: Bool, onEnable: @escaping () -> Void, onDisable: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: isGranted ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 18))
-                .foregroundColor(isGranted ? OneBoardColors.success : SettingsPalette.muted.opacity(0.65))
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(title).fontWeight(.medium)
-                    statusBadge(isGranted: isGranted, isRequesting: false)
-                }
-                Text(description).font(.caption).foregroundColor(SettingsPalette.muted)
-            }
-
-            Spacer()
-
-            Button(isGranted ? L10n.tr("卸载...") : L10n.tr("安装")) { isGranted ? onDisable() : onEnable() }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundColor(isGranted ? SettingsPalette.muted.opacity(0.65) : SettingsPalette.accent)
-        }.padding(.vertical, 4)
+        AuthorizationRow(title: title, icon: "network", detail: description, status: isGranted ? "已安装" : "未安装", connected: isGranted) {
+            Button(L10n.tr(isGranted ? "卸载..." : "安装")) { isGranted ? onDisable() : onEnable() }
+        }
     }
 
     private var hotkeySettings: some View {

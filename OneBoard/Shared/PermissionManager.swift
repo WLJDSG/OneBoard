@@ -65,7 +65,7 @@ final class PermissionManager {
     }
 
     @MainActor func promptNotificationPermission() {
-        promptPermission(.notifications)
+        SystemCapabilityViewModel.shared.setNotificationEnabled(true)
     }
 
     @MainActor func promptPermission(_ kind: OneBoardPermissionKind) {
@@ -227,9 +227,9 @@ enum OneBoardPermissionKind: Equatable {
     var guideText: String {
         switch self {
         case .accessibility:
-            return "把 OneBoard 拖到右侧列表，打开开关"
+            return "开启 OneBoard；未列出时用 + 添加应用"
         case .screenRecording:
-            return "把 OneBoard 拖到右侧列表，打开开关后重启 App"
+            return "开启 OneBoard，按系统提示重启应用"
         case .notifications:
             return "在系统设置里允许 OneBoard 发送通知"
         }
@@ -246,6 +246,7 @@ final class PermissionGuideWindowManager {
     private var timer: Timer?
     private var currentKind: OneBoardPermissionKind?
     private var isRevoke: Bool = false
+    private var generation = UUID()
     private var flowStartTime: Date = Date()  // 最短保护期，防权限 API 缓存误判
 
     var hasActiveFlow: Bool { currentKind != nil }
@@ -312,6 +313,7 @@ final class PermissionGuideWindowManager {
     }
 
     func hide() {
+        generation = UUID()
         timer?.invalidate()
         timer = nil
         panel?.close()
@@ -345,8 +347,10 @@ final class PermissionGuideWindowManager {
         case .accessibility:    granted = PermissionManager.shared.hasAccessibilityPermission
         case .screenRecording:  granted = PermissionManager.shared.hasScreenRecordingPermission
         case .notifications:
+            let expectedGeneration = generation
             Task { @MainActor in
                 let granted = await PermissionManager.shared.hasNotificationPermission()
+                guard self.generation == expectedGeneration, self.currentKind == kind else { return }
                 let completed = self.isRevoke ? !granted : granted
                 guard completed else { return }
                 self.finishFlow()
@@ -358,7 +362,7 @@ final class PermissionGuideWindowManager {
         guard completed else { return }
 
         // revoke 模式还需要等用户关闭系统设置
-        if isRevoke && isSystemSettingsRunning() { return }
+
 
         finishFlow()
     }
@@ -375,10 +379,7 @@ final class PermissionGuideWindowManager {
         }
     }
 
-    private func isSystemSettingsRunning() -> Bool {
-        let ids = ["com.apple.SystemSettings", "com.apple.systempreferences"]
-        return NSWorkspace.shared.runningApplications.contains { ids.contains($0.bundleIdentifier ?? "") }
-    }
+
 }
 
 // MARK: - 权限引导视图
@@ -394,22 +395,25 @@ struct PermissionGuideView: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
                     .resizable()
                     .frame(width: 48, height: 48)
-                    .shadow(radius: 4, y: 2)
                     .onDrag {
                         NSItemProvider(object: Bundle.main.bundleURL as NSURL)
                     }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("开启 \(kind.title)")
+                    Text(L10n.tr("开启") + " " + L10n.tr(kind.title))
                         .font(.system(size: 13, weight: .semibold))
-                    Text(kind.guideText)
+                    Text(L10n.tr(kind.guideText))
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("打开设置") {
-                        PermissionManager.shared.openPrivacySetting(for: kind)
-                    }
-                    .controlSize(.small)
+                    HStack {
+                        Button(L10n.tr("打开设置")) { PermissionManager.shared.openPrivacySetting(for: kind) }
+                        Button(L10n.tr("返回")) {
+                            onClose()
+                            SettingsWindowManager.shared.bringToFront()
+                            NotificationCenter.default.post(name: .permissionFlowCompleted, object: nil)
+                        }
+                    }.buttonStyle(SettingsActionStyle()).controlSize(.small)
                 }
             }
             .padding(14)

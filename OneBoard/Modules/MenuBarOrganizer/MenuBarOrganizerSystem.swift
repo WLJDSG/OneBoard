@@ -1,0 +1,393 @@
+import AppKit
+import ScreenCaptureKit
+
+/// WindowServer 只读枚举和菜单栏事件适配，不安装输入监控或事件 tap。
+@MainActor
+enum MenuBarOrganizerSystem {
+    static var isSynthesizingPointer = false
+    static var isDraggingMenuItem = false
+    static let eventMarker: Int64 = 0x4F424D454E55
+    static var ownItems: [(NSStatusItem?, String, String, String)] = []
+    struct Identity {
+        let pid: pid_t
+        let bundle: String
+        let name: String
+        let identifier: String
+        let label: String?
+        let frame: CGRect
+    }
+    private static var accessibilityItems: [Identity] = []
+    private static var identityCache: [CGWindowID: Identity] = [:]
+    private static var identityFramesFresh = false
+    private static var stableIdentityIDs: Set<CGWindowID> = []
+    private static let statusWindowIDs = NSMapTable<NSStatusItem, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+
+    /// AX 可能等待目标进程响应，放后台并为每个目标设置短超时。
+    static func refreshIdentities() async {
+        let before = Dictionary(uniqueKeysWithValues: windows().compactMap { window -> (CGWindowID, CGRect)? in
+            guard let id = window[kCGWindowNumber as String] as? CGWindowID, let rect = frame(window) else { return nil }
+            return (id, rect)
+        })
+        let apps = NSWorkspace.shared.runningApplications.map {
+            ($0.processIdentifier, $0.bundleIdentifier ?? "", $0.localizedName ?? "App")
+        }
+        let values = await Task.detached(priority: .utility) {
+            func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+                return value
+            }
+            var result: [Identity] = []
+            for (pid, bundle, name) in apps {
+                let root = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(root, 0.08)
+                guard let bar = attribute(root, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+                      let children = attribute(bar as! AXUIElement, "AXChildren") as? [AXUIElement] else { continue }
+                for child in children {
+                    guard let position = attribute(child, "AXPosition"), CFGetTypeID(position) == AXValueGetTypeID(),
+                          let sizeValue = attribute(child, "AXSize"), CFGetTypeID(sizeValue) == AXValueGetTypeID() else { continue }
+                    var point = CGPoint.zero
+                    var size = CGSize.zero
+                    guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+                          AXValueGetValue(sizeValue as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else { continue }
+                    // AX 描述可能包含电量/网速，不能用作持久化标识。
+                    let identifier = attribute(child, "AXIdentifier") as? String ?? ""
+                    result.append(Identity(pid: pid, bundle: bundle, name: name, identifier: identifier,
+                                           label: attribute(child, "AXDescription") as? String,
+                                           frame: CGRect(origin: point, size: size)))
+                }
+            }
+            return result
+        }.value
+        accessibilityItems = values
+        stableIdentityIDs = Set(windows().compactMap { window in
+            guard let id = window[kCGWindowNumber as String] as? CGWindowID, let old = before[id], let current = frame(window),
+                  abs(old.midX - current.midX) < 3, abs(old.midY - current.midY) < 3 else { return nil }
+            return id
+        })
+        identityFramesFresh = true
+    }
+
+    static func statusWindowID(_ item: NSStatusItem?) -> CGWindowID? {
+        guard let item, let button = item.button, let window = button.window else { return nil }
+        let localID = CGWindowID(exactly: window.windowNumber)
+        let list = windows().filter { ($0[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.statusWindow)) }
+        if let name = item.autosaveName {
+            // 托管窗口沿用 autosaveName；启动布局尚未稳定时也不能按旧坐标认领邻居。
+            let named = list.filter { $0[kCGWindowName as String] as? String == name }
+            guard named.count == 1, let id = named[0][kCGWindowNumber as String] as? CGWindowID else { return nil }
+            statusWindowIDs.setObject(NSNumber(value: id), forKey: item)
+            return id
+        }
+        // 托管状态项的 AppKit 几何在折叠/移动期间会滞后，不得用旧位置把邻居认作自身。
+        if let cached = statusWindowIDs.object(forKey: item)?.uint32Value,
+           list.contains(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == cached }) { return cached }
+        if let localID, list.contains(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == localID }) {
+            statusWindowIDs.setObject(NSNumber(value: localID), forKey: item)
+            return localID
+        }
+        guard let primary = NSScreen.screens.first else { return nil }
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let point = CGPoint(x: rect.midX, y: primary.frame.maxY - rect.midY)
+        let match = list.first(where: { frame($0)?.contains(point) == true })
+        guard let id = match?[kCGWindowNumber as String] as? CGWindowID else { return nil }
+        statusWindowIDs.setObject(NSNumber(value: id), forKey: item)
+        return id
+    }
+
+    static func windows() -> [[String: Any]] {
+        CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+    }
+
+    static func frame(_ window: [String: Any]) -> CGRect? {
+        guard let bounds = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
+    }
+
+    static func verifiedIdentity(_ identity: Identity?, ownerBundle: String?, windowTitle: String) -> Identity? {
+        if ownerBundle == "com.apple.controlcenter", windowTitle.hasPrefix("Item-"), identity?.bundle == ownerBundle {
+            return nil
+        }
+        let canonical = OrganizerPreferences.canonicalTitle(windowTitle)
+        if ownerBundle == "com.apple.controlcenter", canonical != windowTitle || canonical.hasPrefix("com.apple.menuextra.") {
+            guard identity?.bundle == ownerBundle, identity?.identifier == canonical else { return nil }
+        }
+        return identity
+    }
+
+    static func items(excluding: Set<CGWindowID>) -> [OrganizedMenuItem] {
+        let own = Dictionary(uniqueKeysWithValues: ownItems.compactMap { item -> (CGWindowID, (String, String, String))? in
+            guard let id = statusWindowID(item.0) else { return nil }
+            return (id, (item.1, item.2, item.3))
+        })
+        let windowList = windows()
+        let liveIDs = Set(windowList.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        identityCache = identityCache.filter { liveIDs.contains($0.key) }
+        defer { identityFramesFresh = false }
+        return windowList.compactMap { window in
+            guard let layer = window[kCGWindowLayer as String] as? Int,
+                  layer == Int(CGWindowLevelForKey(.statusWindow)),
+                  let id = window[kCGWindowNumber as String] as? CGWindowID, !excluding.contains(id),
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let bounds = frame(window), bounds.width > 0, bounds.height > 0, bounds.height <= 64,
+                  bounds.width < 1000 else { return nil }
+            if let identity = own[id] {
+                return OrganizedMenuItem(id: id, pid: pid, bundleID: Bundle.main.bundleIdentifier ?? "com.oneboard.mac",
+                    title: identity.0, applicationName: "OneBoard", frame: bounds,
+                    image: ownItems.first(where: { $0.1 == identity.0 })?.0?.button?.image,
+                    applicationPID: getpid(), displayLabel: L10n.tr(identity.1))
+            }
+            let app = NSRunningApplication(processIdentifier: pid)
+            let matches = accessibilityItems.filter {
+                abs($0.frame.midX - bounds.midX) < 3 && abs($0.frame.midY - bounds.midY) < 3
+            }
+            if identityFramesFresh && stableIdentityIDs.contains(id) && matches.count == 1 { identityCache[id] = matches[0] }
+            let title = window[kCGWindowName as String] as? String ?? ""
+            let cached = identityCache[id].flatMap { NSRunningApplication(processIdentifier: $0.pid) == nil ? nil : $0 }
+            // 系统图标已有明确标识时，拒绝坐标快照误配到相邻应用的身份。
+            let identity = verifiedIdentity(cached, ownerBundle: app?.bundleIdentifier, windowTitle: title)
+            let nativeLabel = ["WiFi": "Wi-Fi", "Bluetooth": "蓝牙", "Battery": "电池", "Clock": "时钟", "BentoBox-0": "控制中心", "AudioVideo": "音频和视频控制"][title]
+            // macOS 托管窗口保留事件接收 PID，但规则和名称属于实际应用。
+            return OrganizedMenuItem(id: id, pid: pid, bundleID: identity?.bundle ?? app?.bundleIdentifier ?? "",
+                                     title: identity?.identifier.isEmpty == false ? identity!.identifier : (app?.bundleIdentifier == "com.apple.controlcenter" ? OrganizerPreferences.canonicalTitle(title) : title),
+                                     applicationName: identity?.name ?? app?.localizedName ?? (window[kCGWindowOwnerName as String] as? String ?? "App"),
+                                     frame: bounds, applicationPID: identity?.pid, displayLabel: identity?.label ?? nativeLabel.map(L10n.tr))
+        }.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    static func currentFrame(_ id: CGWindowID) -> CGRect? {
+        windows().first { ($0[kCGWindowNumber as String] as? CGWindowID) == id }.flatMap(frame)
+    }
+
+    // 新 SDK 已移除 Swift 声明，运行时按可选的公开符号加载；不存在时回退 SCK。
+    private typealias WindowCapture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+    private static let windowCapture: WindowCapture? = {
+        guard let library = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+              let symbol = dlsym(library, "CGWindowListCreateImageFromArray") else { return nil }
+        return unsafeBitCast(symbol, to: WindowCapture.self)
+    }()
+
+    // ScreenCaptureKit 未枚举部分托管/屏外菜单栏项；保留独立窗口捕获兼容路径。
+    private static func statusImage(_ item: OrganizedMenuItem) -> NSImage? {
+        var pointer = UnsafeRawPointer(bitPattern: UInt(item.id))
+        guard let array = CFArrayCreate(nil, &pointer, 1, nil),
+              let capture = windowCapture,
+              let pixels = capture(.null, array, CGWindowImageOption.boundsIgnoreFraming.union(.bestResolution).rawValue)?.takeRetainedValue() else { return nil }
+        let image = NSImage(cgImage: pixels, size: item.frame.size)
+        image.isTemplate = isMonochromeGlyph(pixels)
+        return image
+    }
+
+    /// 仅透明背景的单色图形随外观着色；彩色状态及不透明截图保留原色。
+    static func isMonochromeGlyph(_ image: CGImage) -> Bool {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return false }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var transparent = 0, visible = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            if bytes[i + 3] < 16 { transparent += 1; continue }
+            visible += 1
+            let channels = [Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2])]
+            if channels.max()! - channels.min()! > 12 { return false }
+        }
+        return visible > 0 && transparent > width * height / 10
+    }
+
+    /// 同一次展开内获取真实状态图；后台逐项捕获，不截图整个桌面。
+    static func images(for items: [OrganizedMenuItem]) async throws -> [CGWindowID: NSImage] {
+        var result: [CGWindowID: NSImage] = [:]
+        for item in items {
+            try Task.checkCancellation()
+            result[item.id] = statusImage(item)
+        }
+        if result.count == items.count { return result }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        for item in items {
+            try Task.checkCancellation()
+            guard result[item.id] == nil, let window = content.windows.first(where: { $0.windowID == item.id }) else { continue }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let config = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale)
+            config.width = max(1, Int(filter.contentRect.width * scale))
+            config.height = max(1, Int(filter.contentRect.height * scale))
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            config.captureResolution = .best
+            if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+                result[item.id] = NSImage(cgImage: image, size: item.frame.size)
+            }
+        }
+        // macOS 的托管状态项不一定出现在 SCWindow 列表中。对可见项目仅捕获菜单栏条带后裁剪。
+        let onScreenIDs = Set(windows().filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        for display in content.displays {
+            let strip = CGRect(x: display.frame.minX, y: display.frame.minY, width: display.frame.width, height: min(64, display.frame.height))
+            let screen = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID }
+            let rightOfNotch = screen?.auxiliaryTopRightArea
+            let missing = items.filter { item in
+                guard result[item.id] == nil, onScreenIDs.contains(item.id), strip.contains(item.frame) else { return false }
+                if let rightOfNotch { return item.frame.minX >= rightOfNotch.minX && item.frame.maxX <= rightOfNotch.maxX }
+                return true
+            }
+            guard !missing.isEmpty else { continue }
+            try Task.checkCancellation()
+            let scale = CGFloat(CGDisplayPixelsWide(display.displayID)) / max(1, display.frame.width)
+            let config = SCStreamConfiguration()
+            config.sourceRect = CGRect(x: 0, y: 0, width: strip.width, height: strip.height)
+            config.width = max(1, Int(strip.width * scale))
+            config.height = max(1, Int(strip.height * scale))
+            config.showsCursor = false
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            guard let stripImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else { continue }
+            for item in missing {
+                let crop = CGRect(x: (item.frame.minX - strip.minX) * scale, y: (item.frame.minY - strip.minY) * scale,
+                                  width: item.frame.width * scale, height: item.frame.height * scale).integral
+                if let image = stripImage.cropping(to: crop) { result[item.id] = NSImage(cgImage: image, size: item.frame.size) }
+            }
+        }
+        return result
+    }
+
+    enum OperationError: LocalizedError {
+        case permission, missing, failed
+        var errorDescription: String? {
+            switch self {
+            case .permission: return L10n.tr("需要辅助功能权限")
+            case .missing: return L10n.tr("图标已退出或位置不可用，请刷新后重试。")
+            case .failed: return L10n.tr("系统未完成图标移动，请重试或使用 ⌘ 拖动调整。")
+            }
+        }
+    }
+
+    /// 系统菜单栏拖动依赖目标窗口事件字段；集中封装，移动后必须验证实际位置。
+    private static func event(_ type: CGEventType, item: OrganizedMenuItem, point: CGPoint,
+                              command: Bool, right: Bool = false) -> CGEvent? {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return nil }
+        source.localEventsSuppressionInterval = 0
+        source.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateRemoteMouseDrag)
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                  mouseCursorPosition: point, mouseButton: right ? .right : .left) else { return nil }
+        event.flags = command ? .maskCommand : []
+        event.setIntegerValueField(.eventSourceUserData, value: eventMarker)
+        event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(item.pid))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(item.id))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(item.id))
+        if let windowField = CGEventField(rawValue: 0x33) {
+            event.setIntegerValueField(windowField, value: Int64(item.id))
+        }
+        event.setIntegerValueField(.mouseEventClickState, value: command ? 0 : 1)
+        return event
+    }
+
+    /// 用户松开鼠标和修饰键并停稳后才开始系统移动，避免与拖放结束抢事件。
+    static func waitForIdlePointer() async throws {
+        var point = NSEvent.mouseLocation
+        var stable = 0
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(20))
+            let next = NSEvent.mouseLocation
+            let modifiers = CGEventSource.flagsState(.hidSystemState).intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift])
+            if !CGEventSource.buttonState(.hidSystemState, button: .left) && !CGEventSource.buttonState(.hidSystemState, button: .right) && modifiers.isEmpty && hypot(next.x - point.x, next.y - point.y) < 1 {
+                stable += 1
+                if stable >= 5 { return }
+            } else { stable = 0 }
+            point = next
+        }
+        throw CancellationError()
+    }
+
+    static func move(_ item: OrganizedMenuItem, beside boundary: CGWindowID, hidden: Bool, force: Bool = false) async throws {
+        try await waitForIdlePointer()
+        for attempt in 0..<3 {
+            do {
+                try await performMove(item, beside: boundary, hidden: hidden, force: force)
+                return
+            } catch OperationError.failed where attempt < 2 {
+                // 系统托管进程偶尔还在结束上一轮拖动；重新读取位置后有限重试。
+                try await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    private static func performMove(_ item: OrganizedMenuItem, beside boundary: CGWindowID, hidden: Bool, force: Bool = false) async throws {
+        guard AXIsProcessTrusted() else { throw OperationError.permission }
+        guard let start = currentFrame(item.id), let divider = currentFrame(boundary) else { throw OperationError.missing }
+        if !force && (hidden ? start.maxX <= divider.minX + 1 : start.minX >= divider.maxX - 1) { return }
+        let destination = CGPoint(x: hidden ? divider.minX - 1 : divider.maxX + 1, y: divider.midY)
+        let origin = CGPoint(x: start.midX, y: start.midY)
+        let destinationItem = OrganizedMenuItem(id: boundary, pid: item.pid, bundleID: "", title: "", applicationName: "", frame: divider)
+        guard let down = event(.leftMouseDown, item: item, point: origin, command: true),
+              let drag = event(.leftMouseDragged, item: item, point: destination, command: true),
+              let up = event(.leftMouseUp, item: destinationItem, point: destination, command: true) else { throw OperationError.failed }
+        isSynthesizingPointer = true
+        defer { isSynthesizingPointer = false }
+        let cursor = CGEvent(source: nil)?.location
+        var released = false
+        let cursorHidden = CGDisplayHideCursor(CGMainDisplayID()) == .success
+        down.post(tap: .cgSessionEventTap)
+        // 即便任务被取消，也必须配对 mouseUp，避免留下系统拖动状态。
+        defer {
+            if !released { up.post(tap: .cgSessionEventTap) }
+            if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
+            if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()) }
+        }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        drag.post(tap: .cgSessionEventTap)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        up.post(tap: .cgSessionEventTap)
+        released = true
+        for _ in 0..<8 {
+            try await Task.sleep(nanoseconds: 60_000_000)
+            guard let actual = currentFrame(item.id), let edge = currentFrame(boundary) else { throw OperationError.missing }
+            if hidden ? actual.maxX <= edge.minX + 1 : actual.minX >= edge.maxX - 1 {
+                if !force { return }
+                let between = items(excluding: [item.id, boundary]).contains {
+                    abs($0.frame.midY - actual.midY) < 2 &&
+                    (hidden ? $0.frame.midX > actual.midX && $0.frame.midX < edge.midX : $0.frame.midX < actual.midX && $0.frame.midX > edge.midX)
+                }
+                if !between { return }
+            }
+        }
+        throw OperationError.failed
+    }
+
+    static func click(_ item: OrganizedMenuItem, right: Bool) async throws {
+        guard AXIsProcessTrusted() else { throw OperationError.permission }
+        try await waitForIdlePointer()
+        guard let frame = currentFrame(item.id) else { throw OperationError.missing }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        // 图标已经移入可见区；普通点击交给系统命中测试，避免托管窗口 ID 干扰左键路由。
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let down = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseDown : .leftMouseDown,
+                                 mouseCursorPosition: point, mouseButton: right ? .right : .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseUp : .leftMouseUp,
+                               mouseCursorPosition: point, mouseButton: right ? .right : .left) else { throw OperationError.failed }
+        down.flags = []
+        up.flags = []
+        down.setIntegerValueField(.mouseEventClickState, value: 1)
+        up.setIntegerValueField(.mouseEventClickState, value: 1)
+        source.localEventsSuppressionInterval = 0
+        source.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
+        try Task.checkCancellation()
+        isSynthesizingPointer = true
+        defer { isSynthesizingPointer = false }
+        let cursor = CGEvent(source: nil)?.location
+        let cursorHidden = CGDisplayHideCursor(CGMainDisplayID()) == .success
+        CGWarpMouseCursorPosition(point)
+        var released = false
+        down.post(tap: .cgSessionEventTap)
+        defer {
+            if !released { up.post(tap: .cgSessionEventTap) }
+            if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
+            if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()) }
+        }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        up.post(tap: .cgSessionEventTap)
+        released = true
+        // NSStatusBarButton 的跟踪循环需先处理 mouseUp，再恢复光标。
+        try await Task.sleep(nanoseconds: 80_000_000)
+    }
+}

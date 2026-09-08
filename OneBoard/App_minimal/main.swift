@@ -20,7 +20,13 @@ app.setActivationPolicy(.accessory)
 let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let calendarItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let macItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+statusItem.autosaveName = "OneBoard.Main"
+calendarItem.autosaveName = "OneBoard.Calendar"
+macItem.autosaveName = "OneBoard.MacStatus"
+let organizerToggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+let organizerDivider = NSStatusBar.system.statusItem(withLength: 1)
 MainActor.assumeIsolated {
+    MenuBarOrganizer.shared.configure(toggle: organizerToggle, divider: organizerDivider)
     MenuBarManager.shared.configure(statusItem: statusItem, calendarItem: calendarItem, macItem: macItem)
 }
 

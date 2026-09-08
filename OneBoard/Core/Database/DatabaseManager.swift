@@ -51,6 +51,9 @@ final class DatabaseManager {
         migrator.registerMigration("v7_clipboard_templates") { db in
             try ClipboardTemplateStore.migrate(db)
         }
+        migrator.registerMigration("v8_crypto_keys") { db in
+            try CryptoKeyStore.migrate(db)
+        }
         try migrator.migrate(queue)
         try secureDatabaseFiles(at: dbPath)
         self.dbQueue = queue

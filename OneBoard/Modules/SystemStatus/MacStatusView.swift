@@ -13,7 +13,7 @@ struct MacStatusView: View {
     static func diskBytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("Mac 状态"), subtitle: L10n.tr("网络、性能与存储空间"), icon: "desktopcomputer") {
+            FeaturePanelHeader(title: L10n.tr("Mac 状态"), subtitle: "", icon: "desktopcomputer") {
                 Label(L10n.tr("实时"), systemImage: "circle.fill").font(.system(size: 11)).foregroundStyle(.green)
             }
             VStack(spacing: 12) {

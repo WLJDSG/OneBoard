@@ -34,7 +34,9 @@ struct FeaturePanelHeader<Actions: View>: View {
                 .frame(width: 24, height: 30)
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tr(title)).font(.system(size: 15, weight: .semibold))
-                Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                if !subtitle.isEmpty {
+                    Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
             Spacer(minLength: 8)
             actions

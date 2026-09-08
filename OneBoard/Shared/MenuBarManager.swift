@@ -39,6 +39,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         button.contentTintColor = nil
         button.toolTip = Constants.appName
         button.setAccessibilityLabel(Constants.appName)
+        button.setAccessibilityIdentifier("OneBoard.Main")
         button.target = self
         button.action = #selector(handleClick)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -56,6 +57,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let defaults = UserDefaults.standard
         let mode = defaults.string(forKey: "macStatus.menuMode") ?? "icon"
         let symbol = defaults.string(forKey: "macStatus.menuIcon") ?? "gauge.with.dots.needle.50percent"
+        // 先固定占位再更新内容，避免清空旧图像的中间状态挤动相邻菜单栏项。
+        let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        switch mode {
+        case "network": item.length = 44
+        case "cpu": item.length = ceil(("CPU 100%" as NSString).size(withAttributes: [.font: labelFont]).width) + 16
+        case "memory": item.length = ceil((L10n.format("内存 %@%", "100") as NSString).size(withAttributes: [.font: labelFont]).width) + 16
+        default: item.length = NSStatusItem.squareLength
+        }
         button.image = mode == "icon" ? Self.menuSymbol(symbol) : nil
         button.imagePosition = mode == "cpu" || mode == "memory" ? .noImage : .imageOnly
         switch mode {
@@ -68,12 +77,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         default: button.title = ""
         }
         button.font = .monospacedDigitSystemFont(ofSize: mode == "network" ? 8 : 11, weight: .medium)
-        item.length = mode == "icon" ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
 
-    @objc private func handleClick() {
-        guard let event = NSApp.currentEvent, event.type != .rightMouseUp else { return }
-        showMenu()
+    @MainActor @objc private func handleClick() {
+        if MenuBarOrganizer.shared.preferences.enabled && NSApp.currentEvent?.type != .rightMouseUp {
+            MenuBarOrganizer.shared.togglePanel()
+        } else { showMenu() }
     }
 
     func showMenu(anchor: NSView? = nil) {
@@ -183,9 +192,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         calendar.button?.target = self
         calendar.button?.action = #selector(openCalendar)
         calendar.button?.toolTip = L10n.tr("OneBoard 日历")
+        calendar.button?.setAccessibilityLabel(L10n.tr("OneBoard 日历"))
+        calendar.button?.setAccessibilityIdentifier("OneBoard.Calendar")
         macStatus.button?.target = self
         macStatus.button?.action = #selector(openMacStatus)
         macStatus.button?.toolTip = L10n.tr("Mac 状态")
+        macStatus.button?.setAccessibilityLabel(L10n.tr("Mac 状态"))
+        macStatus.button?.setAccessibilityIdentifier("OneBoard.MacStatus")
+        MenuBarOrganizerSystem.ownItems = [(statusItem, "OneBoard.Main", "OneBoard", "square.stack.3d.up"), (calendar, "OneBoard.Calendar", "OneBoard 日历", "calendar"), (macStatus, "OneBoard.MacStatus", "Mac 状态", "gauge.with.dots.needle.50percent")]
         updateCalendarStatusItemVisibility()
         updateMacStatusItemVisibility()
     }
@@ -579,15 +593,23 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     static func networkImage(upload: Double, download: Double) -> NSImage {
         func speed(_ value: Double) -> String {
-            value >= 1_048_576 ? String(format: "%.1f M/s", value / 1_048_576) : "\(Int(max(0, value) / 1024)) K/s"
+            guard value.isFinite, value > 0 else { return "  0K/s" }
+            var amount = value / 1024
+            let units = ["K/s", "M/s", "G/s", "T/s"]
+            var index = 0
+            while amount >= 1000 && index < units.count - 1 { amount /= 1024; index += 1 }
+            if amount >= 1000 { return "999" + units[index] }
+            return index == 0 || amount >= 10 ? String(format: "%3d%@", Int(amount), units[index]) : String(format: "%3.1f%@", amount, units[index])
         }
         let lines = ["↑ " + speed(upload), "↓ " + speed(download)]
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .medium), .foregroundColor: NSColor.black]
-        let width = ceil(lines.map { ($0 as NSString).size(withAttributes: attributes).width }.max() ?? 40)
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 8, weight: .medium), .foregroundColor: NSColor.black]
+        let width: CGFloat = 40
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
             // 两行固定在与图标相同的 18pt 画布内，避免 NSButton 多行标题基线偏移。
-            (lines[0] as NSString).draw(at: NSPoint(x: 0, y: 8), withAttributes: attributes)
-            (lines[1] as NSString).draw(at: NSPoint(x: 0, y: 0), withAttributes: attributes)
+            for (index, line) in lines.enumerated() {
+                let x = (width - (line as NSString).size(withAttributes: attributes).width) / 2
+                (line as NSString).draw(at: NSPoint(x: x, y: index == 0 ? 8 : 0), withAttributes: attributes)
+            }
             return true
         }
         image.isTemplate = true

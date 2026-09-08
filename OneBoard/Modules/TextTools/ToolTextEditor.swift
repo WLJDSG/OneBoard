@@ -52,10 +52,18 @@ struct ToolTextEditor: NSViewRepresentable {
         editor.onImageTargeted = { imageTargeted = $0 }
         if focused && editor.window?.firstResponder !== editor {
             DispatchQueue.main.async { [weak editor] in
-                guard let editor, context.coordinator.parent.focused else { return }
+                guard let editor, context.coordinator.isAttached, context.coordinator.parent.focused else { return }
                 editor.window?.makeFirstResponder(editor)
             }
         }
+    }
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.isAttached = false
+        guard let editor = scroll.documentView as? Editor else { return }
+        editor.delegate = nil
+        if editor.window?.firstResponder === editor { editor.window?.makeFirstResponder(nil) }
+        editor.importImages = { _ in }
+        editor.onImageTargeted = { _ in }
     }
     final class EditorScrollView: NSScrollView {
         override func tile() {
@@ -68,6 +76,7 @@ struct ToolTextEditor: NSViewRepresentable {
         }
     }
     final class Coordinator: NSObject, NSTextViewDelegate {
+        var isAttached = true
         var parent: ToolTextEditor
         init(_ parent: ToolTextEditor) { self.parent = parent }
         func textDidChange(_ notification: Notification) {

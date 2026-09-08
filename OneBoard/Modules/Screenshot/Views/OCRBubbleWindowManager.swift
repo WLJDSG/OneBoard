@@ -150,7 +150,7 @@ struct OCRBubbleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            FeaturePanelHeader(title: L10n.tr("提取文字"), subtitle: L10n.tr("核对识别结果，可编辑后复制"), icon: "text.viewfinder") {
+            FeaturePanelHeader(title: L10n.tr("提取文字"), subtitle: "", icon: "text.viewfinder") {
                 FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
             }
 

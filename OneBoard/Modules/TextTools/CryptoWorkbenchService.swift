@@ -84,7 +84,13 @@ enum CryptoWorkbenchService {
             let key = o.key.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized = key.hasPrefix("-----BEGIN") ? key : key.filter { !$0.isWhitespace }
             guard !normalized.isEmpty else { throw TextToolError(message: "请输入 PEM 或 DER Base64 密钥") }
+            if (op.decrypts || op.signs) && normalized.hasPrefix("-----BEGIN") && normalized.contains("PUBLIC KEY-----") {
+                throw TextToolError(message: op.signs ? "签名需要私钥，请从密钥记录中填入私钥" : "解密需要私钥，请从密钥记录中填入私钥")
+            }
             if op.verifies {
+                guard !o.signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw TextToolError(message: "请填写待验证签名，并选择对应的签名格式")
+                }
                 let valid = try OpenSSLCrypto.verify(input, signature: o.signatureFormat.decode(o.signature), key: normalized, algorithm: op.signatureAlgorithm, sm2ID: o.sm2ID)
                 return valid ? "签名有效" : "签名无效：原文、签名或公钥不匹配"
             } else if op.signs {

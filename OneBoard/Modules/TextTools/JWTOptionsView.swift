@@ -31,13 +31,7 @@ struct JWTOptionsView: View {
                     if model.jwtAlgorithm.hmac {
                         Text(L10n.tr("共享密钥")).font(.system(size: 11, weight: .medium))
                         HStack(spacing: 6) {
-                            Group {
-                                if showsKey {
-                                    TextField(L10n.tr("输入用于签发 JWT 的共享密钥"), text: $model.key)
-                                } else {
-                                    SecureField(L10n.tr("输入用于签发 JWT 的共享密钥"), text: $model.key)
-                                }
-                            }.textFieldStyle(.roundedBorder)
+                            SecretKeyField(text: $model.key, revealed: showsKey).frame(height: 30)
                             Button { showsKey.toggle() } label: {
                                 Image(systemName: showsKey ? "eye.slash" : "eye")
                                     .frame(width: 30, height: 30)

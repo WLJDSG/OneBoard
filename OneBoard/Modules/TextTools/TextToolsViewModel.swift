@@ -49,16 +49,22 @@ final class TextToolsViewModel: ObservableObject {
     private var networkGeneration = 0
     private var request: Task<Void, Never>?
     private var generation = 0
+    private let keyStore: CryptoKeyStore
+    private let keyHistoryLimit: () -> Int
     private let complete: (String, UUID?) async throws -> String
     private let completeImages: (String, [AIImageAttachment], UUID?) async throws -> String
 
     init(tool: TextTool = .json, input: String = "",
+         keyStore: CryptoKeyStore = CryptoKeyStore(),
+         keyHistoryLimit: @escaping () -> Int = { CryptoKeyStore.retentionLimit() },
          completeImages: @escaping (String, [AIImageAttachment], UUID?) async throws -> String = { prompt, images, id in
              try await ConfiguredAITranslationService(providerID: id).complete(prompt: prompt, images: images)
          },
          complete: @escaping (String, UUID?) async throws -> String = { prompt, id in
              try await ConfiguredAITranslationService(providerID: id).complete(prompt: prompt)
          }) {
+        self.keyStore = keyStore
+        self.keyHistoryLimit = keyHistoryLimit
         self.tool = tool
         self.input = input
         self.providerID = UserDefaults.standard.string(forKey: "textTools.aiProviderID") ?? UserDefaults.standard.string(forKey: ConfiguredAITranslationService.selectionKey) ?? ""
@@ -233,8 +239,52 @@ final class TextToolsViewModel: ObservableObject {
         let title: String
     }
     @Published var generatedKeyPair: GeneratedKeyPair?
+    @Published var generatedKeyRecord: SavedCryptoKey?
+    @Published var generatedKeyWasSaved = false
+    @Published var keyRecordError: String?
+
+    private func recordGeneratedKey(_ record: SavedCryptoKey) async -> (saved: Bool, error: String?) {
+        let limit = keyHistoryLimit()
+        guard limit > 0 else { return (false, nil) }
+        do { try await keyStore.save(record, limit: limit); return (true, nil) }
+        catch { return (false, L10n.tr("密钥已生成，但记录保存失败：") + error.localizedDescription) }
+    }
+
+    func generateSymmetricKey(bytes: Int) {
+        guard !busy, !cryptoOperation.asymmetric, !cryptoOperation.isHash, !cryptoOperation.isEncoding else { return }
+        invalidate(clearOutput: false)
+        let token = generation
+        let record = SavedCryptoKey(id: UUID().uuidString, name: cryptoAlgorithm.title,
+            algorithm: cryptoAlgorithm.title, privateKey: TextToolService.generateKey(bytes: bytes))
+        busy = true
+        request = Task { [weak self] in
+            guard let self else { return }
+            let recording = await self.recordGeneratedKey(record)
+            guard !Task.isCancelled, self.generation == token else { return }
+            self.generatedKeyWasSaved = recording.saved
+            self.keyRecordError = recording.error
+            self.generatedKeyRecord = record
+            self.busy = false
+        }
+    }
+
+    func applySavedKey(_ record: SavedCryptoKey, value: String) {
+        if !record.publicKey.isEmpty {
+            if record.algorithm.hasPrefix("SM2") {
+                if !cryptoOperation.isSM2 { cryptoOperation = .sm2Encrypt }
+            } else if !cryptoOperation.asymmetric || cryptoOperation.isSM2 { cryptoOperation = .rsaEncrypt }
+        } else {
+            if let algorithm = CryptoAlgorithm.all.first(where: { $0.title == record.algorithm }), cryptoAlgorithm.id != algorithm.id {
+                cryptoOperation = algorithm.forward
+            }
+            cryptoOptions.keyFormat = .base64
+        }
+        key = value
+    }
+
 
     func generateKeyPair() {
+        guard !busy, cryptoOperation.asymmetric else { return }
         invalidate(clearOutput: false)
         let token = generation, sm2 = cryptoOperation.isSM2, bits = rsaBits
         busy = true
@@ -242,7 +292,14 @@ final class TextToolsViewModel: ObservableObject {
             do {
                 let pair = try await Task.detached { try OpenSSLCrypto.keypair(sm2: sm2, bits: bits) }.value
                 guard let self, !Task.isCancelled, self.generation == token else { return }
-                self.generatedKeyPair = GeneratedKeyPair(privateKey: pair.privateKey, publicKey: pair.publicKey, title: sm2 ? "SM2" : "RSA · \(bits)")
+                let generated = GeneratedKeyPair(privateKey: pair.privateKey, publicKey: pair.publicKey, title: sm2 ? "SM2" : "RSA · \(bits)")
+                let record = SavedCryptoKey(id: generated.id.uuidString, name: generated.title, algorithm: generated.title, publicKey: generated.publicKey, privateKey: generated.privateKey)
+                let recording = await self.recordGeneratedKey(record)
+                guard !Task.isCancelled, self.generation == token else { return }
+                self.generatedKeyWasSaved = recording.saved
+                self.keyRecordError = recording.error
+                self.generatedKeyPair = generated
+                self.generatedKeyRecord = record
                 self.busy = false
             } catch {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
@@ -297,6 +354,9 @@ final class TextToolsViewModel: ObservableObject {
     }
 
     func close() {
+        generatedKeyPair = nil
+        generatedKeyRecord = nil
+        keyRecordError = nil
         drafts.removeAll()
         imageGeneration += 1
         images = []
