@@ -53,11 +53,11 @@ struct MacStatusView: View {
             }
             Button { openStorage() } label: {
             VStack(alignment: .leading, spacing: 8) {
-                HStack { Label("Macintosh HD", systemImage: "internaldrive"); Spacer(); Text(Self.diskBytes(model.freeDisk) + " 空闲").foregroundStyle(FeaturePalette.accent) }.font(.system(size: 12, weight: .semibold))
+                HStack { Label("Macintosh HD", systemImage: "internaldrive"); Spacer(); Text(Self.diskBytes(model.freeDisk) + " " + model.diskLabel).foregroundStyle(FeaturePalette.accent) }.font(.system(size: 12, weight: .semibold))
                 coloredProgress(model.totalDisk > 0 ? Double(model.totalDisk - model.freeDisk) / Double(model.totalDisk) : 0, color: FeaturePalette.accent)
                 Text("总容量 \(Self.diskBytes(model.totalDisk)) · 内存 \(bytes(Int64(model.usedMemory))) / \(bytes(Int64(ProcessInfo.processInfo.physicalMemory)))").font(.system(size: 11)).foregroundStyle(.secondary)
             }.padding(14)
-            }.buttonStyle(StatusTileStyle()).help("空闲空间不含系统可清理空间；点击打开系统存储空间设置")
+            }.buttonStyle(StatusTileStyle()).help(model.diskLabel == "可用" ? "可用空间包含系统预计可清理空间；点击打开系统存储空间设置" : "暂无法获取系统可用容量，显示不含可清理空间的空闲容量；点击打开系统存储空间设置")
             HStack { Label(model.battery, systemImage: "battery.100percent"); Spacer(); Text("运行 " + MacStatusModel.uptimeText(ProcessInfo.processInfo.systemUptime)) }.font(.system(size: 11)).padding(12).featureCardStyle()
             Spacer(minLength: 0)
             }.padding(.horizontal, InterfaceMetrics.panelInset).padding(.bottom, InterfaceMetrics.panelInset)

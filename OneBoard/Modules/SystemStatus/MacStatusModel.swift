@@ -10,6 +10,35 @@ struct AppNetworkUsage: Identifiable {
     var total: UInt64 { received + sent }
 }
 
+/// 可用容量包含系统预计可回收的空间；无可靠估算时保留真实空闲口径。
+struct DiskCapacity {
+    let total: Int64
+    let bytes: Int64
+    let includesReclaimable: Bool
+    var label: String { includesReclaimable ? "可用" : "空闲" }
+
+    init(total: Int64, free: Int64, important: Int64?) {
+        self.total = max(0, total)
+        let safeFree = min(max(0, free), self.total)
+        if let important, important > 0, important >= safeFree, important <= self.total {
+            bytes = important
+            includesReclaimable = true
+        } else {
+            bytes = safeFree
+            includesReclaimable = false
+        }
+    }
+
+    static func read() -> DiskCapacity? {
+        let url = URL(fileURLWithPath: "/")
+        guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: url.path),
+              let total = (attributes[.systemSize] as? NSNumber)?.int64Value,
+              let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value else { return nil }
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return DiskCapacity(total: total, free: free, important: values?.volumeAvailableCapacityForImportantUsage)
+    }
+}
+
 @MainActor
 final class MacStatusModel: ObservableObject {
     static let shared = MacStatusModel()
@@ -23,6 +52,7 @@ final class MacStatusModel: ObservableObject {
     @Published var networkStatus = "正在采样"
     @Published var freeDisk: Int64 = 0
     @Published var totalDisk: Int64 = 0
+    @Published var diskLabel = "空闲"
     @Published var battery = "无电池信息"
     private var ticks: [UInt64]?
     private var network: (UInt64, UInt64, Date)?
@@ -49,7 +79,10 @@ final class MacStatusModel: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 self.sample()
-                if count % 5 == 0 { await self.sampleApps() }
+                if count % 5 == 0 {
+                    await self.sampleDisk()
+                    await self.sampleApps()
+                }
                 count += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
@@ -102,11 +135,6 @@ final class MacStatusModel: ObservableObject {
             }
             network = (incoming, outgoing, now)
         }
-        // 文件系统统计不触发可清理空间计算，避免启动时访问用户受保护目录。
-        if let attributes = try? FileManager.default.attributesOfFileSystem(forPath: "/") {
-            totalDisk = (attributes[.systemSize] as? NSNumber)?.int64Value ?? totalDisk
-            freeDisk = (attributes[.systemFreeSize] as? NSNumber)?.int64Value ?? freeDisk
-        }
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
             for source in sources {
                 guard let value = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
@@ -115,6 +143,15 @@ final class MacStatusModel: ObservableObject {
             }
         }
     }
+    func sampleDisk() async {
+        // 容量估算可能涉及系统服务，不阻塞主线程，也不读取受保护的用户文件。
+        let disk = await Task.detached(priority: .utility) { DiskCapacity.read() }.value
+        guard !Task.isCancelled, let disk else { return }
+        totalDisk = disk.total
+        freeDisk = disk.bytes
+        diskLabel = disk.label
+    }
+
     private func sampleApps() async {
         let output = await Task.detached(priority: .utility) {
             let process = Process(); let pipe = Pipe()
