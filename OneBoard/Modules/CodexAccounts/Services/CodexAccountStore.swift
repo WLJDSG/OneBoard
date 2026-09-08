@@ -68,6 +68,7 @@ final class CodexAccountStore: @unchecked Sendable {
     }
 
     func delete(id: UUID) {
+        CodexTextBridge.cancel(accountID: id)
         lock.withLock {
             var current = loadProfiles()
             current.removeAll { $0.id == id }

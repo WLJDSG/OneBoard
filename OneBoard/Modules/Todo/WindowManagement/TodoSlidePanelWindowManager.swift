@@ -10,7 +10,7 @@ private final class TodoSlidePanel: NSPanel {
 @MainActor
 final class TodoSlidePanelWindowManager: NSObject {
     static let shared = TodoSlidePanelWindowManager()
-    static let panelSize = CGSize(width: 340, height: 540)
+    static let panelSize = CGSize(width: 380, height: 600)
 
     private var triggerPanel: NSPanel?
     private var slidePanel: NSPanel?
@@ -112,6 +112,7 @@ final class TodoSlidePanelWindowManager: NSObject {
                 self?.slidePanel = nil
                 self?.slidePanelTrackingView = nil
                 self?.isPinned = false
+                self?.isEditing = false
                 self?.retractSuppressUntil = .distantPast
                 self?.shouldSuppressRetract = false
             }
@@ -128,13 +129,12 @@ final class TodoSlidePanelWindowManager: NSObject {
 
     // MARK: - 自动收起
 
-    func scheduleRetract() {
-        guard !isPinned else { return }
-        // 检查抑制时间 — 提交待办后短暂抑制自动收起
-        if Date() < retractSuppressUntil { return }
+    func scheduleRetract(pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        guard !isPinned, !shouldSuppressRetract, let panel = slidePanel, !panel.frame.contains(pointerLocation) else { return }
+        // 提交后仍安排一次收起；不能在保护期内直接返回而丢失鼠标离开的事件。
         retractTimer?.invalidate()
         let delay = UserDefaults.standard.double(forKey: Constants.UserDefaultsKeys.todoAutoRetractDelay)
-        let seconds = delay > 0 ? delay : 1.0
+        let seconds = max(delay > 0 ? delay : 1.0, retractSuppressUntil.timeIntervalSinceNow)
         retractTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isEditing else { return }
@@ -170,7 +170,6 @@ final class TodoSlidePanelWindowManager: NSObject {
     func focusForEditing() {
         retractTimer?.invalidate()
         retractTimer = nil
-        isEditing = true
         NSApp.activate(ignoringOtherApps: true)
         slidePanel?.makeKeyAndOrderFront(nil)
     }

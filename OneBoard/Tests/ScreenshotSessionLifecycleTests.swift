@@ -47,7 +47,7 @@ final class ScreenshotSessionLifecycleTests: XCTestCase {
 
     func testFloatingPanelsUseStableSizes() {
         XCTAssertEqual(FileStagingViewModel.shelfSize, CGSize(width: 348, height: 434))
-        XCTAssertEqual(TodoSlidePanelWindowManager.panelSize, CGSize(width: 340, height: 540))
+        XCTAssertEqual(TodoSlidePanelWindowManager.panelSize, CGSize(width: 380, height: 600))
     }
 
     func testCloseActiveScreenshotSessionIsIdempotent() {
@@ -111,5 +111,23 @@ final class ScreenshotSessionLifecycleTests: XCTestCase {
         toolbar.handleOCROutput(image)
 
         XCTAssertTrue(routedImage === image, "OCR 必须交回截图会话处理，才能先关闭遮罩")
+    }
+}
+
+
+extension ScreenshotSessionLifecycleTests {
+    func testNewScreenshotCleanupPreservesTranslationWindowAndDraft() throws {
+        let manager = TranslationPanelWindowManager.shared
+        let model = TranslationPanelViewModel(sourceText: "original draft", translationServiceType: .google)
+        model.translatedText = "已有译文"
+        model.isTranslating = true
+        manager.show(viewModel: model, automaticallyTranslate: false)
+        defer { manager.closePanel() }
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.title == "翻译" && $0.isVisible })
+        ScreenshotViewModel.shared.closeActiveScreenshotSession()
+        XCTAssertTrue(panel.isVisible, "新截图不能关闭独立翻译页面")
+        XCTAssertEqual(model.sourceText, "original draft")
+        XCTAssertEqual(model.translatedText, "已有译文")
+        XCTAssertTrue(model.isTranslating, "截图清理不能取消翻译请求")
     }
 }

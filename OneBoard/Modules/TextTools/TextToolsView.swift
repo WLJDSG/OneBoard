@@ -30,8 +30,8 @@ struct TextToolsView: View {
                                     Button("取消") { model.invalidate() }.buttonStyle(.borderless)
                                 }
                                 Button { model.run() } label: {
-                                    Label(model.busy ? "处理中…" : model.tool == .jwt ? (model.jwtVerify ? "验证 JWT" : "解码 JWT") : model.tool == .json ? "格式化" : "开始处理", systemImage: "play.fill")
-                                }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !providers.configuredToolProfiles.contains { $0.id.uuidString == model.providerID }))
+                                    Label(model.busy ? "处理中…" : model.tool == .jwt ? model.jwtMode.actionTitle : model.tool == .json ? "格式化" : "开始处理", systemImage: "play.fill")
+                                }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
                                     .keyboardShortcut(.return, modifiers: .command)
                             }
                         }
@@ -96,9 +96,9 @@ struct TextToolsView: View {
     private var inputPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("输入").font(.system(size: 12, weight: .semibold))
+                Text(model.tool == .jwt && model.jwtMode == .generate ? "Payload JSON" : "输入").font(.system(size: 12, weight: .semibold))
                 if model.input.isEmpty && model.images.isEmpty {
-                    Text(model.tool == .explainError ? "文本或报错截图" : "粘贴或输入文本")
+                    Text(model.tool == .explainError ? "文本或报错截图" : model.tool == .jwt && model.jwtMode == .generate ? "输入 JSON 对象" : "粘贴或输入文本")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()

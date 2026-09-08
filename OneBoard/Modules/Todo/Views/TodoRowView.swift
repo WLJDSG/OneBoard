@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 单条待办事项行视图
+/// 日历与浮动待办面板共用的紧凑任务行。
 struct TodoRowView: View {
     let item: TodoItem
     let isFadingOut: Bool
@@ -8,163 +8,104 @@ struct TodoRowView: View {
     var onToggleComplete: () -> Void
     var onDelete: () -> Void
     var onPriorityChange: (Priority) -> Void
+    var onDueDateChange: ((Date?) -> Void)? = nil
+    var onEditingChange: ((Bool) -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showPriorityMenu = false
+    @State private var hovered = false
     @State private var showDueDatePicker = false
+    @State private var draftDueDate = Date()
 
     var body: some View {
-        HStack(spacing: OneBoardSpacing.xs) {
-            // 勾选框
+        HStack(alignment: .top, spacing: 6) {
             Button(action: onToggleComplete) {
                 Image(systemName: isVisuallyCompleted ? "checkmark.circle.fill" : "circle")
-                    .oneBoardFont(.title)
-                    .foregroundColor(isVisuallyCompleted ? OneBoardColors.success : FeaturePalette.secondary)
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(isVisuallyCompleted ? Color.green : hovered ? FeaturePalette.accent : FeaturePalette.secondary)
+                    .frame(width: 30, height: 30).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isCompleting)
+            .accessibilityLabel(isVisuallyCompleted ? "取消完成：\(item.text)" : "完成：\(item.text)")
 
-            // 优先级色标
-            Circle()
-                .fill(item.priority.color)
-                .frame(width: 10, height: 10)
-                .onTapGesture { showPriorityMenu = true }
-                .popover(isPresented: $showPriorityMenu) {
-                    priorityMenu
-                }
-
-            // 文字内容
-            VStack(alignment: .leading, spacing: OneBoardSpacing.twoXS) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(item.text)
-                    .oneBoardFont(.body)
-                    .lineLimit(2)
+                    .font(.system(size: 13, weight: .medium)).lineSpacing(2).lineLimit(3)
                     .strikethrough(isVisuallyCompleted)
-                    .foregroundColor(isVisuallyCompleted ? FeaturePalette.secondary : FeaturePalette.text)
-
-                // 元信息行
-                HStack(spacing: OneBoardSpacing.xs) {
-                    // 来源应用
-                    if let appName = item.sourceAppName {
-                        HStack(spacing: OneBoardSpacing.twoXS) {
-                            Image(systemName: "app.badge")
-                                .oneBoardFont(.captionSmall)
-                            Text(appName)
-                                .oneBoardFont(.captionSmall)
-                        }
-                        .foregroundColor(FeaturePalette.secondary)
-                    }
-
-                    // 截止日期
-                    if let dueDate = item.dueDate {
-                        HStack(spacing: OneBoardSpacing.twoXS) {
-                            Image(systemName: item.isOverdue ? "exclamationmark.triangle.fill" : "calendar")
-                                .oneBoardFont(.captionSmall)
-                                .foregroundColor(item.isOverdue ? OneBoardColors.destructive : FeaturePalette.secondary)
-                            Text(formatDueDate(dueDate))
-                                .oneBoardFont(.captionSmall)
-                                .foregroundColor(item.isOverdue ? OneBoardColors.destructive : FeaturePalette.secondary)
-                        }
-                        .onTapGesture { showDueDatePicker = true }
+                    .foregroundStyle(isVisuallyCompleted ? FeaturePalette.secondary : FeaturePalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 5)
+                HStack(spacing: 8) {
+                    Button {
+                        draftDueDate = item.dueDate ?? Date()
+                        showDueDatePicker = true
+                    } label: {
+                        Label(item.dueDate.map(formatDueDate) ?? "未安排", systemImage: item.isOverdue ? "exclamationmark.circle" : "calendar")
+                            .font(.system(size: 10)).lineLimit(1)
+                            .foregroundStyle(item.isOverdue ? Color.red : FeaturePalette.secondary)
+                            .padding(.vertical, 3).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("设置截止日期")
+                    Spacer(minLength: 0)
+                    if item.priority != .medium {
+                        Text("\(item.priority.displayName)优先级")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(item.priority == .high ? Color.orange : FeaturePalette.secondary)
                     }
                 }
+                if let appName = item.sourceAppName {
+                    Label(appName, systemImage: "app").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
             }
-
-            Spacer()
-
-            // 删除按钮
-            Button(action: onDelete) {
-                Image(systemName: "xmark.circle.fill")
-                    .oneBoardFont(.callout)
-                    .foregroundColor(FeaturePalette.secondary)
+            Menu {
+                ForEach(Priority.allCases, id: \.self) { priority in
+                    Button { onPriorityChange(priority) } label: {
+                        Label("\(priority.displayName)优先级", systemImage: priority == item.priority ? "checkmark" : "flag")
+                    }
+                }
+                Divider()
+                Button("删除待办", role: .destructive, action: onDelete)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)).frame(width: 24, height: 30)
             }
-            .buttonStyle(.plain)
-            .opacity(0.6)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .foregroundStyle(FeaturePalette.secondary).accessibilityLabel("待办操作：\(item.text)")
         }
-        .padding(.horizontal, OneBoardSpacing.sm)
-        .padding(.vertical, OneBoardSpacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: OneBoardRadius.md)
-                .fill(item.isOverdue ? OneBoardColors.destructive.opacity(0.08) : Color.clear)
-        )
+        .padding(10)
+        .background(item.isOverdue ? Color.red.opacity(hovered ? 0.08 : 0.04) : hovered ? FeaturePalette.accent.opacity(0.05) : FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovered ? FeaturePalette.accent.opacity(0.22) : FeaturePalette.border))
         .opacity(isFadingOut ? 0.45 : 1)
         .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: isFadingOut)
-        .popover(isPresented: $showDueDatePicker) {
-            dueDatePicker
-        }
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
+        .popover(isPresented: $showDueDatePicker) { dueDatePicker }
+        .onChange(of: showDueDatePicker) { onEditingChange?($0) }
     }
 
-    private var isVisuallyCompleted: Bool {
-        item.isCompleted || isCompleting
-    }
+    private var isVisuallyCompleted: Bool { item.isCompleted || isCompleting }
 
-    private var priorityMenu: some View {
-        VStack(spacing: 0) {
-            ForEach(Priority.allCases, id: \.self) { p in
-                Button(action: { onPriorityChange(p); showPriorityMenu = false }) {
-                    HStack {
-                        Circle().fill(p.color).frame(width: 8, height: 8)
-                        Text(p.displayName)
-                            .oneBoardFont(.callout)
-                        Spacer()
-                        if item.priority == p {
-                            Image(systemName: "checkmark")
-                                .oneBoardFont(.caption)
-                        }
-                    }
-                    .padding(.horizontal, OneBoardSpacing.sm)
-                    .padding(.vertical, OneBoardSpacing.xs)
-                }
-                .buttonStyle(FeatureSelectionStyle(selected: item.priority == p))
-            }
-        }
-        .padding(8)
-        .frame(width: 120)
-        .featurePanelStyle()
+    private func setDueDate(_ date: Date?) {
+        if let onDueDateChange { onDueDateChange(date) }
+        else { TodoListViewModel.shared.setDueDate(item, dueDate: date) }
+        showDueDatePicker = false
     }
 
     private var dueDatePicker: some View {
-        VStack(spacing: OneBoardSpacing.xs) {
-            DatePicker(
-                "截止日期",
-                selection: Binding(
-                    get: { item.dueDate ?? Date() },
-                    set: { TodoListViewModel.shared.setDueDate(item, dueDate: $0) }
-                ),
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .datePickerStyle(.graphical)
-            .frame(width: 250)
-
-            if item.dueDate != nil {
-                Button("清除截止日期") {
-                    TodoListViewModel.shared.setDueDate(item, dueDate: nil)
-                    showDueDatePicker = false
-                }
-                .oneBoardFont(.callout)
-                .foregroundColor(OneBoardColors.destructive)
-            }
-
-            Button("完成") { showDueDatePicker = false }
-                .oneBoardFont(.callout)
-        }
-        .padding()
-        .featurePanelStyle()
+        TodoDueDateEditor(date: $draftDueDate, allowsClear: item.dueDate != nil,
+            onClear: { setDueDate(nil) }, onCancel: { showDueDatePicker = false },
+            onSave: { setDueDate(draftDueDate) })
     }
 
     private func formatDueDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         let calendar = Calendar.current
-
         if calendar.isDateInToday(date) {
             formatter.dateFormat = "HH:mm"
             return "今天 \(formatter.string(from: date))"
         } else if calendar.isDateInTomorrow(date) {
             formatter.dateFormat = "HH:mm"
             return "明天 \(formatter.string(from: date))"
-        } else if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
-            formatter.dateFormat = "MM/dd HH:mm"
-            return formatter.string(from: date)
         } else {
-            formatter.dateFormat = "yyyy/MM/dd"
+            formatter.dateFormat = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "MM/dd HH:mm" : "yyyy/MM/dd"
             return formatter.string(from: date)
         }
     }

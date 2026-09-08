@@ -8,43 +8,45 @@ struct TranslationPanelView: View {
     let onTranslate: () -> Void
     let onSelectService: (TranslationServiceType) -> Void
     let onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var sourceFocused: Bool
+    @State private var showsProgress = false
+    @State private var copied: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header — 可拖拽
-            header
-
-
-            // 内容区
-            VStack(alignment: .leading, spacing: 12) {
+            FeaturePanelHeader(title: "翻译", subtitle: "选择语言，输入文字", icon: "character.bubble") {
+                FeaturePanelIconButton(icon: "xmark", title: "关闭", action: onClose)
+            }.background(TranslationPanelDragHandle())
+            VStack(spacing: 14) {
                 serviceBar
                 languageBar
                 sourceSection
                 translationSection
-                statusBar
-                actionBar
-            }
-            .padding(.horizontal, InterfaceMetrics.panelInset)
-            .padding(.bottom, InterfaceMetrics.panelInset)
+                footer
+            }.padding(.horizontal, 20).padding(.bottom, 20)
         }
         .translationTask(viewModel.appleTranslationConfiguration) { session in
             await viewModel.translateWithAppleSession(session)
         }
-        .frame(minWidth: 520, maxWidth: 560, minHeight: 480, maxHeight: 700)
+        .task(id: viewModel.isTranslating) {
+            showsProgress = false
+            guard viewModel.isTranslating else { return }
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            guard !Task.isCancelled, viewModel.isTranslating else { return }
+            showsProgress = true
+        }
+        .task(id: copied) {
+            guard copied != nil else { return }
+            do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
+            copied = nil
+        }
+        .frame(minWidth: 520, minHeight: 540)
         .featurePanelStyle()
     }
 
-    // MARK: - Header
-
-    private var header: some View {
-        FeaturePanelHeader(title: "翻译", subtitle: "输入原文，选择语言后翻译", icon: "globe") {
-            FeaturePanelIconButton(icon: "xmark", title: "关闭", action: onClose)
-        }
-        .background(TranslationPanelDragHandle())
-    }
-
     private var serviceBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 10) {
             Picker("翻译服务", selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService)) {
                 Text("Apple").tag(TranslationServiceType.apple)
                 Text("Google").tag(TranslationServiceType.google)
@@ -58,187 +60,110 @@ struct TranslationPanelView: View {
         }
     }
 
-    // MARK: - Language Bar
-
     private var languageBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Picker("源语言", selection: $viewModel.sourceLanguage) {
-                ForEach(TranslationLanguage.sourceOptions) { lang in
-                    Text(lang.displayName).tag(lang)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .disabled(viewModel.isTranslating)
-
-            Button {
-                viewModel.swapLanguages()
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(FeatureSelectionStyle(selected: false))
-            .disabled(viewModel.sourceLanguage == .auto || viewModel.isTranslating)
-            .help("交换语言")
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 11))
-                .foregroundColor(FeaturePalette.secondary)
-
+                ForEach(TranslationLanguage.sourceOptions) { Text($0.displayName).tag($0) }
+            }.labelsHidden().frame(maxWidth: .infinity)
+            FeaturePanelIconButton(icon: "arrow.left.arrow.right", title: "交换原文与译文") { viewModel.swapLanguages() }
+                .disabled(viewModel.sourceLanguage == .auto || viewModel.translatedText.isEmpty || viewModel.isTranslating)
             Picker("目标语言", selection: $viewModel.targetLanguage) {
-                ForEach(TranslationLanguage.targetOptions) { lang in
-                    Text(lang.displayName).tag(lang)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .disabled(viewModel.isTranslating)
-
-            Spacer()
-        }
+                ForEach(TranslationLanguage.targetOptions) { Text($0.displayName).tag($0) }
+            }.labelsHidden().frame(maxWidth: .infinity)
+        }.controlSize(.regular).disabled(viewModel.isTranslating)
     }
-
-    // MARK: - Source
 
     private var sourceSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("原文")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(FeaturePalette.secondary)
-
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("原文").font(.system(size: 12, weight: .semibold))
+                Text("\(viewModel.sourceText.count) 字符").font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                if !viewModel.sourceText.isEmpty {
-                    Button("清空") { viewModel.clearSourceText() }
-                        .buttonStyle(FeatureSelectionStyle(selected: false))
-                        .font(.system(size: 11))
-                        .foregroundColor(FeaturePalette.secondary)
+                copyButton(field: "原文", enabled: !viewModel.sourceText.isEmpty) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(viewModel.sourceText, forType: .string)
                 }
-            }
+                FeaturePanelIconButton(icon: "trash", title: "清空原文") { viewModel.clearSourceText() }.disabled(viewModel.sourceText.isEmpty)
+            }.padding(.horizontal, 12).frame(height: 38)
+            Divider()
             TextEditor(text: $viewModel.sourceText)
-                .font(.system(size: 14))
-                .scrollContentBackground(.hidden)
-                .background(FeaturePalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: OneBoardRadius.lg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OneBoardRadius.lg)
-                        .stroke(FeaturePalette.border, lineWidth: 1)
-                )
-                .frame(minHeight: 80)
+                .font(.system(size: 14)).lineSpacing(4)
+                .scrollContentBackground(.hidden).focused($sourceFocused)
+                .padding(10).frame(minHeight: 90, maxHeight: .infinity)
+                .accessibilityLabel("翻译原文")
         }
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(sourceFocused ? FeaturePalette.accent.opacity(0.5) : FeaturePalette.border))
     }
-
-    // MARK: - Translation
 
     private var translationSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("译文")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(FeaturePalette.secondary)
-
-
-            if viewModel.isTranslating {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .scaleEffect(0.6)
-                    Text("正在翻译...")
-                        .font(.system(size: 13))
-                        .foregroundColor(FeaturePalette.secondary)
+        VStack(spacing: 0) {
+            HStack {
+                Text("译文").font(.system(size: 12, weight: .semibold))
+                if showsProgress { ProgressView().controlSize(.small).transition(.opacity) }
+                Spacer()
+                copyButton(field: "译文", enabled: !viewModel.translatedText.isEmpty && !viewModel.isTranslating) { viewModel.copyTranslatedText() }
+            }.padding(.horizontal, 12).frame(height: 38)
+            Divider()
+            ZStack {
+                if viewModel.translatedText.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "text.bubble").font(.system(size: 24, weight: .light))
+                        Text(showsProgress ? "正在翻译…" : "译文将在这里呈现").font(.system(size: 12))
+                    }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        Text(viewModel.translatedText).font(.system(size: 14)).lineSpacing(5).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    }.opacity(viewModel.isTranslating ? 0.45 : 1)
                 }
-                .frame(maxWidth: .infinity, minHeight: 80, alignment: .center)
-                .background(FeaturePalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: OneBoardRadius.lg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OneBoardRadius.lg)
-                        .stroke(FeaturePalette.border, lineWidth: 1)
-                )
-            } else {
-                ScrollView {
-                    Text(displayedTranslation)
-                        .font(.system(size: 14))
-                        .foregroundColor(viewModel.translatedText.isEmpty ? FeaturePalette.secondary : FeaturePalette.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
+            }.frame(minHeight: 120, maxHeight: .infinity)
+        }
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: showsProgress)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: viewModel.isTranslating)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(serviceHint).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("⌘↩ 翻译").font(.system(size: 10)).foregroundStyle(.tertiary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if viewModel.isTranslating {
+                    Button("取消") { viewModel.cancelTranslation() }.buttonStyle(SettingsActionStyle())
                 }
-                .background(FeaturePalette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: OneBoardRadius.lg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OneBoardRadius.lg)
-                        .stroke(FeaturePalette.border, lineWidth: 1)
-                )
-                .frame(minHeight: 80)
+                Button(action: onTranslate) { Label("翻译", systemImage: "arrow.right") }
+                    .buttonStyle(SettingsActionStyle(prominent: true)).keyboardShortcut(.return, modifiers: .command)
+                    .disabled(viewModel.isTranslating || viewModel.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (viewModel.translationServiceType == .deepSeek && !ConfiguredAISelectionService.isAvailable(viewModel.selectedProviderID, profiles: providers.configuredToolProfiles)))
             }
+            // 错误占固定空间，不挤动原文、译文及操作按钮。
+            ScrollView {
+                if let error = viewModel.errorMessage {
+                    Label(error, systemImage: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(.red)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.frame(height: 30)
         }
     }
 
-    private var displayedTranslation: String {
-        viewModel.translatedText.isEmpty ? "翻译结果将显示在这里" : viewModel.translatedText
-    }
-
-    // MARK: - Status
-
-    private var statusBar: some View {
-        Group {
-            if let error = viewModel.errorMessage {
-                ScrollView {
-                    Text(error)
-                        .font(.system(size: 11))
-                        .foregroundColor(OneBoardColors.destructive)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: 44)
-            } else {
-                Text(serviceHint)
-                    .font(.system(size: 11))
-                    .foregroundColor(FeaturePalette.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+    private func copyButton(field: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            copied = field
+        } label: {
+            Label(copied == field ? "已复制" : "复制", systemImage: copied == field ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11)).frame(width: 62)
+        }.buttonStyle(.borderless).disabled(!enabled).accessibilityLabel("复制\(field)")
     }
 
     private var serviceHint: String {
         switch viewModel.translationServiceType {
-        case .apple: return "使用系统翻译 · 支持离线"
-        case .google: return "Google 翻译 · 免费、无需 API Key"
-        case .deepSeek: return "已配置 API · 使用所选供应商的默认模型"
+        case .apple: return "Apple 系统翻译"
+        case .google: return "Google 翻译"
+        case .deepSeek: return "使用所选 AI 模型"
         }
-    }
-
-    // MARK: - Actions
-
-    private var actionBar: some View {
-        HStack(spacing: 8) {
-            Button(action: onTranslate) {
-                Label("翻译", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(SettingsActionStyle(prominent: true))
-            .disabled(viewModel.isTranslating || !hasSourceText || (viewModel.translationServiceType == .deepSeek && !providers.configuredToolProfiles.contains { $0.id.uuidString == viewModel.selectedProviderID }))
-
-            Spacer()
-
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(viewModel.sourceText, forType: .string)
-            } label: {
-                Label("复制原文", systemImage: "doc.on.doc")
-            }
-            .buttonStyle(SettingsActionStyle())
-            .disabled(viewModel.sourceText.isEmpty)
-
-            Button {
-                viewModel.copyTranslatedText()
-            } label: {
-                Label("复制译文", systemImage: "doc.on.clipboard")
-            }
-            .buttonStyle(SettingsActionStyle())
-            .disabled(viewModel.translatedText.isEmpty)
-        }
-    }
-
-    private var hasSourceText: Bool {
-        !viewModel.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

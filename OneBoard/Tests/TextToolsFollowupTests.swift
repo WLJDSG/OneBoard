@@ -15,6 +15,24 @@ final class TextToolsFollowupTests: XCTestCase {
         XCTAssertEqual(changed["A"]?.target, "/Example.app")
     }
     @MainActor
+    func testBrowserSelectionWinsOverPreviousClipboardScreenshot() async {
+        var result = ""
+        await TextToolShortcutAction.run(tool: .explainError, hasPermission: true,
+            requestPermission: { XCTFail() }, readText: { "browser selection" },
+            readImages: { [.data(Data([1]))] }, openImages: { _ in XCTFail("旧截图不能覆盖选文") },
+            open: { text, autoRun in result = text; XCTAssertTrue(autoRun) })
+        XCTAssertEqual(result, "browser selection")
+    }
+    @MainActor
+    func testEmptySelectionFallsBackToScreenshot() async {
+        var opened = false
+        await TextToolShortcutAction.run(tool: .explainError, hasPermission: true,
+            requestPermission: { XCTFail() }, readText: { "" },
+            readImages: { [.data(Data([1]))] }, openImages: { _ in opened = true },
+            open: { _, _ in XCTFail() })
+        XCTAssertTrue(opened)
+    }
+    @MainActor
     func testScreenshotShortcutBypassesCopyAndPermissionThenOpensImages() async {
         var opened = false
         await TextToolShortcutAction.run(tool: .explainError, hasPermission: false,

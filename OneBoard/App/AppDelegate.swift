@@ -97,6 +97,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         PasteboardMonitor.shared.stop()
         DragDetector.shared.stop()

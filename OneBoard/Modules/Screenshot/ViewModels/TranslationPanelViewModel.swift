@@ -5,12 +5,12 @@ import Translation
 
 @MainActor
 final class TranslationPanelViewModel: ObservableObject {
-    @Published var selectedProviderID: String
-    @Published var sourceText: String
+    @Published var selectedProviderID: String { didSet { if oldValue != selectedProviderID { cancelTranslation() } } }
+    @Published var sourceText: String { didSet { if oldValue != sourceText { cancelTranslation() } } }
     @Published var translatedText: String
-    @Published var sourceLanguage: TranslationLanguage
-    @Published var targetLanguage: TranslationLanguage
-    @Published var translationServiceType: TranslationServiceType
+    @Published var sourceLanguage: TranslationLanguage { didSet { if oldValue != sourceLanguage { cancelTranslation() } } }
+    @Published var targetLanguage: TranslationLanguage { didSet { if oldValue != targetLanguage { cancelTranslation() } } }
+    @Published var translationServiceType: TranslationServiceType { didSet { if oldValue != translationServiceType { cancelTranslation() } } }
     @Published var isTranslating: Bool
     @Published var errorMessage: String?
     @Published var appleTranslationConfiguration: TranslationSession.Configuration?
@@ -18,7 +18,15 @@ final class TranslationPanelViewModel: ObservableObject {
     private let translationServiceProvider: (TranslationServiceType) -> TranslationServiceProtocol
     private let usesInjectedTranslationService: Bool
     private let pasteboardWriter: @MainActor (String) -> Void
+    private var activeTranslation: Task<String, Error>?
     private var translationRequestID = 0
+
+    func cancelTranslation() {
+        activeTranslation?.cancel(); activeTranslation = nil
+        translationRequestID += 1
+        pendingAppleRequest = nil
+        isTranslating = false
+    }
     private var pendingAppleRequest: TranslationRequestSnapshot?
 
     init(
@@ -59,6 +67,7 @@ final class TranslationPanelViewModel: ObservableObject {
     }
 
     func translate() async {
+        activeTranslation?.cancel(); activeTranslation = nil
         translationRequestID += 1
         let requestID = translationRequestID
         let trimmedText = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,7 +82,7 @@ final class TranslationPanelViewModel: ObservableObject {
             return
         }
         let translationService: TranslationServiceProtocol = requestedServiceType == .deepSeek && !usesInjectedTranslationService
-            ? ConfiguredAITranslationService(providerID: UUID(uuidString: selectedProviderID))
+            ? ConfiguredAISelectionService(selection: selectedProviderID)
             : translationServiceProvider(requestedServiceType)
         let shouldInferAppleSource = requestedServiceType == .apple && !usesInjectedTranslationService
         let inferredSourceLanguage = shouldInferAppleSource ? TranslationLanguage.inferredSource(for: trimmedText) : nil
@@ -108,7 +117,10 @@ final class TranslationPanelViewModel: ObservableObject {
         }
 
         do {
-            let result = try await translationService.translate(trimmedText, from: sourceCode, to: targetCode)
+            let task = Task { try await translationService.translate(trimmedText, from: sourceCode, to: targetCode) }
+            activeTranslation = task
+            defer { if requestID == translationRequestID { activeTranslation = nil } }
+            let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard !Task.isCancelled, requestID == translationRequestID else { return }
             guard requestStillMatches(
                 sourceText: requestedSourceText,
@@ -144,7 +156,7 @@ final class TranslationPanelViewModel: ObservableObject {
     }
 
     func clearSourceText() {
-        translationRequestID += 1
+        cancelTranslation()
         pendingAppleRequest = nil
         appleTranslationConfiguration = nil
         sourceText = ""

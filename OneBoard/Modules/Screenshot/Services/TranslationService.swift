@@ -149,7 +149,7 @@ enum TranslationServiceFactory {
         case .google:
             return GoogleTranslationService()
         case .deepSeek:
-            return ConfiguredAITranslationService()
+            return ConfiguredAISelectionService()
         }
     }
 }

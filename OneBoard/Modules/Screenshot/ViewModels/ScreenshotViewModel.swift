@@ -294,7 +294,7 @@ final class ScreenshotViewModel: ObservableObject {
         closeAnnotationWindows()
         OCRBubbleWindowManager.shared.close()
         AnnotationResultWindowManager.shared.close()
-        TranslationPanelWindowManager.shared.closePanel()
+        // 翻译为独立工具窗口，新截图只清理截图会话，不关闭或取消翻译。
     }
 
     // MARK: - 操作
@@ -501,44 +501,76 @@ final class ScreenshotViewModel: ObservableObject {
 
 @MainActor
 enum SelectedTextReader {
+    private static var pending: (pid: pid_t?, id: UUID, task: Task<String, Never>)?
+
     static func readSelectedText() async -> String {
-        await PasteboardMonitor.shared.performIgnoringChanges {
-            await copySelectedText()
+        let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if let previous = pending {
+            if previous.pid == sourcePID { return await previous.task.value }
+            previous.task.cancel()
+            _ = await previous.task.value
         }
+        let readID = UUID()
+        let task = Task { @MainActor in
+            if let sourcePID, let direct = accessibilitySelection(pid: sourcePID) { return direct }
+            // Option 快捷键仍按住时发送 Cmd+C，在部分应用会被识别成 Option+Cmd+C。
+            let until = Date().addingTimeInterval(1)
+            while !NSEvent.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty {
+                guard Date() < until, !Task.isCancelled else { return "" }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == sourcePID else { return "" }
+            return await PasteboardMonitor.shared.performIgnoringChanges {
+                await copySelectedText(sendCopy: { sendCopyShortcut(to: sourcePID) })
+            }
+        }
+        pending = (sourcePID, readID, task)
+        let text = await task.value
+        if pending?.id == readID { pending = nil }
+        return text
     }
 
-    private static func copySelectedText() async -> String {
-        let pasteboard = NSPasteboard.general
+    static func accessibilitySelection(pid: pid_t) -> String? {
+        if pid == ProcessInfo.processInfo.processIdentifier,
+           let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            guard !(editor.delegate is NSSecureTextField) else { return "" }
+            return (editor.string as NSString).substring(with: editor.selectedRange())
+        }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let focused = unsafeBitCast(value, to: AXUIElement.self)
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(focused, kAXSubroleAttribute as CFString, &role)
+        if role as? String == kAXSecureTextFieldSubrole { return "" }
+        var selected: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focused, kAXSelectedTextAttribute as CFString, &selected) == .success else { return nil }
+        return selected as? String
+    }
+
+    static func copySelectedText(pasteboard: NSPasteboard = .general, sendCopy: (() -> Void)? = nil) async -> String {
         let snapshot = PasteboardSnapshot(pasteboard: pasteboard)
-        let originalChangeCount = pasteboard.changeCount
-
         pasteboard.clearContents()
-        sendCopyShortcut()
-
-        try? await Task.sleep(nanoseconds: 180_000_000)
-
-        let copiedText: String
-        if pasteboard.changeCount != originalChangeCount {
-            copiedText = pasteboard.string(forType: .string)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        } else {
-            copiedText = ""
+        let clearedCount = pasteboard.changeCount
+        if let sendCopy { sendCopy() } else { sendCopyShortcut(to: nil) }
+        let until = Date().addingTimeInterval(1.2)
+        while pasteboard.changeCount == clearedCount && Date() < until && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
         }
-
+        let copied = pasteboard.changeCount != clearedCount ? pasteboard.string(forType: .string) ?? "" : ""
         snapshot.restore(to: pasteboard)
-        return copiedText
+        return copied
     }
 
-    private static func sendCopyShortcut() {
-        guard let source = CGEventSource(stateID: .hidSystemState),
+    private static func sendCopyShortcut(to pid: pid_t?) {
+        guard let source = CGEventSource(stateID: .privateState),
               let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: false) else {
-            return
-        }
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: false) else { return }
+        keyDown.flags = .maskCommand; keyUp.flags = .maskCommand
+        if let pid { keyDown.postToPid(pid); keyUp.postToPid(pid) }
+        else { keyDown.post(tap: .cghidEventTap); keyUp.post(tap: .cghidEventTap) }
     }
 }
 

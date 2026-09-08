@@ -24,18 +24,25 @@ struct CalendarPanelView: View {
     @State private var month = Date()
     @State private var selected = Date()
     @State private var tab = 0
+    @State private var showUnscheduled = false
     @State private var filter = "全部"
     @ObservedObject private var card = CalendarPanelWindowManager.shared.card
     @State private var adding = false
     @State private var title = ""
     @State private var newDate = Date()
-    @ObservedObject private var todos = TodoListViewModel.shared
+    @State private var hasDueDate = false
+    @ObservedObject private var todos: TodoListViewModel
+    init(todos: TodoListViewModel = .shared, showsTodos: Bool = false) {
+        self.todos = todos
+        _tab = State(initialValue: showsTodos ? 1 : 0)
+    }
     private var grid: CalendarGrid { CalendarGrid(weekStart: CalendarWeekStart(rawValue: weekStartRaw) ?? .monday) }
     private var days: [CalendarDay] { grid.days(containing: month) }
     private var countdowns: [CalendarCountdown] { (try? JSONDecoder().decode([CalendarCountdown].self, from: countdownData)) ?? [] }
     private let blue = FeaturePalette.accent
 
     var body: some View {
+        let snapshot = CalendarTodoSnapshot(items: todos.calendarItems, calendar: grid.calendar)
         HStack(spacing: 0) {
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
@@ -62,7 +69,7 @@ struct CalendarPanelView: View {
                                 Text("\(grid.calendar.component(.weekOfYear, from: days[row * 7].date))")
                                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 22)
                                 ForEach(Array(days[(row * 7)..<(row * 7 + 7)])) { day in
-                                    dayCell(day).frame(maxWidth: .infinity)
+                                    dayCell(day, count: snapshot.items(on: day.date).count).frame(maxWidth: .infinity)
                                 }
                             }.frame(height: geometry.size.height / 6)
                         }
@@ -77,7 +84,7 @@ struct CalendarPanelView: View {
             }.padding(20).frame(minWidth: 530, maxWidth: .infinity)
                 .background(CalendarMonthScrollView(onMove: move))
             Divider().padding(.vertical, 16)
-            sidebar.frame(width: 300).padding(20)
+            sidebar(snapshot).frame(width: 300).padding(20)
         }
         .featurePanelStyle()
         .sheet(isPresented: $adding) {
@@ -85,11 +92,15 @@ struct CalendarPanelView: View {
                 Text(tab == 0 ? "添加倒数日" : "添加待办").font(.headline)
                 TextField("名称", text: $title)
                 if tab == 0 { DatePicker("日期", selection: $newDate, displayedComponents: .date) }
+                else {
+                    Toggle("设置截止日期", isOn: $hasDueDate)
+                    if hasDueDate { DatePicker("截止日期", selection: $newDate, displayedComponents: [.date, .hourAndMinute]) }
+                }
                 HStack {
                     Button("取消") { adding = false }
                     Button("添加") {
                         if tab == 0 { save(countdowns + [CalendarCountdown(title: title, date: newDate)]) }
-                        else { todos.addTodo(text: title) }
+                        else { todos.addTodo(text: title, dueDate: hasDueDate ? newDate : nil) }
                         title = ""; adding = false
                     }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -97,14 +108,16 @@ struct CalendarPanelView: View {
         }
     }
 
-    private func dayCell(_ day: CalendarDay) -> some View {
+    private func dayCell(_ day: CalendarDay, count: Int) -> some View {
         let info = ChineseCalendarInfo(date: day.date)
         let active = Calendar.current.isDate(selected, inSameDayAs: day.date)
         return Button {
             selected = day.date
+            showUnscheduled = false
+            if count > 0 { tab = 1 }
             if !day.isInDisplayedMonth { month = day.date }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 2) {
                 Text("\(day.day)").font(.system(size: 25, weight: day.isInDisplayedMonth ? .semibold : .regular))
                     .overlay(alignment: .topTrailing) {
                         if let work = info.work {
@@ -119,6 +132,7 @@ struct CalendarPanelView: View {
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(info.festival != nil ? Color.orange.opacity(0.07) : info.term != nil ? blue.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 5))
             }
+            .padding(.top, 12)
             .foregroundStyle(day.isToday ? blue : day.isInDisplayedMonth ? .primary : .secondary)
             .frame(maxWidth: .infinity).frame(height: 62)
             .background {
@@ -129,10 +143,13 @@ struct CalendarPanelView: View {
                 if active { RoundedRectangle(cornerRadius: 12).stroke(blue, lineWidth: 2) }
                 else if day.isToday { Circle().stroke(blue.opacity(0.4)).frame(width: 62, height: 62) }
             }
-        }.buttonStyle(.plain)
+            .overlay(alignment: .topLeading) {
+                CalendarTodoBadge(count: count).padding(.leading, 4).padding(.top, 1)
+            }
+        }.buttonStyle(.plain).help(count > 0 ? "\(count) 项未完成待办" : "")
     }
 
-    private var sidebar: some View {
+    private func sidebar(_ snapshot: CalendarTodoSnapshot) -> some View {
         VStack(spacing: 14) {
             HStack {
                 HStack(spacing: 4) {
@@ -157,10 +174,23 @@ struct CalendarPanelView: View {
                     }
                 }.frame(height: 30)
             } else {
-                Color.clear.frame(height: 30)
+                HStack(spacing: 8) {
+                    Button { showUnscheduled = false } label: {
+                        HStack(spacing: 5) {
+                            Text(selected, format: .dateTime.month().day())
+                            CalendarTodoBadge(count: snapshot.items(on: selected).count)
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(FeatureSelectionStyle(selected: !showUnscheduled, horizontalPadding: 6))
+                    Button { showUnscheduled = true } label: {
+                        HStack(spacing: 5) {
+                            Text("未安排")
+                            Text("\(snapshot.unscheduled.count)").monospacedDigit()
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(FeatureSelectionStyle(selected: showUnscheduled, horizontalPadding: 6))
+                }.font(.system(size: 11)).frame(height: 30)
             }
             Divider()
-            Button { adding = true } label: {
+            Button { newDate = selected; hasDueDate = false; adding = true } label: {
                 Label(tab == 0 ? "添加倒数日" : "添加待办", systemImage: "plus.circle.fill")
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }.buttonStyle(SettingsActionStyle())
@@ -184,17 +214,37 @@ struct CalendarPanelView: View {
                         }
                         if events.isEmpty { Text("暂无倒数日").foregroundStyle(.secondary).padding() }
                     } else {
-                        ForEach(todos.activeItems) { item in
-                            HStack {
-                                Button { todos.toggleComplete(item) } label: { Image(systemName: "circle") }.buttonStyle(.plain)
-                                Text(item.text).lineLimit(3); Spacer()
-                            }.padding(12).featureCardStyle()
+                        if showUnscheduled {
+                            todoSection(title: "未安排", items: snapshot.unscheduled, empty: "没有未安排的待办")
+                        } else {
+                            todoSection(title: selected.formatted(.dateTime.month().day()), items: snapshot.items(on: selected), empty: "这一天没有到期的待办")
                         }
                     }
                 }
             }
         }
     }
+    private func todoSection(title: String, items: [TodoItem], empty: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Spacer()
+                CalendarTodoBadge(count: items.count)
+                if items.isEmpty { Text("0").font(.caption).foregroundStyle(.secondary) }
+            }.padding(.top, 4)
+            if items.isEmpty { Text(empty).font(.system(size: 11)).foregroundStyle(.secondary).padding(.vertical, 12) }
+            ForEach(items) { item in
+                TodoRowView(item: item,
+                    isFadingOut: todos.fadingOutIds.contains(item.id ?? 0),
+                    isCompleting: todos.fadingOutIds.contains(item.id ?? 0),
+                    onToggleComplete: { todos.toggleComplete(item) },
+                    onDelete: { todos.delete(item) },
+                    onPriorityChange: { todos.setPriority(item, priority: $0) },
+                    onDueDateChange: { todos.setDueDate(item, dueDate: $0) })
+            }
+        }
+    }
+
     private struct Event: Identifiable {
         let title: String; let date: Date; let kind: String; var customID: UUID? = nil
         var id: String { customID?.uuidString ?? "\(date.timeIntervalSince1970)-\(kind)-\(title)" }

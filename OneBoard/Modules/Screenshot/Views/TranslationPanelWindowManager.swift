@@ -24,15 +24,19 @@ struct TranslationPanelDragHandle: NSViewRepresentable {
 final class TranslationPanelWindowManager {
     static let shared = TranslationPanelWindowManager()
 
+    private var activeViewModel: TranslationPanelViewModel?
     private var panel: NSPanel?
     private var translationTask: Task<Void, Never>?
 
     private init() {}
 
     func show(sourceText: String, relativeTo sourceFrame: NSRect? = nil) {
-        closePanel()
+        show(viewModel: TranslationPanelViewModel(sourceText: sourceText), relativeTo: sourceFrame)
+    }
 
-        let viewModel = TranslationPanelViewModel(sourceText: sourceText)
+    func show(viewModel: TranslationPanelViewModel, relativeTo sourceFrame: NSRect? = nil, automaticallyTranslate: Bool = true) {
+        closePanel()
+        activeViewModel = viewModel
         let hostingView = NSHostingView(
             rootView: TranslationPanelView(
                 viewModel: viewModel,
@@ -53,13 +57,14 @@ final class TranslationPanelWindowManager {
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
         let panel = TranslationPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
-        panel.minSize = NSSize(width: 520, height: 480)
-        panel.maxSize = NSSize(width: 520, height: 700)
+        panel.title = "翻译"
+        panel.minSize = NSSize(width: 520, height: 540)
+        panel.maxSize = NSSize(width: 560, height: 800)
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
@@ -72,14 +77,27 @@ final class TranslationPanelWindowManager {
 
         position(panel, relativeTo: sourceFrame)
         NSApp.activate(ignoringOtherApps: true)
+        panel.animationBehavior = .none
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let finalOrigin = panel.frame.origin
+        if !reduceMotion { panel.setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y - 8)) }
+        panel.alphaValue = reduceMotion ? 1 : 0
         panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: reduceMotion)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrameOrigin(finalOrigin)
+        }
 
         self.panel = panel
 
-        startTranslation(for: viewModel)
+        if automaticallyTranslate { startTranslation(for: viewModel) }
     }
 
     func closePanel() {
+        activeViewModel?.cancelTranslation()
+        activeViewModel = nil
         translationTask?.cancel()
         translationTask = nil
         panel?.close()

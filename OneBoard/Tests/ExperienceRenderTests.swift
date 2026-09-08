@@ -142,10 +142,10 @@ final class ExperienceRenderTests: XCTestCase {
                     if operation.isEncoding { model.output = "hello%20world" }
                     try renderToolView(TextToolsView(model: model), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/\(model.cryptoAlgorithm.title)-\(width)-\(dark).png")
                 }
-                for verify in [false, true] {
+                for mode in JWTMode.allCases {
                     let model = TextToolsViewModel(tool: .jwt)
-                    model.jwtVerify = verify
-                    try renderToolView(TextToolsView(model: model), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/jwt-\(verify)-\(width)-\(dark).png")
+                    model.jwtMode = mode
+                    try renderToolView(TextToolsView(model: model), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/jwt-\(mode.id)-\(width)-\(dark).png")
                 }
                 let json = TextToolsViewModel(tool: .json, input: "{\"aaa\":\"a\"}")
                 json.output = try TextToolService.formatJSON(json.input)

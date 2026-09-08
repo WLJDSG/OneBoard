@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// 待办滑动面板 — 现代简约风格
+/// 概览、清单与固定输入区，保持键盘输入和搜索即时响应。
 struct TodoSlidePanelView: View {
     @ObservedObject var viewModel = TodoListViewModel.shared
-    @State private var isAddingTodo = false
     @State private var newTodoText = ""
     @State private var newTodoPriority: Priority = .medium
     @State private var showHistory = false
@@ -12,169 +11,128 @@ struct TodoSlidePanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 拖拽手柄
-            RoundedRectangle(cornerRadius: OneBoardRadius.sm)
-                .fill(FeaturePalette.secondary.opacity(0.3))
-                .frame(width: 32, height: 4)
-                .padding(.top, OneBoardSpacing.xs)
-                .padding(.bottom, OneBoardSpacing.twoXS)
-
-            // 头部
             header
-
-            // 搜索 + 添加
-            searchAndAddBar
-
-            // 列表
+            summary.padding(.horizontal, 20).padding(.bottom, 16)
+            searchBar.padding(.horizontal, 16).padding(.bottom, 12)
+            HStack {
+                Text(viewModel.isSearching ? "搜索结果" : "待完成").font(.system(size: 11, weight: .semibold))
+                Spacer()
+                Text("\(viewModel.activeItems.count) 项").monospacedDigit().font(.system(size: 11))
+            }.foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 6)
             todoList
-
-            Divider()
-
-            // 底部
+            composer.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
             bottomBar
         }
-        .frame(
-            width: TodoSlidePanelWindowManager.panelSize.width,
-            height: TodoSlidePanelWindowManager.panelSize.height
-        )
+        .frame(width: TodoSlidePanelWindowManager.panelSize.width, height: TodoSlidePanelWindowManager.panelSize.height)
         .featurePanelStyle()
-        .onChange(of: viewModel.manualAddRequestID) { _ in
-            beginAddingTodo()
-        }
-        .onChange(of: showHistory) { newValue in
-            TodoSlidePanelWindowManager.shared.shouldSuppressRetract = newValue
+        .onChange(of: viewModel.manualAddRequestID) { _ in beginAddingTodo() }
+        .onChange(of: showHistory) { shown in
+            TodoSlidePanelWindowManager.shared.shouldSuppressRetract = shown
+            if !shown { TodoSlidePanelWindowManager.shared.scheduleRetract() }
         }
     }
 
-    // MARK: - Header
-
     private var header: some View {
-        FeaturePanelHeader(title: "待办", subtitle: "\(viewModel.activeItems.count) 项待完成", icon: "checklist") {
+        FeaturePanelHeader(title: "待办", subtitle: "记录下来，逐件完成", icon: "checklist") {
             FeaturePanelIconButton(icon: isPinned ? "pin.fill" : "pin", title: isPinned ? "取消固定" : "固定面板", selected: isPinned) {
                 isPinned.toggle()
                 TodoSlidePanelWindowManager.shared.setPinned(isPinned)
             }
-            FeaturePanelIconButton(icon: "xmark", title: "关闭") {
-                TodoSlidePanelWindowManager.shared.hide()
-            }
         }
     }
 
-    // MARK: - 搜索 + 添加
-
-    private var searchAndAddBar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: OneBoardSpacing.xs) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundColor(FeaturePalette.secondary)
-                TextField("搜索或添加待办...", text: $viewModel.searchQuery)
-                    .textFieldStyle(.plain)
-                    .oneBoardFont(.body)
-                    .onChange(of: viewModel.searchQuery) { _ in
-                        viewModel.performSearch()
-                    }
-                if !viewModel.searchQuery.isEmpty {
-                    Button(action: {
-                        viewModel.searchQuery = ""
-                        viewModel.isSearching = false
-                        Task { await viewModel.loadActive() }
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(FeaturePalette.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button(action: { beginAddingTodo() }) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(FeaturePalette.accent)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, OneBoardSpacing.sm)
-            .padding(.vertical, OneBoardSpacing.xs - 1)
-
-            // 内联添加表单
-            if isAddingTodo {
-                Divider()
-                HStack(spacing: OneBoardSpacing.xs) {
-                    TextField("输入待办内容", text: $newTodoText)
-                        .textFieldStyle(.plain)
-                        .oneBoardFont(.body)
-                        .focused($isNewTodoFocused)
-                        .onSubmit { submitNewTodo() }
-
-                    Picker("", selection: $newTodoPriority) {
-                        ForEach(Priority.allCases, id: \.self) { p in
-                            Text(p.displayName).tag(p)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-
-                    Button("取消") { cancelAddingTodo() }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11))
-                        .foregroundColor(FeaturePalette.secondary)
-                }
-                .padding(.horizontal, OneBoardSpacing.sm)
-                .padding(.vertical, OneBoardSpacing.xs)
-            }
+    private var summary: some View {
+        let items = viewModel.calendarItems
+        return HStack(spacing: 0) {
+            metric("今天到期", value: items.filter { $0.dueDate.map(Calendar.current.isDateInToday) ?? false }.count, color: FeaturePalette.accent)
+            Divider().frame(height: 28).padding(.horizontal, 12)
+            metric("已逾期", value: items.filter(\.isOverdue).count, color: .orange)
+            Divider().frame(height: 28).padding(.horizontal, 12)
+            metric("未安排", value: items.filter { $0.dueDate == nil }.count, color: FeaturePalette.secondary)
         }
-        .background(
-            RoundedRectangle(cornerRadius: OneBoardRadius.md)
-                .fill(FeaturePalette.surface)
-        )
-        .overlay(RoundedRectangle(cornerRadius: OneBoardRadius.md).strokeBorder(FeaturePalette.border))
-        .padding(.horizontal, InterfaceMetrics.panelInset)
-        .padding(.vertical, 10)
     }
 
-    // MARK: - 列表
+    private func metric(_ title: String, value: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(value)").font(.system(size: 21, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-    @ViewBuilder
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索待办", text: $viewModel.searchQuery)
+                .textFieldStyle(.plain).font(.system(size: 12))
+                .onChange(of: viewModel.searchQuery) { _ in viewModel.performSearch() }
+            if !viewModel.searchQuery.isEmpty {
+                Button { viewModel.searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 24, height: 24)
+                }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空搜索")
+            }
+        }.padding(.horizontal, 10).frame(height: 32)
+            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
+    }
+
     private var todoList: some View {
         Group {
             if viewModel.activeItems.isEmpty {
-                FeatureEmptyState(title: viewModel.isSearching ? "无匹配结果" : "暂无待办",
-                    subtitle: viewModel.isSearching ? "试试其他关键词" : "点击加号，记录接下来要做的事", icon: "checklist")
+                FeatureEmptyState(title: viewModel.isSearching ? "没有匹配的待办" : "暂时没有待办",
+                    subtitle: viewModel.isSearching ? "换个关键词试试" : "在下方写下接下来要做的事", icon: "checkmark.circle")
             } else {
-                let items = sortedItems(viewModel.activeItems)
-                VStack(spacing: 0) {
-                    List {
-                        ForEach(items) { item in
-                            TodoRowView(
-                                item: item,
-                                isFadingOut: viewModel.fadingOutIds.contains(item.id ?? 0),
-                                isCompleting: viewModel.fadingOutIds.contains(item.id ?? 0),
-                                onToggleComplete: { viewModel.toggleComplete(item) },
-                                onDelete: { viewModel.delete(item) },
-                                onPriorityChange: { viewModel.setPriority(item, priority: $0) }
-                            )
-                            .padding(.horizontal, OneBoardSpacing.sm)
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                        }
-                        .onMove(perform: viewModel.moveItem)
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .frame(maxHeight: .infinity)
-
-                    if let msg = viewModel.feedbackMessage {
-                        Text(msg)
-                            .font(.system(size: 11))
-                            .foregroundColor(FeaturePalette.secondary)
-                            .padding(.horizontal, OneBoardSpacing.sm)
-                            .padding(.bottom, OneBoardSpacing.twoXS)
-                    }
-                }
+                List {
+                    ForEach(sortedItems(viewModel.activeItems)) { item in
+                        TodoRowView(item: item,
+                            isFadingOut: viewModel.fadingOutIds.contains(item.id ?? 0),
+                            isCompleting: viewModel.fadingOutIds.contains(item.id ?? 0),
+                            onToggleComplete: { viewModel.toggleComplete(item) },
+                            onDelete: { viewModel.delete(item) },
+                            onPriorityChange: { viewModel.setPriority(item, priority: $0) },
+                            onDueDateChange: { viewModel.setDueDate(item, dueDate: $0) },
+                            onEditingChange: { TodoSlidePanelWindowManager.shared.setEditing($0) })
+                        .padding(.horizontal, 12).padding(.vertical, 3)
+                        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                    }.onMove(perform: viewModel.moveItem)
+                }.listStyle(.plain).scrollContentBackground(.hidden)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("添加一件待办…", text: $newTodoText)
+                .textFieldStyle(.plain).font(.system(size: 13))
+                .focused($isNewTodoFocused).onSubmit(submitNewTodo)
+            HStack {
+                Menu {
+                    ForEach(Priority.allCases, id: \.self) { priority in
+                        Button("\(priority.displayName)优先级") { newTodoPriority = priority }
+                    }
+                } label: {
+                    Label("\(newTodoPriority.displayName)优先级", systemImage: "flag")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }.menuStyle(.borderlessButton).fixedSize()
+                Spacer()
+                Button(action: submitNewTodo) { Label("添加", systemImage: "plus") }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(newTodoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.padding(12)
+            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isNewTodoFocused ? FeaturePalette.accent.opacity(0.6) : FeaturePalette.border))
+    }
+
+    private var bottomBar: some View {
+        HStack {
+            Button { showHistory = true } label: { Label("完成记录", systemImage: "clock.arrow.circlepath") }
+                .buttonStyle(.borderless)
+            Spacer()
+            Text(viewModel.feedbackMessage ?? (viewModel.calendarItems.count > 200 ? "清单显示前 200 项" : "回车添加"))
+                .lineLimit(1)
+        }.font(.system(size: 11)).foregroundStyle(.secondary)
+            .padding(.horizontal, 20).padding(.bottom, 14)
+            .sheet(isPresented: $showHistory) { TodoHistoryView() }
     }
 
     private func sortedItems(_ items: [TodoItem]) -> [TodoItem] {
@@ -185,68 +143,17 @@ struct TodoSlidePanelView: View {
         }
     }
 
-    // MARK: - 底部
-
-    private var bottomBar: some View {
-        HStack {
-            Button(action: { showHistory = true }) {
-                HStack(spacing: OneBoardSpacing.twoXS) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 11))
-                    Text("历史")
-                        .font(.system(size: 11))
-                }
-                .foregroundColor(FeaturePalette.secondary)
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
-            let overdueCount = viewModel.activeItems.filter { $0.isOverdue }.count
-            if overdueCount > 0 {
-                HStack(spacing: OneBoardSpacing.twoXS) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                    Text("\(overdueCount) 项已过期")
-                        .font(.system(size: 11))
-                }
-                .foregroundColor(OneBoardColors.destructive)
-            }
-        }
-        .padding(.horizontal, InterfaceMetrics.panelInset)
-        .padding(.vertical, 10)
-        .sheet(isPresented: $showHistory) {
-            TodoHistoryView()
-        }
-    }
-
-    // MARK: - 添加逻辑
-
     private func beginAddingTodo() {
         TodoSlidePanelWindowManager.shared.focusForEditing()
-        isAddingTodo = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            isNewTodoFocused = true
-        }
+        isNewTodoFocused = true
     }
 
     private func submitNewTodo() {
         let trimmed = newTodoText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        viewModel.addTodo(text: trimmed, priority: newTodoPriority, dueDate: nil, showsFeedback: true)
+        viewModel.addTodo(text: trimmed, priority: newTodoPriority, showsFeedback: true)
         newTodoText = ""
         newTodoPriority = .medium
-        isAddingTodo = false
-        isNewTodoFocused = false
         TodoSlidePanelWindowManager.shared.suppressRetract(for: 3.0)
-        TodoSlidePanelWindowManager.shared.setEditing(false)
-    }
-
-    private func cancelAddingTodo() {
-        newTodoText = ""
-        newTodoPriority = .medium
-        isAddingTodo = false
-        isNewTodoFocused = false
-        TodoSlidePanelWindowManager.shared.setEditing(false)
     }
 }

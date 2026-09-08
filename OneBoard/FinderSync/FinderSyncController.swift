@@ -12,13 +12,13 @@ final class FinderSyncController: FIFinderSync {
         return URL(fileURLWithPath: String(cString: home), isDirectory: true)
     }()
 
-    private static let actualDesktopURL = actualHomeURL.appendingPathComponent("Desktop", isDirectory: true)
     private static let resolvedDesktopURL = FileManager.default.urls(
         for: .desktopDirectory,
         in: .userDomainMask
     ).first
 
-    private var currentMenuKind: FIMenuKind?
+
+    private let commands = FinderMenuCommands()
 
     override init() {
         super.init()
@@ -40,12 +40,13 @@ final class FinderSyncController: FIFinderSync {
         default:
             return nil
         }
-        currentMenuKind = menuKind
+        let context = FinderMenuContext(targetedURL: FIFinderSyncController.default().targetedURL())
 
         let menu = NSMenu(title: "")
 
-        let terminalItem = NSMenuItem(title: "在当前路径打开终端", action: #selector(openTerminalHere), keyEquivalent: "")
+        let terminalItem = NSMenuItem(title: "在当前路径打开终端", action: #selector(openTerminalHere(_:)), keyEquivalent: "")
         terminalItem.target = self
+        terminalItem.tag = commands.insert(context.directoryURL.flatMap { FinderTerminalRequest(directoryURL: $0).commandURL })
         terminalItem.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
         menu.addItem(terminalItem)
 
@@ -59,7 +60,9 @@ final class FinderSyncController: FIFinderSync {
         for kind in enabledTypes.compactMap(FinderFileKind.init(rawValue:)) {
             let item = NSMenuItem(title: kind.title, action: #selector(createCustomFile(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = kind.rawValue
+            item.tag = commands.insert(context.directoryURL.flatMap {
+                FinderFileCreationRequest(directoryURL: $0, kind: kind).commandURL
+            })
             item.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
             newFileSubmenu.addItem(item)
         }
@@ -77,58 +80,29 @@ final class FinderSyncController: FIFinderSync {
     // MARK: - 文件创建
 
     @objc private func createCustomFile(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let kind = FinderFileKind(rawValue: raw) else { return }
-        requestFileCreation(kind: kind)
+        openHostCommand(commands.command(for: sender.tag))
     }
 
-    @objc private func openTerminalHere() {
-        guard let targetURL = targetDirectoryURL() else {
-            showCreationFailure("无法获取 Finder 当前目录。请在文件夹空白处右键，或先选中文件夹后重试。")
-            return
-        }
-        let request = FinderTerminalRequest(directoryURL: targetURL)
-        guard let commandURL = request.commandURL, NSWorkspace.shared.open(commandURL) else {
-            showCreationFailure("无法唤起 OneBoard 主应用。请确认 OneBoard 已正确安装后重试。")
-            return
-        }
+    @objc private func openTerminalHere(_ sender: NSMenuItem) {
+        openHostCommand(commands.command(for: sender.tag))
     }
 
-    private func requestFileCreation(kind: FinderFileKind) {
-        guard let targetURL = targetDirectoryURL() else {
-            print("[FinderSync] 无法获取目标目录")
-            showCreationFailure("无法获取 Finder 当前目录。请在文件夹空白处右键，或先选中文件夹后重试。")
+    private func openHostCommand(_ commandURL: URL?) {
+        guard let commandURL else {
+            showCreationFailure("无法获取 Finder 当前目录。请关闭菜单，在目标文件夹内重新右键。")
             return
         }
-        let request = FinderFileCreationRequest(directoryURL: targetURL, kind: kind)
-        guard let commandURL = request.commandURL, NSWorkspace.shared.open(commandURL) else {
-            showCreationFailure("无法唤起 OneBoard 主应用。请确认 OneBoard 已正确安装后重试。")
+        guard let applicationURL = FinderMenuContext.hostApplication(for: Bundle.main.bundleURL) else {
+            showCreationFailure("无法定位 OneBoard 主应用，请重新安装后重试。")
             return
         }
-        print("[FinderSync] 已请求主应用创建 \(kind.rawValue) 文件: \(targetURL.path)")
-    }
-
-    private func targetDirectoryURL() -> URL? {
-        let controller = FIFinderSyncController.default()
-        if let targetURL = controller.targetedURL() {
-            return directoryURL(for: targetURL)
+        // 避免 LaunchServices 将 oneboard:// 交给旧安装包、开发包或拖拽缓存副本。
+        let configuration = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open([commandURL], withApplicationAt: applicationURL, configuration: configuration) { [weak self] _, error in
+            if let error {
+                self?.showCreationFailure("无法唤起 OneBoard 主应用：\(error.localizedDescription)")
+            }
         }
-
-        guard let selectedURL = controller.selectedItemURLs()?.first else {
-            // 桌面空白处右键时，Finder 可能不提供 targetedURL/selectedItemURLs。
-            // 仅容器菜单回退到桌面，避免工具栏操作误建到桌面。
-            guard currentMenuKind == .contextualMenuForContainer else { return nil }
-            return Self.actualDesktopURL
-        }
-
-        return directoryURL(for: selectedURL)
-    }
-
-    private func directoryURL(for url: URL) -> URL {
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
-            return url
-        }
-        return url.deletingLastPathComponent()
     }
 
     private func showCreationFailure(_ message: String) {

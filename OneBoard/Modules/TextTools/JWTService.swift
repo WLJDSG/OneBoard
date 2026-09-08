@@ -8,7 +8,52 @@ enum JWTAlgorithm: String, CaseIterable, Identifiable {
     var hmac: Bool { rawValue.hasPrefix("HS") }
 }
 
+enum JWTMode: String, CaseIterable, Identifiable {
+    case decode = "只解码", verify = "验证签名", generate = "生成 JWT"
+    var id: String { rawValue }
+    var actionTitle: String {
+        switch self {
+        case .decode: return "解码 JWT"
+        case .verify: return "验证 JWT"
+        case .generate: return "生成 JWT"
+        }
+    }
+}
+
 enum JWTService {
+    /// 保留 Payload 原始 JSON 数值和文本；算法及类型由受控 Header 生成。
+    static func generate(_ payload: String, algorithm: JWTAlgorithm, key: String,
+                         keyFormat: BinaryFormat = .utf8) throws -> String {
+        try TextToolService.validate(payload)
+        try TextToolService.validate(key)
+        let data = Data(payload.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        guard let object = try? JSONSerialization.jsonObject(with: data), object is [String: Any] else {
+            throw TextToolError(message: "Payload 必须为 JSON 对象，例如 {\"sub\":\"123\"}")
+        }
+        let header = Data("{\"alg\":\"\(algorithm.rawValue)\",\"typ\":\"JWT\"}".utf8)
+        let input = try BinaryFormat.base64URL.encode(header) + "." + BinaryFormat.base64URL.encode(data)
+        let bytes = Data(input.utf8)
+        let signature: Data
+        if algorithm.hmac {
+            guard !key.contains("-----BEGIN") else { throw TextToolError(message: "HMAC 需要共享密钥，不能使用 PEM 密钥") }
+            let keyBytes = try keyFormat.decode(key)
+            guard !keyBytes.isEmpty else { throw TextToolError(message: "请输入共享密钥") }
+            let symmetric = SymmetricKey(data: keyBytes)
+            switch algorithm {
+            case .hs384: signature = Data(HMAC<SHA384>.authenticationCode(for: bytes, using: symmetric))
+            case .hs512: signature = Data(HMAC<SHA512>.authenticationCode(for: bytes, using: symmetric))
+            default: signature = Data(HMAC<SHA256>.authenticationCode(for: bytes, using: symmetric))
+            }
+        } else {
+            let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !normalized.isEmpty else { throw TextToolError(message: "请输入签名私钥（PEM 或 DER Base64）") }
+            let signed = try OpenSSLCrypto.sign(bytes, key: normalized, algorithm: algorithm.rawValue)
+            // JWS 使用固定 64 字节 R || S，OpenSSL 签名返回 ASN.1 DER。
+            signature = algorithm == .es256 ? try P256.Signing.ECDSASignature(derRepresentation: signed).rawRepresentation : signed
+        }
+        return input + "." + (try BinaryFormat.base64URL.encode(signature))
+    }
+
     static func inspect(_ token: String, verify: Bool, expected: JWTAlgorithm, key: String,
                         keyFormat: BinaryFormat = .utf8, now: Date = Date()) throws -> String {
         try TextToolService.validate(token)

@@ -6,13 +6,13 @@ final class OptionHoldBindingsTests: XCTestCase {
     func testHoldThresholdReleaseAndShortcutSuppression() {
         var state = OptionHoldState()
         XCTAssertFalse(state.update(optionOnly: true, optionDown: true, now: 0))
-        XCTAssertFalse(state.update(optionOnly: true, optionDown: true, now: 1.49))
-        XCTAssertTrue(state.update(optionOnly: true, optionDown: true, now: 1.5))
+        XCTAssertFalse(state.update(optionOnly: true, optionDown: true, now: 0.99))
+        XCTAssertTrue(state.update(optionOnly: true, optionDown: true, now: 1.0))
         state.shortcutTriggered()
         XCTAssertFalse(state.update(optionOnly: true, optionDown: true, now: 4))
         XCTAssertFalse(state.update(optionOnly: false, optionDown: false, now: 5))
         XCTAssertFalse(state.update(optionOnly: true, optionDown: true, now: 6))
-        XCTAssertTrue(state.update(optionOnly: true, optionDown: true, now: 7.5))
+        XCTAssertTrue(state.update(optionOnly: true, optionDown: true, now: 7.0))
         XCTAssertFalse(state.update(optionOnly: false, optionDown: false, now: 7.6))
     }
     func testOtherModifiersSuppressUntilOptionReleased() {
@@ -30,7 +30,7 @@ extension OptionHoldBindingsTests {
         let previous = NSApplication.shared.keyWindow
         controller.update(modifiers: .option, now: 0)
         XCTAssertNil(controller.panel)
-        controller.update(modifiers: .option, now: 1.5)
+        controller.update(modifiers: .option, now: 1.0)
         let panel = try XCTUnwrap(controller.panel)
         XCTAssertTrue(panel.isVisible)
         XCTAssertTrue(NSApp.keyWindow === previous)
@@ -44,7 +44,7 @@ extension OptionHoldBindingsTests {
         controller.update(modifiers: [], now: 1.6)
         XCTAssertNil(controller.panel)
         controller.update(modifiers: .option, now: 2)
-        controller.update(modifiers: .option, now: 3.5)
+        controller.update(modifiers: .option, now: 3.0)
         XCTAssertNotNil(controller.panel)
         controller.shortcutTriggered()
         XCTAssertNil(controller.panel)

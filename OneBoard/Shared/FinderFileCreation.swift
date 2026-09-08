@@ -18,6 +18,39 @@ struct FinderFileKind: RawRepresentable, Hashable, CaseIterable {
     }
 }
 
+/// Finder 的 targetedURL 是菜单作用的目录；在菜单创建时保存，点击时不再查询 Finder。
+struct FinderMenuContext {
+    let directoryURL: URL?
+
+    init(targetedURL: URL?) {
+        // targetedURL 由 Finder 提供目录语义，不通过扩展的沙盒权限猜测文件类型。
+        directoryURL = targetedURL.flatMap { $0.isFileURL ? URL(fileURLWithPath: $0.path, isDirectory: true) : nil }
+    }
+
+    static func hostApplication(for extensionURL: URL) -> URL? {
+        let candidate = extensionURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return candidate.pathExtension == "app" ? candidate : nil
+    }
+}
+
+/// Finder 代理菜单只依赖整数 tag；不依赖跨进程丢失的 representedObject。
+final class FinderMenuCommands {
+    private let lock = NSLock()
+    private var nextTag = 1
+    private var commands: [Int: URL] = [:]
+    func insert(_ command: URL?) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        let tag = nextTag; nextTag += 1
+        if let command { commands[tag] = command }
+        commands = commands.filter { $0.key > tag - 512 }
+        return tag
+    }
+    func command(for tag: Int) -> URL? {
+        lock.lock(); defer { lock.unlock() }
+        return commands[tag]
+    }
+}
+
 struct FinderFileCreationRequest: Equatable {
     static let scheme = "oneboard"
     static let host = "new-file"

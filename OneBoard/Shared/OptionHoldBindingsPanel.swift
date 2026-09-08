@@ -12,7 +12,7 @@ struct OptionHoldState {
         if !optionOnly { startedAt = nil; visible = false; suppressed = true; return false }
         guard !suppressed else { return false }
         if startedAt == nil { startedAt = now }
-        if now - (startedAt ?? now) >= 1.5 { visible = true }
+        if now - (startedAt ?? now) >= 1.0 { visible = true }
         return visible
     }
     mutating func shortcutTriggered() { visible = false; suppressed = true; startedAt = nil }

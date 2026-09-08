@@ -9,6 +9,7 @@ final class TodoListViewModel: ObservableObject {
     static let shared = TodoListViewModel()
 
     @Published var activeItems: [TodoItem] = []
+    @Published private(set) var calendarItems: [TodoItem] = []
     @Published var recentlyCompleted: [TodoItem] = []
     @Published var searchQuery: String = ""
     @Published var isSearching: Bool = false
@@ -18,18 +19,21 @@ final class TodoListViewModel: ObservableObject {
     /// 正在淡出的条目 ID 集合
     @Published var fadingOutIds: Set<Int64> = []
 
-    private let repository = TodoRepository()
+    private let repository: TodoRepository
     private var searchTask: Task<Void, Never>?
 
-    private init() {
-        Task { await loadActive() }
+    init(repository: TodoRepository = TodoRepository(), loadsOnInit: Bool = true) {
+        self.repository = repository
+        if loadsOnInit { Task { await loadActive() } }
     }
 
     // MARK: - 加载
 
     func loadActive() async {
         do {
-            activeItems = try await repository.fetchActive()
+            let items = try await repository.fetchActive(limit: nil)
+            calendarItems = items
+            activeItems = Array(items.prefix(200))
         } catch {
             print("[TodoListViewModel] 加载活跃待办失败: \(error)")
         }

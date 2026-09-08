@@ -1,8 +1,42 @@
 import Foundation
+import AppKit
 @testable import OneBoardKit
 import XCTest
 
 final class FinderFileCreationTests: XCTestCase {
+    func testFinderProxyMenuRetainsCommandThroughTagOnly() throws {
+        let commands = FinderMenuCommands()
+        let first = try XCTUnwrap(FinderFileCreationRequest(directoryURL: URL(fileURLWithPath: "/tmp/first"), kind: .txt).commandURL)
+        let second = try XCTUnwrap(FinderFileCreationRequest(directoryURL: URL(fileURLWithPath: "/tmp/second"), kind: .txt).commandURL)
+        let firstTag = commands.insert(first)
+        _ = commands.insert(second)
+        let proxyItem = NSMenuItem(title: "文本文档", action: nil, keyEquivalent: "")
+        proxyItem.tag = firstTag
+        XCTAssertNil(proxyItem.representedObject)
+        XCTAssertEqual(commands.command(for: proxyItem.tag), first)
+        XCTAssertNil(commands.command(for: 0))
+    }
+
+    func testMenuDirectoryDoesNotRequireExtensionFileAccess() throws {
+        // Finder 可以提供 URL，但扩展对该目录没有 stat 权限；不能将它当作文件取父目录。
+        let target = URL(fileURLWithPath: "/Users/example/private-folder/项目 & #1", isDirectory: false)
+        let context = FinderMenuContext(targetedURL: target)
+        XCTAssertEqual(context.directoryURL?.path, target.path)
+        let request = FinderFileCreationRequest(directoryURL: try XCTUnwrap(context.directoryURL), kind: .txt)
+        XCTAssertEqual(FinderFileCreationRequest(commandURL: try XCTUnwrap(request.commandURL))?.directoryURL.path, target.path)
+    }
+
+    func testMissingMenuContextNeverFallsBackToDesktop() {
+        XCTAssertNil(FinderMenuContext(targetedURL: nil).directoryURL)
+        XCTAssertNil(FinderMenuContext(targetedURL: URL(string: "https://example.com")).directoryURL)
+    }
+
+    func testExtensionTargetsItsOwnHostDespiteDuplicateBundleIDs() {
+        let extensionURL = URL(fileURLWithPath: "/Applications/OneBoard.app/Contents/PlugIns/OneBoardFinderSync.appex")
+        XCTAssertEqual(FinderMenuContext.hostApplication(for: extensionURL)?.path, "/Applications/OneBoard.app")
+        XCTAssertNil(FinderMenuContext.hostApplication(for: URL(fileURLWithPath: "/tmp/invalid.appex")))
+    }
+
     func testCustomExtensionsValidateAndRoundTrip() throws {
         let kind = try XCTUnwrap(FinderFileKind(rawValue: "vue"))
         let request = FinderFileCreationRequest(directoryURL: URL(fileURLWithPath: "/tmp"), kind: kind)

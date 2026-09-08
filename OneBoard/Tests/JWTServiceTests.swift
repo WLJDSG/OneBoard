@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import Combine
 @testable import OneBoardKit
 
 final class JWTServiceTests: XCTestCase {
@@ -37,5 +38,79 @@ final class JWTServiceTests: XCTestCase {
         XCTAssertThrowsError(try JWTService.inspect(jwt, verify: true, expected: .hs256, key: "secret"))
         XCTAssertThrowsError(try JWTService.inspect("a.b.c.d.e", verify: false, expected: .hs256, key: ""))
         XCTAssertThrowsError(try JWTService.inspect("@@.e30.", verify: false, expected: .hs256, key: ""))
+    }
+}
+
+
+extension JWTServiceTests {
+    // 浏览器 jwt.box3.cn 实际生成，默认共享密钥按 Hex 解释。
+    private var browserToken: String {
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvbmVib2FyZC10ZXN0In0.Ia5uqxEbSmUfzlViXSIOS6o84yhCxVVMz7bNZf5ME1w"
+    }
+
+    func testBrowserGeneratedHS256KeyFormats() throws {
+        for (key, format) in [("aaa", BinaryFormat.utf8), ("616161", .hex), ("YWFh", .base64)] {
+            XCTAssertTrue(try JWTService.inspect(browserToken, verify: true, expected: .hs256, key: key, keyFormat: format).contains("签名有效"))
+        }
+        XCTAssertTrue(try JWTService.inspect(browserToken, verify: true, expected: .hs256, key: "616161", keyFormat: .utf8).contains("签名无效"))
+    }
+
+    func testGenerationMatchesBrowserAndRejectsInvalidInput() throws {
+        XCTAssertEqual(try JWTService.generate(#"{"sub":"oneboard-test"}"#, algorithm: .hs256, key: "aaa"), browserToken)
+        for payload in ["[]", "null", "invalid"] {
+            XCTAssertThrowsError(try JWTService.generate(payload, algorithm: .hs256, key: "aaa"))
+        }
+        XCTAssertThrowsError(try JWTService.generate("{}", algorithm: .hs256, key: ""))
+        XCTAssertThrowsError(try JWTService.generate("{}", algorithm: .hs256, key: "-----BEGIN PUBLIC KEY-----"))
+    }
+
+    func testGeneratedAlgorithmsAndES256RawSignature() throws {
+        let rsa = try OpenSSLCrypto.keypair(sm2: false)
+        let ec = P256.Signing.PrivateKey()
+        for algorithm in JWTAlgorithm.allCases {
+            let key = algorithm.hmac ? "test-secret" : algorithm == .es256 ? ec.pemRepresentation : rsa.privateKey
+            let publicKey = algorithm.hmac ? key : algorithm == .es256 ? ec.publicKey.pemRepresentation : rsa.publicKey
+            let jwt = try JWTService.generate(#"{"sub":"test","exp":1000}"#, algorithm: algorithm, key: key)
+            XCTAssertTrue(try JWTService.inspect(jwt, verify: true, expected: algorithm, key: publicKey).contains("签名有效"), algorithm.rawValue)
+            if algorithm == .es256 {
+                let parts = jwt.split(separator: ".").map(String.init)
+                let signature = try P256.Signing.ECDSASignature(rawRepresentation: BinaryFormat.base64URL.decode(parts[2]))
+                XCTAssertTrue(ec.publicKey.isValidSignature(signature, for: Data((parts[0] + "." + parts[1]).utf8)))
+            }
+        }
+    }
+}
+
+
+extension JWTServiceTests {
+    @MainActor
+    func testViewModelGeneratesAndVerifiesWithIndependentKeyFormat() async throws {
+        let model = TextToolsViewModel(tool: .jwt, input: #"{"sub":"oneboard-test"}"#)
+        XCTAssertEqual(model.jwtKeyFormat, .utf8)
+        model.jwtMode = .generate
+        model.jwtKeyFormat = .hex
+        model.key = "616161"
+        model.tool = .crypto
+        model.cryptoOptions.keyFormat = .base64
+        model.tool = .jwt
+        XCTAssertEqual(model.jwtMode, .generate)
+        XCTAssertEqual(model.jwtKeyFormat, .hex)
+        let generated = expectation(description: "generated")
+        var observer = model.$output.dropFirst().filter { !$0.isEmpty }.sink { _ in generated.fulfill() }
+        model.run()
+        await fulfillment(of: [generated], timeout: 5)
+        observer.cancel()
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.output, browserToken)
+        model.input = model.output
+        model.jwtMode = .verify
+        let verified = expectation(description: "verified")
+        observer = model.$output.dropFirst().filter { !$0.isEmpty }.sink { _ in verified.fulfill() }
+        model.run()
+        await fulfillment(of: [verified], timeout: 5)
+        observer.cancel()
+        XCTAssertNil(model.error)
+        XCTAssertTrue(model.output.contains("签名有效"))
+        model.close()
     }
 }

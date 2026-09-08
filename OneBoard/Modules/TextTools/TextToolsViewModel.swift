@@ -35,7 +35,8 @@ final class TextToolsViewModel: ObservableObject {
     @Published var cryptoOptions = CryptoOptions() { didSet { invalidate() } }
     @Published var keyBits = 256
     @Published var rsaBits = 2048
-    @Published var jwtVerify = false { didSet { invalidate() } }
+    @Published var jwtMode = JWTMode.decode { didSet { invalidate() } }
+    @Published var jwtKeyFormat = BinaryFormat.utf8 { didSet { invalidate() } }
     @Published var jwtAlgorithm = JWTAlgorithm.hs256 { didSet { invalidate() } }
     @Published var key = "" { didSet { invalidate() } }
     @Published var iv = "" { didSet { invalidate() } }
@@ -79,13 +80,14 @@ final class TextToolsViewModel: ObservableObject {
         var cryptoOperation: CryptoOperation = .urlEncode
         var unit: TimestampUnit = .seconds
         var useUTC: Bool = false
-        var jwtVerify: Bool = false
+        var jwtMode: JWTMode = .decode
+        var jwtKeyFormat: BinaryFormat = .utf8
         var jwtAlgorithm: JWTAlgorithm = .hs256
         var keyBits: Int = 256
         var rsaBits: Int = 2048
     }
     private var snapshot: Draft {
-        Draft(input: input, key: key, iv: iv, output: output, error: error, images: images, cryptoOptions: cryptoOptions, cryptoOperation: cryptoOperation, unit: unit, useUTC: useUTC, jwtVerify: jwtVerify, jwtAlgorithm: jwtAlgorithm, keyBits: keyBits, rsaBits: rsaBits)
+        Draft(input: input, key: key, iv: iv, output: output, error: error, images: images, cryptoOptions: cryptoOptions, cryptoOperation: cryptoOperation, unit: unit, useUTC: useUTC, jwtMode: jwtMode, jwtKeyFormat: jwtKeyFormat, jwtAlgorithm: jwtAlgorithm, keyBits: keyBits, rsaBits: rsaBits)
     }
     private func restore(_ draft: Draft) {
         restoring = true
@@ -96,7 +98,8 @@ final class TextToolsViewModel: ObservableObject {
         cryptoOperation = draft.cryptoOperation
         unit = draft.unit
         useUTC = draft.useUTC
-        jwtVerify = draft.jwtVerify
+        jwtMode = draft.jwtMode
+        jwtKeyFormat = draft.jwtKeyFormat
         jwtAlgorithm = draft.jwtAlgorithm
         keyBits = draft.keyBits
         rsaBits = draft.rsaBits
@@ -154,12 +157,12 @@ final class TextToolsViewModel: ObservableObject {
         guard !loadingImages else { return }
         invalidate(clearOutput: tool != .crypto)
         let token = generation
-        let tool = tool, text = input, images = images, provider = UUID(uuidString: providerID)
+        let tool = tool, text = input, images = images, selection = providerID, provider = UUID(uuidString: providerID)
         let unit = unit, timeZone = useUTC ? TimeZone(secondsFromGMT: 0)! : .current
         let operation = cryptoOperation
         var crypto = cryptoOptions
         crypto.key = key; crypto.iv = iv
-        let options = crypto, verifyJWT = jwtVerify, algorithm = jwtAlgorithm
+        let options = crypto, jwtMode = jwtMode, algorithm = jwtAlgorithm, jwtKeyFormat = jwtKeyFormat
         busy = true
         request = Task { [weak self, complete, completeImages] in
             do {
@@ -167,7 +170,9 @@ final class TextToolsViewModel: ObservableObject {
                 let result: String
                 if tool.usesAI {
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { throw TextToolError(message: "请先输入待处理文本") }
-                    if images.isEmpty { result = try await complete(tool.prompt(for: text), provider) }
+                    if CodexModelSelection(selection) != nil {
+                        result = try await ConfiguredAISelectionService(selection: selection).complete(prompt: tool.prompt(for: text), images: images)
+                    } else if images.isEmpty { result = try await complete(tool.prompt(for: text), provider) }
                     else { result = try await completeImages(tool.prompt(for: text) + "\n请结合附图解释报错，引用图片中可辨认的信息；看不清时说明，不猜测。", images, provider) }
                 } else {
                     result = try await Task.detached(priority: .userInitiated) {
@@ -175,7 +180,11 @@ final class TextToolsViewModel: ObservableObject {
                         case .json: return try TextToolService.formatJSON(text)
                         case .timestamp: return try TextToolService.convertTimestamp(text, unit: unit, timeZone: timeZone)
                         case .crypto: return try CryptoWorkbenchService.run(text, operation: operation, options: options)
-                        case .jwt: return try JWTService.inspect(text, verify: verifyJWT, expected: algorithm, key: options.key, keyFormat: options.keyFormat)
+                        case .jwt:
+                            if jwtMode == .generate {
+                                return try JWTService.generate(text, algorithm: algorithm, key: options.key, keyFormat: jwtKeyFormat)
+                            }
+                            return try JWTService.inspect(text, verify: jwtMode == .verify, expected: algorithm, key: options.key, keyFormat: jwtKeyFormat)
                         default: return ""
                         }
                     }.value
@@ -294,6 +303,7 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: TextToolsViewModel?
     static let lastToolKey = "textTools.lastSelectedTool"
+    private var shortcutGeneration = 0
 
     func show(tool: TextTool? = nil, text: String = "", autoRun: Bool = false, imageSources: [ToolImageSource] = []) {
         let model: TextToolsViewModel
@@ -340,14 +350,16 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
     }
 
     func showFromShortcut(tool: TextTool) async {
+        shortcutGeneration += 1
+        let generation = shortcutGeneration
         await TextToolShortcutAction.run(tool: tool,
 
             hasPermission: PermissionManager.shared.hasAccessibilityPermission,
             requestPermission: { PermissionManager.shared.promptAccessibilityPermission() },
             readText: { await SelectedTextReader.readSelectedText() },
             readImages: { ToolTextEditor.Editor.imageSources(.general) },
-            openImages: { self.show(tool: tool, autoRun: true, imageSources: $0) },
-            open: { self.show(tool: tool, text: $0, autoRun: $1) })
+            openImages: { if generation == self.shortcutGeneration { self.show(tool: tool, autoRun: true, imageSources: $0) } },
+            open: { if generation == self.shortcutGeneration { self.show(tool: tool, text: $0, autoRun: $1) } })
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -364,12 +376,14 @@ enum TextToolShortcutAction {
                     openImages: ([ToolImageSource]) -> Void = { _ in },
                     open: (String, Bool) -> Void) async {
         if tool == .ip { open("", false); return }
-        if tool == .explainError {
-            let images = readImages()
+        // 先保存截图引用，再读取当前选文；复制回退会恢复剪贴板。
+        let images = tool == .explainError ? readImages() : []
+        guard hasPermission else {
             if !images.isEmpty { openImages(images); return }
+            open("", false); requestPermission(); return
         }
-        guard hasPermission else { open("", false); requestPermission(); return }
         let text = await readText().trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty && !images.isEmpty { openImages(images); return }
         open(text, !text.isEmpty && tool != .crypto)
     }
 }

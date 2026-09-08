@@ -38,10 +38,10 @@ final class TodoRepository {
     // MARK: - 查询
 
     /// 获取所有未完成的待办（优先级排序 + 用户自定义排序 + 过期优先 + 时间倒序）
-    func fetchActive(limit: Int = 200) async throws -> [TodoItem] {
+    func fetchActive(limit: Int? = 200) async throws -> [TodoItem] {
         let queue = try dbManager.queue
         return try await queue.read { db in
-            try TodoItem
+            var request = TodoItem
                 .filter(TodoItem.Columns.isCompleted == false)
                 .order(
                     TodoItem.Columns.priority == "high",
@@ -49,8 +49,8 @@ final class TodoRepository {
                     TodoItem.Columns.dueDate.ascNullsLast,
                     TodoItem.Columns.createdAt.desc
                 )
-                .limit(limit)
-                .fetchAll(db)
+            if let limit { request = request.limit(limit) }
+            return try request.fetchAll(db)
         }
     }
 
