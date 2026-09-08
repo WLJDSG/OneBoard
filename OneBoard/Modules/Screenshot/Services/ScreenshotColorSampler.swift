@@ -5,6 +5,7 @@ struct ScreenshotSampledColor: Equatable {
     let green: Int
     let blue: Int
     var text: String { "RGB(\(red), \(green), \(blue))" }
+    var hexText: String { String(format: "#%02X%02X%02X", red, green, blue) }
     var color: NSColor { NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1) }
 }
 
@@ -12,7 +13,8 @@ struct ScreenshotSampledColor: Equatable {
 struct ScreenshotColorSurface {
     let image: NSImage
     let frame: CGRect
-    private let bitmap: NSBitmapImageRep
+    private let pixels: CGContext
+    private let normalized: CGImage
 
     init?(image: NSImage, frame: CGRect) {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
@@ -23,17 +25,38 @@ struct ScreenshotColorSurface {
         context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard let normalized = context.makeImage() else { return nil }
         self.image = image; self.frame = frame
-        bitmap = NSBitmapImageRep(cgImage: normalized)
+        self.pixels = context
+        self.normalized = normalized
+    }
+
+    func pixelPosition(at point: CGPoint) -> CGPoint? {
+        guard frame.width > 0, frame.height > 0, frame.contains(point) else { return nil }
+        let x = min(normalized.width - 1, Int((point.x - frame.minX) / frame.width * CGFloat(normalized.width)))
+        let y = min(normalized.height - 1, Int((frame.maxY - point.y) / frame.height * CGFloat(normalized.height)))
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 边缘区域保留空白偏移，保证十字中心始终指向真实鼠标像素。
+    func magnifiedRegion(at point: CGPoint, side: Int = 25) -> (image: CGImage, offset: CGPoint)? {
+        guard let pixel = pixelPosition(at: point), side > 0 else { return nil }
+        let requested = CGRect(x: Int(pixel.x) - side / 2, y: Int(pixel.y) - side / 2, width: side, height: side)
+        let crop = requested.intersection(CGRect(x: 0, y: 0, width: normalized.width, height: normalized.height))
+        guard let image = normalized.cropping(to: crop) else { return nil }
+        return (image, CGPoint(x: crop.minX - requested.minX, y: crop.minY - requested.minY))
     }
 
     func sample(at point: CGPoint) -> ScreenshotSampledColor? {
-        guard frame.width > 0, frame.height > 0, frame.contains(point) else { return nil }
-        let x = min(bitmap.pixelsWide - 1, Int((point.x - frame.minX) / frame.width * CGFloat(bitmap.pixelsWide)))
-        let y = min(bitmap.pixelsHigh - 1, Int((frame.maxY - point.y) / frame.height * CGFloat(bitmap.pixelsHigh)))
-        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
-        return ScreenshotSampledColor(red: Int((color.redComponent * 255).rounded()),
-                                      green: Int((color.greenComponent * 255).rounded()),
-                                      blue: Int((color.blueComponent * 255).rounded()))
+        guard let pixel = pixelPosition(at: point) else { return nil }
+        let x = Int(pixel.x), y = Int(pixel.y)
+        // CGContext 的数据已明确为 sRGB RGBA，直接读取；NSBitmapImageRep.colorAt
+        // 可能将无 ICC 的表示当作设备色再转换，导致色值二次偏移。
+        guard let data = pixels.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let index = y * pixels.bytesPerRow + x * 4
+        let alpha = Int(data[index + 3])
+        func component(_ offset: Int) -> Int {
+            alpha == 0 ? 0 : min(255, Int((Double(data[index + offset]) * 255 / Double(alpha)).rounded()))
+        }
+        return ScreenshotSampledColor(red: component(0), green: component(1), blue: component(2))
     }
 }
 

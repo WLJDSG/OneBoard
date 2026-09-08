@@ -108,6 +108,16 @@ final class ScreenshotOverlayContentView: NSView {
     private var windowClickAnchor: CGPoint?
     private var pendingWindowRect: CGRect?
     private var hoverTrackingArea: NSTrackingArea?
+    private var magnifierSurface: ScreenshotColorSurface?
+    private var magnifierPoint: CGPoint?
+    private var magnifierDismissed = false
+    private var magnifierUsesHex = false
+    private var shiftWasPressed = false
+    var isMagnifierVisible: Bool { !magnifierDismissed && !hasFinished && magnifierPoint.map { bounds.contains($0) } == true }
+    var magnifierColorText: String? {
+        guard isMagnifierVisible, let point = magnifierPoint, let sample = magnifierSurface?.sample(at: point) else { return nil }
+        return magnifierUsesHex ? sample.hexText : sample.text
+    }
 
     private var selectionToolbarView: NSHostingView<AnnotationToolbarView>?
     private var longCaptureButton: NSButton?
@@ -160,11 +170,17 @@ final class ScreenshotOverlayContentView: NSView {
         super.viewDidMoveToWindow()
         frame = window?.contentView?.bounds ?? frame
         window?.makeFirstResponder(self)
+        if window != nil { magnifierSurface = ScreenshotColorSurface(image: screenshot, frame: bounds) }
         if let window { updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) }
 
-        eventManager.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        eventManager.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             guard !self.isAnnotationLocked else { return event }
+            if event.type == .flagsChanged {
+                self.flagsChanged(with: event)
+                return event
+            }
+            if self.copyMagnifierColor(with: event) { return nil }
             switch event.keyCode {
             case 53:
                 self.finishCancel()
@@ -198,6 +214,8 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        window?.makeKey()
+        if !isAnnotationLocked { window?.makeFirstResponder(self) }
         updateWindowHover(at: convert(event.locationInWindow, from: nil))
     }
 
@@ -212,9 +230,31 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func updateWindowHover(at point: CGPoint) {
+        if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         guard !hasFinished, !isAnnotationLocked, selectionModel.rect == nil, windowClickAnchor == nil else { return }
         hoveredWindowRect = windowCandidates.first { $0.contains(point) }
         needsDisplay = true
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        let pressed = event.modifierFlags.contains(.shift)
+        if pressed && !shiftWasPressed && isMagnifierVisible {
+            magnifierUsesHex.toggle()
+            needsDisplay = true
+        }
+        shiftWasPressed = pressed
+    }
+
+    private func copyMagnifierColor(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c",
+              let text = magnifierColorText else { return false }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        copyMagnifierColor(with: event) || super.performKeyEquivalent(with: event)
     }
 
     func refreshPointerHover() {
@@ -250,6 +290,7 @@ final class ScreenshotOverlayContentView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard !hasFinished, !isAnnotationLocked, !isToolbarMouseInteraction else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         if let anchor = windowClickAnchor {
             guard hypot(point.x - anchor.x, point.y - anchor.y) > 4 else { return }
             pendingWindowRect = nil
@@ -268,6 +309,7 @@ final class ScreenshotOverlayContentView: NSView {
         }
         guard !hasFinished, !isAnnotationLocked else { return }
         let point = convert(event.locationInWindow, from: nil)
+        magnifierDismissed = true
         if let anchor = windowClickAnchor, let rect = pendingWindowRect {
             if hypot(point.x - anchor.x, point.y - anchor.y) <= 4 {
                 selectionModel = ScreenshotSelectionModel(rect: rect)
@@ -319,6 +361,9 @@ final class ScreenshotOverlayContentView: NSView {
             }
         } else {
             drawHint()
+        }
+        if isMagnifierVisible, let surface = magnifierSurface, let point = magnifierPoint {
+            ScreenshotMagnifier.draw(surface: surface, at: point, in: bounds, hex: magnifierUsesHex)
         }
     }
 

@@ -15,6 +15,17 @@ final class ScreenshotSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(size, selection.size)
     }
 
+    func testLongScreenshotPresentationPreservesCompletedImageAspectRatio() {
+        let selection = CGRect(x: 120, y: 240, width: 320, height: 200)
+        let completedSize = CGSize(width: 320, height: 1400)
+        let size = ScreenshotPresentationLayout.displayedSize(
+            selectionRect: selection,
+            visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            imageSize: completedSize
+        )
+        XCTAssertEqual(size.width / size.height, completedSize.width / completedSize.height, accuracy: 0.0001)
+    }
+
     func testUnscaledScreenshotKeepsSelectionOrigin() {
         let selection = CGRect(x: 120, y: 240, width: 640, height: 360)
 

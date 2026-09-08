@@ -5,6 +5,65 @@ import XCTest
 
 @MainActor
 final class AnnotationServiceTests: XCTestCase {
+    func testLongScreenshotAppendRenderAndPNGKeepAllRowsAtRetinaScale() throws {
+        for scale in [1, 2] {
+            func frame(offset: Int) -> NSImage {
+                let image = makeImage(points: CGSize(width: 80, height: 100),
+                                      pixels: CGSize(width: 80 * scale, height: 100 * scale))
+                let rep = image.representations.first as! NSBitmapImageRep
+                for y in 0..<rep.pixelsHigh {
+                    let row = y + offset * scale
+                    let value = ((row * 37) % 251) < 125 ? CGFloat(0) : CGFloat(1)
+                    for x in 0..<rep.pixelsWide {
+                        rep.setColor(NSColor(deviceRed: value, green: value, blue: value, alpha: 1), atX: x, y: y)
+                    }
+                }
+                return image
+            }
+            var stitched = frame(offset: 0)
+            for offset in stride(from: 25, through: 200, by: 25) {
+                stitched = LongScreenshotStitcher.append(stitched, frame: frame(offset: offset), height: 25)
+            }
+            let display = ScreenshotPresentationLayout.displayedSize(
+                selectionRect: CGRect(x: 0, y: 0, width: 80, height: 100),
+                visibleFrame: CGRect(x: 0, y: 0, width: 300, height: 250), imageSize: stitched.size)
+            let rendered = AnnotationService(baseImage: stitched).renderToImage(baseImage: stitched, displaySize: display)
+            let png = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(rendered.pngData)))
+            XCTAssertEqual(png.pixelsWide, 80 * scale)
+            XCTAssertEqual(png.pixelsHigh, 300 * scale)
+            XCTAssertEqual(rendered.size.width / rendered.size.height, 80.0 / 300, accuracy: 0.0001)
+            for y in 0..<png.pixelsHigh {
+                let value = try XCTUnwrap(png.colorAt(x: 20, y: y)?.usingColorSpace(.deviceRGB)).redComponent
+                XCTAssertEqual(value, ((y * 37) % 251) < 125 ? CGFloat(0) : CGFloat(1), accuracy: 0.025, "第 \(y) 行内容错位，倍率 \(scale)")
+            }
+        }
+    }
+
+    func testTallRetinaScreenshotRemainsSharpAfterThumbnailPreviewAndExport() throws {
+        let image = makeImage(points: CGSize(width: 32, height: 9000), pixels: CGSize(width: 64, height: 18000))
+        let source = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+        for y in 0..<18000 {
+            for x in 0..<64 {
+                let white = (x + y).isMultiple(of: 2)
+                let value: CGFloat = white ? 1 : 0
+                source.setColor(NSColor(deviceRed: value, green: value, blue: value, alpha: 1), atX: x, y: y)
+            }
+        }
+        let preview = ImageRenderer(content: Image(nsImage: image).resizable().scaledToFit().frame(width: 140, height: 240))
+        _ = preview.cgImage
+        let displaySize = CGSize(width: 2.56, height: 720)
+        let rendered = AnnotationService(baseImage: image).renderToImage(baseImage: image, displaySize: displaySize)
+        let png = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(rendered.pngData)))
+        XCTAssertEqual(png.pixelsWide, 64)
+        XCTAssertEqual(png.pixelsHigh, 18000)
+        for y in [0, 1, 8999, 9000, 16383, 16384, 17998, 17999] {
+            for x in 0..<64 {
+                let value = try XCTUnwrap(png.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)).redComponent
+                XCTAssertEqual(value, (x + y).isMultiple(of: 2) ? 1 : 0, accuracy: 0.02)
+            }
+        }
+    }
+
     func testRenderPreservesSinglePixelStripes() throws {
         let image = makeImage(points: CGSize(width: 64, height: 32), pixels: CGSize(width: 128, height: 64))
         let source = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)

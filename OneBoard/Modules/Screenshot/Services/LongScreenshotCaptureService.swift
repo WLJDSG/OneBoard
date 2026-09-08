@@ -248,7 +248,9 @@ extension LongScreenshotStitcher {
             var contrast = 0.0
             var total = 0.0
             var samples = 0
-            for y in stride(from: h / 16, to: h - shift - h / 16, by: max(1, h / 256)) {
+            // 排除视口顶底各 1/8：聊天页底部固定按钮/渐隐和顶部吸附栏
+            // 不随文档滚动，不能作为重叠证据。歧义和最低重叠检查仍保留。
+            for y in stride(from: h / 8, to: h - shift - h / 8, by: max(1, h / 256)) {
                 for i in 0..<n {
                     let l = left[(y + shift) * n + i]
                     let r = right[y * n + i]
@@ -280,12 +282,21 @@ extension LongScreenshotStitcher {
               prior.width == next.width, frame.size.height > 0 else { return output }
         let scale = CGFloat(next.height) / frame.size.height
         let added = min(next.height, max(0, Int((height * scale).rounded())))
-        guard added > 0, let strip = next.cropping(to: CGRect(x: 0, y: next.height - added, width: next.width, height: added)),
+        guard added > 0 else { return output }
+        // 在可靠重叠的中部接缝，替换旧帧的尾部，而非永久保留底部浮钮、
+        // 渐隐遮挡和边线。使用整数像素裁剪，不缩放、不混合文字像素。
+        let overlap = next.height - added
+        let seam = overlap / 2
+        let retainedHeight = prior.height - next.height + added + seam
+        let tailHeight = next.height - seam
+        guard retainedHeight > 0,
+              let head = prior.cropping(to: CGRect(x: 0, y: 0, width: prior.width, height: retainedHeight)),
+              let tail = next.cropping(to: CGRect(x: 0, y: seam, width: next.width, height: tailHeight)),
               let context = CGContext(data: nil, width: prior.width, height: prior.height + added, bitsPerComponent: 8,
                   bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return output }
         context.interpolationQuality = .none
-        context.draw(prior, in: CGRect(x: 0, y: added, width: prior.width, height: prior.height))
-        context.draw(strip, in: CGRect(x: 0, y: 0, width: prior.width, height: added))
+        context.draw(head, in: CGRect(x: 0, y: tailHeight, width: prior.width, height: retainedHeight))
+        context.draw(tail, in: CGRect(x: 0, y: 0, width: prior.width, height: tailHeight))
         guard let result = context.makeImage() else { return output }
         return NSImage(cgImage: result, size: CGSize(width: output.size.width, height: output.size.height + CGFloat(added) / scale))
     }

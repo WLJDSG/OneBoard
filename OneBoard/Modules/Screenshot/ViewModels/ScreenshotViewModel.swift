@@ -9,8 +9,13 @@ private final class AnnotationPanel: NSPanel {
 }
 
 enum ScreenshotPresentationLayout {
-    static func displayedSize(selectionRect: CGRect, visibleFrame: CGRect) -> CGSize {
-        let selectedSize = selectionRect.size
+    static func displayedSize(selectionRect: CGRect, visibleFrame: CGRect, imageSize: CGSize? = nil) -> CGSize {
+        // 原选区只提供逻辑宽度；完成后的长图高度必须按成图比例换算。
+        // 普通 Retina 截图即使报告像素尺寸，也不会放大窗口。
+        var selectedSize = selectionRect.size
+        if let imageSize, imageSize.width > 0, imageSize.height > 0 {
+            selectedSize.height = selectedSize.width * imageSize.height / imageSize.width
+        }
         guard selectedSize.width > 0, selectedSize.height > 0 else { return .zero }
         let scale = min(
             visibleFrame.width * 0.9 / selectedSize.width,
@@ -118,7 +123,8 @@ final class ScreenshotViewModel: ObservableObject {
         // NSImage 在 Retina 屏幕上可能报告像素尺寸；窗口必须使用框选区域的逻辑点尺寸。
         let displayedSize = ScreenshotPresentationLayout.displayedSize(
             selectionRect: selectionRect,
-            visibleFrame: visibleFrame
+            visibleFrame: visibleFrame,
+            imageSize: image.size
         )
         let scale = selectionRect.width > 0 ? displayedSize.width / selectionRect.width : 1
         let imageWinWidth = displayedSize.width
@@ -175,7 +181,10 @@ final class ScreenshotViewModel: ObservableObject {
             displayedSize: CGSize(width: imageWinWidth, height: imageWinHeight),
             scale: scale
         )
-        imageWindow.setFrameOrigin(imageOrigin)
+        imageWindow.setFrameOrigin(CGPoint(
+            x: min(max(imageOrigin.x, visibleFrame.minX), visibleFrame.maxX - imageWinWidth),
+            y: min(max(imageOrigin.y, visibleFrame.minY), visibleFrame.maxY - imageWinHeight)
+        ))
         NSApp.activate(ignoringOtherApps: true)
         imageWindow.makeKeyAndOrderFront(nil)
 
