@@ -8,6 +8,19 @@ final class CodexAccountStatusServiceTests: XCTestCase {
         super.tearDown()
     }
 
+    func testTransportCancellationIsNotWrappedAsQuotaFailure() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        CodexStatusURLProtocol.handler = { _ in throw URLError(.cancelled) }
+        do {
+            _ = try await makeService(now: now).refreshStatus(
+                authCache: authData(accessToken: jwt(["exp": 1_800_003_600]), refreshToken: "unused"),
+                accountID: "account-1", allowCredentialRefresh: true)
+            XCTFail("请求应取消")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
     func testLegacyProfileWithoutStatusFieldsStillDecodes() throws {
         let id = UUID()
         let json = """

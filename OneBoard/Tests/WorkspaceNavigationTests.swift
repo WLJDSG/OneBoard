@@ -6,7 +6,7 @@ final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
     func testDailyToolsAreReachableAndMaintenanceIsSeparate() {
         let menu = MenuBarManager.shared.makeMainMenu()
-        for title in ["截图…", "翻译…", "剪贴板历史…", "文件暂存区…", "待办列表…", "网关切换…", "设置…"] {
+        for title in ["剪贴板历史…", "文件暂存区…", "待办列表…", "网关切换…", "设置…"] {
             let item = menu.items.first { $0.title == title }
             XCTAssertNotNil(item, title)
             XCTAssertNotNil(item?.action, title)
@@ -28,6 +28,28 @@ final class WorkspaceNavigationTests: XCTestCase {
         for item in desktop.items {
             XCTAssertNotNil(item.action)
             XCTAssertTrue(item.target === MenuBarManager.shared)
+        }
+    }
+
+    @MainActor
+    func testMenuOmitsRedundantPanelsAndGroupsDeveloperTools() throws {
+        let defaults = UserDefaults.standard
+        let key = Constants.UserDefaultsKeys.calendarShowInMenuBar
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.set(false, forKey: key)
+        let menu = MenuBarManager.shared.makeMainMenu()
+        for title in ["日历…", "截图…", "翻译…", "Mac 状态…"] {
+            XCTAssertNil(menu.items.first { $0.title == title }, title)
+        }
+        XCTAssertNotNil(menu.items.first { $0.title == "账号" }?.submenu?.items.first { $0.title == "Claude Code 账号…" }?.action)
+        XCTAssertNil(menu.items.first { $0.title == "本机 IP 地址…" })
+        let tools = try XCTUnwrap(menu.items.first { $0.title == "工具箱" })
+        XCTAssertNil(tools.submenu)
+        XCTAssertNotNil(tools.action)
+        XCTAssertTrue(tools.target === MenuBarManager.shared)
+        for title in ["在桌面新建文件", "维护"] {
+            XCTAssertNotNil(menu.items.first { $0.title == title }?.image)
         }
     }
 

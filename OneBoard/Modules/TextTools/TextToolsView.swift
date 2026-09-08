@@ -21,25 +21,33 @@ struct TextToolsView: View {
                                 .font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: icon(model.tool)).font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(SettingsPalette.accent).frame(width: 40, height: 40)
-                        if model.tool != .ip {
-                            if model.busy {
-                                ProgressView().controlSize(.small)
-                                Button("取消") { model.invalidate() }.buttonStyle(.borderless)
+                        if model.tool != .crypto {
+                            Image(systemName: icon(model.tool)).font(.system(size: 24, weight: .medium))
+                                .foregroundStyle(SettingsPalette.accent).frame(width: 40, height: 40)
+                            if model.tool != .ip {
+                                if model.busy {
+                                    ProgressView().controlSize(.small)
+                                    Button("取消") { model.invalidate() }.buttonStyle(.borderless)
+                                }
+                                Button { model.run() } label: {
+                                    Label(model.busy ? "处理中…" : model.tool == .jwt ? (model.jwtVerify ? "验证 JWT" : "解码 JWT") : model.tool == .json ? "格式化" : "开始处理", systemImage: "play.fill")
+                                }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !providers.configuredToolProfiles.contains { $0.id.uuidString == model.providerID }))
+                                    .keyboardShortcut(.return, modifiers: .command)
                             }
-                            Button { model.run() } label: {
-                                Label(model.busy ? "处理中…" : "开始处理", systemImage: "play.fill")
-                            }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty))
-                                .keyboardShortcut(.return, modifiers: .command)
                         }
                     }.padding(.bottom, 6)
                     if model.tool == .ip { ipContent }
                     else {
-                        VStack(alignment: .leading, spacing: 8) { options }
-                            .font(.system(size: 12)).controlSize(.small)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        if model.tool == .crypto {
+                            CryptoOptionsView(model: model).font(.system(size: 12)).controlSize(.small)
+                        } else if model.tool == .jwt {
+                            JWTOptionsView(model: model)
+                        } else if model.tool != .json {
+                            VStack(alignment: .leading, spacing: 8) { options }
+                                .font(.system(size: 12)).controlSize(.small)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }
                         HSplitView {
                             inputPane.frame(minWidth: 220).padding(.trailing, 8)
                             outputPane.frame(minWidth: 240).padding(.leading, 8)
@@ -117,7 +125,7 @@ struct TextToolsView: View {
             HStack {
                 Text("\(model.input.count) 字符").monospacedDigit()
                 Spacer()
-                Text("⌘↩ 处理")
+                Text(model.tool == .crypto ? "⌘↩ \(model.cryptoAlgorithm.forwardTitle)" : "⌘↩ 处理")
             }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 30)
         }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder((inputFocused || imageTargeted) ? FeaturePalette.accent.opacity(0.45) : FeaturePalette.border))
@@ -197,10 +205,16 @@ struct TextToolsView: View {
             }
             Divider()
             HStack {
-                Text(!showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本").foregroundStyle(.secondary)
+                Text(model.tool == .crypto && model.cryptoOperation.isEncoding ? "\(model.cryptoAlgorithm.title) · UTF-8" : !showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本").foregroundStyle(.secondary)
                 Spacer()
                 Button("用作输入") { model.input = model.output; inputFocused = true }
                     .buttonStyle(.borderless).disabled(model.output.isEmpty)
+                if model.tool == .crypto && model.cryptoOperation.isEncoding {
+                    Divider().frame(height: 12)
+                    Button("反向转换") { model.reverseEncoding(); inputFocused = true }
+                        .buttonStyle(.borderless).disabled(model.output.isEmpty)
+                        .help("将结果用作输入并执行相反方向")
+                }
             }.font(.system(size: 10)).padding(.horizontal, 12).frame(height: 30)
         }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
@@ -209,14 +223,7 @@ struct TextToolsView: View {
 
     @ViewBuilder private var options: some View {
         if model.tool.usesAI {
-            Picker("AI 配置", selection: $model.providerID) {
-                Text("请选择供应商").tag("")
-                ForEach(providers.profiles.filter { $0.kind == .custom && providers.hasSavedAPIKey(for: $0) }) { profile in
-                    Text("\(profile.title) · \(profile.model)").tag(profile.id.uuidString)
-                }
-            }
-        } else if model.tool == .json {
-            Toggle("压缩为一行", isOn: $model.compactJSON)
+            AIConfiguredModelPicker(selection: $model.providerID)
         } else if model.tool == .timestamp {
             HStack {
                 Picker("输入单位", selection: $model.unit) { ForEach(TimestampUnit.allCases) { Text($0.rawValue).tag($0) } }
@@ -224,24 +231,6 @@ struct TextToolsView: View {
                 Button("当前时间") { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
             }
             Text("日期格式：yyyy-MM-dd HH:mm:ss 或 ISO 8601；默认使用本机时区").font(.caption).foregroundStyle(.secondary)
-        } else if model.tool == .crypto {
-            CryptoOptionsView(model: model)
-        } else if model.tool == .jwt {
-            Toggle("验证签名", isOn: $model.jwtVerify)
-            if model.jwtVerify {
-                Picker("预期算法", selection: $model.jwtAlgorithm) {
-                    ForEach(JWTAlgorithm.allCases) { Text($0.rawValue).tag($0) }
-                }
-                if model.jwtAlgorithm.hmac {
-                    HStack {
-                        SecureField("共享密钥", text: $model.key)
-                        Picker("密钥格式", selection: $model.cryptoOptions.keyFormat) { ForEach(BinaryFormat.allCases) { Text($0.rawValue).tag($0) } }
-                    }
-                } else {
-                    TextEditor(text: $model.key).font(.system(.caption, design: .monospaced)).frame(height: 64)
-                        .accessibilityLabel("验签公钥 PEM 或 DER Base64")
-                }
-            }
         }
     }
 

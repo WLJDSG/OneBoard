@@ -12,6 +12,32 @@ final class ExperienceRenderTests: XCTestCase {
     }
 
     @MainActor
+    func testAnnotationPreviewClipsToCaptureBounds() throws {
+        let size = CGSize(width: 160, height: 120)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.white.setFill()
+        CGRect(origin: .zero, size: size).fill()
+        image.unlockFocus()
+        let service = AnnotationService(baseImage: image)
+        service.selectedColor = .red
+        service.lineWidth = 8
+        service.addRectangle(CGRect(x: -25, y: 50, width: 210, height: 30))
+        let model = AnnotationViewModel(annotationService: service)
+        let canvas = AnnotationCanvasView(baseImage: image, displaySize: size, annotationService: service, viewModel: model,
+            onCopy: { _ in }, onSave: { _ in }, onPin: { _ in }, onOCR: { _ in }, onTranslate: { _ in }, onClose: {})
+        let parent = canvas.frame(width: size.width, height: size.height)
+            .frame(width: 240, height: 200).background(Color.white)
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let bitmap = try render(parent, size: CGSize(width: 240, height: 200), dark: false, path: path)
+        for x in [15, 225] {
+            let color = try XCTUnwrap(bitmap.colorAt(x: x * bitmap.pixelsWide / 240, y: 105 * bitmap.pixelsHigh / 200)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(color.greenComponent, 0.9, "选区外不能显示红色标注")
+        }
+    }
+
+    @MainActor
     func testCalendarAndStatusBackgroundsStayOpaqueInBothAppearances() throws {
         let requested = ProcessInfo.processInfo.environment["ONEBOARD_CARD_RENDER"]
         let directory = requested ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
@@ -102,6 +128,53 @@ final class ExperienceRenderTests: XCTestCase {
                 try render(SettingsView().defaultAppStorage(defaults), size: CGSize(width: 1060, height: 760), dark: dark, path: directory + "/settings-\(tab.rawValue)-\(dark).png")
             }
         }
+    }
+
+    @MainActor
+    func testRenderCryptoWorkbenchWhenRequested() throws {
+        guard let directory = ProcessInfo.processInfo.environment["ONEBOARD_CRYPTO_RENDER"] else { throw XCTSkip("按需渲染编码工具栏") }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        for dark in [false, true] {
+            for width in [960, 1160] {
+                for operation in [CryptoOperation.urlEncode, .aesEncrypt, .sha256, .hmacSHA256, .rsaSign] {
+                    let model = TextToolsViewModel(tool: .crypto, input: "hello world")
+                    model.cryptoOperation = operation
+                    if operation.isEncoding { model.output = "hello%20world" }
+                    try renderToolView(TextToolsView(model: model), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/\(model.cryptoAlgorithm.title)-\(width)-\(dark).png")
+                }
+                for verify in [false, true] {
+                    let model = TextToolsViewModel(tool: .jwt)
+                    model.jwtVerify = verify
+                    try renderToolView(TextToolsView(model: model), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/jwt-\(verify)-\(width)-\(dark).png")
+                }
+                let json = TextToolsViewModel(tool: .json, input: "{\"aaa\":\"a\"}")
+                json.output = try TextToolService.formatJSON(json.input)
+                try renderToolView(TextToolsView(model: json), size: CGSize(width: width, height: 760), dark: dark, path: directory + "/json-\(width)-\(dark).png")
+            }
+            let sample = AIProviderProfile(client: .codex, title: "示例供应商", baseURL: "https://example.com/v1", model: "configured-model")
+            for populated in [false, true] {
+                let picker = AIConfiguredModelPickerContent(selection: .constant(populated ? sample.id.uuidString : ""), profiles: populated ? [sample] : [], configure: {})
+                try renderToolView(picker.padding(16), size: CGSize(width: 560, height: 80), dark: dark, path: directory + "/ai-picker-\(populated)-\(dark).png")
+            }
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    private func renderToolView<V: View>(_ view: V, size: CGSize, dark: Bool, path: String) throws -> NSBitmapImageRep {
+        let hosting = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light).background(SettingsBackdrop()))
+        hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderFront(nil)
+        defer { window.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+        return bitmap
     }
 
     @MainActor

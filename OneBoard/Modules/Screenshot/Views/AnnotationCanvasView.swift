@@ -60,6 +60,8 @@ struct AnnotationCanvasView: View {
             }
 
         }
+        .frame(width: displaySize.width, height: displaySize.height)
+        .clipped()
         .coordinateSpace(name: "annotationCanvas")
         .transaction { $0.animation = nil }
         .background(WindowAccessor { window in
@@ -133,6 +135,7 @@ struct AnnotationCanvasView: View {
                     }
                 }
                 .frame(width: fitted.width, height: fitted.height)
+                .clipped()
                 .position(x: fitted.midX, y: fitted.midY)
             }
         }

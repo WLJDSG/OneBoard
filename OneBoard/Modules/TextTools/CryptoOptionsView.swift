@@ -2,77 +2,195 @@ import SwiftUI
 
 struct CryptoOptionsView: View {
     @ObservedObject var model: TextToolsViewModel
-    private let groups = ["对称加密", "非对称加密", "签名与验签", "消息认证码", "哈希", "编码"]
+    private var algorithm: CryptoAlgorithm { model.cryptoAlgorithm }
+    @State private var showEncodingHelp = false
+    @State private var showBusy = false
+    @State private var showAdvanced = false
     private var op: CryptoOperation { model.cryptoOperation }
     var body: some View {
-        ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+            Picker("分类", selection: Binding(get: { algorithm.category }, set: { category in
+                if let first = CryptoAlgorithm.all.first(where: { $0.category == category }) { model.cryptoOperation = first.forward }
+            })) {
+                ForEach(CryptoCategory.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.regular).frame(width: 280)
+                Spacer()
+                // 预留固定位置，执行中不改变格式栏宽度或触发换行。
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Button("取消") { model.invalidate() }.buttonStyle(.borderless)
+                }.frame(width: 70, height: 24)
+                    .opacity(showBusy ? 1 : 0).allowsHitTesting(showBusy).accessibilityHidden(!showBusy)
+            }
             VStack(alignment: .leading, spacing: 10) {
-                Picker("操作", selection: $model.cryptoOperation) {
-                    ForEach(groups, id: \.self) { group in
-                        Section(group) { ForEach(CryptoOperation.allCases.filter { $0.group == group }) { Text($0.rawValue).tag($0) } }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { algorithmSelector; Spacer(minLength: 8); actions }
+                    VStack(alignment: .leading, spacing: 10) {
+                        algorithmSelector
+                        HStack { Spacer(); actions }
                     }
                 }
-                if !op.isEncoding {
-                    HStack {
-                        format("输入", selection: $model.cryptoOptions.inputFormat)
-                        if !op.verifies { format("输出", selection: $model.cryptoOptions.outputFormat) }
+                if op.isEncoding {
+                    HStack(spacing: 6) {
+                        Button { showEncodingHelp.toggle() } label: { Image(systemName: "info.circle") }
+                            .buttonStyle(.borderless).accessibilityLabel("编码说明")
+                            .popover(isPresented: $showEncodingHelp) { Text(op.help).font(.caption).padding(16).frame(width: 300) }
+                        Text(algorithm.encodingHelp).font(.caption).foregroundStyle(.secondary)
                     }
+                } else {
+                    Divider()
+                    formats
+                    if op.isHash { Text(op.help).font(.caption).foregroundStyle(.secondary) }
                 }
-                if op.needsKey {
-                    if op.asymmetric {
-                        Text("密钥：PEM 或 DER 的 Base64，支持 PKCS#1 / PKCS#8 / X.509 公钥").font(.caption).foregroundStyle(.secondary)
-                        TextEditor(text: $model.key).font(.system(.caption, design: .monospaced)).frame(height: 64)
-                            .accessibilityLabel("公钥或私钥")
-                        HStack {
-                            if !op.isSM2 {
-                                Picker("RSA 位数", selection: $model.rsaBits) { ForEach([2048, 3072, 4096], id: \.self) { Text(String($0)).tag($0) } }
-                            }
-                            Button("生成密钥对") { model.generateKeyPair() }.disabled(model.busy)
-                            Text("公钥与私钥显示在结果区").font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        HStack {
-                            SecureField("密钥", text: $model.key)
-                            format("格式", selection: $model.cryptoOptions.keyFormat)
-                        }
-                        HStack {
-                            if op.rawValue.hasPrefix("AES") {
-                                Picker("生成长度", selection: $model.keyBits) { ForEach([128, 192, 256], id: \.self) { Text("\($0) 位").tag($0) } }
-                            }
-                            Button("生成密钥") {
-                                let count = op.rawValue.hasPrefix("SM4") ? 16 : op.rawValue.hasPrefix("AES") ? model.keyBits / 8 : 32
-                                model.cryptoOptions.keyFormat = .base64
-                                model.key = TextToolService.generateKey(bytes: count)
-                            }
-                            Button("复制密钥") { copy(model.key) }.disabled(model.key.isEmpty)
-                        }
+            }.padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
+            if !op.isEncoding && !op.isHash { parameters }
+        }.onChange(of: algorithm.id) { _, _ in showAdvanced = false }
+        .task(id: model.busy) {
+            showBusy = false
+            guard model.busy else { return }
+            // 快速本地转换不闪现进度圈和禁用色；耗时操作仍可取消。
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            guard !Task.isCancelled, model.busy else { return }
+            showBusy = true
+        }
+    }
+
+    @ViewBuilder private var algorithmSelector: some View {
+        if algorithm.category == .encoding {
+            HStack(spacing: 5) {
+                ForEach(CryptoAlgorithm.all.filter { $0.category == .encoding }) { item in
+                    Button(item.title) { if algorithm.id != item.id { model.cryptoOperation = item.forward } }
+                        .buttonStyle(SettingsActionStyle(prominent: algorithm.id == item.id))
+                        .accessibilityAddTraits(algorithm.id == item.id ? .isSelected : [])
+                }
+            }.fixedSize(horizontal: true, vertical: false)
+        } else {
+            Picker("算法", selection: Binding(get: { algorithm.id }, set: { model.cryptoOperation = $0 })) {
+                ForEach(CryptoAlgorithm.all.filter { $0.category == algorithm.category }) { item in
+                    Text(item.title).tag(item.id)
+                }
+            }.frame(width: 260)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button(algorithm.forwardTitle) { model.runCrypto(algorithm.forward) }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(showBusy || model.input.isEmpty)
+            if let backward = algorithm.backward {
+                Button(algorithm.backwardTitle) { model.runCrypto(backward) }
+                    .buttonStyle(SettingsActionStyle())
+                    .keyboardShortcut(.return, modifiers: [.command, .shift])
+                    .disabled(showBusy || model.input.isEmpty)
+            }
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var formats: some View {
+        HStack(spacing: 24) {
+            if algorithm.category == .encryption {
+                format("明文格式", selection: op.decrypts ? $model.cryptoOptions.outputFormat : $model.cryptoOptions.inputFormat)
+                format("密文格式", selection: op.decrypts ? $model.cryptoOptions.inputFormat : $model.cryptoOptions.outputFormat)
+            } else {
+                format("输入格式", selection: $model.cryptoOptions.inputFormat)
+                format(algorithm.category == .signature ? "签名输出" : "结果格式", selection: $model.cryptoOptions.outputFormat)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var parameters: some View {
+        ToolParameterSection(title: algorithm.category == .signature ? "签名与验签参数" : "密钥与参数",
+                             detail: op.asymmetric ? (algorithm.category == .signature ? "签名用私钥，验签用公钥" : "加密用公钥，解密用私钥") : "仅在本机使用") {
+            if op.asymmetric {
+                Text("密钥 · PEM 或 DER Base64").font(.system(size: 11, weight: .medium))
+                TextEditor(text: $model.key).font(.system(.caption, design: .monospaced))
+                    .frame(height: 56).padding(6)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
+                    .accessibilityLabel("公钥或私钥")
+            } else {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("密钥").font(.system(size: 11, weight: .medium))
+                        SecureField("输入密钥", text: $model.key).textFieldStyle(.roundedBorder)
                     }
+                    format("密钥格式", selection: $model.cryptoOptions.keyFormat)
                 }
-                if op.needsIV {
-                    ivField(bytes: 16)
-                    if !op.rawValue.contains("CTR") { Toggle("PKCS#7 Padding（关闭使用 NoPadding）", isOn: $model.cryptoOptions.padding) }
-                    else { Text("CTR 使用 NoPadding；密钥 + IV 不可重复使用。").font(.caption).foregroundStyle(.secondary) }
-                }
-                if op == .sm4ECBEncrypt || op == .sm4ECBDecrypt { Toggle("PKCS#7 Padding（关闭使用 NoPadding）", isOn: $model.cryptoOptions.padding) }
-                if op.isAEAD {
-                    TextField("AAD（可选，UTF-8）", text: $model.cryptoOptions.aad)
-                    Toggle("分离 Nonce / 密文 / Tag（互操作模式）", isOn: $model.cryptoOptions.separateAEAD)
-                    if model.cryptoOptions.separateAEAD {
-                        ivField(bytes: 12)
-                        if op.decrypts { TextField("认证 Tag", text: $model.cryptoOptions.tag) }
-                        format("Tag 格式", selection: $model.cryptoOptions.signatureFormat)
-                        Text("同一密钥下每次加密必须使用不同 Nonce。").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if op.verifies {
-                    TextField("待验证签名", text: $model.cryptoOptions.signature)
+            }
+            if op.needsIV {
+                Divider()
+                ivField(bytes: 16)
+            }
+            if algorithm.category == .signature {
+                Divider()
+                HStack(spacing: 16) {
+                    TextField("待验证签名（仅验签时填写）", text: $model.cryptoOptions.signature).textFieldStyle(.roundedBorder)
                     format("签名格式", selection: $model.cryptoOptions.signatureFormat)
                 }
-                if op.isSM2 && (op.signs || op.verifies) { TextField("SM2 用户 ID", text: $model.cryptoOptions.sm2ID) }
-                Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.padding(.trailing, 4)
-        }.scrollIndicators(.visible)
-            .frame(height: op.isEncoding || op.isHash ? 80 : 230)
+            }
+            Divider()
+            DisclosureGroup(isExpanded: $showAdvanced) {
+                ScrollView {
+                    advancedParameters.padding(.top, 10)
+                }.frame(height: 170)
+            } label: {
+                Text(model.cryptoOptions.separateAEAD && op.isAEAD ? "高级选项 · 已启用分离模式" : "高级选项")
+                    .font(.system(size: 11, weight: .medium))
+            }
+        }
+    }
+
+    private var advancedParameters: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("密钥生成").font(.system(size: 11, weight: .semibold))
+            HStack {
+                if op.asymmetric {
+                    if !op.isSM2 {
+                        Picker("RSA 位数", selection: $model.rsaBits) {
+                            ForEach([2048, 3072, 4096], id: \.self) { Text(String($0)).tag($0) }
+                        }.frame(width: 190)
+                    }
+                    Button("生成密钥对") { model.generateKeyPair() }.disabled(model.busy)
+                    Text("密钥对显示在结果区").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    if op.rawValue.hasPrefix("AES") {
+                        Picker("长度", selection: $model.keyBits) {
+                            ForEach([128, 192, 256], id: \.self) { Text("\($0) 位").tag($0) }
+                        }.frame(width: 170)
+                    }
+                    Button("生成密钥") {
+                        let count = op.rawValue.hasPrefix("SM4") ? 16 : op.rawValue.hasPrefix("AES") ? model.keyBits / 8 : 32
+                        model.cryptoOptions.keyFormat = .base64
+                        model.key = TextToolService.generateKey(bytes: count)
+                    }
+                    Button("复制密钥") { copy(model.key) }.disabled(model.key.isEmpty)
+                }
+                Spacer(minLength: 0)
+            }
+            if op.needsIV && !op.rawValue.contains("CTR") || op == .sm4ECBEncrypt || op == .sm4ECBDecrypt {
+                Toggle("PKCS#7 Padding（关闭使用 NoPadding）", isOn: $model.cryptoOptions.padding)
+            }
+            if op.isAEAD {
+                Divider()
+                TextField("AAD（可选，UTF-8）", text: $model.cryptoOptions.aad).textFieldStyle(.roundedBorder)
+                Toggle("分离 Nonce / 密文 / Tag", isOn: $model.cryptoOptions.separateAEAD)
+                if model.cryptoOptions.separateAEAD {
+                    ivField(bytes: 12)
+                    HStack {
+                        TextField("认证 Tag（解密时填写）", text: $model.cryptoOptions.tag).textFieldStyle(.roundedBorder)
+                        format("Tag 格式", selection: $model.cryptoOptions.signatureFormat)
+                    }
+                }
+            }
+            if op.isSM2 && algorithm.category == .signature {
+                TextField("SM2 用户 ID", text: $model.cryptoOptions.sm2ID).textFieldStyle(.roundedBorder)
+            }
+            Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
     private var help: String {
         if op.signs || op.verifies { return "签名：私钥；验签：公钥。RSA-PSS 使用 SHA-256、MGF1-SHA256、32 字节盐；SM2 使用 SM3 和指定用户 ID，签名为 DER。" }
@@ -81,11 +199,11 @@ struct CryptoOptionsView: View {
         return op.help
     }
     private func format(_ title: String, selection: Binding<BinaryFormat>) -> some View {
-        Picker(title, selection: selection) { ForEach(BinaryFormat.allCases) { Text($0.rawValue).tag($0) } }
+        Picker(title, selection: selection) { ForEach(BinaryFormat.allCases) { Text($0.rawValue).tag($0) } }.frame(width: 190)
     }
     private func ivField(bytes: Int) -> some View {
         HStack {
-            TextField(bytes == 12 ? "Nonce（12 字节）" : "IV（16 字节）", text: $model.iv)
+            TextField(bytes == 12 ? "Nonce（12 字节）" : "IV（16 字节）", text: $model.iv).textFieldStyle(.roundedBorder)
             format("格式", selection: $model.cryptoOptions.ivFormat)
             Button("随机") {
                 model.cryptoOptions.ivFormat = .base64

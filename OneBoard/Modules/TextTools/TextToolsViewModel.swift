@@ -7,14 +7,12 @@ final class TextToolsViewModel: ObservableObject {
     @Published var tool: TextTool {
         didSet {
             guard oldValue != tool else { return }
+            drafts[oldValue] = snapshot
             invalidate()
-            input = ""
-            key = ""
-            iv = ""
-            cryptoOptions = CryptoOptions()
-            images = []
+            restore(drafts[tool] ?? Draft())
             imageGeneration += 1
             loadingImages = false
+            selectionChanged?(tool)
         }
     }
     @Published var input: String { didSet { invalidate() } }
@@ -25,10 +23,9 @@ final class TextToolsViewModel: ObservableObject {
     @Published var error: String?
     @Published var busy = false
     @Published var providerID: String { didSet { invalidate() } }
-    @Published var compactJSON = false { didSet { invalidate() } }
     @Published var unit = TimestampUnit.seconds { didSet { invalidate() } }
     @Published var useUTC = false { didSet { invalidate() } }
-    @Published var cryptoOperation = CryptoOperation.aesEncrypt {
+    @Published var cryptoOperation = CryptoOperation.urlEncode {
         didSet {
             invalidate()
             cryptoOptions.inputFormat = cryptoOperation.decrypts ? .base64 : .utf8
@@ -67,21 +64,98 @@ final class TextToolsViewModel: ObservableObject {
         self.completeImages = completeImages
     }
 
-    func invalidate() {
+    // 每个工具独立保留内存草稿；切换仍取消旧请求，防止迟到结果覆盖当前内容。
+    var selectionChanged: ((TextTool) -> Void)?
+    private var drafts: [TextTool: Draft] = [:]
+    private var restoring = false
+    private struct Draft {
+        var input: String = ""
+        var key: String = ""
+        var iv: String = ""
+        var output: String = ""
+        var error: String? = nil
+        var images: [AIImageAttachment] = []
+        var cryptoOptions: CryptoOptions = CryptoOptions()
+        var cryptoOperation: CryptoOperation = .urlEncode
+        var unit: TimestampUnit = .seconds
+        var useUTC: Bool = false
+        var jwtVerify: Bool = false
+        var jwtAlgorithm: JWTAlgorithm = .hs256
+        var keyBits: Int = 256
+        var rsaBits: Int = 2048
+    }
+    private var snapshot: Draft {
+        Draft(input: input, key: key, iv: iv, output: output, error: error, images: images, cryptoOptions: cryptoOptions, cryptoOperation: cryptoOperation, unit: unit, useUTC: useUTC, jwtVerify: jwtVerify, jwtAlgorithm: jwtAlgorithm, keyBits: keyBits, rsaBits: rsaBits)
+    }
+    private func restore(_ draft: Draft) {
+        restoring = true
+        input = draft.input
+        key = draft.key
+        iv = draft.iv
+        images = draft.images
+        cryptoOperation = draft.cryptoOperation
+        unit = draft.unit
+        useUTC = draft.useUTC
+        jwtVerify = draft.jwtVerify
+        jwtAlgorithm = draft.jwtAlgorithm
+        keyBits = draft.keyBits
+        rsaBits = draft.rsaBits
+        cryptoOptions = draft.cryptoOptions
+        output = draft.output
+        error = draft.error
+        restoring = false
+    }
+
+    private var preservingCryptoResult = false
+
+    func invalidate(clearOutput: Bool = true) {
+        guard !restoring else { return }
         generation += 1
         request?.cancel()
         request = nil
         busy = false
-        output = ""
+        if clearOutput && !preservingCryptoResult { output = "" }
         error = nil
+    }
+
+    var cryptoAlgorithm: CryptoAlgorithm { CryptoAlgorithm.containing(cryptoOperation) }
+    var canReverseEncoding: Bool { tool == .crypto && cryptoOperation.isEncoding && !output.isEmpty && !busy }
+
+    func runCrypto(_ operation: CryptoOperation) {
+        guard tool == .crypto, !busy, !input.isEmpty else { return }
+        preservingCryptoResult = true
+        defer { preservingCryptoResult = false }
+        if cryptoOperation != operation {
+            let previous = cryptoOptions
+            let sameAlgorithm = cryptoAlgorithm.id == CryptoAlgorithm.containing(operation).id
+            cryptoOperation = operation
+            if sameAlgorithm {
+                cryptoOptions = previous
+                if cryptoAlgorithm.category == .encryption {
+                    cryptoOptions.inputFormat = previous.outputFormat
+                    cryptoOptions.outputFormat = previous.inputFormat
+                }
+            }
+        }
+        run()
+    }
+
+    func reverseEncoding() {
+        guard canReverseEncoding, let backward = cryptoAlgorithm.backward else { return }
+        let next = cryptoOperation == cryptoAlgorithm.forward ? backward : cryptoAlgorithm.forward
+        let result = output
+        preservingCryptoResult = true
+        input = result
+        preservingCryptoResult = false
+        runCrypto(next)
     }
 
     func run() {
         guard !loadingImages else { return }
-        invalidate()
+        invalidate(clearOutput: tool != .crypto)
         let token = generation
         let tool = tool, text = input, images = images, provider = UUID(uuidString: providerID)
-        let compact = compactJSON, unit = unit, timeZone = useUTC ? TimeZone(secondsFromGMT: 0)! : .current
+        let unit = unit, timeZone = useUTC ? TimeZone(secondsFromGMT: 0)! : .current
         let operation = cryptoOperation
         var crypto = cryptoOptions
         crypto.key = key; crypto.iv = iv
@@ -98,7 +172,7 @@ final class TextToolsViewModel: ObservableObject {
                 } else {
                     result = try await Task.detached(priority: .userInitiated) {
                         switch tool {
-                        case .json: return try TextToolService.formatJSON(text, compact: compact)
+                        case .json: return try TextToolService.formatJSON(text)
                         case .timestamp: return try TextToolService.convertTimestamp(text, unit: unit, timeZone: timeZone)
                         case .crypto: return try CryptoWorkbenchService.run(text, operation: operation, options: options)
                         case .jwt: return try JWTService.inspect(text, verify: verifyJWT, expected: algorithm, key: options.key, keyFormat: options.keyFormat)
@@ -111,6 +185,7 @@ final class TextToolsViewModel: ObservableObject {
                 self.busy = false
             } catch {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
+                if tool == .crypto { self.output = "" }
                 self.error = error.localizedDescription
                 self.busy = false
             }
@@ -195,7 +270,17 @@ final class TextToolsViewModel: ObservableObject {
         }
     }
 
+    func suspend() {
+        generation += 1
+        request?.cancel()
+        request = nil
+        busy = false
+        imageGeneration += 1
+        loadingImages = false
+    }
+
     func close() {
+        drafts.removeAll()
         imageGeneration += 1
         images = []
         invalidate()
@@ -208,14 +293,26 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
     static let shared = TextToolsWindowManager()
     private var window: NSWindow?
     private var model: TextToolsViewModel?
+    static let lastToolKey = "textTools.lastSelectedTool"
 
-    func show(tool: TextTool = .json, text: String = "", autoRun: Bool = false, imageSources: [ToolImageSource] = []) {
-        window?.close()
-        let model = TextToolsViewModel(tool: tool, input: text)
-        let window = Self.makeWindow(model: model)
-        window.delegate = self
-        self.model = model; self.window = window
-        window.center()
+    func show(tool: TextTool? = nil, text: String = "", autoRun: Bool = false, imageSources: [ToolImageSource] = []) {
+        let model: TextToolsViewModel
+        let window: NSWindow
+        if let existingModel = self.model, let existingWindow = self.window {
+            model = existingModel
+            window = existingWindow
+            if let tool { model.tool = tool }
+            if !text.isEmpty { model.input = text }
+        } else {
+            let selected = tool ?? UserDefaults.standard.string(forKey: Self.lastToolKey).flatMap(TextTool.init(rawValue:)) ?? .json
+            model = TextToolsViewModel(tool: selected, input: text)
+            model.selectionChanged = { UserDefaults.standard.set($0.rawValue, forKey: Self.lastToolKey) }
+            window = Self.makeWindow(model: model)
+            window.delegate = self
+            self.model = model; self.window = window
+            window.center()
+        }
+        UserDefaults.standard.set(model.tool.rawValue, forKey: Self.lastToolKey)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         if !imageSources.isEmpty { model.importImages(imageSources, autoRun: autoRun) }
@@ -254,7 +351,7 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model?.close(); model = nil
+        model?.suspend()
     }
 }
 

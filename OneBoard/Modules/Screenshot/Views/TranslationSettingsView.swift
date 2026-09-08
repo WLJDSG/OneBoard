@@ -39,8 +39,6 @@ struct TranslationSettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.translationSourceLanguage) private var sourceLanguage = ""
     @AppStorage(Constants.UserDefaultsKeys.translationTargetLanguage) private var targetLanguage = "zh-Hans"
     @ObservedObject private var providers = AIModelSwitcherViewModel.shared
-    @State private var adding = false
-    private var customProfiles: [AIProviderProfile] { providers.profiles.filter { $0.kind == .custom } }
     var body: some View {
         SettingsForm {
             Section {
@@ -52,33 +50,13 @@ struct TranslationSettingsView: View {
             } header: { Text("翻译引擎") }
             if serviceType == TranslationServiceType.deepSeek.rawValue || serviceType == "third_party" {
                 Section {
-                    Picker("AI 模型配置", selection: $providerID) {
-                        Text("请选择已配置的 AI 模型").tag("")
-                        ForEach(customProfiles) { profile in
-                            Text("\(profile.title) · \(profile.model)").tag(profile.id.uuidString)
-                        }
-                    }
-                    if let profile = customProfiles.first(where: { $0.id.uuidString == providerID }) {
-                        LabeledContent("模型", value: profile.model)
-                        LabeledContent("接口", value: profile.baseURL)
-                    } else if !providerID.isEmpty {
-                        Text("原配置已删除，请重新选择。").foregroundStyle(.orange)
-                    }
-                    Button("新增 AI 模型") { adding = true }
+                    AIConfiguredModelPicker(selection: $providerID)
                 } header: { Text("自定义 API") }
             }
             Section {
                 languagePicker("源语言", selection: $sourceLanguage, auto: true)
                 languagePicker("目标语言", selection: $targetLanguage, auto: false)
             } header: { Text("翻译语言") }
-        }
-        .sheet(isPresented: $adding) {
-            AIProviderEditorView(client: .codex, profile: nil, savedAPIKey: nil, allowsSwitch: false) { profile, key in
-                try await providers.save(profile, apiKey: key)
-                providerID = profile.id.uuidString
-                adding = false
-            } onSaveAndSwitch: { _, _ in
-            } onCancel: { adding = false }
         }
         .onAppear { providers.reload() }
     }

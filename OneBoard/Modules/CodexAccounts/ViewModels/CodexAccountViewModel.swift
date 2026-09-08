@@ -18,6 +18,7 @@ final class CodexAccountViewModel: ObservableObject {
     private let service: CodexAccountService
     private let oauthAuthorizer: CodexOAuthAuthorizing
     private let browserOpener: CodexOAuthBrowserOpening
+    private var pageStatusRefreshTask: Task<Void, Never>?
     private var statusRefreshTask: Task<Void, Never>?
 
     init(
@@ -112,6 +113,16 @@ final class CodexAccountViewModel: ObservableObject {
         }
     }
 
+    /// 页面只触发刷新；任务由账号模型持有，切换设置页不会取消网络请求。
+    func refreshStatusesInBackground() {
+        guard pageStatusRefreshTask == nil else { return }
+        pageStatusRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { pageStatusRefreshTask = nil }
+            await refreshAllAccountStatuses()
+        }
+    }
+
     func refreshAllAccountStatuses() async {
         guard refreshingAccountIDs.isEmpty else { return }
         for profile in profiles {
@@ -129,8 +140,7 @@ final class CodexAccountViewModel: ObservableObject {
         do {
             _ = try await service.refreshAccountStatus(id: id)
         } catch {
-            // 服务层保留旧快照和错误；授权成功不因额度请求失败而回滚。
-            statusMessage = error.localizedDescription
+            // 取消静默返回；真实错误已保存在对应账号行，不能污染页面操作状态。
         }
     }
 
@@ -143,6 +153,7 @@ final class CodexAccountViewModel: ObservableObject {
 
     deinit {
         statusRefreshTask?.cancel()
+        pageStatusRefreshTask?.cancel()
     }
 
     func deleteAccount(id: UUID) {

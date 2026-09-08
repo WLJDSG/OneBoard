@@ -422,6 +422,42 @@ final class CodexAccountServiceTests: XCTestCase {
         XCTAssertTrue(model.profiles.first?.statusError?.contains("503") == true)
     }
 
+    func testCancelledQuotaRefreshPreservesSnapshotAndDoesNotShowPageError() async throws {
+        for error in [CancellationError() as Error, URLError(.cancelled)] {
+            let provider = FakeCodexAccountStatusProvider()
+            let context = try makeContext(initialData: authData("current"), statusProvider: provider)
+            let profile = CodexAccountProfile(title: "测试", email: "test@example.com")
+            context.store.profiles = [profile]
+            context.vault.storage[profile.id] = authData("saved")
+            _ = try await context.service.refreshAccountStatus(id: profile.id)
+            let previous = context.store.profiles.first?.status
+            provider.refreshError = error
+            let model = CodexAccountViewModel(service: context.service)
+            await model.refreshAccountStatus(id: profile.id)
+            XCTAssertEqual(model.profiles.first?.status, previous)
+            XCTAssertNil(model.profiles.first?.statusError)
+            XCTAssertNil(model.statusMessage)
+            XCTAssertTrue(model.refreshingAccountIDs.isEmpty)
+        }
+    }
+
+    func testQuotaFailureStaysOnAccountAndRecoveryClearsIt() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        let context = try makeContext(initialData: authData("current"), statusProvider: provider)
+        let profile = CodexAccountProfile(title: "测试", email: "test@example.com")
+        context.store.profiles = [profile]
+        context.vault.storage[profile.id] = authData("saved")
+        let model = CodexAccountViewModel(service: context.service)
+        provider.refreshError = CodexAccountError.accountStatusUnavailable("HTTP 503")
+        await model.refreshAccountStatus(id: profile.id)
+        XCTAssertTrue(model.profiles.first?.statusError?.contains("503") == true)
+        XCTAssertNil(model.statusMessage)
+        provider.refreshError = nil
+        await model.refreshAccountStatus(id: profile.id)
+        XCTAssertNil(model.profiles.first?.statusError)
+        XCTAssertNil(model.statusMessage)
+    }
+
     private func makeContext(
         initialData: Data,
         statusProvider: CodexAccountStatusProviding = CodexAccountStatusService()

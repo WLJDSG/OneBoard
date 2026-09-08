@@ -4,7 +4,7 @@ import XCTest
 
 final class TextToolsInteractionTests: XCTestCase {
     @MainActor
-    func testSwitchingToolsClearsInputResultAndSecrets() {
+    func testSwitchingToolsPreservesIndependentDraftsAndResults() {
         let model = TextToolsViewModel(tool: .json, input: "previous input")
         model.key = "secret"
         model.iv = "iv"
@@ -17,10 +17,52 @@ final class TextToolsInteractionTests: XCTestCase {
         model.input = "jwt draft"
         model.tool = .jwt
         XCTAssertEqual(model.input, "jwt draft", "重复点击当前工具不丢失输入")
+        model.tool = .json
+        XCTAssertEqual(model.input, "previous input")
+        XCTAssertEqual(model.output, "previous result")
+        XCTAssertEqual(model.key, "secret")
+        model.tool = .jwt
+        XCTAssertEqual(model.input, "jwt draft")
+        XCTAssertEqual(model.key, "")
+        model.close()
+        model.tool = .json
+        XCTAssertEqual(model.input, "")
+
     }
 }
 
 extension TextToolsInteractionTests {
+    @MainActor
+    func testClosingAndReopeningToolboxRemembersSelectedColumn() throws {
+        let key = TextToolsWindowManager.lastToolKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let manager = TextToolsWindowManager()
+        manager.show(tool: .timestamp)
+        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "OneBoard 工具箱" && $0.isVisible })
+        window.close()
+        manager.show()
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), TextTool.timestamp.rawValue)
+        XCTAssertTrue(window.isVisible, "重新打开复用原窗口和内存草稿")
+        window.close()
+    }
+
+    @MainActor
+    func testSuspendingRetainsDraftAndResult() {
+        let model = TextToolsViewModel(tool: .json, input: "aaa")
+        model.output = "result"
+        model.suspend()
+        XCTAssertEqual(model.input, "aaa")
+        XCTAssertEqual(model.output, "result")
+        model.tool = .explainError
+        XCTAssertEqual(model.input, "")
+        model.input = "bbb"
+        model.tool = .json
+        XCTAssertEqual(model.input, "aaa")
+        model.tool = .explainError
+        XCTAssertEqual(model.input, "bbb")
+    }
+
     @MainActor
     func testAllShortcutToolsReadBeforeOpenAndAutoRunAppropriately() async {
         for tool in TextTool.allCases {

@@ -46,6 +46,27 @@ final class TextToolsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchingAwayAndBackRejectsOldResponse() async throws {
+        var pending: CheckedContinuation<String, Error>?
+        let model = TextToolsViewModel(tool: .explainError, input: "bbb") { _, _ in
+            try await withCheckedThrowingContinuation { pending = $0 }
+        }
+        model.run()
+        for _ in 0..<100 where pending == nil { await Task.yield() }
+        let continuation = try XCTUnwrap(pending)
+        model.tool = .json
+        model.input = "aaa"
+        model.tool = .explainError
+        continuation.resume(returning: "obsolete result")
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(model.input, "bbb")
+        XCTAssertEqual(model.output, "")
+        XCTAssertFalse(model.busy)
+        model.tool = .json
+        XCTAssertEqual(model.input, "aaa")
+    }
+
+    @MainActor
     func testAIActionPromptsAndProviderArePassedWithoutTranslation() async throws {
         let id = UUID()
         var receivedPrompt = "", receivedID: UUID?

@@ -78,9 +78,9 @@ struct CodexAccountSettingsView: View {
                     .padding(.horizontal)
             }
         }
-        .task {
+        .onAppear {
             viewModel.refreshState()
-            await viewModel.refreshAllAccountStatuses()
+            viewModel.refreshStatusesInBackground()
         }
         .sheet(isPresented: $isAddingAccount) {
             CodexOAuthAccountView(

@@ -247,6 +247,10 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
                 throw CodexAccountError.accountStatusUnavailable("未收到有效响应")
             }
             return HTTPResult(statusCode: http.statusCode, data: data)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch let error as CodexAccountError {
             throw error
         } catch {

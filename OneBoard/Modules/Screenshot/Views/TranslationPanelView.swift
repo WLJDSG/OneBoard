@@ -44,29 +44,17 @@ struct TranslationPanelView: View {
     }
 
     private var serviceBar: some View {
-        HStack {
-            Text("翻译服务").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            Spacer()
-            Picker("翻译服务 / API Key", selection: Binding(
-                get: { viewModel.translationServiceType == .deepSeek ? viewModel.selectedProviderID : viewModel.translationServiceType.rawValue },
-                set: { value in
-                    if value == "apple" { onSelectService(.apple) }
-                    else if value == "google" { onSelectService(.google) }
-                    else { Task { await viewModel.selectProvider(value) } }
-                }
-            )) {
-                Text("Apple").tag("apple")
-                Text("Google").tag("google")
-                Text("选择 API Key").tag("").disabled(true)
-                ForEach(providers.profiles.filter { $0.kind == .custom && providers.hasSavedAPIKey(for: $0) }) { profile in
-                    Text("\(profile.title) · \(profile.client.title)").tag(profile.id.uuidString)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("翻译服务", selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService)) {
+                Text("Apple").tag(TranslationServiceType.apple)
+                Text("Google").tag(TranslationServiceType.google)
+                Text("AI 模型").tag(TranslationServiceType.deepSeek)
+            }.pickerStyle(.segmented).labelsHidden().disabled(viewModel.isTranslating)
+            if viewModel.translationServiceType == .deepSeek {
+                AIConfiguredModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
+                    Task { await viewModel.selectProvider(value) }
+                })).disabled(viewModel.isTranslating)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .controlSize(.small)
-            .frame(maxWidth: 320)
-            .disabled(viewModel.isTranslating)
         }
     }
 
@@ -227,7 +215,7 @@ struct TranslationPanelView: View {
                 Label("翻译", systemImage: "arrow.clockwise")
             }
             .buttonStyle(SettingsActionStyle(prominent: true))
-            .disabled(viewModel.isTranslating || !hasSourceText)
+            .disabled(viewModel.isTranslating || !hasSourceText || (viewModel.translationServiceType == .deepSeek && !providers.configuredToolProfiles.contains { $0.id.uuidString == viewModel.selectedProviderID }))
 
             Spacer()
 

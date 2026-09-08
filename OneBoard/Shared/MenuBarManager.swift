@@ -90,11 +90,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     /// 原生菜单负责快捷操作，配置和维护集中放在末尾。
     func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(NSMenuItem.sectionHeader(title: "日常工具"))
-        menu.addItem(actionItem("截图…", icon: "camera.viewfinder", action: #selector(captureScreenshot)))
-        menu.addItem(actionItem("翻译…", icon: "globe", action: #selector(openTranslation)))
-        menu.addItem(actionItem("文本与开发工具…", icon: "curlybraces", action: #selector(openTextTools)))
-        menu.addItem(actionItem("本机 IP 地址…", icon: "network", action: #selector(openLocalIP)))
+        let tools = actionItem("工具箱", icon: "curlybraces", action: #selector(openTextTools))
         menu.addItem(actionItem("剪贴板历史…", icon: "doc.on.clipboard", action: #selector(openClipboard)))
         menu.addItem(actionItem("文件暂存区…", icon: "tray.full", action: #selector(openFileShelf)))
         let desktop = NSMenuItem(title: "在桌面新建文件", action: nil, keyEquivalent: "")
@@ -106,14 +102,11 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             desktopMenu.addItem(item)
         }
         desktop.submenu = desktopMenu
-        menu.addItem(desktop)
+        desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
         menu.addItem(actionItem("待办列表…", icon: "checklist", action: #selector(openTodoPanel)))
-        if UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar) == nil
-            || UserDefaults.standard.bool(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar) {
-            menu.addItem(actionItem("日历…", icon: "calendar", action: #selector(openCalendar)))
-        }
+        menu.addItem(tools)
+        menu.addItem(desktop)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem.sectionHeader(title: "连接与账号"))
         let models = NSMenuItem(title: "AI 模型", action: nil, keyEquivalent: "")
         models.image = NSImage(systemSymbolName: "point.3.connected.trianglepath.dotted", accessibilityDescription: nil)
         models.submenu = makeAIModelMenu()
@@ -121,12 +114,18 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let accounts = NSMenuItem(title: "Codex 账号", action: nil, keyEquivalent: "")
         accounts.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
         accounts.submenu = makeCodexAccountMenu()
-        menu.addItem(accounts)
+        let accountRoot = NSMenuItem(title: "账号", action: nil, keyEquivalent: "")
+        accountRoot.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
+        let accountMenu = NSMenu()
+        accountMenu.addItem(accounts)
+        accountMenu.addItem(actionItem("Claude Code 账号…", icon: "person.crop.rectangle.stack", action: #selector(openClaudeAccountSettings)))
+        accountRoot.submenu = accountMenu
+        menu.addItem(accountRoot)
         menu.addItem(actionItem("网关切换…", icon: "network", action: #selector(openGatewaySwitcher), key: "g"))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem.sectionHeader(title: "应用"))
         menu.addItem(actionItem("设置…", icon: "gearshape", action: #selector(openSettings), key: ","))
         let maintenance = NSMenuItem(title: "维护", action: nil, keyEquivalent: "")
+        maintenance.image = NSImage(systemSymbolName: "wrench.and.screwdriver", accessibilityDescription: nil)
         let maintenanceMenu = NSMenu()
         maintenanceMenu.addItem(actionItem("清除 OneBoard 授权…", icon: "lock.slash", action: #selector(clearPrivacyAuthorizations)))
         maintenanceMenu.addItem(actionItem("彻底卸载并清理残留…", icon: "trash", action: #selector(runUninstaller)))
@@ -226,6 +225,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @objc private func openCodexAccountSettings() {
         Task { @MainActor in
             SettingsWindowManager.shared.show(selectedTab: .codexAccounts)
+        }
+    }
+
+    @objc private func openClaudeAccountSettings() {
+        Task { @MainActor in
+            SettingsWindowManager.shared.show(selectedTab: .claudeAccounts)
         }
     }
 

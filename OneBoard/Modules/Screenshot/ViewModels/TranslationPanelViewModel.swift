@@ -66,6 +66,12 @@ final class TranslationPanelViewModel: ObservableObject {
         let requestedSourceLanguage = sourceLanguage
         let requestedTargetLanguage = targetLanguage
         let requestedServiceType = translationServiceType
+        if requestedServiceType == .deepSeek && !usesInjectedTranslationService && selectedProviderID.isEmpty {
+            translatedText = ""
+            errorMessage = "请先配置并选择 AI 模型"
+            isTranslating = false
+            return
+        }
         let translationService: TranslationServiceProtocol = requestedServiceType == .deepSeek && !usesInjectedTranslationService
             ? ConfiguredAITranslationService(providerID: UUID(uuidString: selectedProviderID))
             : translationServiceProvider(requestedServiceType)
@@ -154,7 +160,7 @@ final class TranslationPanelViewModel: ObservableObject {
         pendingAppleRequest = nil
         translatedText = ""
         errorMessage = nil
-        if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { await translate() }
+        if !id.isEmpty && !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { await translate() }
     }
 
     func selectService(_ serviceType: TranslationServiceType) async {
@@ -168,6 +174,7 @@ final class TranslationPanelViewModel: ObservableObject {
         isTranslating = false
 
         guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if serviceType == .deepSeek && !usesInjectedTranslationService && selectedProviderID.isEmpty { return }
         await translate()
     }
 

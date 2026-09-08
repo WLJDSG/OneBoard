@@ -422,14 +422,8 @@ struct SettingsView: View {
                     Picker("OCR 服务", selection: $ocrServiceType) { Text("Apple Vision（离线免费）").tag("apple"); Text("AI 服务").tag("third_party") }.labelsHidden().frame(width: 230)
                 }
                 if ocrServiceType == "third_party" {
-                    LabeledContent("AI 服务") {
-                        Picker("AI 服务", selection: $ocrProviderID) {
-                            Text("请选择已添加的 AI 服务").tag("")
-                            ForEach(aiProviders.profiles.filter { $0.kind == .custom && aiProviders.hasSavedAPIKey(for: $0) }) { profile in
-                                Text("\(profile.title) · \(profile.model)").tag(profile.id.uuidString)
-                            }
-                        }.labelsHidden().frame(width: 230)
-                    }
+                    AIConfiguredModelPicker(selection: $ocrProviderID)
+
                 }
                 LabeledContent("识别语言") {
                     Picker("识别语言", selection: Binding(get: { UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrLanguage) ?? "zh-Hans" }, set: { UserDefaults.standard.set($0, forKey: Constants.UserDefaultsKeys.ocrLanguage) })) {
@@ -447,14 +441,7 @@ struct SettingsView: View {
                     Picker("翻译服务", selection: translationServiceSelection) { ForEach(TranslationServiceType.allCases) { Text($0.settingsDisplayName).tag($0.rawValue) } }.labelsHidden().frame(width: 230)
                 }
                 if selectedTranslationServiceType.requiresAPIKey {
-                    LabeledContent("翻译 API Key") {
-                    Picker("翻译 API Key", selection: $translationProviderID) {
-                        Text("请选择已添加的 API Key").tag("")
-                        ForEach(aiProviders.profiles.filter { $0.kind == .custom && aiProviders.hasSavedAPIKey(for: $0) }) { profile in
-                            Text("\(profile.title) · \(profile.client.title)").tag(profile.id.uuidString)
-                        }
-                    }.labelsHidden().frame(width: 230)
-                }
+                    AIConfiguredModelPicker(selection: $translationProviderID)
                     Text("复用 AI 模型页配置的连接、API Key 和默认模型；可在翻译窗口临时切换。")
                         .font(.caption).foregroundColor(SettingsPalette.muted)
                 }

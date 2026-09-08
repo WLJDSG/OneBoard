@@ -43,6 +43,10 @@ final class AIModelSwitcherViewModel: ObservableObject {
         store.activeID(for: client)
     }
 
+    var configuredToolProfiles: [AIProviderProfile] {
+        AIConfiguredModelSelection.available(profiles, hasKey: hasSavedAPIKey)
+    }
+
     func hasSavedAPIKey(for profile: AIProviderProfile) -> Bool {
         vault.contains(profileID: profile.id)
     }

@@ -171,6 +171,10 @@ final class CodexAccountService {
             profile.statusError = nil
             store.update(profile)
             return profile
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch {
             profile.statusError = error.localizedDescription
             store.update(profile)

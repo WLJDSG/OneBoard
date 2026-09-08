@@ -128,6 +128,16 @@ final class TranslationPanelViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.isTranslating)
     }
 
+    func testSelectingUnconfiguredAIServiceKeepsAnEmptyState() async {
+        let viewModel = TranslationPanelViewModel(sourceText: "hello", translationServiceType: .google, defaults: makeDefaults())
+        viewModel.selectedProviderID = ""
+        await viewModel.selectService(.deepSeek)
+        XCTAssertEqual(viewModel.selectedProviderID, "")
+        XCTAssertTrue(viewModel.translatedText.isEmpty)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertFalse(viewModel.isTranslating)
+    }
+
     func testDeepSeekMissingAPIKeyKeepsErrorMessageAndEmptyTranslation() async {
         let defaults = makeDefaults()
         defaults.set(TranslationServiceType.deepSeek.rawValue, forKey: Constants.UserDefaultsKeys.translationServiceType)
@@ -138,7 +148,7 @@ final class TranslationPanelViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.translationServiceType, .deepSeek)
         XCTAssertEqual(viewModel.translatedText, "")
-        XCTAssertEqual(viewModel.errorMessage, "请先选择已添加的 API Key")
+        XCTAssertEqual(viewModel.errorMessage, "请先配置并选择 AI 模型")
         XCTAssertFalse(viewModel.isTranslating)
     }
 
