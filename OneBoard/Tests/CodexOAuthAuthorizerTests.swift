@@ -10,12 +10,20 @@ final class CodexOAuthAuthorizerTests: XCTestCase {
     }
 
     func testOAuthFlowBuildsOfficialURLReceivesCallbackAndCreatesCodexAuthCache() async throws {
+        try await checkOAuthFlow(accountIDInAccessToken: true)
+    }
+
+    func testOAuthExtractsWorkspaceFromIDTokenWhenAccessTokenOmitsIt() async throws {
+        try await checkOAuthFlow(accountIDInAccessToken: false)
+    }
+
+    private func checkOAuthFlow(accountIDInAccessToken: Bool) async throws {
         let idToken = jwt([
             "email": "work@example.com",
-            "https://api.openai.com/auth": ["chatgpt_plan_type": "plus"],
+            "https://api.openai.com/auth": ["chatgpt_plan_type": "plus", "chatgpt_account_id": "account-123"],
         ])
         let accessToken = jwt([
-            "https://api.openai.com/auth": ["chatgpt_account_id": "account-123"],
+            "https://api.openai.com/auth": accountIDInAccessToken ? ["chatgpt_account_id": "account-123"] : [:],
         ])
         let tokenData = try JSONSerialization.data(withJSONObject: [
             "id_token": idToken,

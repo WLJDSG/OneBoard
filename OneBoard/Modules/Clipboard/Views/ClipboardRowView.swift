@@ -86,7 +86,7 @@ struct ClipboardRowView: View {
         VStack(alignment: .leading, spacing: 2) {
             if entry.isPinned {
                 HStack(spacing: 4) {
-                    Image(systemName: "pin.fill")
+                    Image(systemName: "star.fill")
                         .oneBoardFont(.captionSmall)
                         .foregroundColor(FeaturePalette.accent)
                     Text(entry.previewText)
@@ -142,12 +142,12 @@ struct ClipboardRowView: View {
         HStack(spacing: 6) {
             // 置顶按钮
             Button(action: onPin) {
-                Image(systemName: entry.isPinned ? "pin.slash" : "pin")
+                Image(systemName: entry.isPinned ? "star.slash" : "star")
                     .oneBoardFont(.caption)
                     .foregroundColor(entry.isPinned ? FeaturePalette.accent : FeaturePalette.secondary)
             }
             .buttonStyle(.plain)
-            .help(entry.isPinned ? "取消置顶" : "置顶")
+            .help(entry.isPinned ? "取消收藏" : "收藏")
 
             // 删除按钮
             Button(action: onDelete) {

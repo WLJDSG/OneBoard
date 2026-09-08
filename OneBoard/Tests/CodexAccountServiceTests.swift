@@ -55,7 +55,7 @@ final class CodexAccountServiceTests: XCTestCase {
         let context = try makeContext(initialData: authData("current"))
         let existing = CodexAccountProfile(title: "工作", email: "work@example.com")
         context.store.profiles = [existing]
-        context.vault.storage[existing.id] = authData("old")
+        context.vault.storage[existing.id] = Data(#"{"tokens":{"account_id":"account-new","access_token":"old"}}"#.utf8)
 
         let updated = try context.service.saveAuthorizedAccount(
             requestedEmail: "work@example.com",
@@ -72,6 +72,86 @@ final class CodexAccountServiceTests: XCTestCase {
         XCTAssertEqual(updated.title, "工作")
         XCTAssertEqual(updated.accountID, "account-new")
         XCTAssertEqual(context.vault.storage[existing.id], authData("new"))
+    }
+
+    func testSameEmailDifferentWorkspacesRemainSeparateAndReauthorizationUpdatesOnlyTarget() throws {
+        let context = try makeContext(initialData: authData("current"))
+        let personal = try context.service.saveAuthorizedAccount(requestedEmail: "work@example.com",
+            credential: CodexOAuthCredential(email: "work@example.com", accountID: "personal", planType: "plus", authCache: authData("personal")))
+        let team = try context.service.saveAuthorizedAccount(requestedEmail: "work@example.com",
+            credential: CodexOAuthCredential(email: "work@example.com", accountID: "team", planType: "team", authCache: authData("team")))
+        XCTAssertNotEqual(personal.id, team.id)
+        XCTAssertEqual(context.store.profiles.count, 2)
+        let updated = try context.service.saveAuthorizedAccount(requestedEmail: "WORK@example.com",
+            credential: CodexOAuthCredential(email: "work@example.com", accountID: "team", planType: "team", authCache: authData("team-new")))
+        XCTAssertEqual(updated.id, team.id)
+        XCTAssertEqual(context.store.profiles.count, 2)
+        XCTAssertEqual(context.vault.storage[personal.id], authData("personal"))
+        XCTAssertEqual(context.vault.storage[team.id], authData("team-new"))
+    }
+
+    func testUnknownLegacyWorkspaceIsNotOverwrittenBySameEmail() throws {
+        let context = try makeContext(initialData: authData("current"))
+        let old = CodexAccountProfile(title: "旧账号", email: "work@example.com")
+        context.store.profiles = [old]
+        context.vault.storage[old.id] = authData("unknown")
+        let added = try context.service.saveAuthorizedAccount(requestedEmail: "work@example.com",
+            credential: CodexOAuthCredential(email: "work@example.com", accountID: "team", planType: "team", authCache: authData("team")))
+        XCTAssertNotEqual(added.id, old.id)
+        XCTAssertEqual(context.vault.storage[old.id], authData("unknown"))
+    }
+
+    func testActiveCredentialUpdateRejectsDifferentWorkspace() throws {
+        let context = try makeContext(initialData: workspaceData("team"))
+        let personal = CodexAccountProfile(title: "个人", accountID: "personal")
+        context.store.profiles = [personal]
+        context.store.activeAccountID = personal.id
+        context.vault.storage[personal.id] = workspaceData("personal")
+        XCTAssertThrowsError(try context.service.refreshActiveAuthCache()) {
+            XCTAssertEqual($0 as? CodexAccountError, .authCacheNotSaved)
+        }
+        XCTAssertEqual(context.vault.storage[personal.id], workspaceData("personal"))
+    }
+
+    func testSwitchSameEmailWorkspacesKeepsIndependentCredentials() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        let context = try makeContext(initialData: workspaceData("personal"), statusProvider: provider)
+        let personal = CodexAccountProfile(title: "个人", email: "same@example.com", accountID: "personal")
+        let team = CodexAccountProfile(title: "团队", email: "same@example.com", accountID: "team")
+        context.store.profiles = [personal, team]
+        context.store.activeAccountID = personal.id
+        context.vault.storage[personal.id] = workspaceData("personal")
+        context.vault.storage[team.id] = workspaceData("team")
+        _ = try await context.service.requestSwitch(to: team.id)
+        XCTAssertEqual(try context.authFile.read(), workspaceData("team"))
+        XCTAssertEqual(context.vault.storage[personal.id], workspaceData("personal"))
+        XCTAssertEqual(context.store.activeAccountID, team.id)
+    }
+
+    func testStatusRefreshDoesNotCopyOtherWorkspaceRuntimeCredential() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        let context = try makeContext(initialData: workspaceData("team"), statusProvider: provider)
+        let personal = CodexAccountProfile(title: "个人", accountID: "personal")
+        context.store.profiles = [personal]
+        context.store.activeAccountID = personal.id
+        context.vault.storage[personal.id] = workspaceData("personal")
+        _ = try await context.service.refreshAccountStatus(id: personal.id)
+        XCTAssertEqual(provider.refreshInputs, [workspaceData("personal")])
+        XCTAssertEqual(context.vault.storage[personal.id], workspaceData("personal"))
+        XCTAssertEqual(try context.authFile.read(), workspaceData("team"))
+    }
+
+    func testCurrentWorkspaceFollowsRuntimeIdentityInsteadOfStaleSavedSelection() throws {
+        let context = try makeContext(initialData: workspaceData("team"))
+        let personal = CodexAccountProfile(title: "个人", email: "same@example.com", accountID: "personal")
+        let team = CodexAccountProfile(title: "团队", email: "same@example.com", accountID: "team")
+        context.store.profiles = [personal, team]
+        context.store.activeAccountID = personal.id
+        XCTAssertEqual(context.service.activeAccountID, team.id)
+    }
+
+    private func workspaceData(_ id: String) -> Data {
+        Data("{\"tokens\":{\"account_id\":\"\(id)\",\"access_token\":\"token-\(id)\"}}".utf8)
     }
 
     func testRequestSwitchClosesBeforeReplacingCredentialAndRelaunches() async throws {
@@ -312,6 +392,36 @@ final class CodexAccountServiceTests: XCTestCase {
         XCTAssertEqual(context.store.activeAccountID, accountB.id)
     }
 
+    func testAuthorizationImmediatelyFetchesPersonalAccountStatus() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        let context = try makeContext(initialData: authData("current"), statusProvider: provider)
+        let credential = CodexOAuthCredential(email: "personal@example.com", accountID: "personal",
+            planType: "free", authCache: authData("personal"))
+        let model = CodexAccountViewModel(service: context.service,
+            oauthAuthorizer: ImmediateAccountAuthorizer(credential: credential),
+            browserOpener: AccountTestBrowser())
+        let saved = await model.authorizeAccount(email: credential.email)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(provider.refreshInputs, [credential.authCache])
+        XCTAssertNotNil(model.profiles.first?.status)
+        XCTAssertTrue(model.refreshingAccountIDs.isEmpty)
+    }
+
+    func testAuthorizationRemainsSavedWhenInitialQuotaRequestFails() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        provider.refreshError = CodexAccountError.accountStatusUnavailable("HTTP 503")
+        let context = try makeContext(initialData: authData("current"), statusProvider: provider)
+        let credential = CodexOAuthCredential(email: "personal@example.com", accountID: "personal",
+            planType: "free", authCache: authData("personal"))
+        let model = CodexAccountViewModel(service: context.service,
+            oauthAuthorizer: ImmediateAccountAuthorizer(credential: credential),
+            browserOpener: AccountTestBrowser())
+        let saved = await model.authorizeAccount(email: credential.email)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(model.profiles.count, 1)
+        XCTAssertTrue(model.profiles.first?.statusError?.contains("503") == true)
+    }
+
     private func makeContext(
         initialData: Data,
         statusProvider: CodexAccountStatusProviding = CodexAccountStatusService()
@@ -437,4 +547,22 @@ private final class FakeCodexApplicationLifecycleController: CodexApplicationLif
         if let launchError { throw launchError }
         isRunning = true
     }
+}
+
+
+@MainActor
+private final class ImmediateAccountAuthorizer: CodexOAuthAuthorizing {
+    let credential: CodexOAuthCredential
+    init(credential: CodexOAuthCredential) { self.credential = credential }
+    func beginAuthorization() async throws -> CodexOAuthSession {
+        CodexOAuthSession(id: UUID(), authorizationURL: URL(string: "https://example.com")!,
+            callbackURL: URL(string: "http://localhost:1455")!)
+    }
+    func waitForAuthorization(session: CodexOAuthSession) async throws -> CodexOAuthCredential { credential }
+    func cancel() {}
+}
+
+@MainActor
+private struct AccountTestBrowser: CodexOAuthBrowserOpening {
+    func open(_ url: URL) -> Bool { true }
 }

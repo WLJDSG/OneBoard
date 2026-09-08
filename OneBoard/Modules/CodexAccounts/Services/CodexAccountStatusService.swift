@@ -4,6 +4,7 @@ struct CodexAccountStatusRefreshResult: Equatable, Sendable {
     let status: CodexAccountStatusSnapshot
     let planType: String?
     let refreshedAuthCache: Data?
+    var workspaceName: String? = nil
 }
 
 protocol CodexAccountStatusProviding {
@@ -80,6 +81,7 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
            let resetPayload = try? await fetchResetCredits(document: document, accountID: accountID) {
             usageResetCount = Self.resetCreditsCount(in: resetPayload)
         }
+        var workspaceName: String?
         var planType = Self.string(in: payload, keys: ["plan_type"])
         var subscriptionExpiry = Self.subscriptionExpiry(from: document)
 
@@ -87,6 +89,7 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
             document: document,
             accountID: accountID
         ) {
+            workspaceName = subscription.workspaceName
             planType = subscription.planType ?? planType
             subscriptionExpiry = subscription.expiresAt ?? subscriptionExpiry
         }
@@ -101,7 +104,8 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
         return CodexAccountStatusRefreshResult(
             status: status,
             planType: planType,
-            refreshedAuthCache: refreshedAuthCache
+            refreshedAuthCache: refreshedAuthCache,
+            workspaceName: workspaceName
         )
     }
 
@@ -132,6 +136,14 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
             throw CodexAccountError.credentialRefreshFailed("服务返回 HTTP \(http.statusCode)，请重新授权")
         }
 
+        let previousWorkspace = Self.accountID(from: document)
+        if let previousWorkspace,
+           let payload = Self.jwtPayload(accessToken),
+           let auth = payload["https://api.openai.com/auth"] as? [String: Any],
+           let refreshedWorkspace = Self.string(in: auth, keys: ["chatgpt_account_id", "account_id"]),
+           refreshedWorkspace != previousWorkspace {
+            throw CodexAccountError.workspaceMismatch
+        }
         tokens["access_token"] = accessToken
         if let idToken = Self.nonEmptyString(refreshed["id_token"]) { tokens["id_token"] = idToken }
         if let rotatedRefreshToken = Self.nonEmptyString(refreshed["refresh_token"]) {
@@ -176,7 +188,8 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
         )
         guard (200..<300).contains(accountResponse.statusCode) else { throw CodexAccountError.accountStatusUnavailable("订阅接口不可用") }
         let accountPayload = try JSONSerialization.jsonObject(with: accountResponse.data)
-        var snapshot = Self.findSubscription(in: accountPayload, matching: accountID)
+        let targetID = accountID ?? Self.accountID(from: document)
+        var snapshot = Self.findSubscription(in: accountPayload, matching: targetID)
         if snapshot.expiresAt != nil { return snapshot }
 
         let resolvedAccountID = snapshot.accountID ?? accountID ?? Self.accountID(from: document)
@@ -191,11 +204,12 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
         )
         guard (200..<300).contains(response.statusCode) else { return snapshot }
         let payload = try JSONSerialization.jsonObject(with: response.data)
-        let fallback = Self.findSubscription(in: payload, matching: resolvedAccountID)
+        let fallback = Self.findSubscription(in: payload, matching: resolvedAccountID, scoped: true)
         snapshot = SubscriptionSnapshot(
             accountID: fallback.accountID ?? snapshot.accountID,
             planType: fallback.planType ?? snapshot.planType,
-            expiresAt: fallback.expiresAt ?? snapshot.expiresAt
+            expiresAt: fallback.expiresAt ?? snapshot.expiresAt,
+            workspaceName: fallback.workspaceName ?? snapshot.workspaceName
         )
         return snapshot
     }
@@ -299,29 +313,39 @@ final class CodexAccountStatusService: CodexAccountStatusProviding {
         return nonEmptyString(auth["chatgpt_account_id"]) ?? nonEmptyString(auth["account_id"])
     }
 
-    private static func findSubscription(in value: Any, matching accountID: String?) -> SubscriptionSnapshot {
-        var candidates: [SubscriptionSnapshot] = []
-        collectSubscriptions(in: value, into: &candidates)
-        return candidates.first(where: { accountID != nil && $0.accountID == accountID })
-            ?? candidates.first(where: { $0.expiresAt != nil })
-            ?? candidates.first
-            ?? SubscriptionSnapshot(accountID: nil, planType: nil, expiresAt: nil)
-    }
-
-    private static func collectSubscriptions(in value: Any, into result: inout [SubscriptionSnapshot]) {
+    /// accounts/check 返回所有工作区；只解析目标记录，禁止回退到其他账号的订阅。
+    private static func findSubscription(in value: Any, matching accountID: String?, scoped: Bool = false) -> SubscriptionSnapshot {
         if let object = value as? [String: Any] {
-            let snapshot = SubscriptionSnapshot(
-                accountID: string(in: object, keys: ["account_id", "id"]),
-                planType: string(in: object, keys: ["plan_type", "subscription_plan"]),
-                expiresAt: date(object["active_until"] ?? object["expires_at"] ?? object["subscription_active_until"])
-            )
-            if snapshot.accountID != nil || snapshot.planType != nil || snapshot.expiresAt != nil {
-                result.append(snapshot)
+            if let accounts = object["accounts"] as? [String: Any], let accountID,
+               let record = accounts[accountID] {
+                return findSubscription(in: record, matching: accountID, scoped: true)
             }
-            for child in object.values { collectSubscriptions(in: child, into: &result) }
+            let account = object["account"] as? [String: Any] ?? object
+            let id = string(in: account, keys: ["account_id", "id"])
+                ?? string(in: object, keys: ["account_id", "id"])
+            if let id, let accountID, id != accountID { return .empty }
+            if (id != nil && id == accountID) || scoped {
+                let entitlement = object["entitlement"] as? [String: Any] ?? [:]
+                let subscription = object["subscription"] as? [String: Any] ?? [:]
+                let sources = [account, entitlement, subscription, object]
+                return SubscriptionSnapshot(
+                    accountID: id ?? accountID,
+                    planType: sources.compactMap { string(in: $0, keys: ["plan_type", "subscription_plan"]) }.first,
+                    expiresAt: sources.compactMap { date($0["active_until"] ?? $0["expires_at"] ?? $0["subscription_active_until"]) }.first,
+                    workspaceName: string(in: account, keys: ["name", "account_name", "workspace_name"])
+                )
+            }
+            for child in object.values {
+                let result = findSubscription(in: child, matching: accountID)
+                if result.accountID != nil { return result }
+            }
         } else if let array = value as? [Any] {
-            for child in array { collectSubscriptions(in: child, into: &result) }
+            for child in array {
+                let result = findSubscription(in: child, matching: accountID)
+                if result.accountID != nil { return result }
+            }
         }
+        return .empty
     }
 
     private static func jsonObject(from data: Data) throws -> [String: Any] {
@@ -416,4 +440,6 @@ private struct SubscriptionSnapshot {
     let accountID: String?
     let planType: String?
     let expiresAt: Date?
+    var workspaceName: String? = nil
+    static var empty: Self { Self(accountID: nil, planType: nil, expiresAt: nil) }
 }

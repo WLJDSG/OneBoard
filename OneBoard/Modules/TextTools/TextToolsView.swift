@@ -1,0 +1,317 @@
+import SwiftUI
+
+struct TextToolsView: View {
+    @ObservedObject var model: TextToolsViewModel
+    @State private var showSource = false
+    @ObservedObject private var providers = AIModelSwitcherViewModel.shared
+
+    @State private var inputFocused = false
+    @State private var copied = false
+    @State private var imageTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+                sidebar
+                VStack(spacing: 16) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(model.tool.rawValue).font(.system(size: 24, weight: .semibold))
+                            Text(model.tool == .ip ? "出口地址与本机网络" : model.tool.usesAI ? "选择供应商，点击处理后发送文本" : "在本机处理文本")
+                                .font(.system(size: 13)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: icon(model.tool)).font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(SettingsPalette.accent).frame(width: 40, height: 40)
+                        if model.tool != .ip {
+                            if model.busy {
+                                ProgressView().controlSize(.small)
+                                Button("取消") { model.invalidate() }.buttonStyle(.borderless)
+                            }
+                            Button { model.run() } label: {
+                                Label(model.busy ? "处理中…" : "开始处理", systemImage: "play.fill")
+                            }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty))
+                                .keyboardShortcut(.return, modifiers: .command)
+                        }
+                    }.padding(.bottom, 6)
+                    if model.tool == .ip { ipContent }
+                    else {
+                        VStack(alignment: .leading, spacing: 8) { options }
+                            .font(.system(size: 12)).controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        HSplitView {
+                            inputPane.frame(minWidth: 220).padding(.trailing, 8)
+                            outputPane.frame(minWidth: 240).padding(.leading, 8)
+                        }
+                    }
+                    if let error = model.error {
+                        Label(error, systemImage: "exclamationmark.circle").font(.caption)
+                            .foregroundStyle(.red).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 18)
+        }.background(SettingsBackdrop()).buttonStyle(SettingsActionStyle()).tint(SettingsPalette.accent)
+            .onAppear { inputFocused = model.tool != .ip }
+            .onChange(of: model.tool) { _, tool in
+                showSource = false
+                copied = false
+                inputFocused = tool != .ip
+            }
+            .onChange(of: model.providerID) { _, id in UserDefaults.standard.set(id, forKey: "textTools.aiProviderID") }
+            .task(id: model.tool) { if model.tool == .ip { await model.refreshIP() } }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceSidebarBrand()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(TextTool.allCases) { tool in
+                        if tool == .polish || tool == .jwt || tool == .ip {
+                            Text(tool == .polish ? "AI 文本" : tool == .jwt ? "开发工具" : "网络")
+                                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
+                        }
+                        WorkspaceNavigationItem(title: tool.rawValue, icon: icon(tool), selected: model.tool == tool) { model.tool = tool }
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Image(systemName: "command").font(.system(size: 11))
+                Text("OneBoard 工具箱").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            }.padding(12)
+        }.padding(14).padding(.top, 14).frame(width: 214).featureCardStyle()
+            .padding(.leading, 18).padding(.top, 18).padding(.bottom, 18)
+    }
+
+    private var inputPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("输入").font(.system(size: 12, weight: .semibold))
+                if model.input.isEmpty && model.images.isEmpty {
+                    Text(model.tool == .explainError ? "文本或报错截图" : "粘贴或输入文本")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Button {
+                    let sources = model.tool == .explainError ? ToolTextEditor.Editor.imageSources(.general) : []
+                    if sources.isEmpty { model.input = NSPasteboard.general.string(forType: .string) ?? "" }
+                    else { model.importImages(sources) }
+                    inputFocused = true
+                } label: {
+                    Label("粘贴", systemImage: "doc.on.clipboard")
+                }.buttonStyle(.borderless)
+                Button { model.input = ""; inputFocused = true } label: {
+                    Image(systemName: "trash").frame(width: 24, height: 28)
+                }.buttonStyle(.borderless).help("清空输入").accessibilityLabel("清空输入").disabled(model.input.isEmpty)
+            }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 42)
+            Divider()
+            if !model.images.isEmpty { attachmentPreviews }
+            ToolTextEditor(text: $model.input, focused: $inputFocused, imageTargeted: $imageTargeted, allowsImages: model.tool == .explainError,
+                           monospaced: !model.tool.usesAI, importImages: { model.importImages($0) })
+                .padding(10).id(model.tool).accessibilityLabel("工具输入")
+            if imageTargeted { Label("松开以添加报错截图", systemImage: "photo.badge.plus").font(.caption).foregroundStyle(FeaturePalette.accent).padding(8) }
+            if model.tool == .explainError { attachments }
+            Divider()
+            HStack {
+                Text("\(model.input.count) 字符").monospacedDigit()
+                Spacer()
+                Text("⌘↩ 处理")
+            }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 30)
+        }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder((inputFocused || imageTargeted) ? FeaturePalette.accent.opacity(0.45) : FeaturePalette.border))
+    }
+
+    private var attachmentPreviews: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(model.images) { attachment in
+                    VStack(alignment: .leading, spacing: 5) {
+                        ZStack(alignment: .topTrailing) {
+                            if let image = NSImage(data: attachment.data) {
+                                Image(nsImage: image).resizable().scaledToFit().frame(width: 100, height: 100)
+                            }
+                            Button { model.images.removeAll { $0.id == attachment.id } } label: {
+                                Image(systemName: "xmark.circle.fill").font(.system(size: 18))
+                                    .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.8)).padding(4)
+                            }.buttonStyle(.plain).help("移除图片").accessibilityLabel("移除图片")
+                        }.background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SettingsPalette.border))
+                        Text(attachment.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).frame(width: 100)
+                    }
+                }
+            }.padding(12)
+        }.frame(height: 144)
+    }
+
+    private var attachments: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { chooseImages() } label: { Label("添加图片", systemImage: "photo.badge.plus") }.buttonStyle(.borderless)
+                if model.loadingImages { ProgressView().controlSize(.mini) }
+                Spacer()
+                Text("可拖入或粘贴图片 · 最多 4 张").foregroundStyle(.secondary)
+            }.font(.system(size: 10))
+            if !model.images.isEmpty { Text("图片会发送给所选模型，请使用支持识图的模型").font(.system(size: 10)).foregroundStyle(.secondary) }
+        }.padding(10)
+    }
+
+    private func chooseImages() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        model.importImages(panel.urls.map(ToolImageSource.file))
+    }
+
+    private var outputPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("结果").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if model.tool.usesAI || model.tool == .json { Toggle("原文", isOn: $showSource).toggleStyle(.checkbox).controlSize(.small) }
+                Button {
+                    ToolResultWindowController.shared.open(tool: model.tool, output: model.output)
+                } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 30, height: 30) }
+                    .buttonStyle(SettingsActionStyle()).help("放大查看").accessibilityLabel("放大查看结果").disabled(model.output.isEmpty)
+                Button {
+                    copy(model.output)
+                    withAnimation(reduceMotion ? nil : InterfaceMotion.feedback) { copied = true }
+                } label: { Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc") }
+                    .buttonStyle(.borderless).disabled(model.output.isEmpty)
+            }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 42)
+            Divider()
+            ZStack {
+                if model.output.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: model.busy ? "text.badge.ellipsis" : "doc.text")
+                            .font(.system(size: 24, weight: .light)).foregroundStyle(.tertiary)
+                        Text(model.busy ? "正在处理文本" : "处理后在这里查看结果")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ToolResultContent(tool: model.tool, output: model.output, showSource: showSource)
+                }
+            }
+            Divider()
+            HStack {
+                Text(!showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本").foregroundStyle(.secondary)
+                Spacer()
+                Button("用作输入") { model.input = model.output; inputFocused = true }
+                    .buttonStyle(.borderless).disabled(model.output.isEmpty)
+            }.font(.system(size: 10)).padding(.horizontal, 12).frame(height: 30)
+        }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
+            .onChange(of: model.output) { _, _ in copied = false }
+    }
+
+    @ViewBuilder private var options: some View {
+        if model.tool.usesAI {
+            Picker("AI 配置", selection: $model.providerID) {
+                Text("请选择供应商").tag("")
+                ForEach(providers.profiles.filter { $0.kind == .custom && providers.hasSavedAPIKey(for: $0) }) { profile in
+                    Text("\(profile.title) · \(profile.model)").tag(profile.id.uuidString)
+                }
+            }
+        } else if model.tool == .json {
+            Toggle("压缩为一行", isOn: $model.compactJSON)
+        } else if model.tool == .timestamp {
+            HStack {
+                Picker("输入单位", selection: $model.unit) { ForEach(TimestampUnit.allCases) { Text($0.rawValue).tag($0) } }
+                Toggle("UTC 时区", isOn: $model.useUTC)
+                Button("当前时间") { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
+            }
+            Text("日期格式：yyyy-MM-dd HH:mm:ss 或 ISO 8601；默认使用本机时区").font(.caption).foregroundStyle(.secondary)
+        } else if model.tool == .crypto {
+            CryptoOptionsView(model: model)
+        } else if model.tool == .jwt {
+            Toggle("验证签名", isOn: $model.jwtVerify)
+            if model.jwtVerify {
+                Picker("预期算法", selection: $model.jwtAlgorithm) {
+                    ForEach(JWTAlgorithm.allCases) { Text($0.rawValue).tag($0) }
+                }
+                if model.jwtAlgorithm.hmac {
+                    HStack {
+                        SecureField("共享密钥", text: $model.key)
+                        Picker("密钥格式", selection: $model.cryptoOptions.keyFormat) { ForEach(BinaryFormat.allCases) { Text($0.rawValue).tag($0) } }
+                    }
+                } else {
+                    TextEditor(text: $model.key).font(.system(.caption, design: .monospaced)).frame(height: 64)
+                        .accessibilityLabel("验签公钥 PEM 或 DER Base64")
+                }
+            }
+        }
+    }
+
+    private func icon(_ tool: TextTool) -> String {
+        switch tool {
+        case .polish: return "pencil.line"
+        case .summarize: return "text.alignleft"
+        case .explainError: return "exclamationmark.bubble"
+        case .jwt: return "checkmark.shield"
+        case .json: return "curlybraces"
+        case .timestamp: return "clock"
+        case .crypto: return "lock"
+        case .ip: return "network"
+        }
+    }
+
+    private var ipContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("当前网络").font(.headline)
+                    Spacer()
+                    if model.networkBusy { ProgressView().controlSize(.small) }
+                    Button("刷新") { Task { await model.refreshIP() } }.disabled(model.networkBusy)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("公网出口 IP", systemImage: "globe").font(.system(size: 13, weight: .semibold))
+                    if let info = model.publicIP {
+                        HStack {
+                            Text(info.ip).font(.system(size: 24, weight: .medium, design: .monospaced)).textSelection(.enabled)
+                            Spacer(); Button("复制") { copy(info.ip) }
+                        }
+                        Divider()
+                        networkRow("IP 归属地", info.location)
+                        networkRow("运营商", info.connection?.isp)
+                        networkRow("网络组织", info.connection?.org)
+                        networkRow("ASN", info.connection?.asn.map { "AS\($0)" })
+                        networkRow("时区", info.timezone?.id)
+                        if let date = model.networkUpdatedAt { Text("更新于 \(date.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary) }
+                    } else { Text(model.networkBusy ? "正在查询出口地址…" : "公网信息暂不可用").foregroundStyle(.secondary) }
+                    if let error = model.networkError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                    Text("通过 ipwho.is 查询本次请求的出口和 IP 归属地；VPN / 代理可能影响结果，归属地不代表设备的精确位置。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(16).featureCardStyle()
+                Text("局域网与本机接口").font(.headline)
+                Text("包含活动接口的 IPv4 / IPv6；隧道与回环地址单独标识。").font(.caption).foregroundStyle(.secondary)
+                ForEach(model.addresses) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(item.interface) · \(item.isIPv6 ? "IPv6" : "IPv4") · \(item.interface == "lo0" ? "回环" : item.interface.hasPrefix("utun") ? "隧道" : "本机接口")").font(.caption).foregroundStyle(.secondary)
+                            Text(item.address).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+                        }
+                        Spacer(); Button("复制") { copy(item.address) }
+                    }.padding(12).featureCardStyle()
+                }
+                if model.addresses.isEmpty { Text("暂无可显示的本机地址").foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func networkRow(_ title: String, _ value: String?) -> some View {
+        HStack(alignment: .top) {
+            Text(title).foregroundStyle(.secondary).frame(width: 76, alignment: .leading)
+            Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? "未提供").textSelection(.enabled)
+            Spacer()
+        }.font(.system(size: 12))
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

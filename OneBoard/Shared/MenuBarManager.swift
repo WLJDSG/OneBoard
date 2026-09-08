@@ -19,6 +19,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private var activeMenu: NSMenu?
     private var clipboardFloatingWindow: NSPanel?
     private var clipboardGlobalMouseMonitor: Any?
+    private var clipboardLocalPasteTarget: ClipboardLocalPasteTarget?
     private var clipboardAppDeactivateObserver: NSObjectProtocol?
     private var clipboardTargetApplication: NSRunningApplication?
     private var gatewayPanel: NSPanel?
@@ -92,6 +93,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.addItem(NSMenuItem.sectionHeader(title: "日常工具"))
         menu.addItem(actionItem("截图…", icon: "camera.viewfinder", action: #selector(captureScreenshot)))
         menu.addItem(actionItem("翻译…", icon: "globe", action: #selector(openTranslation)))
+        menu.addItem(actionItem("文本与开发工具…", icon: "curlybraces", action: #selector(openTextTools)))
+        menu.addItem(actionItem("本机 IP 地址…", icon: "network", action: #selector(openLocalIP)))
         menu.addItem(actionItem("剪贴板历史…", icon: "doc.on.clipboard", action: #selector(openClipboard)))
         menu.addItem(actionItem("文件暂存区…", icon: "tray.full", action: #selector(openFileShelf)))
         let desktop = NSMenuItem(title: "在桌面新建文件", action: nil, keyEquivalent: "")
@@ -152,6 +155,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @objc private func openTranslation() {
         Task { @MainActor in TranslationPanelWindowManager.shared.show(sourceText: "") }
     }
+
+    @objc private func openTextTools() { Task { @MainActor in TextToolsWindowManager.shared.show() } }
+    @objc private func openLocalIP() { Task { @MainActor in TextToolsWindowManager.shared.show(tool: .ip) } }
 
     @objc private func openClipboard() {
         Task { @MainActor in showClipboardAsFloatingWindow() }
@@ -277,7 +283,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         } else {
             for profile in profiles {
                 let item = NSMenuItem(
-                    title: profile.title,
+                    title: profile.displayTitle,
                     action: #selector(selectCodexAccount(_:)),
                     keyEquivalent: ""
                 )
@@ -656,12 +662,15 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     // MARK: - 浮动剪贴板窗口
 
+    @MainActor
     func showClipboardAsFloatingWindow() {
         if let existing = clipboardFloatingWindow, existing.isVisible {
             closeClipboardFloatingWindow(); return
         }
         let frontmostApplication = NSWorkspace.shared.frontmostApplication
-        clipboardTargetApplication = frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : frontmostApplication
+        let isOwnApplication = frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        clipboardLocalPasteTarget = isOwnApplication ? ClipboardLocalPasteTarget(window: NSApp.keyWindow) : nil
+        clipboardTargetApplication = isOwnApplication ? nil : frontmostApplication
 
         let hostingView = ClipboardTrackingHostingView(
             rootView: ClipboardPopoverView(),
@@ -706,6 +715,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func closeClipboardFloatingWindow() {
+        clipboardLocalPasteTarget = nil
         clipboardFloatingWindow?.close()
         clipboardFloatingWindow = nil
         if let monitor = clipboardGlobalMouseMonitor {
@@ -716,6 +726,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             NotificationCenter.default.removeObserver(observer)
             clipboardAppDeactivateObserver = nil
         }
+    }
+
+    @MainActor
+    func localActionForClipboardPaste() -> (() -> Void)? {
+        guard let target = clipboardLocalPasteTarget else { return nil }
+        return { target.paste() }
     }
 
     func targetApplicationForClipboardPaste() -> NSRunningApplication? {

@@ -7,16 +7,21 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
     var session: URLSession = .shared
 
     func translate(_ text: String, from sourceLanguage: String?, to targetLanguage: String) async throws -> String {
+        try await complete(prompt: Self.translationPrompt(text, source: sourceLanguage, target: targetLanguage))
+    }
+
+    func complete(prompt: String, images: [AIImageAttachment] = []) async throws -> String {
         guard let id = providerID,
               let profile = AIProviderStore.shared.profiles.first(where: { $0.id == id && $0.kind == .custom }) else {
             throw TranslationServiceError.translationFailed("请先选择已添加的 API Key")
         }
         let key = try SQLiteAIProviderSecretVault().load(for: profile.id)
-        let request = try Self.request(profile: profile, key: key, text: text, source: sourceLanguage, target: targetLanguage)
+        let request = try Self.request(profile: profile, key: key, prompt: prompt, images: images)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw TranslationServiceError.translationFailed("\(profile.title) 翻译失败（HTTP \(code)），请检查模型和 API Key 权限")
+            let hint = images.isEmpty ? "请检查模型和 API Key 权限" : "请确认所选模型支持图片输入，或移除图片后重试"
+            throw TranslationServiceError.translationFailed("\(profile.title) 请求失败（HTTP \(code)），\(hint)")
         }
         let format = profile.apiFormat ?? .recommendedValue(for: profile.client, baseURL: profile.baseURL)
         let result = try Self.parse(data, format: format)
@@ -29,11 +34,18 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
     }
 
     static func request(profile: AIProviderProfile, key: String, text: String, source: String?, target: String) throws -> URLRequest {
+        try request(profile: profile, key: key, prompt: translationPrompt(text, source: source, target: target))
+    }
+
+    private static func translationPrompt(_ text: String, source: String?, target: String) -> String {
+        "Translate the following text from \(source ?? "auto-detected language") to \(target). Return only the translation, without explanations.\n\n\(text)"
+    }
+
+    static func request(profile: AIProviderProfile, key: String, prompt: String, images: [AIImageAttachment] = []) throws -> URLRequest {
         guard !key.isEmpty else { throw TranslationServiceError.missingAPIKey }
         let model = profile.model.replacingOccurrences(of: "[1M]", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw TranslationServiceError.translationFailed("请先为该供应商配置默认模型") }
         let format = profile.apiFormat ?? .recommendedValue(for: profile.client, baseURL: profile.baseURL)
-        let prompt = "Translate the following text from \(source ?? "auto-detected language") to \(target). Return only the translation, without explanations.\n\n\(text)"
         var body: [String: Any]
         switch format {
         case .openAIChat:
@@ -44,6 +56,22 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
             body = ["model": model, "messages": [["role": "user", "content": prompt]], "max_tokens": profile.maxOutputTokens ?? 4096, "stream": false]
         case .geminiNative:
             body = ["contents": [["role": "user", "parts": [["text": prompt]]]]]
+        }
+        if !images.isEmpty {
+            switch format {
+            case .openAIChat:
+                let content: [[String: Any]] = [["type": "text", "text": prompt]] + images.map { ["type": "image_url", "image_url": ["url": $0.dataURL]] }
+                body["messages"] = [["role": "user", "content": content]]
+            case .openAIResponses:
+                let content: [[String: Any]] = [["type": "input_text", "text": prompt]] + images.map { ["type": "input_image", "image_url": $0.dataURL] }
+                body["input"] = [["role": "user", "content": content]]
+            case .anthropic:
+                let content: [[String: Any]] = images.map { ["type": "image", "source": ["type": "base64", "media_type": $0.mimeType, "data": $0.data.base64EncodedString()]] } + [["type": "text", "text": prompt]]
+                body["messages"] = [["role": "user", "content": content]]
+            case .geminiNative:
+                let parts: [[String: Any]] = [["text": prompt]] + images.map { ["inlineData": ["mimeType": $0.mimeType, "data": $0.data.base64EncodedString()]] }
+                body["contents"] = [["role": "user", "parts": parts]]
+            }
         }
         guard let url = AIEndpointResolver.requestURL(baseURL: profile.baseURL, format: format, model: model,
                                                       legacyFullURL: profile.isFullURL == true) else {
@@ -66,7 +94,8 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
         }
         if let raw = profile.requestBodyOverridesJSON?.data(using: .utf8),
            let overrides = try JSONSerialization.jsonObject(with: raw) as? [String: Any] {
-            body.merge(overrides) { _, value in value }
+            // 内容由本次输入负责，防止高级参数把附件或正文覆盖掉。
+            body.merge(overrides.filter { !["messages", "input", "contents"].contains($0.key) }) { _, value in value }
         }
         // 翻译解析为非流式，避免供应商配置中的 stream 覆盖导致无法解析。
         if format != .geminiNative { body["stream"] = false }
@@ -78,7 +107,7 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
     struct Usage { var input: Int64; var output: Int64; var read: Int64; var creation: Int64 }
     static func parse(_ data: Data, format: AIUpstreamAPIFormat) throws -> (text: String, usage: Usage?) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw TranslationServiceError.translationFailed("翻译响应格式无效")
+            throw TranslationServiceError.translationFailed("AI 响应格式无效")
         }
         func texts(_ blocks: [[String: Any]]) -> String { blocks.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined() }
         let text: String
@@ -95,7 +124,7 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
             text = texts((first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? [])
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw TranslationServiceError.translationFailed("供应商未返回翻译正文")
+            throw TranslationServiceError.translationFailed("供应商未返回正文")
         }
         let raw = root[format == .geminiNative ? "usageMetadata" : "usage"] as? [String: Any]
         let usage = raw.map { u -> Usage in

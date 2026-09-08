@@ -76,6 +76,7 @@ final class CodexAccountViewModel: ObservableObject {
             authorizationURL = nil
             statusMessage = "已授权并保存 \(profile.title)"
             refreshState()
+            await refreshAccountStatus(id: profile.id)
             return true
         } catch {
             oauthAuthorizer.cancel()
@@ -115,14 +116,21 @@ final class CodexAccountViewModel: ObservableObject {
         guard refreshingAccountIDs.isEmpty else { return }
         for profile in profiles {
             guard !Task.isCancelled else { return }
-            refreshingAccountIDs.insert(profile.id)
-            do {
-                _ = try await service.refreshAccountStatus(id: profile.id)
-            } catch {
-                // 单账号失败保留在账号行，不能阻断其他账号刷新。
-            }
-            refreshingAccountIDs.remove(profile.id)
+            await refreshAccountStatus(id: profile.id)
+        }
+    }
+
+    func refreshAccountStatus(id: UUID) async {
+        guard refreshingAccountIDs.insert(id).inserted else { return }
+        defer {
+            refreshingAccountIDs.remove(id)
             refreshState()
+        }
+        do {
+            _ = try await service.refreshAccountStatus(id: id)
+        } catch {
+            // 服务层保留旧快照和错误；授权成功不因额度请求失败而回滚。
+            statusMessage = error.localizedDescription
         }
     }
 

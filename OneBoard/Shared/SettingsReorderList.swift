@@ -16,6 +16,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     let items: [Item]
     let title: (Item) -> String
     let onCommit: ([UUID]) -> Void
+    var showsSeparators = false
     @ViewBuilder let content: (Item) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draggedID: UUID?
@@ -29,6 +30,9 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     var body: some View {
         VStack(spacing: 16) {
             ForEach(ordered) { item in
+                if showsSeparators, item.id != ordered.first?.id {
+                    Divider().padding(.vertical, 8)
+                }
                 HStack(alignment: .top, spacing: 8) {
                     SettingsReorderHandle(title: title(item), id: item.id, onBegin: {
                         previewIDs = items.map(\.id)

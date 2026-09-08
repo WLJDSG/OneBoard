@@ -9,6 +9,9 @@ final class DatabaseManager {
 
     private init() {}
 
+    /// 测试可注入独立数据库，避免触碰用户数据。
+    init(queue: DatabaseQueue) { self.dbQueue = queue }
+
     /// 获取数据库队列
     var queue: DatabaseQueue {
         get throws {
@@ -44,6 +47,9 @@ final class DatabaseManager {
 
         migrator.registerMigration("v6_ai_usage_events") { db in
             try AIUsageStore.migrate(db)
+        }
+        migrator.registerMigration("v7_clipboard_templates") { db in
+            try ClipboardTemplateStore.migrate(db)
         }
         try migrator.migrate(queue)
         try secureDatabaseFiles(at: dbPath)

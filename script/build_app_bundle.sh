@@ -13,6 +13,8 @@ HELPERS_DIR="$CONTENTS_DIR/Helpers"
 PROXY_MANIFEST="$ROOT_DIR/ProxySidecar/Cargo.toml"
 PROXY_BINARY="$ROOT_DIR/ProxySidecar/target/release/oneboard-ai-proxy"
 
+bash "$ROOT_DIR/script/build_crypto_library.sh"
+
 echo "Building embedded AI proxy..."
 if [ ! -x "$PROXY_BINARY" ] \
     || [ "$PROXY_MANIFEST" -nt "$PROXY_BINARY" ] \
@@ -44,6 +46,7 @@ cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
 mkdir -p "$RESOURCES_DIR/ThirdPartyNotices"
 cp "$ROOT_DIR/ThirdPartyNotices/CC-Switch-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/CC-Switch-LICENSE.txt"
+cp "$ROOT_DIR/ThirdPartyNotices/OpenSSL-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/OpenSSL-LICENSE.txt"
 cp "$ROOT_DIR/ThirdPartyNotices/LunarSwift-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/LunarSwift-LICENSE.txt"
 
 # --- Finder Sync Extension ---

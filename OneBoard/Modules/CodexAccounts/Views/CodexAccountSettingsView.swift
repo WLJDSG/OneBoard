@@ -9,7 +9,7 @@ struct CodexAccountSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("已保存 \(viewModel.profiles.count) 个账号").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("已保存 \(viewModel.profiles.count) 个账号 / 工作区").font(.system(size: 13)).foregroundStyle(.secondary)
                 Spacer()
                 Button { isAddingAccount = true } label: { Label("添加账号", systemImage: "plus") }
                     .buttonStyle(SettingsActionStyle(prominent: true))
@@ -17,7 +17,7 @@ struct CodexAccountSettingsView: View {
             SettingsForm {
                 Section {
                     LabeledContent("Codex 状态", value: viewModel.isCodexRunning ? "正在运行" : "未运行")
-                    LabeledContent("当前账号", value: viewModel.activeProfile?.title ?? "尚未保存")
+                    LabeledContent("当前账号", value: viewModel.activeProfile?.displayTitle ?? "尚未保存")
                     LabeledContent("登录凭据", value: viewModel.hasCurrentAuthCache ? "已检测到" : "未检测到")
 
                     if viewModel.activeProfile != nil {
@@ -29,7 +29,7 @@ struct CodexAccountSettingsView: View {
                 } header: {
                     Text("账号授权")
                 } footer: {
-                    Text("填写账号邮箱后打开 Codex 官方授权页。OneBoard 不会读取或保存密码和验证码。")
+                    Text("填写账号邮箱后打开 Codex 官方授权页。同一邮箱可添加多个工作区，分别保存凭据与额度。OneBoard 不会读取或保存密码和验证码。")
                 }
 
                 Section {
@@ -37,7 +37,7 @@ struct CodexAccountSettingsView: View {
                         Text("还没有保存 Codex 账号")
                             .foregroundColor(SettingsPalette.muted)
                     } else {
-                        SettingsReorderList(items: viewModel.profiles, title: { $0.title }, onCommit: { viewModel.reorderAccounts($0) }) { profile in
+                        SettingsReorderList(items: viewModel.profiles, title: { $0.displayTitle }, onCommit: { viewModel.reorderAccounts($0) }, showsSeparators: true) { profile in
                             accountRow(profile)
                         }
                     }
@@ -78,7 +78,10 @@ struct CodexAccountSettingsView: View {
                     .padding(.horizontal)
             }
         }
-        .onAppear { viewModel.refreshState() }
+        .task {
+            viewModel.refreshState()
+            await viewModel.refreshAllAccountStatuses()
+        }
         .sheet(isPresented: $isAddingAccount) {
             CodexOAuthAccountView(
                 viewModel: viewModel,
@@ -143,6 +146,12 @@ struct CodexAccountSettingsView: View {
                             .font(.caption)
                             .foregroundColor(SettingsPalette.muted)
                     }
+                    Label(profile.workspaceLabel, systemImage: "building.2")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(SettingsPalette.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                        .help(profile.accountID ?? "请在官方授权页面选择工作区")
                     Text("凭据更新于 \(profile.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption)
                         .foregroundColor(SettingsPalette.muted)
@@ -177,6 +186,22 @@ struct CodexAccountSettingsView: View {
                 .disabled(viewModel.isSwitching)
             }
 
+            if profile.status?.fiveHour == nil && profile.status?.weekly == nil {
+                HStack(spacing: 8) {
+                    Label(quotaPlaceholder(profile), systemImage: "chart.bar")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsPalette.muted)
+                    Spacer()
+                    Button("刷新") {
+                        Task { await viewModel.refreshAccountStatus(id: profile.id) }
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(viewModel.refreshingAccountIDs.contains(profile.id))
+                }
+                .padding(12)
+                .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            }
+
             if let status = profile.status {
                 HStack(spacing: 18) {
                     if let window = status.fiveHour { usageMeter(title: "5 小时", window: window) }
@@ -187,7 +212,7 @@ struct CodexAccountSettingsView: View {
                     Label(subscriptionText(status.subscriptionActiveUntil), systemImage: "calendar")
                     Label(resetCreditText(status.resetCreditsAvailable), systemImage: "arrow.counterclockwise.circle")
                     Spacer()
-                    Text("更新于 \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                    Text("\(profile.statusError == nil ? "更新于" : "上次成功") \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
                 }
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)
@@ -201,15 +226,23 @@ struct CodexAccountSettingsView: View {
         }
     }
 
+    private func quotaPlaceholder(_ profile: CodexAccountProfile) -> String {
+        if viewModel.refreshingAccountIDs.contains(profile.id) { return "正在读取额度…" }
+        if profile.statusError != nil { return "额度读取失败，请重试" }
+        if profile.status != nil { return "服务端未返回可展示的额度窗口" }
+        return "尚未获取额度"
+    }
+
     private func usageMeter(title: String, window: CodexUsageWindowSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.caption.weight(.semibold))
                 Spacer()
-                Text("\(window.remainingPercent)%")
+                Text("剩余 \(window.remainingPercent)%")
                     .font(.caption.monospacedDigit())
             }
             ProgressView(value: Double(window.remainingPercent), total: 100)
+                .tint(SettingsPalette.accent)
             Text(window.resetAt.map { "重置：\($0.formatted(date: .abbreviated, time: .shortened))" } ?? "重置时间未知")
                 .font(.caption2)
                 .foregroundColor(SettingsPalette.muted)

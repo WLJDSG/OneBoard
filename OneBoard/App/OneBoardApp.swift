@@ -160,19 +160,7 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 21))
-                        .foregroundStyle(SettingsPalette.onAccent)
-                        .frame(width: 42, height: 42)
-                        .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("OneBoard").font(.system(size: 18, weight: .bold))
-                        Text("你的桌面工作空间").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 22)
+                WorkspaceSidebarBrand()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {

@@ -28,7 +28,18 @@ final class CodexAccountService {
     }
 
     var profiles: [CodexAccountProfile] { store.profiles }
-    var activeAccountID: UUID? { store.activeAccountID }
+    var activeAccountID: UUID? {
+        // Codex 自身也能切换工作区，当前标记不能只信上次保存的 UUID。
+        guard let data = try? authCacheFile.read() else { return store.activeAccountID }
+        let identity = CodexCredentialIdentity(data)
+        guard identity.accountID != nil else { return store.activeAccountID }
+        return profiles.first { profile in
+            let workspace = CodexCredentialIdentity.clean(profile.accountID)
+                ?? (try? vault.load(for: profile.id)).flatMap { CodexCredentialIdentity($0).accountID }
+            guard let workspace, workspace == identity.accountID else { return false }
+            return identity.email == nil || identity.email == CodexCredentialIdentity.clean(profile.email)?.lowercased()
+        }?.id
+    }
     var pendingAccountID: UUID? { store.pendingAccountID }
     var isCodexRunning: Bool { applicationLifecycle.isRunning }
     var hasCurrentAuthCache: Bool { authCacheFile.exists }
@@ -58,9 +69,20 @@ final class CodexAccountService {
             throw CodexAccountError.oauthAccountMismatch(expected: expected, actual: actual)
         }
 
-        if var existing = profiles.first(where: { $0.email?.lowercased() == actual }) {
+        let workspaceID = CodexCredentialIdentity.clean(credential.accountID)
+            ?? CodexCredentialIdentity(credential.authCache).accountID
+        guard workspaceID != nil else { throw CodexAccountError.oauthInvalidResponse }
+        let sameEmail = profiles.filter { CodexCredentialIdentity.clean($0.email)?.lowercased() == actual }
+        // 旧记录缺少元数据时从其凭据恢复身份，不能仅凭邮箱覆盖未知工作区。
+        let existingProfile = sameEmail.first { profile in
+            let savedID = CodexCredentialIdentity.clean(profile.accountID)
+                ?? (try? vault.load(for: profile.id)).flatMap { CodexCredentialIdentity($0).accountID }
+            return workspaceID != nil && savedID == workspaceID
+        }
+        if var existing = existingProfile {
             try vault.save(credential.authCache, for: existing.id)
-            existing.accountID = credential.accountID
+            existing.accountID = workspaceID
+            existing.statusError = nil
             existing.planType = credential.planType
             existing.updatedAt = now()
             store.update(existing)
@@ -70,7 +92,7 @@ final class CodexAccountService {
         var profile = CodexAccountProfile(
             title: credential.email,
             email: credential.email,
-            accountID: credential.accountID,
+            accountID: workspaceID,
             planType: credential.planType,
             createdAt: now(),
             updatedAt: now()
@@ -98,6 +120,7 @@ final class CodexAccountService {
             throw CodexAccountError.authCacheNotSaved
         }
         let data = try authCacheFile.read()
+        guard CodexCredentialIdentity(data).matches(profile) else { throw CodexAccountError.workspaceMismatch }
         try vault.save(data, for: activeID)
         profile.updatedAt = now()
         store.update(profile)
@@ -110,18 +133,22 @@ final class CodexAccountService {
         }
         let savedData = try vault.load(for: id)
         var data = savedData
+        profile.accountID = CodexCredentialIdentity.clean(profile.accountID) ?? CodexCredentialIdentity(savedData).accountID
         // 当前账号以 Codex auth.json 为最新权威；读取后同步回 OneBoard SQLite，
         // 这样 Codex 自己完成过 token 轮换时不会继续使用旧 refresh token。
-        if activeAccountID == id, authCacheFile.exists {
-            let currentData = try authCacheFile.read()
+        let currentData = authCacheFile.exists ? try authCacheFile.read() : nil
+        let isCurrentWorkspace = currentData.map {
+            CodexCredentialIdentity($0).matches(profile) && (profile.accountID != nil || activeAccountID == id)
+        } ?? false
+        if isCurrentWorkspace, let currentData {
             try validateAuthCache(currentData)
             data = currentData
-            if currentData != savedData {
-                try vault.save(currentData, for: id)
+            if data != savedData {
+                try vault.save(data, for: id)
                 profile.updatedAt = now()
             }
         }
-        let canRefreshCredential = activeAccountID != id || !isCodexRunning
+        let canRefreshCredential = !isCurrentWorkspace || !isCodexRunning
 
         do {
             let result = try await statusProvider.refreshStatus(
@@ -130,12 +157,15 @@ final class CodexAccountService {
                 allowCredentialRefresh: canRefreshCredential
             )
             if let refreshed = result.refreshedAuthCache {
+                guard CodexCredentialIdentity(refreshed).matches(profile) else { throw CodexAccountError.workspaceMismatch }
                 try vault.save(refreshed, for: id)
-                if activeAccountID == id {
+                if isCurrentWorkspace, let current = try? authCacheFile.read(),
+                   current == data {
                     try authCacheFile.replace(with: refreshed)
                 }
                 profile.updatedAt = now()
             }
+            profile.workspaceName = result.workspaceName ?? profile.workspaceName
             profile.planType = result.planType ?? profile.planType
             profile.status = result.status
             profile.statusError = nil
@@ -157,10 +187,11 @@ final class CodexAccountService {
     }
 
     func requestSwitch(to targetID: UUID) async throws -> CodexAccountSwitchOutcome {
-        guard profiles.contains(where: { $0.id == targetID }) else {
+        guard let target = profiles.first(where: { $0.id == targetID }) else {
             throw CodexAccountError.accountNotFound
         }
-        if activeAccountID == targetID {
+        if activeAccountID == targetID,
+           let current = try? authCacheFile.read(), CodexCredentialIdentity(current).matches(target) {
             store.pendingAccountID = nil
             return .alreadyActive
         }
@@ -168,9 +199,11 @@ final class CodexAccountService {
         // 关闭 Codex 前就加载并校验目标凭据，避免无效请求影响当前会话。
         let storedTargetData = try vault.load(for: targetID)
         try validateAuthCache(storedTargetData)
+        guard CodexCredentialIdentity(storedTargetData).matches(target) else { throw CodexAccountError.workspaceMismatch }
         // 切换前自动续期目标凭据。此时目标账号尚未交给 Codex，不会与当前账号争用凭据。
         let targetData = try await statusProvider.prepareCredential(storedTargetData)
         try validateAuthCache(targetData)
+        guard CodexCredentialIdentity(targetData).matches(target) else { throw CodexAccountError.workspaceMismatch }
         if targetData != storedTargetData {
             try vault.save(targetData, for: targetID)
             if var profile = profiles.first(where: { $0.id == targetID }) {
@@ -197,7 +230,10 @@ final class CodexAccountService {
         if let activeID = activeAccountID {
             if authCacheFile.exists {
                 let currentData = try authCacheFile.read()
-                try vault.save(currentData, for: activeID)
+                if let profile = profiles.first(where: { $0.id == activeID }),
+                   CodexCredentialIdentity(currentData).matches(profile) {
+                    try vault.save(currentData, for: activeID)
+                }
             }
         }
 

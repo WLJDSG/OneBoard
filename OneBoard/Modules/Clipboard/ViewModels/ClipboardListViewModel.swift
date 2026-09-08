@@ -8,6 +8,9 @@ import Combine
 final class ClipboardListViewModel: ObservableObject {
     @Published var entries: [ClipboardEntry] = []
     @Published var searchText: String = ""
+    @Published var favoritesOnly = false
+    @Published var errorMessage: String?
+    private var loadGeneration = 0
     @Published var isSearching: Bool = false
     @Published var selectedEntry: ClipboardEntry?
 
@@ -42,16 +45,20 @@ final class ClipboardListViewModel: ObservableObject {
     // MARK: - 数据加载
 
     func loadEntries() async {
+        loadGeneration += 1
+        let generation = loadGeneration, query = searchText, favorites = favoritesOnly
         let effectiveMax = maxItems > 0 ? maxItems : Constants.defaultMaxClipboardItems
-
         do {
-            if searchText.isEmpty {
-                entries = try await repository.fetchAll(limit: effectiveMax).filter(isSupportedEntry)
-            } else {
-                entries = try await repository.search(query: searchText, limit: effectiveMax).filter(isSupportedEntry)
-            }
+            let loaded: [ClipboardEntry]
+            if favorites { loaded = try await repository.fetchFavorites(query: query) }
+            else if query.isEmpty { loaded = try await repository.fetchAll(limit: effectiveMax) }
+            else { loaded = try await repository.search(query: query, limit: effectiveMax) }
+            guard generation == loadGeneration else { return }
+            entries = loaded.filter(isSupportedEntry)
+            errorMessage = nil
         } catch {
-            print("[ClipboardListViewModel] 加载失败: \(error)")
+            guard generation == loadGeneration else { return }
+            errorMessage = "加载失败：" + error.localizedDescription
         }
     }
 
@@ -62,19 +69,9 @@ final class ClipboardListViewModel: ObservableObject {
     // MARK: - 搜索
 
     func performSearch() async {
-        guard !searchText.trimmingCharacters(in: .whitespaces).isEmpty else {
-            await loadEntries()
-            return
-        }
-
         isSearching = true
-        defer { isSearching = false }
-
-        do {
-            entries = try await repository.search(query: searchText).filter(isSupportedEntry)
-        } catch {
-            print("[ClipboardListViewModel] 搜索失败: \(error)")
-        }
+        await loadEntries()
+        isSearching = false
     }
 
     func clearSearch() {
@@ -90,7 +87,7 @@ final class ClipboardListViewModel: ObservableObject {
             try await repository.togglePin(id: id)
             await loadEntries()
         } catch {
-            print("[ClipboardListViewModel] 置顶切换失败: \(error)")
+            errorMessage = "收藏失败：" + error.localizedDescription
         }
     }
 
@@ -135,7 +132,6 @@ final class ClipboardListViewModel: ObservableObject {
 
     /// 将条目内容写入剪贴板（不执行粘贴操作）
     private func writeToPasteboard(_ entry: ClipboardEntry) {
-        print("[ViewModel] writeToPasteboard: contentType=\(entry.contentType), plainText=\(entry.plainText?.prefix(50) ?? "nil")..., dataSize=\(entry.data.count)")
 
         guard let contentType = entry.contentTypeEnum else {
             print("[ViewModel] ⚠️ 无法解析 contentType: \(entry.contentType)")

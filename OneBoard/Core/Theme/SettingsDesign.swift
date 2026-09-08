@@ -136,15 +136,23 @@ struct SettingsNavigationItem: View {
     let tab: SettingsTab
     let selected: Bool
     let action: () -> Void
+    var body: some View { WorkspaceNavigationItem(title: tab.title, icon: tab.systemImage, selected: selected, action: action) }
+}
+
+struct WorkspaceNavigationItem: View {
+    let title: String
+    let icon: String
+    let selected: Bool
+    let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button(action: action) {
             HStack(spacing: 11) {
-                Image(systemName: tab.systemImage)
+                Image(systemName: icon)
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 22)
-                Text(tab.title).font(.system(size: 13, weight: selected ? .semibold : .medium))
+                Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 if selected {
@@ -194,5 +202,21 @@ struct SettingsFieldStyle: LabeledContentStyle {
             Spacer(minLength: 20)
             configuration.content.foregroundStyle(.secondary)
         }
+    }
+}
+
+/// 设置页和工具箱共用品牌区，避免分别维护两种窗口语言。
+struct WorkspaceSidebarBrand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up.fill")
+                .font(.system(size: 21)).foregroundStyle(SettingsPalette.onAccent)
+                .frame(width: 42, height: 42)
+                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("OneBoard").font(.system(size: 18, weight: .bold))
+                Text("你的桌面工作空间").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }.padding(.horizontal, 12).padding(.bottom, 22)
     }
 }

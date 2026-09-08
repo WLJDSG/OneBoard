@@ -313,7 +313,7 @@ final class SystemCodexOAuthAuthorizer: CodexOAuthAuthorizing {
         let accountID = Self.string(
             in: accessPayload ?? [:],
             paths: [["https://api.openai.com/auth", "chatgpt_account_id"], ["https://api.openai.com/auth", "account_id"]]
-        ) ?? Self.string(in: idPayload, paths: [["https://api.openai.com/auth", "account_id"]])
+        ) ?? Self.string(in: idPayload, paths: [["https://api.openai.com/auth", "chatgpt_account_id"], ["https://api.openai.com/auth", "account_id"]])
         let planType = Self.string(in: idPayload, paths: [["https://api.openai.com/auth", "chatgpt_plan_type"]])
 
         var tokenObject: [String: Any] = [

@@ -72,6 +72,18 @@ final class ClipboardRepository {
         }
     }
 
+    /// 收藏独立查询，不受普通历史条数限制；搜索在收藏集合内执行。
+    func fetchFavorites(query: String = "") async throws -> [ClipboardEntry] {
+        let queue = try dbManager.queue
+        return try await queue.read { db in
+            let plan = ClipboardSearchQuery.plan(for: query)
+            let predicate = plan.sqlPredicate.isEmpty ? "" : " AND " + plan.sqlPredicate
+            return try ClipboardEntry.fetchAll(db,
+                sql: "SELECT * FROM clipboard_history WHERE isPinned = 1" + predicate + " ORDER BY createdAt DESC",
+                arguments: StatementArguments(plan.arguments))
+        }
+    }
+
     /// 搜索（FTS5）
     func search(query: String, limit: Int = 50) async throws -> [ClipboardEntry] {
         let queue = try dbManager.queue

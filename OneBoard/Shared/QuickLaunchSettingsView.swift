@@ -25,7 +25,42 @@ enum QuickLaunchBindings {
     static func name(_ key: String) -> KeyboardShortcuts.Name { .init("quickLaunch." + key) }
     static let keys: [KeyboardShortcuts.Key] = [.one,.two,.three,.four,.five,.six,.seven,.eight,.nine,.zero,.q,.w,.e,.r,.t,.y,.u,.i,.o,.p,.a,.s,.d,.f,.g,.h,.j,.k,.l,.z,.x,.c,.v,.b,.n,.m]
     static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
-    static let tools = [("clipboard", "剪贴板", "doc.on.clipboard"), ("screenshot", "截图", "camera.viewfinder"), ("translate", "翻译", "character.bubble"), ("shelf", "暂存区", "tray.full"), ("gateway", "网关", "network"), ("todo", "待办", "checklist"), ("addTodo", "选文到待办", "text.badge.plus"), ("calendar", "日历", "calendar"), ("status", "Mac 状态", "gauge.with.dots.needle.50percent")]
+    static let tools = [("clipboard", "剪贴板", "doc.on.clipboard"), ("screenshot", "截图", "camera.viewfinder"), ("translate", "翻译", "character.bubble"), ("shelf", "暂存区", "tray.full"), ("gateway", "网关", "network"), ("todo", "待办", "checklist"), ("addTodo", "选文到待办", "text.badge.plus"), ("calendar", "日历", "calendar"), ("status", "Mac 状态", "gauge.with.dots.needle.50percent"), ("textTools", "文本与开发工具", "curlybraces"), ("polish", "选文润色", "text.alignleft"), ("summarize", "选文摘要", "text.alignleft"), ("explainError", "解释选中报错", "exclamationmark.bubble"), ("localIP", "本机 IP", "network"),
+        ("openPolish", "润色", "pencil.line"), ("openSummarize", "摘要", "text.alignleft"),
+        ("openExplainError", "解释报错", "exclamationmark.bubble"),
+        ("json", "JSON 格式化", "curlybraces"), ("jwt", "JWT", "checkmark.shield"),
+        ("timestamp", "时间戳转换", "clock"), ("crypto", "加解密与编码", "lock")]
+    static func textToolTarget(_ target: String) -> TextTool? {
+        switch target {
+        case "textTools", "json": return .json
+        case "openPolish": return .polish
+        case "openSummarize": return .summarize
+        case "openExplainError": return .explainError
+        case "jwt": return .jwt
+        case "timestamp": return .timestamp
+        case "crypto": return .crypto
+        case "localIP": return .ip
+        default: return nil
+        }
+    }
+    /// 新绑定覆盖目标键位，并释放同一工具（包括旧选文别名）的旧键位。
+    static func assign(_ binding: QuickLaunchBinding, to key: String,
+                       in existing: [String: QuickLaunchBinding]) -> [String: QuickLaunchBinding] {
+        func identity(_ target: String) -> String {
+            switch target {
+            case "polish", "openPolish": return "polish"
+            case "summarize", "openSummarize": return "summarize"
+            case "explainError", "openExplainError": return "explainError"
+            default: return target
+            }
+        }
+        var result = existing
+        if binding.kind == "tool" {
+            result = result.filter { $0.value.kind != "tool" || identity($0.value.target) != identity(binding.target) }
+        }
+        result[key] = binding
+        return result
+    }
     static func migrate(defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: "quickLaunch.optionMigration") else { return }
         var bindings = load(defaults: defaults)
@@ -52,6 +87,7 @@ enum QuickLaunchBindings {
     }
     private static var handlersRegistered = false
     static func register() {
+        OptionHoldBindingsPanel.shared.start()
         migrate()
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
@@ -71,6 +107,7 @@ enum QuickLaunchBindings {
         }
     }
     static func run(_ binding: QuickLaunchBinding) {
+        OptionHoldBindingsPanel.shared.shortcutTriggered()
         switch binding.kind {
         case "app", "file", "folder":
             NSWorkspace.shared.open(URL(fileURLWithPath: binding.target))
@@ -82,6 +119,10 @@ enum QuickLaunchBindings {
             url.queryItems = [URLQueryItem(name: "name", value: binding.target)]
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
+            if let tool = textToolTarget(binding.target) {
+                Task { await TextToolsWindowManager.shared.showFromShortcut(tool: tool) }
+                return
+            }
             switch binding.target {
             case "gateway": MenuBarManager.shared.toggleGatewaySwitcherPanel()
             case "addTodo": TodoListViewModel.shared.addSelectedTextFromFrontmostApp()
@@ -91,6 +132,9 @@ enum QuickLaunchBindings {
             case "shelf": FileStagingViewModel.shared.toggleFloatingShelf()
             case "todo": TodoSlidePanelWindowManager.shared.toggle()
             case "screenshot": Task { await ScreenshotViewModel.shared.startCapture() }
+            case "polish": Task { await TextToolsWindowManager.shared.showSelected(tool: .polish) }
+            case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
+            case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }
             case "translate": Task { await ScreenshotViewModel.shared.translateSelectedText() }
             default: break
             }
@@ -100,6 +144,7 @@ enum QuickLaunchBindings {
 }
 
 struct QuickLaunchSettingsView: View {
+    var isHoldOverlay = false
     @State private var bindings = QuickLaunchBindings.load()
     @State private var editing: String?
     @State private var menuKey: String?
@@ -108,8 +153,8 @@ struct QuickLaunchSettingsView: View {
     private let tools = QuickLaunchBindings.tools.map { ($0.0, $0.1) }
     var body: some View {
         VStack(spacing: 12) {
-            Text("点击键位配置动作与快捷键").font(.headline)
-            Text("按 Option ＋ 字母或数字即可执行。点击键位选择或更换绑定。")
+            Text(isHoldOverlay ? "按住 Option，点击键位即可绑定" : "点击键位配置动作与快捷键").font(.headline)
+            Text(isHoldOverlay ? "按下已绑定的字母或数字执行，面板自动关闭。" : "按 Option ＋ 字母或数字即可执行；按住 Option 1.5 秒查看键位。")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
                 HStack(spacing: 5) {
@@ -203,13 +248,13 @@ struct QuickLaunchSettingsView: View {
         panel.canChooseDirectories = kind == "folder"
         panel.canChooseFiles = kind == "file"
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        bindings[key] = QuickLaunchBinding(
-            kind: kind,
-            target: url.path,
-            title: url.deletingPathExtension().lastPathComponent
-        )
-        save()
+        let apply: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            bindings[key] = QuickLaunchBinding(kind: kind, target: url.path, title: url.deletingPathExtension().lastPathComponent)
+            save()
+        }
+        if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
+        else { apply(panel.runModal()) }
     }
 
     private func chooseWebImage() {
@@ -218,8 +263,12 @@ struct QuickLaunchSettingsView: View {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "heic", "webp"]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        draft.imageData = try? Data(contentsOf: url)
+        let apply: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            draft.imageData = try? Data(contentsOf: url)
+        }
+        if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
+        else { apply(panel.runModal()) }
     }
 
     @ViewBuilder
@@ -239,7 +288,7 @@ struct QuickLaunchSettingsView: View {
 
     private func commitDraft() {
         guard let key = editing, !draft.target.isEmpty else { return }
-        bindings[key] = draft
+        bindings = QuickLaunchBindings.assign(draft, to: key, in: QuickLaunchBindings.load())
         save()
         editing = nil
     }

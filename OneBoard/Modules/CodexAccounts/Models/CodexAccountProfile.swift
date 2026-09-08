@@ -5,6 +5,7 @@ struct CodexAccountProfile: Codable, Identifiable, Equatable, Sendable {
     var title: String
     var email: String?
     var accountID: String?
+    var workspaceName: String?
     var planType: String?
     var status: CodexAccountStatusSnapshot?
     var statusError: String?
@@ -17,6 +18,7 @@ struct CodexAccountProfile: Codable, Identifiable, Equatable, Sendable {
         email: String? = nil,
         accountID: String? = nil,
         planType: String? = nil,
+        workspaceName: String? = nil,
         status: CodexAccountStatusSnapshot? = nil,
         statusError: String? = nil,
         createdAt: Date = Date(),
@@ -27,10 +29,19 @@ struct CodexAccountProfile: Codable, Identifiable, Equatable, Sendable {
         self.email = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.accountID = accountID
         self.planType = planType
+        self.workspaceName = workspaceName
         self.status = status
         self.statusError = statusError
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    var displayTitle: String { "\(title) · \(workspaceLabel)" }
+
+    var workspaceLabel: String {
+        let name = CodexCredentialIdentity.clean(workspaceName) ?? "工作区"
+        guard let id = CodexCredentialIdentity.clean(accountID) else { return "工作区待识别，请重新授权" }
+        return "\(name) · \(id.prefix(8))"
     }
 
     func validate() throws {
@@ -41,6 +52,7 @@ struct CodexAccountProfile: Codable, Identifiable, Equatable, Sendable {
 }
 
 enum CodexAccountError: LocalizedError, Equatable {
+    case workspaceMismatch
     case accountNotFound
     case authCacheMissing
     case authCacheNotSaved
@@ -64,6 +76,8 @@ enum CodexAccountError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
+        case .workspaceMismatch:
+            return "登录凭据与保存的工作区不一致，未覆盖原凭据。请重新添加账号并在官方授权页选择对应工作区。"
         case .accountNotFound:
             return "没有找到这个 Codex 账号。"
         case .authCacheMissing:

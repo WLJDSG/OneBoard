@@ -4,9 +4,10 @@ import QuickLookThumbnailing
 import ImageIO
 
 enum ClipboardCategory: String, CaseIterable, Identifiable {
-    case all = "全部", text = "文本", image = "图片", link = "链接", color = "颜色", file = "文件"
+    case favorites = "收藏", all = "全部", text = "文本", image = "图片", link = "链接", color = "颜色", file = "文件"
     var id: String { rawValue }
     func matches(_ entry: ClipboardEntry) -> Bool {
+        if self == .favorites { return entry.isPinned }
         if self == .all { return true }
         if self == .image { return entry.isImage }
         if self == .file { return entry.contentTypeEnum == .fileURL }
@@ -31,7 +32,11 @@ struct ClipboardBrowserView: View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
                 ForEach(ClipboardCategory.allCases) { item in
-                    Button { category = item; selectedID = nil } label: {
+                    Button {
+                        category = item; selectedID = nil
+                        viewModel.favoritesOnly = item == .favorites
+                        Task { await viewModel.loadEntries() }
+                    } label: {
                         Text(item.rawValue)
                     }.buttonStyle(FeatureSelectionStyle(selected: category == item))
                 }
@@ -70,6 +75,7 @@ struct ClipboardBrowserView: View {
 private struct ClipboardDetailView: View {
     let entry: ClipboardEntry
     @ObservedObject var viewModel: ClipboardListViewModel
+    @State private var templateDraft: ClipboardTemplate?
     @State private var previewImage: NSImage?
     private var fileURL: URL? {
         guard entry.contentTypeEnum == .fileURL, let raw = String(data: entry.data, encoding: .utf8) else { return nil }
@@ -83,8 +89,19 @@ private struct ClipboardDetailView: View {
                 Spacer()
                 Button("复制") { viewModel.copy(entry) }
                 Button("粘贴") { viewModel.selectAndPaste(entry) }.buttonStyle(SettingsActionStyle(prominent: true))
-                FeaturePanelIconButton(icon: entry.isPinned ? "pin.fill" : "pin", title: entry.isPinned ? "取消置顶" : "置顶", selected: entry.isPinned) { Task { await viewModel.togglePin(entry) } }
+                FeaturePanelIconButton(icon: entry.isPinned ? "star.fill" : "star", title: entry.isPinned ? "取消收藏" : "收藏", selected: entry.isPinned) { Task { await viewModel.togglePin(entry) } }
                 FeaturePanelIconButton(icon: "trash", title: "删除记录") { Task { await viewModel.delete(entry) } }
+            }
+            if !entry.isImage && entry.contentTypeEnum != .fileURL {
+                HStack {
+                    Button("存为模板") { templateDraft = ClipboardTemplate(title: String(entry.previewText.prefix(30)), content: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
+                    Menu("文本工具") {
+                        ForEach(TextTool.allCases.filter { $0 != .ip }) { tool in
+                            Button(tool.rawValue) { TextToolsWindowManager.shared.show(tool: tool, text: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
+                        }
+                    }
+                    Spacer()
+                }
             }
             Group {
                 if entry.isImage {
@@ -107,6 +124,7 @@ private struct ClipboardDetailView: View {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(entry.data.count), countStyle: .file))
             }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }.padding(16).featureCardStyle().padding(10)
+        .sheet(item: $templateDraft) { ClipboardTemplateEditor(template: $0) }
         .task {
             guard entry.isImage else { return }
             previewImage = await ClipboardThumbnailCache.image(for: entry)

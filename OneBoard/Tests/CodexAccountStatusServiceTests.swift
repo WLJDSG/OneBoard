@@ -188,6 +188,66 @@ final class CodexAccountStatusServiceTests: XCTestCase {
         XCTAssertFalse(requested)
     }
 
+    func testWorkspaceNameAndSubscriptionUseOnlySelectedAccount() async throws {
+        CodexStatusURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/backend-api/wham/usage":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "ChatGPT-Account-Id"), "team")
+                return Self.response(request, json: ["plan_type": "team", "rate_limit_reset_credits": ["available_count": 0]])
+            case "/backend-api/accounts/check/v4-2023-04-27":
+                return Self.response(request, json: ["accounts": [
+                    "personal": ["account": ["account_id": "personal", "name": "个人账户", "plan_type": "plus"],
+                                 "entitlement": ["expires_at": "2027-05-01T00:00:00Z"]],
+                    "team": ["account": ["account_id": "team", "name": "FirstJoy Inc.", "plan_type": "team"],
+                             "entitlement": ["expires_at": "2027-02-01T00:00:00Z"]]
+                ]])
+            default:
+                XCTFail("意外请求")
+                return Self.response(request, status: 404, json: [:])
+            }
+        }
+        let result = try await makeService(now: Date()).refreshStatus(
+            authCache: authData(accessToken: "access", refreshToken: "refresh"), accountID: "team", allowCredentialRefresh: false)
+        XCTAssertEqual(result.workspaceName, "FirstJoy Inc.")
+        XCTAssertEqual(result.planType, "team")
+        XCTAssertEqual(result.status.subscriptionActiveUntil, ISO8601DateFormatter().date(from: "2027-02-01T00:00:00Z"))
+    }
+
+    func testMissingWorkspaceDoesNotUseAnotherWorkspaceSubscription() async throws {
+        CodexStatusURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/backend-api/wham/usage":
+                return Self.response(request, json: ["plan_type": "team", "rate_limit_reset_credits": ["available_count": 0]])
+            case "/backend-api/accounts/check/v4-2023-04-27":
+                return Self.response(request, json: ["accounts": [["account_id": "personal", "plan_type": "plus", "active_until": "2027-05-01T00:00:00Z"]]])
+            case "/backend-api/subscriptions":
+                XCTAssertTrue(request.url!.query!.contains("account_id=team"))
+                return Self.response(request, status: 404, json: [:])
+            default:
+                XCTFail("意外请求")
+                return Self.response(request, status: 404, json: [:])
+            }
+        }
+        let result = try await makeService(now: Date()).refreshStatus(
+            authCache: authData(accessToken: "access", refreshToken: "refresh"), accountID: "team", allowCredentialRefresh: false)
+        XCTAssertEqual(result.planType, "team")
+        XCTAssertNil(result.workspaceName)
+        XCTAssertNil(result.status.subscriptionActiveUntil)
+    }
+
+    func testCredentialRefreshCannotChangeWorkspace() async throws {
+        let oldToken = jwt(["exp": 1, "https://api.openai.com/auth": ["chatgpt_account_id": "personal"]])
+        let newToken = jwt(["exp": 9_999_999_999, "https://api.openai.com/auth": ["chatgpt_account_id": "team"]])
+        CodexStatusURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/oauth/token")
+            return Self.response(request, json: ["access_token": newToken, "refresh_token": "rotated"])
+        }
+        do {
+            _ = try await makeService(now: Date()).prepareCredential(authData(accessToken: oldToken, refreshToken: "refresh"))
+            XCTFail("不能将个人工作区续期为团队工作区")
+        } catch { XCTAssertEqual(error as? CodexAccountError, .workspaceMismatch) }
+    }
+
     private func makeService(now: Date) -> CodexAccountStatusService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CodexStatusURLProtocol.self]

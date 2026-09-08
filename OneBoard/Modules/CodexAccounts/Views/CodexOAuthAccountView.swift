@@ -25,7 +25,7 @@ struct CodexOAuthAccountView: View {
                 }
 
                 Section {
-                    Text("点击下方按钮后，在浏览器中完成 OpenAI 账号 OAuth 授权。密码和验证码只在 OpenAI 官方页面输入。")
+                    Text("点击下方按钮后，在浏览器中完成 OpenAI 账号 OAuth 授权。密码和验证码只在 OpenAI 官方页面输入。同一邮箱可重复添加，请在授权页面选择不同工作区；选择已保存的工作区会更新该条凭据。")
                         .font(.callout)
                         .foregroundColor(SettingsPalette.muted)
 

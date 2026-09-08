@@ -18,7 +18,7 @@ script/package_app.sh
 
 脚本会自动完成：
 
-1. 执行 `script/build_app_bundle.sh`
+1. 执行 `script/build_app_bundle.sh`，按需构建校验过的 OpenSSL 静态库
 2. 使用 SwiftPM 编译 Release 版本
 3. 生成 `build/OneBoard.app`
 4. 放入 LaunchAtLogin helper
@@ -43,6 +43,7 @@ ONEBOARD_CODESIGN_IDENTITY=- script/package_app.sh
 打包前先从 `OneBoard/` 目录执行全量测试和 Release 构建：
 
 ```bash
+bash script/build_crypto_library.sh
 cd OneBoard
 swift test --disable-sandbox
 swift build -c release --disable-sandbox
@@ -154,3 +155,5 @@ Finder 新建文件链路可在临时目录做端到端验证：启动 DMG 内 A
 ## 2026-09-07 权限身份稳定性
 
 日常测试安装使用 `bash script/package_app.sh` 自动选择同一本机开发证书。ad-hoc 仅用于不安装的临时构建；不同构建的临时代码身份可能导致系统重新授权，不能作为稳定权限验收包。签名变更后的首次系统授权与同一包重复启动分开验收。
+
+多工作区与长结果阅读的本次交付及验证记录见[开发日志](../../开发日志/2026-09-08-Codex多工作区与长结果阅读.md)。标准产物仍为 `build/OneBoard.dmg`；真实 OAuth 切换与鼠标动效验收独立于构建和镜像完整性校验。
