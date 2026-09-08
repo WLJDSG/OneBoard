@@ -15,7 +15,7 @@ struct ClipboardListView: View {
                 LazyVStack(spacing: 0) {
                     // 置顶分区
                     if !pinnedEntries.isEmpty {
-                        sectionLabel("已置顶")
+                        sectionLabel(L10n.tr("已置顶"))
                         ForEach(pinnedEntries) { entry in
                             rowView(entry)
                         }
@@ -62,14 +62,14 @@ struct ClipboardListView: View {
                 .foregroundColor(FeaturePalette.secondary.opacity(0.3))
 
             if viewModel.searchText.isEmpty {
-                Text("暂无剪贴板记录")
+                Text(L10n.tr("暂无剪贴板记录"))
                     .font(.system(size: 13))
                     .foregroundColor(FeaturePalette.secondary)
-                Text("复制任意内容后自动记录")
+                Text(L10n.tr("复制任意内容后自动记录"))
                     .font(.system(size: 11))
                     .foregroundColor(FeaturePalette.secondary.opacity(0.6))
             } else {
-                Text("未找到匹配结果")
+                Text(L10n.tr("未找到匹配结果"))
                     .font(.system(size: 13))
                     .foregroundColor(FeaturePalette.secondary)
             }

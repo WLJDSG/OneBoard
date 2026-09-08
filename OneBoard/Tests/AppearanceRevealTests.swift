@@ -1,0 +1,39 @@
+import AppKit
+import XCTest
+import QuartzCore
+@testable import OneBoardKit
+
+final class AppearanceRevealTests: XCTestCase {
+    @MainActor
+    func testOldAppearanceCoversContentBeforeChangeAndIsRemovedAfterReveal() async throws {
+        _ = NSApplication.shared
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("系统减少动态效果时不创建动画遮层") }
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 320, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        let originalCount = content.subviews.count
+        var changed = false
+        AppearanceReveal.perform(in: window) {
+            XCTAssertEqual(content.subviews.count, originalCount + 1, "切色前必须已经安装旧界面快照")
+            changed = true
+        }
+        XCTAssertTrue(changed)
+        XCTAssertEqual(content.subviews.count, originalCount + 1)
+        let cover = try XCTUnwrap(content.subviews.last)
+        let mask = try XCTUnwrap(cover.layer?.mask as? CAShapeLayer)
+        XCTAssertEqual(mask.frame, cover.bounds, "遮罩必须覆盖整张旧画面")
+        XCTAssertEqual(mask.fillRule, .evenOdd)
+        try await Task.sleep(for: .milliseconds(100))
+        let animation = try XCTUnwrap(mask.animation(forKey: "appearanceReveal") as? CABasicAnimation)
+        XCTAssertEqual(animation.keyPath, "path")
+        let end = try XCTUnwrap(mask.path)
+        XCTAssertFalse(end.contains(CGPoint(x: 1, y: 1), using: .evenOdd), "圆形扩散结束后必须揭开左下角")
+        XCTAssertFalse(end.contains(CGPoint(x: 319, y: 239), using: .evenOdd), "圆形扩散结束后必须揭开右上角")
+        XCTAssertNil(cover.layer?.animation(forKey: "opacity"), "不得通过整页淡出模拟圆形扩散")
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertEqual(content.subviews.count, originalCount, "动画结束后不得残留遮挡控件的视图")
+    }
+}

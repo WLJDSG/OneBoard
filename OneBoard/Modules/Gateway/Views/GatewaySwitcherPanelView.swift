@@ -10,10 +10,10 @@ struct GatewaySwitcherPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: "网关切换", subtitle: viewModel.displayGateway.isEmpty ? "查看状态并选择连接配置" : "当前网关 · \(viewModel.displayGateway)", icon: "network") {
-                FeaturePanelIconButton(icon: "arrow.clockwise", title: "刷新网络状态") { viewModel.refresh() }
+            FeaturePanelHeader(title: L10n.tr("网关切换"), subtitle: viewModel.displayGateway.isEmpty ? L10n.tr("查看状态并选择连接配置") : "当前网关 · \(viewModel.displayGateway)", icon: "network") {
+                FeaturePanelIconButton(icon: "arrow.clockwise", title: L10n.tr("刷新网络状态")) { viewModel.refresh() }
                     .disabled(viewModel.isRefreshing)
-                FeaturePanelIconButton(icon: "xmark", title: "关闭") { MenuBarManager.shared.closeGatewaySwitcherPanel() }
+                FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭")) { MenuBarManager.shared.closeGatewaySwitcherPanel() }
             }
 
             ScrollView {
@@ -27,7 +27,7 @@ struct GatewaySwitcherPanelView: View {
                             .textSelection(.enabled)
                     }
                     if viewModel.profiles.isEmpty {
-                        FeatureEmptyState(title: "尚未添加网关配置", subtitle: "在管理配置中添加网关和 DNS，再从这里切换。", icon: "network")
+                        FeatureEmptyState(title: L10n.tr("尚未添加网关配置"), subtitle: L10n.tr("在管理配置中添加网关和 DNS，再从这里切换。"), icon: "network")
                     }
                     ForEach(viewModel.profiles) { profile in
                         profileCard(profile)
@@ -47,7 +47,7 @@ struct GatewaySwitcherPanelView: View {
                 Button {
                     SettingsWindowManager.shared.show(selectedTab: .gateway)
                 } label: {
-                    Label("管理配置", systemImage: "slider.horizontal.3")
+                    Label(L10n.tr("管理配置"), systemImage: "slider.horizontal.3")
                         .oneBoardFont(.caption)
                 }
                 .buttonStyle(.plain)
@@ -96,7 +96,7 @@ struct GatewaySwitcherPanelView: View {
                 if viewModel.isSwitching && !isActive {
                     ProgressView().controlSize(.small)
                 } else if isActive {
-                    Label("当前", systemImage: "checkmark.circle.fill")
+                    Label(L10n.tr("当前"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(FeaturePalette.accent)
                 } else {
@@ -121,7 +121,7 @@ struct GatewaySwitcherPanelView: View {
     }
 
     private var dnsSummary: String {
-        guard !viewModel.snapshot.dnsServers.isEmpty else { return "DNS 跟随系统设置" }
+        guard !viewModel.snapshot.dnsServers.isEmpty else { return L10n.tr("DNS 跟随系统设置") }
         return "DNS  \(viewModel.snapshot.dnsServers.joined(separator: ", "))"
     }
 

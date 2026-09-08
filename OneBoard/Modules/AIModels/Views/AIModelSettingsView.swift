@@ -23,7 +23,7 @@ struct AIModelSettingsView: View {
                 .featureCardStyle()
                 Spacer()
                 Button { isAddingProfile = true } label: {
-                    Label("添加供应商", systemImage: "plus")
+                    Label(L10n.tr("添加供应商"), systemImage: "plus")
                 }.buttonStyle(SettingsActionStyle(prominent: true))
             }
             .padding(.horizontal, 28)
@@ -31,7 +31,7 @@ struct AIModelSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Text("供应商").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(L10n.tr("供应商")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                         Text("\(viewModel.profiles(for: selectedClient).count)")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 7).padding(.vertical, 3)
@@ -44,7 +44,7 @@ struct AIModelSettingsView: View {
                                 await official
                             }
                         } label: {
-                            Label(usageViewModel.isRefreshing ? "正在刷新…" : "刷新额度与用量", systemImage: "arrow.clockwise")
+                            Label(usageViewModel.isRefreshing ? L10n.tr("正在刷新…") : L10n.tr("刷新额度与用量"), systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(SettingsActionStyle())
                         .disabled(usageViewModel.isRefreshing || !codexAccountViewModel.refreshingAccountIDs.isEmpty)
@@ -54,10 +54,10 @@ struct AIModelSettingsView: View {
                         SettingsCard {
                             VStack(spacing: 12) {
                                 Image(systemName: "square.stack.3d.up").font(.system(size: 30)).foregroundStyle(SettingsPalette.accent)
-                                Text("连接你的第一个供应商").font(.headline)
-                                Text("添加 API Key，开始管理模型、额度与用量。")
+                                Text(L10n.tr("连接你的第一个供应商")).font(.headline)
+                                Text(L10n.tr("添加 API Key，开始管理模型、额度与用量。"))
                                     .font(.subheadline).foregroundStyle(.secondary)
-                                Button("添加供应商") { isAddingProfile = true }
+                                Button(L10n.tr("添加供应商")) { isAddingProfile = true }
                                     .buttonStyle(SettingsActionStyle(prominent: true))
                             }.frame(maxWidth: .infinity).padding(36)
                         }
@@ -71,7 +71,7 @@ struct AIModelSettingsView: View {
                     }
                     HStack(spacing: 14) {
                         Button { viewModel.importFromCCSwitch() } label: {
-                            Label("从 CC Switch 导入", systemImage: "square.and.arrow.down")
+                            Label(L10n.tr("从 CC Switch 导入"), systemImage: "square.and.arrow.down")
                         }
                         Spacer()
                     }
@@ -255,9 +255,9 @@ struct AIProviderEditorView: View {
                     .frame(width: 44, height: 44)
                     .background(SettingsPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(profile == nil ? "新增 \(client.title) 供应商" : "编辑 \(client.title) 供应商")
+                    Text(profile == nil ? L10n.format("新增 %@ 供应商", String(describing: client.title)) : L10n.format("编辑 %@ 供应商", String(describing: client.title)))
                         .font(.title3.weight(.semibold))
-                    Text("配置供应商连接、鉴权和模型映射")
+                    Text(L10n.tr("配置供应商连接、鉴权和模型映射"))
                         .font(.caption)
                         .foregroundColor(SettingsPalette.muted)
                 }
@@ -271,133 +271,133 @@ struct AIProviderEditorView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     GroupBox {
                         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                            editorRow("供应商") {
-                                Picker("供应商", selection: $selectedPresetID) {
-                                    Text("自定义供应商").tag("custom")
-                                    Text("官方账号登录（不使用 API Key）").tag("official")
+                            editorRow(L10n.tr("供应商")) {
+                                Picker(L10n.tr("供应商"), selection: $selectedPresetID) {
+                                    Text(L10n.tr("自定义供应商")).tag("custom")
+                                    Text(L10n.tr("官方账号登录（不使用 API Key）")).tag("official")
                                     Divider()
                                     ForEach(AIProviderPreset.all) { preset in Text(preset.title).tag(preset.id) }
                                 }
                                 .labelsHidden()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            editorRow("供应商名称") {
-                                TextField("例如：Sub2API-claude", text: $title)
+                            editorRow(L10n.tr("供应商名称")) {
+                                TextField(L10n.tr("例如：Sub2API-claude"), text: $title)
                             }
-                            editorRow("备注") {
-                                TextField("例如：公司专用账号", text: $note)
+                            editorRow(L10n.tr("备注")) {
+                                TextField(L10n.tr("例如：公司专用账号"), text: $note)
                             }
-                            editorRow("官网链接") {
+                            editorRow(L10n.tr("官网链接")) {
                                 TextField("https://provider.example", text: $websiteURL)
                             }
-                            editorRow("默认模型") {
+                            editorRow(L10n.tr("默认模型")) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     if discoveredModels.isEmpty {
-                                        TextField("输入模型 ID", text: $model)
-                                        Text(isFetchingModels ? "正在获取模型目录…" : "暂无模型目录，可手动输入模型 ID")
+                                        TextField(L10n.tr("输入模型 ID"), text: $model)
+                                        Text(isFetchingModels ? L10n.tr("正在获取模型目录…") : L10n.tr("暂无模型目录，可手动输入模型 ID"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     } else {
                                         AIModelComboBox(text: $model, models: discoveredModels).frame(minHeight: 24)
                                         if kind == .official && client == .codex {
-                                            Text("来自本机 Codex 缓存目录，实际可用模型以账号为准").font(.caption).foregroundStyle(.secondary)
+                                            Text(L10n.tr("来自本机 Codex 缓存目录，实际可用模型以账号为准")).font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
                                 }
                             }
                             if kind == .official {
-                                editorRow("官方账号") {
+                                editorRow(L10n.tr("官方账号")) {
                                     VStack(alignment: .leading, spacing: 8) {
                                         if client == .codex {
-                                            Picker("账号", selection: $officialAccountID) {
-                                                Text("使用 Codex 当前账号").tag(nil as UUID?)
+                                            Picker(L10n.tr("账号"), selection: $officialAccountID) {
+                                                Text(L10n.tr("使用 Codex 当前账号")).tag(nil as UUID?)
                                                 ForEach(accounts.profiles) { Text($0.title).tag(Optional($0.id)) }
                                             }.labelsHidden()
                                         } else {
-                                            Text(claudeCredential != nil || profile?.officialAccountID != nil ? "已保存 Claude Code 授权" : "尚未连接 Claude Code 账号")
+                                            Text(claudeCredential != nil || profile?.officialAccountID != nil ? L10n.tr("已保存 Claude Code 授权") : L10n.tr("尚未连接 Claude Code 账号"))
                                         }
-                                        Button("登录官方账号…") { showOfficialLogin = true }
+                                        Button(L10n.tr("登录官方账号…")) { showOfficialLogin = true }
                                     }
                                 }
                             }
                         }
                     } label: {
-                        Label("基本信息", systemImage: "info.circle")
+                        Label(L10n.tr("基本信息"), systemImage: "info.circle")
                     }
 
                     if kind == .custom {
                         GroupBox {
                             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                                editorRow("请求地址") {
+                                editorRow(L10n.tr("请求地址")) {
                                     HStack {
                                         if selectedPreset != nil {
                                             Text(baseURL).font(.callout).textSelection(.enabled)
                                             Spacer()
                                         } else {
-                                            TextField("基础地址或完整请求 URL", text: $baseURL)
+                                            TextField(L10n.tr("基础地址或完整请求 URL"), text: $baseURL)
                                         }
-                                        Button(isTestingEndpoint ? "测试中…" : "测速") { testEndpoints() }
+                                        Button(isTestingEndpoint ? L10n.tr("测试中…") : L10n.tr("测速")) { testEndpoints() }
                                             .disabled(isTestingEndpoint || baseURL.isEmpty)
                                     }
                                 }
-                                editorRow("地址识别") {
-                                    Text(isFullURL ? "已识别完整请求地址，直接使用" : "已识别基础地址，自动补全请求路径")
+                                editorRow(L10n.tr("地址识别")) {
+                                    Text(isFullURL ? L10n.tr("已识别完整请求地址，直接使用") : L10n.tr("已识别基础地址，自动补全请求路径"))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                                editorRow("额度查询") {
+                                editorRow(L10n.tr("额度查询")) {
                                     if let preset = selectedPreset {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text(preset.quota == .none ? "暂未接入，请在供应商控制台查看" : "已自动配置 " + preset.quota.title)
+                                            Text(preset.quota == .none ? L10n.tr("暂未接入，请在供应商控制台查看") : L10n.tr("已自动配置 ") + preset.quota.title)
                                             if let address = presetQuotaURL { Text(address).textSelection(.enabled) }
                                         }.font(.caption).foregroundStyle(.secondary)
                                     } else {
-                                        Toggle("自动识别额度接口", isOn: $automaticQuota)
+                                        Toggle(L10n.tr("自动识别额度接口"), isOn: $automaticQuota)
                                     }
                                 }
                                 if selectedPreset == nil && !automaticQuota {
-                                    editorRow("额度地址") {
+                                    editorRow(L10n.tr("额度地址")) {
                                         TextField("https://provider.example/v1/usage", text: $quotaURL)
                                     }
-                                    editorRow("响应格式") {
-                                        Picker("额度响应格式", selection: $quotaAPI) {
+                                    editorRow(L10n.tr("响应格式")) {
+                                        Picker(L10n.tr("额度响应格式"), selection: $quotaAPI) {
                                             ForEach(AIQuotaAPI.allCases.filter { $0 != .none }) { Text($0.title).tag($0) }
                                         }.labelsHidden()
                                     }
-                                    editorRow("查询说明") {
-                                        Text("向此地址发送只读 GET 请求，使用当前 API Key 鉴权；自动格式识别支持已接入的额度响应。")
+                                    editorRow(L10n.tr("查询说明")) {
+                                        Text(L10n.tr("向此地址发送只读 GET 请求，使用当前 API Key 鉴权；自动格式识别支持已接入的额度响应。"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
-                                editorRow("模型目录") {
-                                    Button(isFetchingModels ? "获取中…" : "获取模型") { fetchModels() }
+                                editorRow(L10n.tr("模型目录")) {
+                                    Button(isFetchingModels ? L10n.tr("获取中…") : L10n.tr("获取模型")) { fetchModels() }
                                         .disabled(isFetchingModels || baseURL.isEmpty)
                                 }
                                 editorRow("API Key") {
                                     HStack(spacing: 8) {
                                         Group {
                                             if isAPIKeyVisible {
-                                                TextField("输入供应商 API Key", text: $apiKey)
+                                                TextField(L10n.tr("输入供应商 API Key"), text: $apiKey)
                                             } else {
-                                                SecureField("输入供应商 API Key", text: $apiKey)
+                                                SecureField(L10n.tr("输入供应商 API Key"), text: $apiKey)
                                             }
                                         }
                                         Button {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.setString(apiKey, forType: .string)
                                         } label: { Image(systemName: "doc.on.doc") }
-                                        .buttonStyle(.borderless).help("复制 API Key").disabled(apiKey.isEmpty)
+                                        .buttonStyle(.borderless).help(L10n.tr("复制 API Key")).disabled(apiKey.isEmpty)
                                         Button {
                                             if let value = NSPasteboard.general.string(forType: .string) {
                                                 apiKey = value.trimmingCharacters(in: .whitespacesAndNewlines)
                                             }
                                         } label: { Image(systemName: "doc.on.clipboard") }
-                                        .buttonStyle(.borderless).help("粘贴 API Key")
+                                        .buttonStyle(.borderless).help(L10n.tr("粘贴 API Key"))
                                         Button {
                                             isAPIKeyVisible.toggle()
                                         } label: {
                                             Image(systemName: isAPIKeyVisible ? "eye.slash" : "eye")
                                         }
                                         .buttonStyle(.borderless)
-                                        .help(isAPIKeyVisible ? "隐藏 API Key" : "显示 API Key")
+                                        .help(isAPIKeyVisible ? L10n.tr("隐藏 API Key") : L10n.tr("显示 API Key"))
                                     }
                                 }
                             }
@@ -409,7 +409,7 @@ struct AIProviderEditorView: View {
                                     .padding(.top, 4)
                             }
                         } label: {
-                            Label("连接与鉴权", systemImage: "key.horizontal")
+                            Label(L10n.tr("连接与鉴权"), systemImage: "key.horizontal")
                         }
                     }
 
@@ -418,11 +418,11 @@ struct AIProviderEditorView: View {
                             DisclosureGroup(isExpanded: $isProxyAdvancedExpanded) {
                                 VStack(alignment: .leading, spacing: 12) {
                                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                                        editorRow("上游格式") {
+                                        editorRow(L10n.tr("上游格式")) {
                                             apiFormatPicker
                                         }
                                         if client == .claude {
-                                            editorRow("鉴权字段") {
+                                            editorRow(L10n.tr("鉴权字段")) {
                                                 Picker("", selection: $keyField) {
                                                     ForEach(ClaudeAPIKeyField.allCases) { field in Text(field.title).tag(field) }
                                                 }
@@ -430,59 +430,59 @@ struct AIProviderEditorView: View {
                                             }
                                         }
                                         editorRow("User-Agent") {
-                                            TextField("留空使用客户端默认值", text: $customUserAgent)
+                                            TextField(L10n.tr("留空使用客户端默认值"), text: $customUserAgent)
                                         }
-                                        editorRow("备用端点") {
+                                        editorRow(L10n.tr("备用端点")) {
                                             TextEditor(text: $customEndpointsText)
                                                 .font(.system(.body, design: .monospaced))
                                                 .frame(height: 58)
                                                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(OneBoardColors.border))
                                         }
-                                        editorRow("自动择优") {
-                                            Toggle("测速后使用最快可用端点", isOn: $endpointAutoSelect)
+                                        editorRow(L10n.tr("自动择优")) {
+                                            Toggle(L10n.tr("测速后使用最快可用端点"), isOn: $endpointAutoSelect)
                                         }
-                                        editorRow("请求头覆盖") {
+                                        editorRow(L10n.tr("请求头覆盖")) {
                                             TextEditor(text: $requestHeadersJSON)
                                                 .font(.system(.body, design: .monospaced))
                                                 .frame(height: 70)
                                                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(OneBoardColors.border))
                                         }
-                                        editorRow("请求体覆盖") {
+                                        editorRow(L10n.tr("请求体覆盖")) {
                                             TextEditor(text: $requestBodyJSON)
                                                 .font(.system(.body, design: .monospaced))
                                                 .frame(height: 70)
                                                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(OneBoardColors.border))
                                         }
                                         if apiFormat == .openAIResponses {
-                                            editorRow("缓存 Key") {
-                                                TextField("可选；覆盖 prompt_cache_key", text: $promptCacheKey)
+                                            editorRow(L10n.tr("缓存 Key")) {
+                                                TextField(L10n.tr("可选；覆盖 prompt_cache_key"), text: $promptCacheKey)
                                             }
                                         }
                                         if client == .codex {
-                                            editorRow("缓存路由") {
+                                            editorRow(L10n.tr("缓存路由")) {
                                                 promptCacheRoutingPicker
                                             }
                                         }
                                         if client == .codex, apiFormat == .anthropic {
-                                            editorRow("模拟 Claude") {
-                                                Toggle("注入 Claude Code 请求头与系统提示", isOn: $impersonateClaudeCode)
+                                            editorRow(L10n.tr("模拟 Claude")) {
+                                                Toggle(L10n.tr("注入 Claude Code 请求头与系统提示"), isOn: $impersonateClaudeCode)
                                             }
-                                            editorRow("最大输出") {
-                                                TextField("例如：16384", text: $maxOutputTokens)
+                                            editorRow(L10n.tr("最大输出")) {
+                                                TextField(L10n.tr("例如：16384"), text: $maxOutputTokens)
                                             }
                                         }
                                     }
-                                    Text("仅当供应商要求特殊协议、鉴权字段或请求头时修改。常规连接无需设置请求覆盖；JSON 留空表示不覆盖，备用端点每行一个 URL。")
+                                    Text(L10n.tr("仅当供应商要求特殊协议、鉴权字段或请求头时修改。常规连接无需设置请求覆盖；JSON 留空表示不覆盖，备用端点每行一个 URL。"))
                                         .font(.caption)
                                         .foregroundColor(SettingsPalette.muted)
                                 }
                                 .padding(.top, 10)
                             } label: {
-                                Text("自定义协议与兼容选项")
+                                Text(L10n.tr("自定义协议与兼容选项"))
                                     .font(.body.weight(.medium))
                             }
                         } label: {
-                            Label("高级兼容设置", systemImage: "slider.horizontal.3")
+                            Label(L10n.tr("高级兼容设置"), systemImage: "slider.horizontal.3")
                         }
                     }
 
@@ -502,12 +502,12 @@ struct AIProviderEditorView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.tr("取消"), action: onCancel)
                     .disabled(isSaving)
-                Button("保存") { save(activate: false) }
+                Button(L10n.tr("保存")) { save(activate: false) }
                     .disabled(isSaving)
                 if allowsSwitch {
-                Button("保存并切换") { save(activate: true) }
+                Button(L10n.tr("保存并切换")) { save(activate: true) }
                     .buttonStyle(SettingsActionStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(isSaving)
@@ -579,29 +579,29 @@ struct AIProviderEditorView: View {
         GroupBox {
             DisclosureGroup(isExpanded: $isAdvancedExpanded) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("空槽位自动使用默认模型；Fable 为空时优先使用 Opus。模型 ID 可带 [1M] 后缀。")
+                    Text(L10n.tr("空槽位自动使用默认模型；Fable 为空时优先使用 Opus。模型 ID 可带 [1M] 后缀。"))
                         .font(.caption).foregroundColor(SettingsPalette.muted)
                     HStack {
-                        Text("模型映射").font(.body.weight(.medium))
+                        Text(L10n.tr("模型映射")).font(.body.weight(.medium))
                         Spacer()
                         AIModelComboBox(text: $bulkClaudeModel, models: discoveredModels).frame(width: 220).frame(minHeight: 24)
-                        Button(action: applyOneModelToAllRoles) { Label("一键设置", systemImage: "wand.and.stars") }
+                        Button(action: applyOneModelToAllRoles) { Label(L10n.tr("一键设置"), systemImage: "wand.and.stars") }
                             .disabled(bulkClaudeModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                        GridRow { Text("模型角色"); Text("显示名称"); Text("实际请求模型"); Text("1M") }
+                        GridRow { Text(L10n.tr("模型角色")); Text(L10n.tr("显示名称")); Text(L10n.tr("实际请求模型")); Text("1M") }
                             .font(.caption.weight(.medium)).foregroundColor(SettingsPalette.muted)
                         modelMappingRow("Sonnet", model: $sonnetModel, name: $sonnetModelName)
                         modelMappingRow("Opus", model: $opusModel, name: $opusModelName)
                         modelMappingRow("Fable", model: $fableModel, name: $fableModelName)
                         modelMappingRow("Haiku", model: $haikuModel, name: $haikuModelName, supportsOneM: false)
-                        GridRow { Text("子代理"); Text("不显示在 /model 菜单"); modelSelector($subagentModel); Toggle("", isOn: oneMBinding($subagentModel)).labelsHidden() }
+                        GridRow { Text(L10n.tr("子代理")); Text(L10n.tr("不显示在 /model 菜单")); modelSelector($subagentModel); Toggle("", isOn: oneMBinding($subagentModel)).labelsHidden() }
                         GridRow { Divider().gridCellColumns(4) }
-                        GridRow { Text("默认兜底"); Text("未匹配角色时使用"); modelSelector($model); Toggle("", isOn: oneMBinding($model)).labelsHidden() }
+                        GridRow { Text(L10n.tr("默认兜底")); Text(L10n.tr("未匹配角色时使用")); modelSelector($model); Toggle("", isOn: oneMBinding($model)).labelsHidden() }
                     }
                 }.padding(.top, 10)
-            } label: { Text("高级选项").font(.body.weight(.medium)) }
-        } label: { Label("Claude Code 模型槽位", systemImage: "slider.horizontal.3") }
+            } label: { Text(L10n.tr("高级选项")).font(.body.weight(.medium)) }
+        } label: { Label(L10n.tr("Claude Code 模型槽位"), systemImage: "slider.horizontal.3") }
     }
 
     @ViewBuilder
@@ -615,7 +615,7 @@ struct AIProviderEditorView: View {
             Text(title)
                 .foregroundColor(SettingsPalette.muted)
                 .frame(width: 92, alignment: .leading)
-            TextField("显示名（可选）", text: name)
+            TextField(L10n.tr("显示名（可选）"), text: name)
                 .frame(minWidth: 150)
             modelSelector(model)
             if supportsOneM {
@@ -631,7 +631,7 @@ struct AIProviderEditorView: View {
     private func modelSelector(_ value: Binding<String>) -> some View {
         AIModelComboBox(text: modelBaseBinding(value), models: discoveredModels)
             .frame(minWidth: 180, minHeight: 24)
-            .accessibilityLabel("实际请求模型")
+            .accessibilityLabel(L10n.tr("实际请求模型"))
     }
 
     private func invalidateModels() {
@@ -694,7 +694,7 @@ struct AIProviderEditorView: View {
             defer { isSaving = false }
             do {
                 if kind == .custom && selectedPreset == nil && !automaticQuota && quotaURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    throw AIModelSwitchError.invalidProfile("请填写额度地址，或勾选自动识别")
+                    throw AIModelSwitchError.invalidProfile(L10n.tr("请填写额度地址，或勾选自动识别"))
                 }
                 let now = Date()
                 var value = AIProviderProfile(
@@ -805,10 +805,10 @@ struct AIProviderEditorView: View {
             await MainActor.run {
                 isTestingEndpoint = false
                 guard let fastest = measurements.min(by: { $0.1 < $1.1 }) else {
-                    endpointTestMessage = "所有端点均不可达"
+                    endpointTestMessage = L10n.tr("所有端点均不可达")
                     return
                 }
-                endpointTestMessage = "最快：\(fastest.0) · \(fastest.1) ms"
+                endpointTestMessage = L10n.format("最快：%@ · %@ ms", String(describing: fastest.0), String(describing: fastest.1))
                 if endpointAutoSelect { baseURL = fastest.0 }
             }
         }
@@ -816,7 +816,7 @@ struct AIProviderEditorView: View {
 
     private func fetchModels() {
         guard let url = modelCatalogURL else {
-            endpointTestMessage = "请求地址无效"
+            endpointTestMessage = L10n.tr("请求地址无效")
             return
         }
         isFetchingModels = true
@@ -836,13 +836,13 @@ struct AIProviderEditorView: View {
                 await MainActor.run {
                     guard modelRequestID == requestID else { return }
                     discoveredModels = models
-                    endpointTestMessage = models.isEmpty ? "未识别到模型 ID" : "已获取 \(models.count) 个模型"
+                    endpointTestMessage = models.isEmpty ? L10n.tr("未识别到模型 ID") : "已获取 \(models.count) 个模型"
                     isFetchingModels = false
                 }
             } catch {
                 await MainActor.run {
                     guard modelRequestID == requestID else { return }
-                    endpointTestMessage = "获取模型失败：\(error.localizedDescription)"
+                    endpointTestMessage = L10n.format("获取模型失败：%@", String(describing: error.localizedDescription))
                     isFetchingModels = false
                 }
             }
@@ -884,7 +884,7 @@ struct AIProviderEditorView: View {
             quotaAPI = preset.quota
             keyField = apiFormat == .anthropic && preset.id == "anthropic" ? .apiKey : .authToken
         } else {
-            title = client.title + " 官方账号"
+            title = client.title + L10n.tr(" 官方账号")
             baseURL = ""; websiteURL = ""
             apiFormat = .defaultValue(for: client)
             loadOfficialModels()

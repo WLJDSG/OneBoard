@@ -17,10 +17,10 @@ struct ClaudeAccountSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("已连接 \(accounts.count) 个账号").foregroundStyle(.secondary)
+                Text(L10n.format("已连接 %@ 个账号", String(describing: accounts.count))).foregroundStyle(.secondary)
                 Spacer()
                 Button { accountName = ""; reauthorizing = nil; showingLogin = true } label: {
-                    Label("添加账号", systemImage: "plus")
+                    Label(L10n.tr("添加账号"), systemImage: "plus")
                 }.buttonStyle(SettingsActionStyle(prominent: true))
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
@@ -30,8 +30,8 @@ struct ClaudeAccountSettingsView: View {
                         SettingsCard {
                             VStack(spacing: 12) {
                                 Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 30)).foregroundStyle(SettingsPalette.accent)
-                                Text("连接 Claude Code 官方账号").font(.headline)
-                                Text("通过官方浏览器授权添加账号，之后可在这里切换和管理。")
+                                Text(L10n.tr("连接 Claude Code 官方账号")).font(.headline)
+                                Text(L10n.tr("通过官方浏览器授权添加账号，之后可在这里切换和管理。"))
                                     .font(.callout).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity).padding(32)
                         }
@@ -50,9 +50,9 @@ struct ClaudeAccountSettingsView: View {
                                 }
                                 Spacer()
                                 if model.activeID(for: .claude) == account.id {
-                                    Label("当前账号", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(SettingsPalette.teal)
+                                    Label(L10n.tr("当前账号"), systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(SettingsPalette.teal)
                                 } else {
-                                    Button("切换") {
+                                    Button(L10n.tr("切换")) {
                                         Task {
                                             let result = await model.switchProfile(id: account.id)
                                             error = model.activeID(for: .claude) == account.id ? nil : result
@@ -61,16 +61,16 @@ struct ClaudeAccountSettingsView: View {
                                         .buttonStyle(SettingsActionStyle()).disabled(model.isSwitching)
                                 }
                                 Menu {
-                                    Button("编辑名称与模型") { editing = account }
-                                    Button("重新授权") { reauthorizing = account; accountName = account.title; showingLogin = true }
+                                    Button(L10n.tr("编辑名称与模型")) { editing = account }
+                                    Button(L10n.tr("重新授权")) { reauthorizing = account; accountName = account.title; showingLogin = true }
                                     Divider()
-                                    Button("删除账号", role: .destructive) { deleting = account }
+                                    Button(L10n.tr("删除账号"), role: .destructive) { deleting = account }
                                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
                                 .menuStyle(.borderlessButton).fixedSize()
                             }.padding(20)
                         }
                     }
-                    Text("切换后请新建 Claude Code 会话，已运行的终端会话会继续使用原来的凭据。")
+                    Text(L10n.tr("切换后请新建 Claude Code 会话，已运行的终端会话会继续使用原来的凭据。"))
                         .font(.caption).foregroundStyle(.secondary)
                     if let message = error {
                         Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -100,11 +100,11 @@ struct ClaudeAccountSettingsView: View {
                 onSaveAndSwitch: { value, key in try await model.saveAndSwitch(value, apiKey: key); editing = nil },
                 onCancel: { editing = nil })
         }
-        .alert("删除 Claude Code 账号？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("取消", role: .cancel) { deleting = nil }
-            Button("删除", role: .destructive) { if let account = deleting { model.delete(account) }; deleting = nil }
+        .alert(L10n.tr("删除 Claude Code 账号？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button(L10n.tr("取消"), role: .cancel) { deleting = nil }
+            Button(L10n.tr("删除"), role: .destructive) { if let account = deleting { model.delete(account) }; deleting = nil }
         } message: {
-            Text("移除 OneBoard 中保存的账号与授权。已经写入 Claude Code 的活动配置会保留。")
+            Text(L10n.tr("移除 OneBoard 中保存的账号与授权。已经写入 Claude Code 的活动配置会保留。"))
         }
     }
 }

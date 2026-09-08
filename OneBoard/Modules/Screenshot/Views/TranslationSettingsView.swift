@@ -9,7 +9,7 @@ enum TranslationProviderPreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .custom: return "自定义"
+        case .custom: return L10n.tr("自定义")
         case .deepSeek: return "DeepSeek"
         case .openRouter: return "OpenRouter"
         case .siliconFlow: return "SiliconFlow"
@@ -42,30 +42,30 @@ struct TranslationSettingsView: View {
     var body: some View {
         SettingsForm {
             Section {
-                Picker("翻译引擎", selection: $serviceType) {
-                    Text("系统翻译").tag(TranslationServiceType.apple.rawValue)
+                Picker(L10n.tr("翻译引擎"), selection: $serviceType) {
+                    Text(L10n.tr("系统翻译")).tag(TranslationServiceType.apple.rawValue)
                     Text("Google").tag(TranslationServiceType.google.rawValue)
-                    Text("自定义 API").tag(TranslationServiceType.deepSeek.rawValue)
+                    Text(L10n.tr("自定义 API")).tag(TranslationServiceType.deepSeek.rawValue)
                 }.pickerStyle(.segmented)
-            } header: { Text("翻译引擎") }
+            } header: { Text(L10n.tr("翻译引擎")) }
             if serviceType == TranslationServiceType.deepSeek.rawValue || serviceType == "third_party" {
                 Section {
                     AIConfiguredModelPicker(selection: $providerID)
-                } header: { Text("自定义 API") }
+                } header: { Text(L10n.tr("自定义 API")) }
             }
             Section {
-                languagePicker("源语言", selection: $sourceLanguage, auto: true)
-                languagePicker("目标语言", selection: $targetLanguage, auto: false)
-            } header: { Text("翻译语言") }
+                languagePicker(L10n.tr("源语言"), selection: $sourceLanguage, auto: true)
+                languagePicker(L10n.tr("目标语言"), selection: $targetLanguage, auto: false)
+            } header: { Text(L10n.tr("翻译语言")) }
         }
         .onAppear { providers.reload() }
     }
     private func languagePicker(_ title: String, selection: Binding<String>, auto: Bool) -> some View {
         Picker(title, selection: selection) {
-            if auto { Text("自动检测").tag("") }
-            Text("简体中文").tag("zh-Hans"); Text("繁体中文").tag("zh-Hant")
-            Text("英语").tag("en"); Text("日语").tag("ja"); Text("韩语").tag("ko")
-            Text("法语").tag("fr"); Text("德语").tag("de")
+            if auto { Text(L10n.tr("自动检测")).tag("") }
+            Text(L10n.tr("简体中文")).tag("zh-Hans"); Text(L10n.tr("繁体中文")).tag("zh-Hant")
+            Text(L10n.tr("英语")).tag("en"); Text(L10n.tr("日语")).tag("ja"); Text(L10n.tr("韩语")).tag("ko")
+            Text(L10n.tr("法语")).tag("fr"); Text(L10n.tr("德语")).tag("de")
         }
     }
 }

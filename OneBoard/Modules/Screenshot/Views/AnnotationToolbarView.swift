@@ -38,7 +38,7 @@ struct AnnotationToolbarView: View {
             styleGroup
                 .disabled(!Self.showsInlineStyleControls(for: annotationService.selectedTool))
                 .opacity(Self.showsInlineStyleControls(for: annotationService.selectedTool) ? 1 : 0.35)
-            iconActionButton("吸取屏幕颜色", icon: "eyedropper") {
+            iconActionButton(L10n.tr("吸取屏幕颜色"), icon: "eyedropper") {
                 ScreenshotColorSampler.shared.begin { color in
                     annotationService.selectedColor = color
                 }
@@ -83,12 +83,12 @@ struct AnnotationToolbarView: View {
                 Button(action: { annotationService.decrementStyleValue() }) {
                     Image(systemName: "minus").font(.system(size: 10)).frame(width: 22, height: 28)
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("减小\(Self.styleLabel(for: annotationService.selectedTool))")
+                }.buttonStyle(.plain).help(L10n.format("减小%@", String(describing: Self.styleLabel(for: annotationService.selectedTool))))
                 Text(styleValueText).oneBoardFont(.monoCaption).frame(width: 24, height: 28)
                 Button(action: { annotationService.incrementStyleValue() }) {
                     Image(systemName: "plus").font(.system(size: 10)).frame(width: 22, height: 28)
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("增大\(Self.styleLabel(for: annotationService.selectedTool)) · Right Option")
+                }.buttonStyle(.plain).help(L10n.format("增大%@ · Right Option", String(describing: Self.styleLabel(for: annotationService.selectedTool))))
             }
             .padding(.horizontal, 4).frame(height: 34)
             .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
@@ -97,11 +97,11 @@ struct AnnotationToolbarView: View {
 
     static func styleLabel(for tool: AnnotationTool) -> String {
         switch tool {
-        case .cursor: return "样式"
-        case .text, .callout: return "字号"
-        case .rectangle, .ellipse, .arrow, .line: return "线宽"
-        case .number: return "编号"
-        case .mosaic: return "颗粒"
+        case .cursor: return L10n.tr("样式")
+        case .text, .callout: return L10n.tr("字号")
+        case .rectangle, .ellipse, .arrow, .line: return L10n.tr("线宽")
+        case .number: return L10n.tr("编号")
+        case .mosaic: return L10n.tr("颗粒")
         }
     }
 
@@ -124,12 +124,12 @@ struct AnnotationToolbarView: View {
 
     private var historyGroup: some View {
         HStack(spacing: 6) {
-            iconActionButton("撤销 Cmd+Z", icon: "arrow.uturn.backward") {
+            iconActionButton(L10n.tr("撤销 Cmd+Z"), icon: "arrow.uturn.backward") {
                 viewModel.undo()
             }
             .disabled(!annotationService.canUndo)
 
-            iconActionButton("重做 Cmd+Shift+Z", icon: "arrow.uturn.forward") {
+            iconActionButton(L10n.tr("重做 Cmd+Shift+Z"), icon: "arrow.uturn.forward") {
                 viewModel.redo()
             }
             .disabled(!annotationService.canRedo)
@@ -143,15 +143,15 @@ struct AnnotationToolbarView: View {
     private var outputGroup: some View {
         HStack(spacing: 6) {
             if let onLongCapture {
-                iconActionButton("长截图", icon: "rectangle.expand.vertical") { onLongCapture() }
+                iconActionButton(L10n.tr("长截图"), icon: "rectangle.expand.vertical") { onLongCapture() }
             }
-            iconActionButton("保存到桌面 Cmd+S", icon: "square.and.arrow.down") {
+            iconActionButton(L10n.tr("保存到桌面 Cmd+S"), icon: "square.and.arrow.down") {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onSave(rendered)
             }
 
-            iconActionButton("贴图", icon: "pin") {
+            iconActionButton(L10n.tr("贴图"), icon: "pin") {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onPin(rendered)
@@ -169,21 +169,21 @@ struct AnnotationToolbarView: View {
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 handleTranslationOutput(rendered)
             } label: {
-                Label("翻译", systemImage: "character.bubble")
+                Label(L10n.tr("翻译"), systemImage: "character.bubble")
                     .font(OneBoardFont.callout)
                     .padding(.horizontal, 6)
                     .frame(height: 28)
             }
             .buttonStyle(.plain)
-            .help("识别选区文字并翻译")
+            .help(L10n.tr("识别选区文字并翻译"))
 
-            iconActionButton("完成 Enter", icon: "checkmark", prominent: true) {
+            iconActionButton(L10n.tr("完成 Enter"), icon: "checkmark", prominent: true) {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onComplete(rendered)
             }
 
-            iconActionButton("关闭 Esc", icon: "xmark", muted: true) {
+            iconActionButton(L10n.tr("关闭 Esc"), icon: "xmark", muted: true) {
                 onClose()
             }
         }
@@ -243,7 +243,7 @@ struct AnnotationToolbarView: View {
                 .frame(width: 28, height: 28, alignment: .center)
         }
         .buttonStyle(.plain)
-        .help("选择颜色")
+        .help(L10n.tr("选择颜色"))
         .popover(isPresented: $showColorPicker, arrowEdge: .bottom) { colorPickerPopover }
     }
 
@@ -276,7 +276,7 @@ struct AnnotationToolbarView: View {
                 showColorPicker = false
                 showSystemColorPanel()
             }) {
-                Label("更多颜色…", systemImage: "paintpalette")
+                Label(L10n.tr("更多颜色…"), systemImage: "paintpalette")
                     .oneBoardFont(.callout)
                     .frame(maxWidth: .infinity)
             }

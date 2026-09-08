@@ -12,11 +12,12 @@ struct CalendarTodoBadge: View {
     var body: some View {
         if let label = Self.label(for: count) {
             HStack(spacing: 3) {
-                Image(systemName: "checklist").font(.system(size: 8, weight: .medium))
-                Text(label).font(.system(size: 9, weight: .medium)).monospacedDigit()
+                Image(systemName: "checklist").font(.system(size: 9, weight: .semibold))
+                Text(label).font(.system(size: 10, weight: .semibold)).monospacedDigit()
             }
-                .foregroundStyle(FeaturePalette.secondary)
-                .padding(.horizontal, 3).frame(minHeight: 14)
+                .foregroundStyle(FeaturePalette.accent)
+                .padding(.horizontal, 5).frame(minHeight: 16)
+                .background(FeaturePalette.accent.opacity(0.12), in: Capsule())
                 .fixedSize()
                 .accessibilityLabel("\(count) 项未完成待办")
                 .help("\(count) 项未完成待办")

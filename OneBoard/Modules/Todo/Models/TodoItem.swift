@@ -20,9 +20,9 @@ enum Priority: String, Codable, CaseIterable {
     /// 显示名称
     var displayName: String {
         switch self {
-        case .high:   return "高"
-        case .medium: return "中"
-        case .low:    return "低"
+        case .high:   return L10n.tr("高")
+        case .medium: return L10n.tr("中")
+        case .low:    return L10n.tr("低")
         }
     }
 

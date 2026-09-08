@@ -26,7 +26,7 @@ struct TodoRowView: View {
             }
             .buttonStyle(.plain)
             .disabled(isCompleting)
-            .accessibilityLabel(isVisuallyCompleted ? "取消完成：\(item.text)" : "完成：\(item.text)")
+            .accessibilityLabel(isVisuallyCompleted ? L10n.format("取消完成：%@", String(describing: item.text)) : L10n.format("完成：%@", String(describing: item.text)))
 
             VStack(alignment: .leading, spacing: 7) {
                 Text(item.text)
@@ -40,14 +40,14 @@ struct TodoRowView: View {
                         draftDueDate = item.dueDate ?? Date()
                         showDueDatePicker = true
                     } label: {
-                        Label(item.dueDate.map(formatDueDate) ?? "未安排", systemImage: item.isOverdue ? "exclamationmark.circle" : "calendar")
+                        Label(item.dueDate.map(formatDueDate) ?? L10n.tr("未安排"), systemImage: item.isOverdue ? "exclamationmark.circle" : "calendar")
                             .font(.system(size: 10)).lineLimit(1)
                             .foregroundStyle(item.isOverdue ? Color.red : FeaturePalette.secondary)
                             .padding(.vertical, 3).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("设置截止日期")
+                    }.buttonStyle(.plain).help(L10n.tr("设置截止日期"))
                     Spacer(minLength: 0)
                     if item.priority != .medium {
-                        Text("\(item.priority.displayName)优先级")
+                        Text(L10n.format("%@优先级", String(describing: item.priority.displayName)))
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(item.priority == .high ? Color.orange : FeaturePalette.secondary)
                     }
@@ -59,16 +59,16 @@ struct TodoRowView: View {
             Menu {
                 ForEach(Priority.allCases, id: \.self) { priority in
                     Button { onPriorityChange(priority) } label: {
-                        Label("\(priority.displayName)优先级", systemImage: priority == item.priority ? "checkmark" : "flag")
+                        Label(L10n.format("%@优先级", String(describing: priority.displayName)), systemImage: priority == item.priority ? "checkmark" : "flag")
                     }
                 }
                 Divider()
-                Button("删除待办", role: .destructive, action: onDelete)
+                Button(L10n.tr("删除待办"), role: .destructive, action: onDelete)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)).frame(width: 24, height: 30)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .foregroundStyle(FeaturePalette.secondary).accessibilityLabel("待办操作：\(item.text)")
+            .foregroundStyle(FeaturePalette.secondary).accessibilityLabel(L10n.format("待办操作：%@", String(describing: item.text)))
         }
         .padding(10)
         .background(item.isOverdue ? Color.red.opacity(hovered ? 0.08 : 0.04) : hovered ? FeaturePalette.accent.opacity(0.05) : FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -79,6 +79,7 @@ struct TodoRowView: View {
         .onHover { hovered = $0 }
         .popover(isPresented: $showDueDatePicker) { dueDatePicker }
         .onChange(of: showDueDatePicker) { onEditingChange?($0) }
+        .onDisappear { if showDueDatePicker { onEditingChange?(false) } }
     }
 
     private var isVisuallyCompleted: Bool { item.isCompleted || isCompleting }
@@ -100,10 +101,10 @@ struct TodoRowView: View {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) {
             formatter.dateFormat = "HH:mm"
-            return "今天 \(formatter.string(from: date))"
+            return L10n.format("今天 %@", String(describing: formatter.string(from: date)))
         } else if calendar.isDateInTomorrow(date) {
             formatter.dateFormat = "HH:mm"
-            return "明天 \(formatter.string(from: date))"
+            return L10n.format("明天 %@", String(describing: formatter.string(from: date)))
         } else {
             formatter.dateFormat = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "MM/dd HH:mm" : "yyyy/MM/dd"
             return formatter.string(from: date)

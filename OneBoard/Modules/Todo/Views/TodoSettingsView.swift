@@ -10,28 +10,28 @@ struct TodoSettingsView: View {
         SettingsForm {
             // 待办设置
             Section {
-                LabeledContent("历史保留天数") {
-                    Picker("历史保留天数", selection: $retentionDays) {
-                    Text("7 天").tag(7)
-                    Text("14 天").tag(14)
-                    Text("30 天").tag(30)
-                    Text("90 天").tag(90)
-                    Text("永久（默认）").tag(-1)
+                LabeledContent(L10n.tr("历史保留天数")) {
+                    Picker(L10n.tr("历史保留天数"), selection: $retentionDays) {
+                    Text(L10n.tr("7 天")).tag(7)
+                    Text(L10n.tr("14 天")).tag(14)
+                    Text(L10n.tr("30 天")).tag(30)
+                    Text(L10n.tr("90 天")).tag(90)
+                    Text(L10n.tr("永久（默认）")).tag(-1)
                 }.labelsHidden().frame(width: 230)
                 }
 
-                LabeledContent("面板自动收起延迟") {
-                    Picker("面板自动收起延迟", selection: Binding(
+                LabeledContent(L10n.tr("面板自动收起延迟")) {
+                    Picker(L10n.tr("面板自动收起延迟"), selection: Binding(
                     get: { autoRetractDelay },
                     set: { autoRetractDelay = $0 }
                 )) {
-                    Text("0.5 秒").tag(0.5)
-                    Text("1 秒（默认）").tag(1.0)
-                    Text("2 秒").tag(2.0)
+                    Text(L10n.tr("0.5 秒")).tag(0.5)
+                    Text(L10n.tr("1 秒（默认）")).tag(1.0)
+                    Text(L10n.tr("2 秒")).tag(2.0)
                 }.labelsHidden().frame(width: 230)
                 }
 
-                Toggle("到期提醒通知", isOn: Binding(
+                Toggle(L10n.tr("到期提醒通知"), isOn: Binding(
                     get: { showNotifications },
                     set: { newValue in
                         showNotifications = newValue
@@ -40,7 +40,7 @@ struct TodoSettingsView: View {
                         }
                     }
                 ))
-            } header: { Text("待办设置") }
+            } header: { Text(L10n.tr("待办设置")) }
 
         }
     }

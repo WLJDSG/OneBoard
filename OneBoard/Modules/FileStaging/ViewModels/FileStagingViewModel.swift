@@ -8,7 +8,7 @@ private final class NotchShelfPanel: NSPanel {
 }
 
 enum NotchShelfAnimationLayout {
-    static let expandedSize = CGSize(width: 440, height: 250)
+    static let expandedSize = CGSize(width: 440, height: 230)
     static let showDuration = InterfaceMotion.revealDuration
     static let hideDuration = InterfaceMotion.dismissDuration
     static let collapsedScale = CGSize(width: 150 / expandedSize.width, height: 8 / expandedSize.height)

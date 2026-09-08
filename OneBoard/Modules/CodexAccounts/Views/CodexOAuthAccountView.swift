@@ -11,21 +11,21 @@ struct CodexOAuthAccountView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label("添加 Codex 账号", systemImage: "person.crop.circle.badge.plus")
+                Label(L10n.tr("添加 Codex 账号"), systemImage: "person.crop.circle.badge.plus")
                     .font(.system(size: 17, weight: .semibold))
                 Spacer()
-                FeaturePanelIconButton(icon: "xmark", title: "关闭", action: close)
+                FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: close)
             }
 
             SettingsForm(inset: 0) {
-                Section("待授权账号") {
-                    LabeledContent("OpenAI 账号邮箱") { TextField("OpenAI 账号邮箱", text: $email).labelsHidden() }
+                Section(L10n.tr("待授权账号")) {
+                    LabeledContent(L10n.tr("OpenAI 账号邮箱")) { TextField(L10n.tr("OpenAI 账号邮箱"), text: $email).labelsHidden() }
                         .textContentType(.emailAddress)
                         .disabled(viewModel.isAuthorizing)
                 }
 
                 Section {
-                    Text("点击下方按钮后，在浏览器中完成 OpenAI 账号 OAuth 授权。密码和验证码只在 OpenAI 官方页面输入。同一邮箱可重复添加，请在授权页面选择不同工作区；选择已保存的工作区会更新该条凭据。")
+                    Text(L10n.tr("点击下方按钮后，在浏览器中完成 OpenAI 账号 OAuth 授权。密码和验证码只在 OpenAI 官方页面输入。同一邮箱可重复添加，请在授权页面选择不同工作区；选择已保存的工作区会更新该条凭据。"))
                         .font(.callout)
                         .foregroundColor(SettingsPalette.muted)
 
@@ -43,7 +43,7 @@ struct CodexOAuthAccountView: View {
                             } else {
                                 Image(systemName: "globe")
                             }
-                            Text(viewModel.isAuthorizing ? "等待浏览器授权…" : "在浏览器中打开")
+                            Text(viewModel.isAuthorizing ? L10n.tr("等待浏览器授权…") : L10n.tr("在浏览器中打开"))
                                 .frame(maxWidth: .infinity)
                         }
                     }
@@ -52,7 +52,7 @@ struct CodexOAuthAccountView: View {
                     .disabled(viewModel.isAuthorizing || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     if let url = viewModel.authorizationURL {
-                        LabeledContent("授权链接") {
+                        LabeledContent(L10n.tr("授权链接")) {
                             HStack(spacing: 8) {
                                 Text(url.absoluteString)
                                     .lineLimit(1)
@@ -70,7 +70,7 @@ struct CodexOAuthAccountView: View {
                         }
                     }
                 } header: {
-                    Text("OAuth 授权")
+                    Text(L10n.tr("OAuth 授权"))
                 }
             }
 
@@ -82,7 +82,7 @@ struct CodexOAuthAccountView: View {
 
             HStack {
                 Spacer()
-                Button(viewModel.isAuthorizing ? "取消授权" : "取消", action: close)
+                Button(viewModel.isAuthorizing ? L10n.tr("取消授权") : L10n.tr("取消"), action: close)
             }
         }
         .padding(24)

@@ -9,14 +9,14 @@ struct GatewaySettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsForm {
                 Section {
-                    LabeledContent("当前网关", value: viewModel.displayGateway)
-                    LabeledContent("网络服务", value: viewModel.displayService.isEmpty ? "未检测到" : viewModel.displayService)
-                    LabeledContent("接口", value: viewModel.snapshot.interfaceName ?? "未知")
-                    LabeledContent("DNS", value: viewModel.snapshot.dnsServers.isEmpty ? "未设置" : viewModel.snapshot.dnsServers.joined(separator: ", "))
-                    Button("刷新网络状态") { viewModel.refresh() }
+                    LabeledContent(L10n.tr("当前网关"), value: viewModel.displayGateway)
+                    LabeledContent(L10n.tr("网络服务"), value: viewModel.displayService.isEmpty ? L10n.tr("未检测到") : viewModel.displayService)
+                    LabeledContent(L10n.tr("接口"), value: viewModel.snapshot.interfaceName ?? L10n.tr("未知"))
+                    LabeledContent("DNS", value: viewModel.snapshot.dnsServers.isEmpty ? L10n.tr("未设置") : viewModel.snapshot.dnsServers.joined(separator: ", "))
+                    Button(L10n.tr("刷新网络状态")) { viewModel.refresh() }
                         .disabled(viewModel.isRefreshing)
                 } header: {
-                    Text("当前网络")
+                    Text(L10n.tr("当前网络"))
                 }
 
                 Section {
@@ -35,9 +35,9 @@ struct GatewaySettingsView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundColor(OneBoardColors.success)
                             }
-                            Button("切换") { viewModel.switchGateway(to: profile) }
+                            Button(L10n.tr("切换")) { viewModel.switchGateway(to: profile) }
                                 .disabled(viewModel.isSwitching)
-                            Button("编辑") { editingProfile = profile }
+                            Button(L10n.tr("编辑")) { editingProfile = profile }
                             Button(role: .destructive) {
                                 viewModel.deleteProfile(id: profile.id)
                             } label: {
@@ -50,10 +50,10 @@ struct GatewaySettingsView: View {
                     Button {
                         isAddingProfile = true
                     } label: {
-                        Label("新增网关", systemImage: "plus")
+                        Label(L10n.tr("新增网关"), systemImage: "plus")
                     }
                 } header: {
-                    Text("网关配置")
+                    Text(L10n.tr("网关配置"))
                 }
             }
 
@@ -91,7 +91,7 @@ struct GatewaySettingsView: View {
         case .gatewayAndDNS:
             return "\(profile.gateway) · DNS \(profile.dnsServers.joined(separator: ", "))"
         case .dnsOnly:
-            return "仅 DNS · \(profile.dnsServers.joined(separator: ", "))"
+            return L10n.format("仅 DNS · %@", String(describing: profile.dnsServers.joined(separator: ", ")))
         }
     }
 }

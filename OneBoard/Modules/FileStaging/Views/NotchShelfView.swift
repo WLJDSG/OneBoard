@@ -20,29 +20,28 @@ struct NotchShelfView: View {
     }
 
     private var shelfContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Color.clear.frame(height: 18)
+        VStack(alignment: .leading, spacing: 12) {
+            Color.clear.frame(height: 20)
             HStack(spacing: 8) {
                 Image(systemName: "tray.fill").foregroundStyle(FeaturePalette.accent)
-                Text("文件暂存").font(.system(size: 15, weight: .semibold))
+                Text(L10n.tr("文件暂存")).font(.system(size: 15, weight: .semibold))
                 Text("\(viewModel.stagedFiles.count)").font(.system(size: 10, weight: .medium, design: .rounded))
                     .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.09), in: Capsule())
                 Spacer()
 
             }
             HStack(spacing: 10) {
-                zone("拖入暂存", subtitle: "放在这里，随时拖走", icon: "tray.and.arrow.down", targeted: stagingTarget, accent: true)
+                zone(L10n.tr("拖入暂存"), subtitle: L10n.tr("放在这里，随时拖走"), icon: "tray.and.arrow.down", targeted: stagingTarget, accent: true)
                     .overlay(FileDropTarget(targeted: $stagingTarget) { urls in urls.forEach { viewModel.addFile(url: $0) } })
-                zone("隔空投送", subtitle: "AirDrop", icon: "airplayaudio", targeted: sharingTarget, accent: false)
-                    .frame(width: 124)
+                zone(L10n.tr("隔空投送"), subtitle: "AirDrop", icon: "airplayaudio", targeted: sharingTarget, accent: false)
                     .overlay(FileDropTarget(targeted: $sharingTarget) { viewModel.airDrop($0) })
             }
             if viewModel.stagedFiles.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "doc.on.doc").font(.system(size: 22, weight: .regular)).foregroundStyle(.white.opacity(0.2))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("给文件一个临时落脚点").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.85))
-                        Text("拖到这里，再拖入访达或其他应用").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+                        Text(L10n.tr("给文件一个临时落脚点")).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.85))
+                        Text(L10n.tr("拖到这里，再拖入访达或其他应用")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -60,7 +59,7 @@ struct NotchShelfView: View {
                                 }.padding(.vertical, 10).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
                                 Button { Task { await viewModel.removeFile(file) } } label: {
                                     Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)).frame(width: 20, height: 30)
-                                }.buttonStyle(.plain).help("移出暂存，不删除原文件")
+                                }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
                             }.padding(.leading, 10).padding(.trailing, 4)
                                 .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
                         }
@@ -75,23 +74,23 @@ struct NotchShelfView: View {
         .environment(\.colorScheme, .dark)
         .clipShape(NotchShelfShape())
         .ignoresSafeArea()
-        .alert("文件暂存", isPresented: Binding(get: { viewModel.stagingError != nil }, set: { if !$0 { viewModel.stagingError = nil } })) {
-            Button("好") { viewModel.stagingError = nil }
+        .alert(L10n.tr("文件暂存"), isPresented: Binding(get: { viewModel.stagingError != nil }, set: { if !$0 { viewModel.stagingError = nil } })) {
+            Button(L10n.tr("好")) { viewModel.stagingError = nil }
         } message: { Text(viewModel.stagingError ?? "") }
-        .alert("隔空投送", isPresented: Binding(get: { viewModel.sharingError != nil }, set: { if !$0 { viewModel.sharingError = nil } })) {
-            Button("好") { viewModel.sharingError = nil }
+        .alert(L10n.tr("隔空投送"), isPresented: Binding(get: { viewModel.sharingError != nil }, set: { if !$0 { viewModel.sharingError = nil } })) {
+            Button(L10n.tr("好")) { viewModel.sharingError = nil }
         } message: { Text(viewModel.sharingError ?? "") }
     }
 
     private func zone(_ title: String, subtitle: String, icon: String, targeted: Bool, accent: Bool) -> some View {
-        HStack(spacing: 10) {
+        VStack(spacing: 6) {
             Image(systemName: icon).font(.system(size: 20, weight: .regular))
                 .foregroundStyle(accent ? FeaturePalette.accent : .white.opacity(0.65))
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(spacing: 3) {
                 Text(title).font(.system(size: 12, weight: .semibold))
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
             }
-        }.frame(maxWidth: .infinity).frame(height: 68)
+        }.frame(maxWidth: .infinity).frame(height: 80)
             .background(targeted ? FeaturePalette.accent.opacity(0.22) : .white.opacity(accent ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius).strokeBorder(targeted ? FeaturePalette.accent.opacity(0.8) : .white.opacity(0.08)))
     }

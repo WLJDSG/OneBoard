@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 final class MacStatusWindowManager {
     static let shared = MacStatusWindowManager()
-    let card = HoverCardController(title: "Mac 状态", size: CGSize(width: 400, height: 660)) { AnyView(MacStatusView()) }
+    let card = HoverCardController(title: L10n.tr("Mac 状态"), size: CGSize(width: 400, height: 660)) { AnyView(MacStatusView()) }
 }
 
 struct MacStatusView: View {
@@ -13,14 +13,14 @@ struct MacStatusView: View {
     static func diskBytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: "Mac 状态", subtitle: "网络、性能与存储空间", icon: "desktopcomputer") {
-                Label("实时", systemImage: "circle.fill").font(.system(size: 11)).foregroundStyle(.green)
+            FeaturePanelHeader(title: L10n.tr("Mac 状态"), subtitle: L10n.tr("网络、性能与存储空间"), icon: "desktopcomputer") {
+                Label(L10n.tr("实时"), systemImage: "circle.fill").font(.system(size: 11)).foregroundStyle(.green)
             }
             VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack { Text("实时网速").font(.headline); Spacer(); Text("近 60 次采样").font(.caption).foregroundStyle(.secondary) }
+                HStack { Text(L10n.tr("实时网速")).font(.headline); Spacer(); Text(L10n.tr("近 60 次采样")).font(.caption).foregroundStyle(.secondary) }
                 HStack {
-                    Label(bytes(Int64(model.upload)) + "/s", systemImage: "arrow.up").foregroundStyle(.purple)
+                    Label(bytes(Int64(model.upload)) + "/s", systemImage: "arrow.up").foregroundStyle(.orange)
                     Spacer()
                     Label(bytes(Int64(model.download)) + "/s", systemImage: "arrow.down").foregroundStyle(FeaturePalette.accent)
                 }.font(.system(size: 18, weight: .semibold)).monospacedDigit()
@@ -32,33 +32,33 @@ struct MacStatusView: View {
                                 let point = CGPoint(x: CGFloat(index) / 59 * geometry.size.width, y: geometry.size.height * (1 - (line == 0 ? sample.0 : sample.1) / maximum))
                                 if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
                             }
-                        }.stroke(line == 0 ? Color.purple : FeaturePalette.accent, lineWidth: 2)
+                        }.stroke(line == 0 ? Color.orange : FeaturePalette.accent, lineWidth: 2)
                     }
                 }.frame(height: 50)
                 Divider()
-                Text("应用与进程网络用量").font(.system(size: 12, weight: .semibold))
+                Text(L10n.tr("应用与进程网络用量")).font(.system(size: 12, weight: .semibold))
                 ForEach(Array(model.apps.prefix(3))) { app in
                     HStack {
                         Image(nsImage: appIcon(app)).resizable().frame(width: 22, height: 22)
                         Text(app.name).lineLimit(1); Spacer(); Text(bytes(Int64(app.total))).monospacedDigit()
                     }.font(.system(size: 12))
                 }
-                if model.apps.isEmpty { Text("等待应用产生网络流量").font(.caption).foregroundStyle(.secondary) }
+                if model.apps.isEmpty { Text(L10n.tr("等待应用产生网络流量")).font(.caption).foregroundStyle(.secondary) }
                 Text(model.networkStatus).font(.system(size: 11)).foregroundStyle(.secondary)
             }.padding(14).featureCardStyle()
             HStack(spacing: 8) {
                 metric("CPU", value: "\(Int(model.cpu * 100))%", progress: model.cpu, color: FeaturePalette.accent)
-                metric("内存", value: "\(Int(model.memory * 100))%", progress: model.memory, color: .teal)
-                metric("温控", value: model.thermal, progress: nil, color: .green)
+                metric(L10n.tr("内存"), value: "\(Int(model.memory * 100))%", progress: model.memory, color: .teal)
+                metric(L10n.tr("温控"), value: model.thermal, progress: nil, color: .green)
             }
             Button { openStorage() } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack { Label("Macintosh HD", systemImage: "internaldrive"); Spacer(); Text(Self.diskBytes(model.freeDisk) + " " + model.diskLabel).foregroundStyle(FeaturePalette.accent) }.font(.system(size: 12, weight: .semibold))
                 coloredProgress(model.totalDisk > 0 ? Double(model.totalDisk - model.freeDisk) / Double(model.totalDisk) : 0, color: FeaturePalette.accent)
-                Text("总容量 \(Self.diskBytes(model.totalDisk)) · 内存 \(bytes(Int64(model.usedMemory))) / \(bytes(Int64(ProcessInfo.processInfo.physicalMemory)))").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L10n.format("总容量 %@ · 内存 %@ / %@", String(describing: Self.diskBytes(model.totalDisk)), String(describing: bytes(Int64(model.usedMemory))), String(describing: bytes(Int64(ProcessInfo.processInfo.physicalMemory))))).font(.system(size: 11)).foregroundStyle(.secondary)
             }.padding(14)
-            }.buttonStyle(StatusTileStyle()).help(model.diskLabel == "可用" ? "可用空间包含系统预计可清理空间；点击打开系统存储空间设置" : "暂无法获取系统可用容量，显示不含可清理空间的空闲容量；点击打开系统存储空间设置")
-            HStack { Label(model.battery, systemImage: "battery.100percent"); Spacer(); Text("运行 " + MacStatusModel.uptimeText(ProcessInfo.processInfo.systemUptime)) }.font(.system(size: 11)).padding(12).featureCardStyle()
+            }.buttonStyle(StatusTileStyle()).help(model.diskLabel == "可用" ? L10n.tr("可用空间包含系统预计可清理空间；点击打开系统存储空间设置") : L10n.tr("暂无法获取系统可用容量，显示不含可清理空间的空闲容量；点击打开系统存储空间设置"))
+            HStack { Label(model.battery, systemImage: "battery.100percent"); Spacer(); Text(L10n.tr("运行 ") + MacStatusModel.uptimeText(ProcessInfo.processInfo.systemUptime)) }.font(.system(size: 11)).padding(12).featureCardStyle()
             Spacer(minLength: 0)
             }.padding(.horizontal, InterfaceMetrics.panelInset).padding(.bottom, InterfaceMetrics.panelInset)
         }.frame(width: 400, height: 660)
@@ -88,12 +88,12 @@ struct MacStatusView: View {
     private func metric(_ title: String, value: String, progress: Double?, color: Color) -> some View {
         Button { openActivityMonitor() } label: {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: title == "CPU" ? "cpu" : title == "内存" ? "memorychip" : "thermometer.medium").font(.caption).foregroundStyle(color)
+            Label(title, systemImage: title == "CPU" ? "cpu" : title == L10n.tr("内存") ? "memorychip" : "thermometer.medium").font(.caption).foregroundStyle(color)
             Text(value).font(.system(size: 21, weight: .semibold)).monospacedDigit()
             if let progress { coloredProgress(progress, color: color) }
-            else { Text("系统状态").font(.system(size: 11)).foregroundStyle(.secondary) }
+            else { Text(L10n.tr("系统状态")).font(.system(size: 11)).foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 64).padding(12)
-        }.buttonStyle(StatusTileStyle()).help("打开活动监视器")
+        }.buttonStyle(StatusTileStyle()).help(L10n.tr("打开活动监视器"))
     }
 }
 

@@ -62,7 +62,7 @@ final class TranslationPanelWindowManager {
             backing: .buffered,
             defer: false
         )
-        panel.title = "翻译"
+        panel.title = L10n.tr("翻译")
         panel.minSize = NSSize(width: 520, height: 540)
         panel.maxSize = NSSize(width: 560, height: 800)
         panel.level = .floating

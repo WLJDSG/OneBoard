@@ -16,8 +16,8 @@ struct TextToolsView: View {
                 VStack(spacing: 16) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(model.tool.rawValue).font(.system(size: 24, weight: .semibold))
-                            Text(model.tool == .ip ? "出口地址与本机网络" : model.tool.usesAI ? "选择供应商，点击处理后发送文本" : "在本机处理文本")
+                            Text(L10n.tr(model.tool.rawValue)).font(.system(size: 24, weight: .semibold))
+                            Text(model.tool == .ip ? L10n.tr("出口地址与本机网络") : model.tool.usesAI ? L10n.tr("选择供应商，点击处理后发送文本") : L10n.tr("在本机处理文本"))
                                 .font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -27,10 +27,10 @@ struct TextToolsView: View {
                             if model.tool != .ip {
                                 if model.busy {
                                     ProgressView().controlSize(.small)
-                                    Button("取消") { model.invalidate() }.buttonStyle(.borderless)
+                                    Button(L10n.tr("取消")) { model.invalidate() }.buttonStyle(.borderless)
                                 }
                                 Button { model.run() } label: {
-                                    Label(model.busy ? "处理中…" : model.tool == .jwt ? model.jwtMode.actionTitle : model.tool == .json ? "格式化" : "开始处理", systemImage: "play.fill")
+                                    Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
                                 }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
                                     .keyboardShortcut(.return, modifiers: .command)
                             }
@@ -76,18 +76,18 @@ struct TextToolsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(TextTool.allCases) { tool in
                         if tool == .polish || tool == .jwt || tool == .ip {
-                            Text(tool == .polish ? "AI 文本" : tool == .jwt ? "开发工具" : "网络")
+                            Text(tool == .polish ? L10n.tr("AI 文本") : tool == .jwt ? L10n.tr("开发工具") : L10n.tr("网络"))
                                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
                         }
-                        WorkspaceNavigationItem(title: tool.rawValue, icon: icon(tool), selected: model.tool == tool) { model.tool = tool }
+                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), selected: model.tool == tool) { model.tool = tool }
                     }
                 }
             }.scrollIndicators(.hidden)
             Spacer(minLength: 12)
             HStack(spacing: 6) {
                 Image(systemName: "command").font(.system(size: 11))
-                Text("OneBoard 工具箱").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                Text(L10n.tr("OneBoard 工具箱")).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             }.padding(12)
         }.padding(14).padding(.top, 14).frame(width: 214).featureCardStyle()
             .padding(.leading, 18).padding(.top, 18).padding(.bottom, 18)
@@ -96,9 +96,9 @@ struct TextToolsView: View {
     private var inputPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(model.tool == .jwt && model.jwtMode == .generate ? "Payload JSON" : "输入").font(.system(size: 12, weight: .semibold))
+                Text(model.tool == .jwt && model.jwtMode == .generate ? "Payload JSON" : L10n.tr("输入")).font(.system(size: 12, weight: .semibold))
                 if model.input.isEmpty && model.images.isEmpty {
-                    Text(model.tool == .explainError ? "文本或报错截图" : model.tool == .jwt && model.jwtMode == .generate ? "输入 JSON 对象" : "粘贴或输入文本")
+                    Text(model.tool == .explainError ? L10n.tr("文本或报错截图") : model.tool == .jwt && model.jwtMode == .generate ? L10n.tr("输入 JSON 对象") : L10n.tr("粘贴或输入文本"))
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -108,24 +108,24 @@ struct TextToolsView: View {
                     else { model.importImages(sources) }
                     inputFocused = true
                 } label: {
-                    Label("粘贴", systemImage: "doc.on.clipboard")
+                    Label(L10n.tr("粘贴"), systemImage: "doc.on.clipboard")
                 }.buttonStyle(.borderless)
                 Button { model.input = ""; inputFocused = true } label: {
                     Image(systemName: "trash").frame(width: 24, height: 28)
-                }.buttonStyle(.borderless).help("清空输入").accessibilityLabel("清空输入").disabled(model.input.isEmpty)
+                }.buttonStyle(.borderless).help(L10n.tr("清空输入")).accessibilityLabel(L10n.tr("清空输入")).disabled(model.input.isEmpty)
             }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 42)
             Divider()
             if !model.images.isEmpty { attachmentPreviews }
             ToolTextEditor(text: $model.input, focused: $inputFocused, imageTargeted: $imageTargeted, allowsImages: model.tool == .explainError,
                            monospaced: !model.tool.usesAI, importImages: { model.importImages($0) })
-                .padding(10).id(model.tool).accessibilityLabel("工具输入")
-            if imageTargeted { Label("松开以添加报错截图", systemImage: "photo.badge.plus").font(.caption).foregroundStyle(FeaturePalette.accent).padding(8) }
+                .padding(10).id(model.tool).accessibilityLabel(L10n.tr("工具输入"))
+            if imageTargeted { Label(L10n.tr("松开以添加报错截图"), systemImage: "photo.badge.plus").font(.caption).foregroundStyle(FeaturePalette.accent).padding(8) }
             if model.tool == .explainError { attachments }
             Divider()
             HStack {
-                Text("\(model.input.count) 字符").monospacedDigit()
+                Text(L10n.format("%@ 字符", String(describing: model.input.count))).monospacedDigit()
                 Spacer()
-                Text(model.tool == .crypto ? "⌘↩ \(model.cryptoAlgorithm.forwardTitle)" : "⌘↩ 处理")
+                Text(model.tool == .crypto ? "⌘↩ " + L10n.tr(model.cryptoAlgorithm.forwardTitle) : L10n.tr("⌘↩ 处理"))
             }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 30)
         }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder((inputFocused || imageTargeted) ? FeaturePalette.accent.opacity(0.45) : FeaturePalette.border))
@@ -143,7 +143,7 @@ struct TextToolsView: View {
                             Button { model.images.removeAll { $0.id == attachment.id } } label: {
                                 Image(systemName: "xmark.circle.fill").font(.system(size: 18))
                                     .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.8)).padding(4)
-                            }.buttonStyle(.plain).help("移除图片").accessibilityLabel("移除图片")
+                            }.buttonStyle(.plain).help(L10n.tr("移除图片")).accessibilityLabel(L10n.tr("移除图片"))
                         }.background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SettingsPalette.border))
                         Text(attachment.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).frame(width: 100)
@@ -156,12 +156,12 @@ struct TextToolsView: View {
     private var attachments: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button { chooseImages() } label: { Label("添加图片", systemImage: "photo.badge.plus") }.buttonStyle(.borderless)
+                Button { chooseImages() } label: { Label(L10n.tr("添加图片"), systemImage: "photo.badge.plus") }.buttonStyle(.borderless)
                 if model.loadingImages { ProgressView().controlSize(.mini) }
                 Spacer()
-                Text("可拖入或粘贴图片 · 最多 4 张").foregroundStyle(.secondary)
+                Text(L10n.tr("可拖入或粘贴图片 · 最多 4 张")).foregroundStyle(.secondary)
             }.font(.system(size: 10))
-            if !model.images.isEmpty { Text("图片会发送给所选模型，请使用支持识图的模型").font(.system(size: 10)).foregroundStyle(.secondary) }
+            if !model.images.isEmpty { Text(L10n.tr("图片会发送给所选模型，请使用支持识图的模型")).font(.system(size: 10)).foregroundStyle(.secondary) }
         }.padding(10)
     }
 
@@ -177,17 +177,17 @@ struct TextToolsView: View {
     private var outputPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("结果").font(.system(size: 12, weight: .semibold))
+                Text(L10n.tr("结果")).font(.system(size: 12, weight: .semibold))
                 Spacer()
-                if model.tool.usesAI || model.tool == .json { Toggle("原文", isOn: $showSource).toggleStyle(.checkbox).controlSize(.small) }
+                if model.tool.usesAI || model.tool == .json { Toggle(L10n.tr("原文"), isOn: $showSource).toggleStyle(.checkbox).controlSize(.small) }
                 Button {
                     ToolResultWindowController.shared.open(tool: model.tool, output: model.output)
                 } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 30, height: 30) }
-                    .buttonStyle(SettingsActionStyle()).help("放大查看").accessibilityLabel("放大查看结果").disabled(model.output.isEmpty)
+                    .buttonStyle(SettingsActionStyle()).help(L10n.tr("放大查看")).accessibilityLabel(L10n.tr("放大查看结果")).disabled(model.output.isEmpty)
                 Button {
                     copy(model.output)
                     withAnimation(reduceMotion ? nil : InterfaceMotion.feedback) { copied = true }
-                } label: { Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc") }
+                } label: { Label(copied ? L10n.tr("已复制") : L10n.tr("复制"), systemImage: copied ? "checkmark" : "doc.on.doc") }
                     .buttonStyle(.borderless).disabled(model.output.isEmpty)
             }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 42)
             Divider()
@@ -196,7 +196,7 @@ struct TextToolsView: View {
                     VStack(spacing: 10) {
                         Image(systemName: model.busy ? "text.badge.ellipsis" : "doc.text")
                             .font(.system(size: 24, weight: .light)).foregroundStyle(.tertiary)
-                        Text(model.busy ? "正在处理文本" : "处理后在这里查看结果")
+                        Text(model.busy ? L10n.tr("正在处理文本") : L10n.tr("处理后在这里查看结果"))
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -205,15 +205,15 @@ struct TextToolsView: View {
             }
             Divider()
             HStack {
-                Text(model.tool == .crypto && model.cryptoOperation.isEncoding ? "\(model.cryptoAlgorithm.title) · UTF-8" : !showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本").foregroundStyle(.secondary)
+                Text(L10n.tr(model.tool == .crypto && model.cryptoOperation.isEncoding ? "\(model.cryptoAlgorithm.title) · UTF-8" : !showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本")).foregroundStyle(.secondary)
                 Spacer()
-                Button("用作输入") { model.input = model.output; inputFocused = true }
+                Button(L10n.tr("用作输入")) { model.input = model.output; inputFocused = true }
                     .buttonStyle(.borderless).disabled(model.output.isEmpty)
                 if model.tool == .crypto && model.cryptoOperation.isEncoding {
                     Divider().frame(height: 12)
-                    Button("反向转换") { model.reverseEncoding(); inputFocused = true }
+                    Button(L10n.tr("反向转换")) { model.reverseEncoding(); inputFocused = true }
                         .buttonStyle(.borderless).disabled(model.output.isEmpty)
-                        .help("将结果用作输入并执行相反方向")
+                        .help(L10n.tr("将结果用作输入并执行相反方向"))
                 }
             }.font(.system(size: 10)).padding(.horizontal, 12).frame(height: 30)
         }.background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -226,11 +226,11 @@ struct TextToolsView: View {
             AIConfiguredModelPicker(selection: $model.providerID)
         } else if model.tool == .timestamp {
             HStack {
-                Picker("输入单位", selection: $model.unit) { ForEach(TimestampUnit.allCases) { Text($0.rawValue).tag($0) } }
-                Toggle("UTC 时区", isOn: $model.useUTC)
-                Button("当前时间") { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
+                Picker(L10n.tr("输入单位"), selection: $model.unit) { ForEach(TimestampUnit.allCases) { Text(L10n.tr($0.rawValue)).tag($0) } }
+                Toggle(L10n.tr("UTC 时区"), isOn: $model.useUTC)
+                Button(L10n.tr("当前时间")) { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
             }
-            Text("日期格式：yyyy-MM-dd HH:mm:ss 或 ISO 8601；默认使用本机时区").font(.caption).foregroundStyle(.secondary)
+            Text(L10n.tr("日期格式：yyyy-MM-dd HH:mm:ss 或 ISO 8601；默认使用本机时区")).font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -251,50 +251,50 @@ struct TextToolsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("当前网络").font(.headline)
+                    Text(L10n.tr("当前网络")).font(.headline)
                     Spacer()
                     if model.networkBusy { ProgressView().controlSize(.small) }
-                    Button("刷新") { Task { await model.refreshIP() } }.disabled(model.networkBusy)
+                    Button(L10n.tr("刷新")) { Task { await model.refreshIP() } }.disabled(model.networkBusy)
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("公网出口 IP", systemImage: "globe").font(.system(size: 13, weight: .semibold))
+                    Label(L10n.tr("公网出口 IP"), systemImage: "globe").font(.system(size: 13, weight: .semibold))
                     if let info = model.publicIP {
                         HStack {
                             Text(info.ip).font(.system(size: 24, weight: .medium, design: .monospaced)).textSelection(.enabled)
-                            Spacer(); Button("复制") { copy(info.ip) }
+                            Spacer(); Button(L10n.tr("复制")) { copy(info.ip) }
                         }
                         Divider()
-                        networkRow("IP 归属地", info.location)
-                        networkRow("运营商", info.connection?.isp)
-                        networkRow("网络组织", info.connection?.org)
+                        networkRow(L10n.tr("IP 归属地"), info.location)
+                        networkRow(L10n.tr("运营商"), info.connection?.isp)
+                        networkRow(L10n.tr("网络组织"), info.connection?.org)
                         networkRow("ASN", info.connection?.asn.map { "AS\($0)" })
-                        networkRow("时区", info.timezone?.id)
-                        if let date = model.networkUpdatedAt { Text("更新于 \(date.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary) }
-                    } else { Text(model.networkBusy ? "正在查询出口地址…" : "公网信息暂不可用").foregroundStyle(.secondary) }
+                        networkRow(L10n.tr("时区"), info.timezone?.id)
+                        if let date = model.networkUpdatedAt { Text(L10n.format("更新于 %@", String(describing: date.formatted(date: .omitted, time: .standard)))).font(.caption).foregroundStyle(.secondary) }
+                    } else { Text(model.networkBusy ? L10n.tr("正在查询出口地址…") : L10n.tr("公网信息暂不可用")).foregroundStyle(.secondary) }
                     if let error = model.networkError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-                    Text("通过 ipwho.is 查询本次请求的出口和 IP 归属地；VPN / 代理可能影响结果，归属地不代表设备的精确位置。")
+                    Text(L10n.tr("通过 ipwho.is 查询本次请求的出口和 IP 归属地；VPN / 代理可能影响结果，归属地不代表设备的精确位置。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(16).featureCardStyle()
-                Text("局域网与本机接口").font(.headline)
-                Text("包含活动接口的 IPv4 / IPv6；隧道与回环地址单独标识。").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.tr("局域网与本机接口")).font(.headline)
+                Text(L10n.tr("包含活动接口的 IPv4 / IPv6；隧道与回环地址单独标识。")).font(.caption).foregroundStyle(.secondary)
                 ForEach(model.addresses) { item in
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("\(item.interface) · \(item.isIPv6 ? "IPv6" : "IPv4") · \(item.interface == "lo0" ? "回环" : item.interface.hasPrefix("utun") ? "隧道" : "本机接口")").font(.caption).foregroundStyle(.secondary)
+                            Text("\(item.interface) · \(item.isIPv6 ? "IPv6" : "IPv4") · \(item.interface == "lo0" ? L10n.tr("回环") : item.interface.hasPrefix("utun") ? L10n.tr("隧道") : L10n.tr("本机接口"))").font(.caption).foregroundStyle(.secondary)
                             Text(item.address).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
                         }
-                        Spacer(); Button("复制") { copy(item.address) }
+                        Spacer(); Button(L10n.tr("复制")) { copy(item.address) }
                     }.padding(12).featureCardStyle()
                 }
-                if model.addresses.isEmpty { Text("暂无可显示的本机地址").foregroundStyle(.secondary) }
+                if model.addresses.isEmpty { Text(L10n.tr("暂无可显示的本机地址")).foregroundStyle(.secondary) }
             }
         }
     }
 
     private func networkRow(_ title: String, _ value: String?) -> some View {
         HStack(alignment: .top) {
-            Text(title).foregroundStyle(.secondary).frame(width: 76, alignment: .leading)
-            Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? "未提供").textSelection(.enabled)
+            Text(L10n.tr(title)).foregroundStyle(.secondary).frame(width: 76, alignment: .leading)
+            Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.tr("未提供")).textSelection(.enabled)
             Spacer()
         }.font(.system(size: 12))
     }

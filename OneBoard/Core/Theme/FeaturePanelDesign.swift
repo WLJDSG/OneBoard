@@ -33,8 +33,8 @@ struct FeaturePanelHeader<Actions: View>: View {
                 .foregroundStyle(FeaturePalette.accent)
                 .frame(width: 24, height: 30)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 15, weight: .semibold))
-                Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                Text(L10n.tr(title)).font(.system(size: 15, weight: .semibold))
+                Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 8)
             actions
@@ -106,8 +106,8 @@ struct FeatureEmptyState: View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 28, weight: .regular))
                 .foregroundStyle(FeaturePalette.accent)
-            Text(title).font(.system(size: 13, weight: .medium))
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(L10n.tr(title)).font(.system(size: 13, weight: .medium))
+            Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
@@ -126,6 +126,7 @@ private struct FeatureCardModifier: ViewModifier {
 struct FeaturePanelModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
+            .environment(\.locale, Locale(identifier: L10n.language))
             .foregroundStyle(FeaturePalette.text)
             .font(.system(size: 13))
             .tint(FeaturePalette.accent)

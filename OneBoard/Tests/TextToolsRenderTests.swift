@@ -9,7 +9,7 @@ final class TextToolsRenderTests: XCTestCase {
         guard let directory = ProcessInfo.processInfo.environment["ONEBOARD_TOOLS_RENDER"] else { throw XCTSkip("按需运行工具箱视觉检查") }
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         for dark in [false, true] {
-            for tool in [TextTool.json, .crypto, .jwt, .explainError, .ip] {
+            for tool in TextTool.allCases {
                 let model = TextToolsViewModel(tool: tool, input: #"{"message":"你好","count":12345678901234567890}"#)
                 if tool == .json { model.input = "" }
                 if tool == .explainError, let fixture = ProcessInfo.processInfo.environment["ONEBOARD_TOOLS_IMAGE"] {

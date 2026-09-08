@@ -13,7 +13,7 @@ struct AIModelComboBox: NSViewRepresentable {
         combo.isEditable = true
         combo.completes = true
         combo.numberOfVisibleItems = 12
-        combo.placeholderString = "选择或输入模型 ID"
+        combo.placeholderString = L10n.tr("选择或输入模型 ID")
         combo.delegate = context.coordinator
         combo.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return combo

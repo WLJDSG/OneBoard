@@ -62,12 +62,12 @@ struct FoldableJSONView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { collapsed = [] } label: { Label("展开", systemImage: "arrow.up.left.and.arrow.down.right") }
-                    .disabled(collapsed.isEmpty).help("全部展开")
-                Button { collapsed = document?.foldableIDs ?? [] } label: { Label("折叠", systemImage: "arrow.down.right.and.arrow.up.left") }
-                    .disabled(document == nil || collapsed == document?.foldableIDs).help("全部折叠")
+                Button { collapsed = [] } label: { Label(L10n.tr("展开"), systemImage: "arrow.up.left.and.arrow.down.right") }
+                    .disabled(collapsed.isEmpty).help(L10n.tr("全部展开"))
+                Button { collapsed = document?.foldableIDs ?? [] } label: { Label(L10n.tr("折叠"), systemImage: "arrow.down.right.and.arrow.up.left") }
+                    .disabled(document == nil || collapsed == document?.foldableIDs).help(L10n.tr("全部折叠"))
                 Spacer()
-                Text(document.map { "\($0.lines.count) 行" } ?? "JSON").foregroundStyle(.secondary)
+                Text(document.map { L10n.format("%@ 行", String(describing: $0.lines.count)) } ?? "JSON").foregroundStyle(.secondary)
             }.font(.system(size: 11)).buttonStyle(SettingsActionStyle()).padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
             if let document {
@@ -126,12 +126,12 @@ private struct JSONResultLineView: View {
                         .animation(!reduceMotion && pointerMotion ? InterfaceMotion.feedback : nil, value: collapsed)
                         .frame(width: 26, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(SettingsPalette.accent)
-                    .accessibilityLabel("\(collapsed ? "展开" : "折叠")第 \(line.id + 1) 行")
-                    .help(collapsed ? "展开内容" : "折叠内容")
+                    .accessibilityLabel(L10n.format("%@第 %@ 行", String(describing: collapsed ? L10n.tr("展开") : L10n.tr("折叠")), String(describing: line.id + 1)))
+                    .help(collapsed ? L10n.tr("展开内容") : L10n.tr("折叠内容"))
             } else { Color.clear.frame(width: 26, height: 26) }
             Text(text).textSelection(.enabled).fixedSize(horizontal: true, vertical: false)
             if collapsed, let end = line.closingLine {
-                Text("\(end - line.id) 行已折叠")
+                Text(L10n.format("%@ 行已折叠", String(describing: end - line.id)))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 4))
@@ -147,7 +147,7 @@ private struct JSONResultLineView: View {
 private struct ResultLoadingView: View {
     @State private var visible = false
     var body: some View {
-        ProgressView("正在准备结果…")
+        ProgressView(L10n.tr("正在准备结果…"))
             .opacity(visible ? 1 : 0).frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
                 try? await Task.sleep(for: .milliseconds(200))
@@ -215,14 +215,14 @@ struct ToolResultReader: View {
                     .background(SettingsPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tool.rawValue).font(.system(size: 17, weight: .semibold))
-                    Text("\(output.count) 字符 · 可使用窗口绿色按钮全屏阅读")
+                    Text(L10n.format("%@ 字符 · 可使用窗口绿色按钮全屏阅读", String(describing: output.count)))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if tool.usesAI || tool == .json {
-                    Picker("展示方式", selection: $showSource) {
-                        Text(tool == .json ? "结构" : "阅读").tag(false)
-                        Text("原文").tag(true)
+                    Picker(L10n.tr("展示方式"), selection: $showSource) {
+                        Text(tool == .json ? L10n.tr("结构") : L10n.tr("阅读")).tag(false)
+                        Text(L10n.tr("原文")).tag(true)
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 124)
                 }
                 Button {
@@ -230,7 +230,7 @@ struct ToolResultReader: View {
                     NSPasteboard.general.setString(output, forType: .string)
                     copied = true
                 } label: {
-                    Label(copied ? "已复制" : "复制完整结果", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L10n.tr("已复制") : L10n.tr("复制完整结果"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .frame(minWidth: 100)
                 }
                 .task(id: copied) {
@@ -269,7 +269,7 @@ final class ToolResultWindowController: NSObject, NSWindowDelegate {
         let size = NSSize(width: min(1400, visible.width * 0.9), height: visible.height * 0.9)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "\(tool.rawValue) · 结果"
+        window.title = L10n.format("%@ · 结果", String(describing: tool.rawValue))
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.minSize = NSSize(width: 640, height: 420)

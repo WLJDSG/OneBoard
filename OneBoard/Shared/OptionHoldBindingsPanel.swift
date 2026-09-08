@@ -66,7 +66,7 @@ final class OptionHoldBindingsPanel {
         panel.hasShadow = true
         panel.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("快捷键", systemImage: "keyboard").font(.system(size: 16, weight: .semibold))
+                Label(L10n.tr("快捷键"), systemImage: "keyboard").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Text("松开 Option 关闭").font(.system(size: 11)).foregroundStyle(.secondary)
             }

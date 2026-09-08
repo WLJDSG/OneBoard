@@ -4,7 +4,7 @@ import SwiftUI
 enum SettingsPalette {
     static let accent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.52, green: 0.64, blue: 1, alpha: 1)
+            ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1)
             : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
     })
     static let teal = Color(nsColor: .systemTeal)
@@ -12,11 +12,11 @@ enum SettingsPalette {
     static let muted = Color.secondary
     static let canvas = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.105, alpha: 1) : NSColor(white: 0.96, alpha: 1)
+            ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.96, alpha: 1)
     })
     static let surface = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.145, alpha: 1) : .white
+            ? NSColor(white: 0.18, alpha: 1) : .white
     })
     static let border = Color.primary.opacity(0.09)
     static let hover = Color.primary.opacity(0.055)
@@ -152,8 +152,8 @@ struct WorkspaceNavigationItem: View {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 22)
-                Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .lineLimit(1).minimumScaleFactor(0.85)
+                Text(L10n.tr(title)).font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if selected {
                     Circle().fill(SettingsPalette.accent).frame(width: 5, height: 5)
@@ -215,7 +215,7 @@ struct WorkspaceSidebarBrand: View {
                 .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text("OneBoard").font(.system(size: 18, weight: .bold))
-                Text("你的桌面工作空间").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L10n.tr("你的桌面工作空间")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }.padding(.horizontal, 12).padding(.bottom, 22)
     }

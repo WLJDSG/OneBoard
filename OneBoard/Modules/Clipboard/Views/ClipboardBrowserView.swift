@@ -41,7 +41,7 @@ struct ClipboardBrowserView: View {
                     }.buttonStyle(FeatureSelectionStyle(selected: category == item))
                 }
                 Spacer()
-                Text("共 \(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.format("共 %@ 条", String(describing: filtered.count))).font(.caption).foregroundStyle(.secondary)
             }.padding(.horizontal, 14)
             HSplitView {
                 ScrollView {
@@ -54,8 +54,8 @@ struct ClipboardBrowserView: View {
                             .padding(.vertical, 8)
                             .background(selected?.id == entry.id ? FeaturePalette.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                             .contextMenu {
-                                Button("复制") { viewModel.copy(entry) }
-                                Button("粘贴到原应用") { viewModel.selectAndPaste(entry) }
+                                Button(L10n.tr("复制")) { viewModel.copy(entry) }
+                                Button(L10n.tr("粘贴到原应用")) { viewModel.selectAndPaste(entry) }
                             }
                         }
                     }.padding(10)
@@ -64,7 +64,7 @@ struct ClipboardBrowserView: View {
                     if let entry = selected {
                         ClipboardDetailView(entry: entry, viewModel: viewModel).id(entry.id)
                     } else {
-                        FeatureEmptyState(title: "暂无内容", subtitle: "复制内容后会自动记录，也可以切换筛选条件", icon: "doc.on.clipboard")
+                        FeatureEmptyState(title: L10n.tr("暂无内容"), subtitle: L10n.tr("复制内容后会自动记录，也可以切换筛选条件"), icon: "doc.on.clipboard")
                     }
                 }.frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -85,17 +85,17 @@ private struct ClipboardDetailView: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack {
-                Text("预览").font(.headline)
+                Text(L10n.tr("预览")).font(.headline)
                 Spacer()
-                Button("复制") { viewModel.copy(entry) }
-                Button("粘贴") { viewModel.selectAndPaste(entry) }.buttonStyle(SettingsActionStyle(prominent: true))
-                FeaturePanelIconButton(icon: entry.isPinned ? "star.fill" : "star", title: entry.isPinned ? "取消收藏" : "收藏", selected: entry.isPinned) { Task { await viewModel.togglePin(entry) } }
-                FeaturePanelIconButton(icon: "trash", title: "删除记录") { Task { await viewModel.delete(entry) } }
+                Button(L10n.tr("复制")) { viewModel.copy(entry) }
+                Button(L10n.tr("粘贴")) { viewModel.selectAndPaste(entry) }.buttonStyle(SettingsActionStyle(prominent: true))
+                FeaturePanelIconButton(icon: entry.isPinned ? "star.fill" : "star", title: entry.isPinned ? L10n.tr("取消收藏") : L10n.tr("收藏"), selected: entry.isPinned) { Task { await viewModel.togglePin(entry) } }
+                FeaturePanelIconButton(icon: "trash", title: L10n.tr("删除记录")) { Task { await viewModel.delete(entry) } }
             }
             if !entry.isImage && entry.contentTypeEnum != .fileURL {
                 HStack {
-                    Button("存为模板") { templateDraft = ClipboardTemplate(title: String(entry.previewText.prefix(30)), content: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
-                    Menu("文本工具") {
+                    Button(L10n.tr("存为模板")) { templateDraft = ClipboardTemplate(title: String(entry.previewText.prefix(30)), content: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
+                    Menu(L10n.tr("文本工具")) {
                         ForEach(TextTool.allCases.filter { $0 != .ip }) { tool in
                             Button(tool.rawValue) { TextToolsWindowManager.shared.show(tool: tool, text: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
                         }
@@ -112,13 +112,13 @@ private struct ClipboardDetailView: View {
                     ClipboardFilePreview(url: url)
                 } else {
                     ScrollView {
-                        Text(entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "无法预览此内容")
+                        Text(entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? L10n.tr("无法预览此内容"))
                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading).padding(12)
                     }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
-                Text(entry.sourceAppBundleId?.split(separator: ".").last.map(String.init) ?? "剪贴板")
+                Text(entry.sourceAppBundleId?.split(separator: ".").last.map(String.init) ?? L10n.tr("剪贴板"))
                 Text(entry.createdAt, style: .relative)
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: Int64(entry.data.count), countStyle: .file))
@@ -151,16 +151,16 @@ struct ClipboardFilePreview: View {
         VStack {
             if needsAccessGuide {
                 Image(systemName: "lock.doc").font(.system(size: 36)).foregroundStyle(.secondary)
-                Text("此文件位于其他 App 的数据目录")
-                Text("可先为 OneBoard 开启完全磁盘访问，重启后重试；已授权时可继续预览。")
+                Text(L10n.tr("此文件位于其他 App 的数据目录"))
+                Text(L10n.tr("可先为 OneBoard 开启完全磁盘访问，重启后重试；已授权时可继续预览。"))
                     .font(.caption).foregroundStyle(.secondary)
-                Button("管理完全磁盘访问权限") { PermissionManager.shared.openFullDiskAccessSettings() }
-                Button("继续预览") { allowedProtectedPreview = true }
+                Button(L10n.tr("管理完全磁盘访问权限")) { PermissionManager.shared.openFullDiskAccessSettings() }
+                Button(L10n.tr("继续预览")) { allowedProtectedPreview = true }
             } else if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFit() }
             else if failed { Image(systemName: "doc").font(.system(size: 54)).foregroundStyle(.secondary) }
             else { ProgressView() }
             Text(url.lastPathComponent).lineLimit(2)
-            Button("快速查看") { previewURL = url }.disabled(needsAccessGuide)
+            Button(L10n.tr("快速查看")) { previewURL = url }.disabled(needsAccessGuide)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .quickLookPreview($previewURL)

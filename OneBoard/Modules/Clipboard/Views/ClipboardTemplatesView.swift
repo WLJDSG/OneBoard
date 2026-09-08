@@ -8,21 +8,21 @@ struct ClipboardTemplatesView: View {
     @State private var selected: ClipboardTemplate?
     @State private var values: [String: String] = [:]
     @State private var error: String?
-    @State private var group = "全部"
+    @State private var group = L10n.tr("全部")
     private let store = ClipboardTemplateStore()
     private var filtered: [ClipboardTemplate] {
-        templates.filter { (group == "全部" || $0.groupName == group) && (search.isEmpty || ($0.title + $0.groupName + $0.content).localizedCaseInsensitiveContains(search)) }
+        templates.filter { (group == L10n.tr("全部") || $0.groupName == group) && (search.isEmpty || ($0.title + $0.groupName + $0.content).localizedCaseInsensitiveContains(search)) }
     }
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Picker("分组", selection: $group) {
-                    Text("全部").tag("全部")
+                Picker(L10n.tr("分组"), selection: $group) {
+                    Text(L10n.tr("全部")).tag(L10n.tr("全部"))
                     ForEach(Array(Set(templates.map(\.groupName))).sorted(), id: \.self) { Text($0).tag($0) }
                 }.frame(width: 200)
                 Spacer()
-                Button("新建模板") { draft = ClipboardTemplate(title: "", content: "") }
+                Button(L10n.tr("新建模板")) { draft = ClipboardTemplate(title: "", content: "") }
             }
             HSplitView {
                 ScrollView {
@@ -35,7 +35,7 @@ struct ClipboardTemplatesView: View {
                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                             }.buttonStyle(FeatureSelectionStyle(selected: selected?.id == item.id))
                         }
-                        if filtered.isEmpty { Text("暂无模板，点击新建开始").foregroundStyle(.secondary).padding() }
+                        if filtered.isEmpty { Text(L10n.tr("暂无模板，点击新建开始")).foregroundStyle(.secondary).padding() }
                     }
                 }.frame(minWidth: 200, idealWidth: 230)
                 if let item = selected {
@@ -43,8 +43,8 @@ struct ClipboardTemplatesView: View {
                         HStack {
                             Text(item.title).font(.headline)
                             Spacer()
-                            Button("编辑") { draft = item }
-                            Button("删除") {
+                            Button(L10n.tr("编辑")) { draft = item }
+                            Button(L10n.tr("删除")) {
                                 Task {
                                     do { try await store.delete(item.id); selected = nil; await reload() }
                                     catch { self.error = error.localizedDescription }
@@ -53,7 +53,7 @@ struct ClipboardTemplatesView: View {
                         }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 10) {
-                                ForEach(item.variables.filter { !["日期", "时间"].contains($0) }, id: \.self) { name in
+                                ForEach(item.variables.filter { ![L10n.tr("日期"), L10n.tr("时间")].contains($0) }, id: \.self) { name in
                                     TextField(name, text: Binding(get: { values[name] ?? "" }, set: { values[name] = $0 }))
                                 }
                                 Text(preview(item)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -61,12 +61,12 @@ struct ClipboardTemplatesView: View {
                         }.featureCardStyle()
                         HStack {
                             Spacer()
-                            Button("复制") { use(item, paste: false) }
-                            Button("粘贴到原应用") { use(item, paste: true) }.buttonStyle(SettingsActionStyle(prominent: true))
+                            Button(L10n.tr("复制")) { use(item, paste: false) }
+                            Button(L10n.tr("粘贴到原应用")) { use(item, paste: true) }.buttonStyle(SettingsActionStyle(prominent: true))
                         }
                     }.padding(.leading, 12).frame(minWidth: 330)
                 } else {
-                    FeatureEmptyState(title: "常用模板", subtitle: "支持 {{项目名}} 等自定义变量；{{日期}} 和 {{时间}} 自动填写", icon: "text.badge.star")
+                    FeatureEmptyState(title: L10n.tr("常用模板"), subtitle: L10n.tr("支持 {{项目名}} 等自定义变量；{{日期}} 和 {{时间}} 自动填写"), icon: "text.badge.star")
                 }
             }
             if let error { Text(error).foregroundStyle(.red).font(.caption) }
@@ -101,16 +101,16 @@ struct ClipboardTemplateEditor: View {
     @State private var saving = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("常用模板").font(.headline)
-            TextField("模板名称", text: $template.title)
-            TextField("分组", text: $template.groupName)
-            Text("使用 {{变量名}} 插入待填写内容；{{日期}}、{{时间}} 自动生成").font(.caption).foregroundStyle(.secondary)
+            Text(L10n.tr("常用模板")).font(.headline)
+            TextField(L10n.tr("模板名称"), text: $template.title)
+            TextField(L10n.tr("分组"), text: $template.groupName)
+            Text(L10n.tr("使用 {{变量名}} 插入待填写内容；{{日期}}、{{时间}} 自动生成")).font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $template.content).font(.system(.body, design: .monospaced)).frame(minHeight: 200)
             if let error { Text(error).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.disabled(saving)
-                Button("保存") {
+                Button(L10n.tr("取消")) { dismiss() }.disabled(saving)
+                Button(L10n.tr("保存")) {
                     saving = true
                     Task {
                         do { try await ClipboardTemplateStore().save(template); await onSaved(); dismiss() }

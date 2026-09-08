@@ -28,7 +28,7 @@ struct AIProviderSettingsCard: View {
                         HStack(spacing: 8) {
                             Text(profile.title).font(.system(size: 15, weight: .semibold))
                             if active {
-                                Label("使用中", systemImage: "checkmark.circle.fill")
+                                Label(L10n.tr("使用中"), systemImage: "checkmark.circle.fill")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(SettingsPalette.teal)
                                     .padding(.horizontal, 7).padding(.vertical, 4)
@@ -43,16 +43,16 @@ struct AIProviderSettingsCard: View {
                     }
                     Spacer(minLength: 6)
                     if !active {
-                        Button("切换", action: onSwitch).buttonStyle(SettingsActionStyle())
+                        Button(L10n.tr("切换"), action: onSwitch).buttonStyle(SettingsActionStyle())
                             .disabled(switching)
                     }
                     Button(action: onEdit) { Image(systemName: "slider.horizontal.3") }
-                        .buttonStyle(SettingsActionStyle()).help("编辑供应商").accessibilityLabel("编辑 \(profile.title)")
+                        .buttonStyle(SettingsActionStyle()).help(L10n.tr("编辑供应商")).accessibilityLabel("编辑 \(profile.title)")
                     Menu {
-                        Button("删除供应商", role: .destructive, action: onDelete)
+                        Button(L10n.tr("删除供应商"), role: .destructive, action: onDelete)
                     } label: { Image(systemName: "ellipsis") }
                         .menuStyle(.borderlessButton).fixedSize().frame(width: 20, height: 30)
-                        .help("更多操作").accessibilityLabel("\(profile.title) 更多操作")
+                        .help(L10n.tr("更多操作")).accessibilityLabel("\(profile.title) 更多操作")
                 }
                 if profile.kind == .official {
                     Label(officialQuota.text, systemImage: "chart.pie")
@@ -62,22 +62,22 @@ struct AIProviderSettingsCard: View {
                         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
                 } else {
                     HStack {
-                        Label(snapshot?.balance ?? (profile.quotaAPI == AIQuotaAPI.none ? "额度请在供应商控制台查看" : "额度尚未同步"), systemImage: "creditcard")
+                        Label(snapshot?.balance ?? (profile.quotaAPI == AIQuotaAPI.none ? L10n.tr("额度请在供应商控制台查看") : L10n.tr("额度尚未同步")), systemImage: "creditcard")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(snapshot == nil ? .secondary : SettingsPalette.ink)
                         Spacer()
                         if let snapshot {
-                            Text(snapshot.fetchedAt.formatted(date: .omitted, time: .shortened) + " 更新")
+                            Text(snapshot.fetchedAt.formatted(date: .omitted, time: .shortened) + L10n.tr(" 更新"))
                                 .font(.system(size: 10)).foregroundStyle(.tertiary)
                                 .help(snapshot.fetchedAt.formatted(date: .complete, time: .standard))
                         }
                     }
                     HStack(spacing: 0) {
-                        metric("当日 Token", value: usesServer ? currentServerTokens : today?.total)
+                        metric(L10n.tr("当日 Token"), value: usesServer ? currentServerTokens : today?.total)
                         Divider().padding(.vertical, 12)
-                        metric("累计 Token", value: usesServer ? snapshot?.totalTokens : total?.total)
+                        metric(L10n.tr("累计 Token"), value: usesServer ? snapshot?.totalTokens : total?.total)
                         Divider().padding(.vertical, 12)
-                        metric("累计缓存命中", value: usesServer ? snapshot?.totalCacheTokens : total?.cacheRead)
+                        metric(L10n.tr("累计缓存命中"), value: usesServer ? snapshot?.totalCacheTokens : total?.cacheRead)
                     }
                     .frame(height: 78)
                     .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
@@ -96,12 +96,12 @@ struct AIProviderSettingsCard: View {
                                 Text("当日：输入 \(today.input.formatted()) · 输出 \(today.output.formatted()) · 缓存命中 \(today.cacheRead.formatted()) · 缓存写入 \(today.cacheCreation.formatted())")
                                 Text("累计：输入 \(total.input.formatted()) · 输出 \(total.output.formatted()) · 缓存命中 \(total.cacheRead.formatted()) · 缓存写入 \(total.cacheCreation.formatted())")
                             }
-                            Text("总量包含缓存命中和写入，不重复相加。供应商统计采用服务端时区；OneBoard 仅统计启用后的本机代理和翻译请求，两者不合计。")
+                            Text(L10n.tr("总量包含缓存命中和写入，不重复相加。供应商统计采用服务端时区；OneBoard 仅统计启用后的本机代理和翻译请求，两者不合计。"))
                                 .lineSpacing(3)
                         }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 8)
                     } label: {
                         HStack {
-                            Text(usesServer ? "供应商统计 · 明细与来源" : "OneBoard 统计 · 明细与来源")
+                            Text(usesServer ? L10n.tr("供应商统计 · 明细与来源") : L10n.tr("OneBoard 统计 · 明细与来源"))
                             Spacer()
                             Text(URLComponents(string: profile.baseURL)?.host ?? profile.baseURL)
                                 .lineLimit(1).truncationMode(.middle).help(profile.baseURL)

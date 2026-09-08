@@ -150,7 +150,7 @@ struct AnnotationCanvasView: View {
 
         return ZStack {
             // 透明背景 TextField，直接显示在图片上
-            TextField("输入文字…", text: $textFieldValue)
+            TextField(L10n.tr("输入文字…"), text: $textFieldValue)
                 .textFieldStyle(.plain)
                 .font(.system(size: fontSize))
                 .foregroundColor(color)
@@ -626,8 +626,8 @@ private struct NumberAnnotationEditor: View {
     @FocusState private var focused: Bool
     var body: some View {
         HStack(spacing: 8) {
-            Text("序号").font(.caption)
-            TextField("序号", value: $value, format: .number)
+            Text(L10n.tr("序号")).font(.caption)
+            TextField(L10n.tr("序号"), value: $value, format: .number)
                 .textFieldStyle(.roundedBorder).frame(width: 44).focused($focused)
                 .onSubmit { if (1...maximum).contains(value) { onSave(value) } }
             Button { onCancel() } label: { Image(systemName: "xmark") }
@@ -636,7 +636,7 @@ private struct NumberAnnotationEditor: View {
         }.buttonStyle(.borderless).padding(12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
-            .help("输入 1 到 \(maximum)，其他序号自动调整")
+            .help(L10n.format("输入 1 到 %@，其他序号自动调整", String(describing: maximum)))
             .onAppear { focused = true }
     }
 }

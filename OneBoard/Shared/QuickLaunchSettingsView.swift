@@ -25,11 +25,11 @@ enum QuickLaunchBindings {
     static func name(_ key: String) -> KeyboardShortcuts.Name { .init("quickLaunch." + key) }
     static let keys: [KeyboardShortcuts.Key] = [.one,.two,.three,.four,.five,.six,.seven,.eight,.nine,.zero,.q,.w,.e,.r,.t,.y,.u,.i,.o,.p,.a,.s,.d,.f,.g,.h,.j,.k,.l,.z,.x,.c,.v,.b,.n,.m]
     static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
-    static let tools = [("clipboard", "剪贴板", "doc.on.clipboard"), ("screenshot", "截图", "camera.viewfinder"), ("translate", "翻译", "character.bubble"), ("shelf", "暂存区", "tray.full"), ("gateway", "网关", "network"), ("todo", "待办", "checklist"), ("addTodo", "选文到待办", "text.badge.plus"), ("calendar", "日历", "calendar"), ("status", "Mac 状态", "gauge.with.dots.needle.50percent"), ("textTools", "文本与开发工具", "curlybraces"), ("polish", "选文润色", "text.alignleft"), ("summarize", "选文摘要", "text.alignleft"), ("explainError", "解释选中报错", "exclamationmark.bubble"), ("localIP", "本机 IP", "network"),
-        ("openPolish", "润色", "pencil.line"), ("openSummarize", "摘要", "text.alignleft"),
-        ("openExplainError", "解释报错", "exclamationmark.bubble"),
-        ("json", "JSON 格式化", "curlybraces"), ("jwt", "JWT", "checkmark.shield"),
-        ("timestamp", "时间戳转换", "clock"), ("crypto", "加解密与编码", "lock")]
+    static let tools = [("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard"), ("screenshot", L10n.tr("截图"), "camera.viewfinder"), ("translate", L10n.tr("翻译"), "character.bubble"), ("shelf", L10n.tr("暂存区"), "tray.full"), ("gateway", L10n.tr("网关"), "network"), ("todo", L10n.tr("待办"), "checklist"), ("addTodo", L10n.tr("选文到待办"), "text.badge.plus"), ("calendar", L10n.tr("日历"), "calendar"), ("status", L10n.tr("Mac 状态"), "gauge.with.dots.needle.50percent"), ("textTools", L10n.tr("文本与开发工具"), "curlybraces"), ("polish", L10n.tr("选文润色"), "text.alignleft"), ("summarize", L10n.tr("选文摘要"), "text.alignleft"), ("explainError", L10n.tr("解释选中报错"), "exclamationmark.bubble"), ("localIP", L10n.tr("本机 IP"), "network"),
+        ("openPolish", L10n.tr("润色"), "pencil.line"), ("openSummarize", L10n.tr("摘要"), "text.alignleft"),
+        ("openExplainError", L10n.tr("解释报错"), "exclamationmark.bubble"),
+        ("json", L10n.tr("JSON 格式化"), "curlybraces"), ("jwt", "JWT", "checkmark.shield"),
+        ("timestamp", L10n.tr("时间戳转换"), "clock"), ("crypto", L10n.tr("加解密与编码"), "lock")]
     static func textToolTarget(_ target: String) -> TextTool? {
         switch target {
         case "textTools", "json": return .json
@@ -153,8 +153,8 @@ struct QuickLaunchSettingsView: View {
     private let tools = QuickLaunchBindings.tools.map { ($0.0, $0.1) }
     var body: some View {
         VStack(spacing: 12) {
-            Text(isHoldOverlay ? "按住 Option，点击键位即可绑定" : "点击键位配置动作与快捷键").font(.headline)
-            Text(isHoldOverlay ? "按下已绑定的字母或数字执行，面板自动关闭。" : "按 Option ＋ 字母或数字即可执行；按住 Option 1.5 秒查看键位。")
+            Text(isHoldOverlay ? L10n.tr("按住 Option，点击键位即可绑定") : L10n.tr("点击键位配置动作与快捷键")).font(.headline)
+            Text(isHoldOverlay ? L10n.tr("按下已绑定的字母或数字执行，面板自动关闭。") : L10n.tr("按 Option ＋ 字母或数字即可执行；按住 Option 1.5 秒查看键位。"))
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
                 HStack(spacing: 5) {
@@ -174,7 +174,7 @@ struct QuickLaunchSettingsView: View {
                                     }
                                 } else { Text(key).font(.system(size: 19, weight: .semibold)).frame(height: 30) }
                                 Text("⌥" + key).font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                                Text(bindings[key]?.displayTitle ?? "绑定")
+                                Text(bindings[key]?.displayTitle ?? L10n.tr("绑定"))
                                     .font(.system(size: 9)).lineLimit(1)
                             }.frame(maxWidth: .infinity).frame(height: 82)
                                 .background(bindings[key] == nil ? Color.primary.opacity(0.035) : SettingsPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
@@ -186,7 +186,7 @@ struct QuickLaunchSettingsView: View {
                                     Text("⌥\(key) · \(binding.displayTitle)").font(.caption).foregroundStyle(.secondary).padding(8)
                                     Divider()
                                 }
-                                ForEach([("app","应用","app.dashed"),("file","文件","doc"),("folder","文件夹","folder"),("web","网页","globe"),("shortcut","快捷指令","sparkles"),("tool","OneBoard 工具","square.grid.2x2")], id: \.0) { kind in
+                                ForEach([("app",L10n.tr("应用"),"app.dashed"),("file",L10n.tr("文件"),"doc"),("folder",L10n.tr("文件夹"),"folder"),("web",L10n.tr("网页"),"globe"),("shortcut",L10n.tr("快捷指令"),"sparkles"),("tool",L10n.tr("OneBoard 工具"),"square.grid.2x2")], id: \.0) { kind in
                                     Button {
                                         draft = QuickLaunchBinding(kind: kind.0)
                                         menuKey = nil
@@ -202,7 +202,7 @@ struct QuickLaunchSettingsView: View {
                                 }
                                 if bindings[key] != nil {
                                     Divider()
-                                    Button("解除绑定") { bindings.removeValue(forKey: key); save(); menuKey = nil }.padding(9)
+                                    Button(L10n.tr("解除绑定")) { bindings.removeValue(forKey: key); save(); menuKey = nil }.padding(9)
                                 }
                             }.padding(8).frame(width: 210)
                         }
@@ -219,18 +219,18 @@ struct QuickLaunchSettingsView: View {
                 case "shortcut": shortcutPicker
                 default:
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("绑定网页 · Option ＋ " + key).font(.title2)
-                        TextField("显示名称", text: $draft.title)
+                        Text(L10n.tr("绑定网页 · Option ＋ ") + key).font(.title2)
+                        TextField(L10n.tr("显示名称"), text: $draft.title)
                         TextField("https://example.com", text: $draft.target)
                         HStack {
                             webThumbnail(draft)
-                            Button(draft.imageData == nil ? "选择图片…" : "更换图片…") { chooseWebImage() }
-                            if draft.imageData != nil { Button("使用默认缩略图") { draft.imageData = nil } }
+                            Button(draft.imageData == nil ? L10n.tr("选择图片…") : L10n.tr("更换图片…")) { chooseWebImage() }
+                            if draft.imageData != nil { Button(L10n.tr("使用默认缩略图")) { draft.imageData = nil } }
                         }
                         HStack {
                             Spacer()
-                            Button("取消") { editing = nil }
-                            Button("绑定") { commitDraft() }
+                            Button(L10n.tr("取消")) { editing = nil }
+                            Button(L10n.tr("绑定")) { commitDraft() }
                                 .buttonStyle(SettingsActionStyle(prominent: true))
                                 .disabled(!["https", "http"].contains(URL(string: draft.target)?.scheme ?? ""))
                         }
@@ -294,17 +294,17 @@ struct QuickLaunchSettingsView: View {
     }
 
     private var applicationPicker: some View {
-        TargetPicker(title: "选择应用", items: installedApplications.map { ($0.path, $0.deletingPathExtension().lastPathComponent, "app.fill") }) { item in
+        TargetPicker(title: L10n.tr("选择应用"), items: installedApplications.map { ($0.path, $0.deletingPathExtension().lastPathComponent, "app.fill") }) { item in
             draft.target = item.0; draft.title = item.1; commitDraft()
         }
     }
     private var toolPicker: some View {
-        TargetPicker(title: "选择 OneBoard 工具", items: tools.map { ($0.0, $0.1, toolIcon($0.0)) }) { item in
+        TargetPicker(title: L10n.tr("选择 OneBoard 工具"), items: tools.map { ($0.0, $0.1, toolIcon($0.0)) }) { item in
             draft.target = item.0; draft.title = item.1; commitDraft()
         }
     }
     private var shortcutPicker: some View {
-        TargetPicker(title: "选择快捷指令", items: shortcutNames.map { ($0, $0, "sparkles") }) { item in
+        TargetPicker(title: L10n.tr("选择快捷指令"), items: shortcutNames.map { ($0, $0, "sparkles") }) { item in
             draft.target = item.0; draft.title = item.1; commitDraft()
         }
     }
@@ -351,8 +351,8 @@ private struct TargetPicker: View {
     @State private var query = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack { Text(title).font(.title2.bold()); Spacer(); Button("取消") { dismiss() } }
-            TextField("搜索", text: $query).textFieldStyle(.roundedBorder)
+            HStack { Text(title).font(.title2.bold()); Spacer(); Button(L10n.tr("取消")) { dismiss() } }
+            TextField(L10n.tr("搜索"), text: $query).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
                     ForEach(Array(filtered.enumerated()), id: \.offset) { _, item in

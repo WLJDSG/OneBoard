@@ -7,8 +7,8 @@ struct TodoHistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: "待办历史", subtitle: "完成趋势与来源统计", icon: "clock.arrow.circlepath") {
-                FeaturePanelIconButton(icon: "xmark", title: "关闭") { dismiss() }
+            FeaturePanelHeader(title: L10n.tr("待办历史"), subtitle: L10n.tr("完成趋势与来源统计"), icon: "clock.arrow.circlepath") {
+                FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭")) { dismiss() }
             }
 
             ScrollView {
@@ -38,17 +38,17 @@ struct TodoHistoryView: View {
 
     private var overviewSection: some View {
         VStack(spacing: 8) {
-            Text("总览")
+            Text(L10n.tr("总览"))
                 .oneBoardFont(.caption)
                 .foregroundColor(FeaturePalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 0) {
-                statItem(title: "总待办", value: "\(viewModel.totalCount)", color: FeaturePalette.text)
+                statItem(title: L10n.tr("总待办"), value: "\(viewModel.totalCount)", color: FeaturePalette.text)
                 Divider().frame(height: 30)
-                statItem(title: "已完成", value: "\(viewModel.totalCompleted)", color: OneBoardColors.success)
+                statItem(title: L10n.tr("已完成"), value: "\(viewModel.totalCompleted)", color: OneBoardColors.success)
                 Divider().frame(height: 30)
-                statItem(title: "完成率", value: viewModel.completionRateText, color: FeaturePalette.accent)
+                statItem(title: L10n.tr("完成率"), value: viewModel.completionRateText, color: FeaturePalette.accent)
             }
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: OneBoardRadius.lg).fill(FeaturePalette.text.opacity(0.03)))
@@ -71,13 +71,13 @@ struct TodoHistoryView: View {
 
     private var dailyChartSection: some View {
         VStack(spacing: 8) {
-            Text("每日完成趋势（近30天）")
+            Text(L10n.tr("每日完成趋势（近30天）"))
                 .oneBoardFont(.caption)
                 .foregroundColor(FeaturePalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if viewModel.dailyCounts.isEmpty {
-                Text("暂无数据")
+                Text(L10n.tr("暂无数据"))
                     .oneBoardFont(.callout)
                     .foregroundColor(FeaturePalette.secondary)
                     .padding(.vertical, 20)
@@ -113,13 +113,13 @@ struct TodoHistoryView: View {
 
     private var sourceAppSection: some View {
         VStack(spacing: 8) {
-            Text("来源应用分布")
+            Text(L10n.tr("来源应用分布"))
                 .oneBoardFont(.caption)
                 .foregroundColor(FeaturePalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if viewModel.sourceAppStats.isEmpty {
-                Text("暂无数据")
+                Text(L10n.tr("暂无数据"))
                     .oneBoardFont(.callout)
                     .foregroundColor(FeaturePalette.secondary)
                     .padding(.vertical, 10)
@@ -129,7 +129,7 @@ struct TodoHistoryView: View {
                 let stats = viewModel.sourceAppStats.prefix(10)
                 ForEach(Array(stats.enumerated()), id: \.offset) { _, entry in
                     HStack(spacing: 8) {
-                        Text(appName(for: entry.bundleId) ?? "未知来源")
+                        Text(appName(for: entry.bundleId) ?? L10n.tr("未知来源"))
                             .oneBoardFont(.callout)
                             .frame(width: 80, alignment: .leading)
                             .lineLimit(1)

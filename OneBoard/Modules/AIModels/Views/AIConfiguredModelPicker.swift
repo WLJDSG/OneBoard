@@ -50,7 +50,7 @@ struct AIConfiguredModelPickerContent: View {
                         Text(selected.title).fontWeight(.medium).lineLimit(1)
                         Text(selected.model).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     } else {
-                        Text(empty ? "请先配置 AI 模型" : "请选择 AI 模型").foregroundStyle(.secondary)
+                        Text(empty ? L10n.tr("请先配置 AI 模型") : L10n.tr("请选择 AI 模型")).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
@@ -58,11 +58,11 @@ struct AIConfiguredModelPickerContent: View {
                     .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsPalette.border))
             }.buttonStyle(.plain)
-                .disabled(empty).accessibilityLabel("AI 模型")
+                .disabled(empty).accessibilityLabel(L10n.tr("AI 模型"))
                 .popover(isPresented: $showingChoices, arrowEdge: .bottom) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
-                            if !profiles.isEmpty { Text("API 配置").font(.system(size: 11)).foregroundStyle(.secondary).padding(8) }
+                            if !profiles.isEmpty { Text(L10n.tr("API 配置")).font(.system(size: 11)).foregroundStyle(.secondary).padding(8) }
                             ForEach(profiles) { profile in
                                 Button {
                                     selection = profile.id.uuidString
@@ -81,7 +81,7 @@ struct AIConfiguredModelPickerContent: View {
                                 }.buttonStyle(.plain)
                             }
                             if !accounts.isEmpty {
-                                Text("Codex 登录账号 · 实验接入").font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
+                                Text(L10n.tr("Codex 登录账号 · 实验接入")).font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
                                 ForEach(accounts) { account in
                                     Button { expandedAccount = expandedAccount == account.id ? nil : account.id } label: {
                                         HStack {
@@ -90,7 +90,7 @@ struct AIConfiguredModelPickerContent: View {
                                                 Text(account.workspaceLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                                                 if let status = account.status {
                                                     Text(quotaDescription(status)).font(.system(size: 10)).foregroundStyle(.secondary)
-                                                } else { Text("额度暂无快照").font(.system(size: 10)).foregroundStyle(.secondary) }
+                                                } else { Text(L10n.tr("额度暂无快照")).font(.system(size: 10)).foregroundStyle(.secondary) }
                                             }
                                             Spacer()
                                             Image(systemName: expandedAccount == account.id ? "chevron.up" : "chevron.down")
@@ -100,7 +100,7 @@ struct AIConfiguredModelPickerContent: View {
                                         if loading { ProgressView().controlSize(.small).padding(8) }
                                         if let failure = failures[account.id] {
                                             Text(failure).font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
-                                            Button("重试") { retry += 1; models[account.id] = nil }.buttonStyle(.borderless)
+                                            Button(L10n.tr("重试")) { retry += 1; models[account.id] = nil }.buttonStyle(.borderless)
                                         }
                                         ForEach(models[account.id] ?? []) { model in
                                             Button {
@@ -116,7 +116,7 @@ struct AIConfiguredModelPickerContent: View {
                                         }
                                     }
                                 }
-                                Button("管理 Codex 账号") { SettingsWindowManager.shared.show(selectedTab: .codexAccounts) }.buttonStyle(.borderless).padding(8)
+                                Button(L10n.tr("管理 Codex 账号")) { SettingsWindowManager.shared.show(selectedTab: .codexAccounts) }.buttonStyle(.borderless).padding(8)
                             }
                         }.padding(8)
                     }.frame(width: 380, height: min(CGFloat(profiles.count + accounts.count) * 70 + (expandedAccount == nil ? 50 : 230), 460))
@@ -132,15 +132,15 @@ struct AIConfiguredModelPickerContent: View {
                             catch { if !Task.isCancelled, expandedAccount == id { failures[id] = error.localizedDescription } }
                         }
                 }
-            Button(empty ? "去配置" : "管理") { configure() }
+            Button(empty ? L10n.tr("去配置") : L10n.tr("管理")) { configure() }
                 .buttonStyle(.borderless).font(.system(size: 11)).fixedSize()
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func quotaDescription(_ status: CodexAccountStatusSnapshot) -> String {
         let windows = [status.fiveHour, status.weekly].compactMap { $0 }.map { window in
-            "\(window.windowMinutes.map { String($0) + " 分钟" } ?? "额度窗口") 剩余 \(window.remainingPercent)%"
+            (window.windowMinutes.map { QuotaWindowDuration.label(minutes: $0) } ?? L10n.tr("额度窗口")) + " · " + L10n.format("剩余 %@%", String(window.remainingPercent))
         }.joined(separator: " · ")
-        return (windows.isEmpty ? "暂无额度窗口" : windows) + " · " + status.fetchedAt.formatted(date: .omitted, time: .shortened)
+        return (windows.isEmpty ? L10n.tr("暂无额度窗口") : windows) + " · " + status.fetchedAt.formatted(date: .omitted, time: .shortened)
     }
 
 }

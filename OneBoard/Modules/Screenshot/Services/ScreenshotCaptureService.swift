@@ -27,6 +27,7 @@ final class ScreenshotCaptureService: NSObject {
     func captureRegion() async -> ScreenshotResult? {
         // 每块显示器独立截图，避免混合 Retina/非 Retina 像素后按主屏尺寸误裁。
         let windowFrames = ScreenshotWindowCandidate.snapshot()
+        let outlineSource = await ScreenshotWindowOutlineSource.make()
         let screens = NSScreen.screens
         let plans = ScreenshotDisplayCapturePlan.make(screenFrames: screens.map(\.frame))
         var captures: [(screen: NSScreen, plan: ScreenshotDisplayCapturePlan, image: NSImage)] = []
@@ -63,6 +64,9 @@ final class ScreenshotCaptureService: NSObject {
                         windowCandidates: ScreenshotWindowCandidate.localRects(windowFrames, screenFrame: capture.plan.screenFrame),
                         toolbarVisibleFrame: capture.screen.visibleFrame.offsetBy(dx: -capture.plan.screenFrame.minX, dy: -capture.plan.screenFrame.minY)
                     )
+                    overlayView.outlineProvider = { rect in
+                        await outlineSource?.outline(for: rect, screenFrame: capture.plan.screenFrame)
+                    }
                     overlayView.onConfirm = { img, rect, action in
                         finish(ScreenshotResult(image: img, selectionRect: rect, action: action))
                     }

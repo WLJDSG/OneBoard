@@ -15,7 +15,7 @@ struct ClipboardSearchBar: View {
                 .oneBoardFont(.callout)
                 .foregroundColor(FeaturePalette.secondary)
 
-            TextField("搜索剪贴板历史...", text: $searchText)
+            TextField(L10n.tr("搜索剪贴板历史..."), text: $searchText)
                 .textFieldStyle(.plain)
                 .oneBoardFont(.body)
                 .focused($isFocused)

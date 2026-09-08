@@ -28,7 +28,7 @@ struct FileStagingView: View {
                 style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: [5])))
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
-            Text("移除暂存项不会删除原文件")
+            Text(L10n.tr("移除暂存项不会删除原文件"))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.bottom, 14)
         }
@@ -46,8 +46,8 @@ struct FileStagingView: View {
     // MARK: - Header
 
     private var header: some View {
-        FeaturePanelHeader(title: "文件暂存区", subtitle: "\(viewModel.stagedFiles.count) 个文件 · 拖入收集，拖出使用", icon: "tray.full") {
-            FeaturePanelIconButton(icon: "xmark", title: "关闭", action: onClose)
+        FeaturePanelHeader(title: L10n.tr("文件暂存区"), subtitle: L10n.format("%@ 个文件 · 拖入收集，拖出使用", String(viewModel.stagedFiles.count)), icon: "tray.full") {
+            FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
         }
     }
 
@@ -58,7 +58,7 @@ struct FileStagingView: View {
             Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray")
                 .font(.system(size: 36))
                 .foregroundColor(isDropTargeted ? FeaturePalette.accent : FeaturePalette.secondary.opacity(0.5))
-            Text(isDropTargeted ? "松开放入" : "拖放文件到此处")
+            Text(isDropTargeted ? L10n.tr("松开放入") : L10n.tr("拖放文件到此处"))
                 .font(.system(size: 13))
                 .foregroundColor(isDropTargeted ? FeaturePalette.accent : FeaturePalette.secondary)
         }
@@ -113,8 +113,8 @@ struct FileStagingView: View {
                     .foregroundColor(FeaturePalette.secondary)
             }
             .buttonStyle(.plain)
-            .help("移除暂存项")
-            .accessibilityLabel("移除 \(file.fileName)")
+            .help(L10n.tr("移除暂存项"))
+            .accessibilityLabel(L10n.format("移除 %@", String(describing: file.fileName)))
             .offset(x: 4, y: -4)
         }
     }

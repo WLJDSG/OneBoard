@@ -9,32 +9,32 @@ struct CodexAccountSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("已保存 \(viewModel.profiles.count) 个账号 / 工作区").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(L10n.format("已保存 %@ 个账号 / 工作区", String(describing: viewModel.profiles.count))).font(.system(size: 13)).foregroundStyle(.secondary)
                 Spacer()
-                Button { isAddingAccount = true } label: { Label("添加账号", systemImage: "plus") }
+                Button { isAddingAccount = true } label: { Label(L10n.tr("添加账号"), systemImage: "plus") }
                     .buttonStyle(SettingsActionStyle(prominent: true))
             }.padding(.horizontal, InterfaceMetrics.pageInset)
             SettingsForm {
                 Section {
-                    LabeledContent("Codex 状态", value: viewModel.isCodexRunning ? "正在运行" : "未运行")
-                    LabeledContent("当前账号", value: viewModel.activeProfile?.displayTitle ?? "尚未保存")
-                    LabeledContent("登录凭据", value: viewModel.hasCurrentAuthCache ? "已检测到" : "未检测到")
+                    LabeledContent(L10n.tr("Codex 状态"), value: viewModel.isCodexRunning ? L10n.tr("正在运行") : L10n.tr("未运行"))
+                    LabeledContent(L10n.tr("当前账号"), value: viewModel.activeProfile?.displayTitle ?? L10n.tr("尚未保存"))
+                    LabeledContent(L10n.tr("登录凭据"), value: viewModel.hasCurrentAuthCache ? L10n.tr("已检测到") : L10n.tr("未检测到"))
 
                     if viewModel.activeProfile != nil {
-                        Button("更新当前账号凭据") {
+                        Button(L10n.tr("更新当前账号凭据")) {
                             viewModel.refreshActiveAuthCache()
                         }
                         .disabled(!viewModel.hasCurrentAuthCache)
                     }
                 } header: {
-                    Text("账号授权")
+                    Text(L10n.tr("账号授权"))
                 } footer: {
-                    Text("填写账号邮箱后打开 Codex 官方授权页。同一邮箱可添加多个工作区，分别保存凭据与额度。OneBoard 不会读取或保存密码和验证码。")
+                    Text(L10n.tr("填写账号邮箱后打开 Codex 官方授权页。同一邮箱可添加多个工作区，分别保存凭据与额度。OneBoard 不会读取或保存密码和验证码。"))
                 }
 
                 Section {
                     if profilesAreEmpty {
-                        Text("还没有保存 Codex 账号")
+                        Text(L10n.tr("还没有保存 Codex 账号"))
                             .foregroundColor(SettingsPalette.muted)
                     } else {
                         SettingsReorderList(items: viewModel.profiles, title: { $0.displayTitle }, onCommit: { viewModel.reorderAccounts($0) }, showsSeparators: true) { profile in
@@ -43,18 +43,18 @@ struct CodexAccountSettingsView: View {
                     }
                 } header: {
                     HStack {
-                        Text("已保存账号")
+                        Text(L10n.tr("已保存账号"))
                         Spacer()
                         Button {
                             Task { await viewModel.refreshAllAccountStatuses() }
                         } label: {
-                            Label("刷新额度", systemImage: "arrow.clockwise")
+                            Label(L10n.tr("刷新额度"), systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(SettingsActionStyle())
                         .disabled(!viewModel.refreshingAccountIDs.isEmpty)
                     }
                 } footer: {
-                    Text("点击切换后，OneBoard 会先退出 Codex，确认旧进程完全结束后替换认证缓存，再自动重新打开。")
+                    Text(L10n.tr("点击切换后，OneBoard 会先退出 Codex，确认旧进程完全结束后替换认证缓存，再自动重新打开。"))
                 }
 
                 if let pendingProfile = viewModel.pendingProfile {
@@ -62,11 +62,11 @@ struct CodexAccountSettingsView: View {
                         HStack {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("正在切换到 \(pendingProfile.title)")
+                            Text(L10n.format("正在切换到 %@", String(describing: pendingProfile.title)))
                             Spacer()
                         }
                     } header: {
-                        Text("正在切换")
+                        Text(L10n.tr("正在切换"))
                     }
                 }
             }
@@ -98,14 +98,14 @@ struct CodexAccountSettingsView: View {
                 onCancel: { editingProfile = nil }
             )
         }
-        .alert("删除 Codex 账号？", isPresented: deleteAlertBinding, presenting: deletingProfile) { profile in
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .alert(L10n.tr("删除 Codex 账号？"), isPresented: deleteAlertBinding, presenting: deletingProfile) { profile in
+            Button(L10n.tr("取消"), role: .cancel) {}
+            Button(L10n.tr("删除"), role: .destructive) {
                 viewModel.deleteAccount(id: profile.id)
                 deletingProfile = nil
             }
         } message: { profile in
-            Text("将删除“\(profile.title)”及其数据库登录凭据。仅切换账号时才会退出并重新打开 Codex。")
+            Text(L10n.format("将删除“%@”及其数据库登录凭据。仅切换账号时才会退出并重新打开 Codex。", String(describing: profile.title)))
         }
     }
 
@@ -151,8 +151,8 @@ struct CodexAccountSettingsView: View {
                         .foregroundColor(SettingsPalette.accent)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                        .help(profile.accountID ?? "请在官方授权页面选择工作区")
-                    Text("凭据更新于 \(profile.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                        .help(profile.accountID ?? L10n.tr("请在官方授权页面选择工作区"))
+                    Text(L10n.format("凭据更新于 %@", String(describing: profile.updatedAt.formatted(date: .abbreviated, time: .shortened))))
                         .font(.caption)
                         .foregroundColor(SettingsPalette.muted)
                 }
@@ -162,20 +162,20 @@ struct CodexAccountSettingsView: View {
                 if viewModel.refreshingAccountIDs.contains(profile.id) {
                     ProgressView().controlSize(.small)
                 } else if viewModel.pendingAccountID == profile.id {
-                    Text("切换中")
+                    Text(L10n.tr("切换中"))
                         .font(.caption)
                         .foregroundColor(SettingsPalette.accent)
                 } else if viewModel.activeAccountID == profile.id {
-                    Text("当前")
+                    Text(L10n.tr("当前"))
                         .font(.caption)
                         .foregroundColor(OneBoardColors.success)
                 }
 
-                Button("切换") {
+                Button(L10n.tr("切换")) {
                     Task { await viewModel.requestSwitch(id: profile.id) }
                 }
                     .disabled(viewModel.activeAccountID == profile.id || viewModel.isSwitching)
-                Button("编辑") { editingProfile = profile }
+                Button(L10n.tr("编辑")) { editingProfile = profile }
                     .disabled(viewModel.isSwitching)
                 Button(role: .destructive) {
                     deletingProfile = profile
@@ -192,7 +192,7 @@ struct CodexAccountSettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(SettingsPalette.muted)
                     Spacer()
-                    Button("刷新") {
+                    Button(L10n.tr("刷新")) {
                         Task { await viewModel.refreshAccountStatus(id: profile.id) }
                     }
                     .buttonStyle(SettingsActionStyle())
@@ -204,15 +204,15 @@ struct CodexAccountSettingsView: View {
 
             if let status = profile.status {
                 HStack(spacing: 18) {
-                    if let window = status.fiveHour { usageMeter(title: "5 小时", window: window) }
-                    if let window = status.weekly { usageMeter(title: "每周", window: window) }
+                    if let window = status.fiveHour { usageMeter(title: L10n.tr("5 小时"), window: window) }
+                    if let window = status.weekly { usageMeter(title: L10n.tr("每周"), window: window) }
                 }
 
                 HStack(spacing: 18) {
                     Label(subscriptionText(status.subscriptionActiveUntil), systemImage: "calendar")
                     Label(resetCreditText(status.resetCreditsAvailable), systemImage: "arrow.counterclockwise.circle")
                     Spacer()
-                    Text("\(profile.statusError == nil ? "更新于" : "上次成功") \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                    Text("\(profile.statusError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")) \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
                 }
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)
@@ -227,10 +227,10 @@ struct CodexAccountSettingsView: View {
     }
 
     private func quotaPlaceholder(_ profile: CodexAccountProfile) -> String {
-        if viewModel.refreshingAccountIDs.contains(profile.id) { return "正在读取额度…" }
-        if profile.statusError != nil { return "额度读取失败，请重试" }
-        if profile.status != nil { return "服务端未返回可展示的额度窗口" }
-        return "尚未获取额度"
+        if viewModel.refreshingAccountIDs.contains(profile.id) { return L10n.tr("正在读取额度…") }
+        if profile.statusError != nil { return L10n.tr("额度读取失败，请重试") }
+        if profile.status != nil { return L10n.tr("服务端未返回可展示的额度窗口") }
+        return L10n.tr("尚未获取额度")
     }
 
     private func usageMeter(title: String, window: CodexUsageWindowSnapshot) -> some View {
@@ -238,12 +238,12 @@ struct CodexAccountSettingsView: View {
             HStack {
                 Text(title).font(.caption.weight(.semibold))
                 Spacer()
-                Text("剩余 \(window.remainingPercent)%")
+                Text(L10n.format("剩余 %@%", String(describing: window.remainingPercent)))
                     .font(.caption.monospacedDigit())
             }
             ProgressView(value: Double(window.remainingPercent), total: 100)
                 .tint(SettingsPalette.accent)
-            Text(window.resetAt.map { "重置：\($0.formatted(date: .abbreviated, time: .shortened))" } ?? "重置时间未知")
+            Text(window.resetAt.map { L10n.format("重置：%@", String(describing: $0.formatted(date: .abbreviated, time: .shortened))) } ?? "重置时间未知")
                 .font(.caption2)
                 .foregroundColor(SettingsPalette.muted)
         }
@@ -253,11 +253,11 @@ struct CodexAccountSettingsView: View {
     }
 
     private func subscriptionText(_ date: Date?) -> String {
-        guard let date else { return "订阅到期时间未知" }
-        return "订阅至 \(date.formatted(date: .abbreviated, time: .shortened))"
+        guard let date else { return L10n.tr("订阅到期时间未知") }
+        return L10n.format("订阅至 %@", String(describing: date.formatted(date: .abbreviated, time: .shortened)))
     }
 
     private func resetCreditText(_ count: Int?) -> String {
-        count.map { "剩余重置 \($0) 次" } ?? "重置次数未知"
+        count.map { L10n.format("剩余重置 %@ 次", String(describing: $0)) } ?? "重置次数未知"
     }
 }

@@ -150,8 +150,8 @@ struct OCRBubbleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            FeaturePanelHeader(title: "提取文字", subtitle: "核对识别结果，可编辑后复制", icon: "text.viewfinder") {
-                FeaturePanelIconButton(icon: "xmark", title: "关闭", action: onClose)
+            FeaturePanelHeader(title: L10n.tr("提取文字"), subtitle: L10n.tr("核对识别结果，可编辑后复制"), icon: "text.viewfinder") {
+                FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
             }
 
             Group {
@@ -179,12 +179,12 @@ struct OCRBubbleView: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button(isEditing ? "完成" : "编辑") {
+                Button(isEditing ? L10n.tr("完成") : L10n.tr("编辑")) {
                     isEditing.toggle()
                 }
                 .buttonStyle(SettingsActionStyle())
 
-                Button("复制") {
+                Button(L10n.tr("复制")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(editableText, forType: .string)
                     onClose()

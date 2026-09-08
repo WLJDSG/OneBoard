@@ -147,7 +147,7 @@ struct ClipboardRowView: View {
                     .foregroundColor(entry.isPinned ? FeaturePalette.accent : FeaturePalette.secondary)
             }
             .buttonStyle(.plain)
-            .help(entry.isPinned ? "取消收藏" : "收藏")
+            .help(entry.isPinned ? L10n.tr("取消收藏") : L10n.tr("收藏"))
 
             // 删除按钮
             Button(action: onDelete) {
@@ -156,7 +156,7 @@ struct ClipboardRowView: View {
                     .foregroundColor(OneBoardColors.destructive.opacity(0.7))
             }
             .buttonStyle(.plain)
-            .help("删除")
+            .help(L10n.tr("删除"))
         }
     }
 }

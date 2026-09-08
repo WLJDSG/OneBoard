@@ -13,6 +13,8 @@ final class HoverCardController: ObservableObject {
     weak var anchor: NSView?
     private var timer: Timer?
     private var outsideSince: Date?
+    private(set) var isEditing = false
+    func setEditing(_ value: Bool) { isEditing = value; outsideSince = nil }
     private var hoverSince: Date?
     private var suppressHover = false
     private let title: String
@@ -62,7 +64,7 @@ final class HoverCardController: ObservableObject {
         panel.orderFrontRegardless()
         outsideSince = nil
     }
-    func hide() { panel?.orderOut(nil); outsideSince = nil }
+    func hide() { panel?.orderOut(nil); outsideSince = nil; isEditing = false }
     func setPinned(_ value: Bool) { pinned = value; panel?.level = value ? .statusBar : .floating; panel?.hidesOnDeactivate = false }
     private func pollPointer() { updatePointer(NSEvent.mouseLocation, now: Date()) }
     func updatePointer(_ point: CGPoint, now: Date) {
@@ -75,7 +77,7 @@ final class HoverCardController: ObservableObject {
             } else { hoverSince = now }
         }
         guard let panel, panel.isVisible else { return }
-        if onIcon || panel.frame.contains(point) || panel.attachedSheet != nil || pinned { outsideSince = nil; return }
+        if onIcon || panel.frame.contains(point) || panel.attachedSheet != nil || pinned || isEditing { outsideSince = nil; return }
         if let since = outsideSince, now.timeIntervalSince(since) > 0.35 { hide() }
         else if outsideSince == nil { outsideSince = now }
     }

@@ -105,6 +105,31 @@ final class ScreenshotOverlayContentView: NSView {
     private let windowCandidates: [CGRect]
     private let toolbarVisibleFrame: CGRect?
     private var hoveredWindowRect: CGRect?
+    var outlineProvider: ((CGRect) async -> CGPath?)?
+    private var outlineTask: Task<Void, Never>?
+    private var outlineRect: CGRect?
+    private var windowOutline: CGPath?
+    private var snappedRect: CGRect?
+
+    private func requestOutline(for rect: CGRect?) {
+        guard rect != outlineRect else { return }
+        outlineTask?.cancel()
+        outlineRect = rect; windowOutline = nil
+        guard let rect, let outlineProvider else { return }
+        outlineTask = Task { [weak self] in
+            let path = await outlineProvider(rect)
+            guard !Task.isCancelled, let self, self.outlineRect == rect, !self.hasFinished else { return }
+            self.windowOutline = path
+            self.needsDisplay = true
+            if self.snappedRect == rect && !self.isAnnotationLocked { self.showSelectionToolbarIfNeeded() }
+        }
+    }
+
+    private func outline(for rect: CGRect) -> CGPath? {
+        guard rect == outlineRect, (selectionRect == nil || snappedRect == rect) else { return nil }
+        return windowOutline
+    }
+
     private var windowClickAnchor: CGPoint?
     private var pendingWindowRect: CGRect?
     private var hoverTrackingArea: NSTrackingArea?
@@ -233,6 +258,7 @@ final class ScreenshotOverlayContentView: NSView {
         if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         guard !hasFinished, !isAnnotationLocked, selectionModel.rect == nil, windowClickAnchor == nil else { return }
         hoveredWindowRect = windowCandidates.first { $0.contains(point) }
+        requestOutline(for: hoveredWindowRect)
         needsDisplay = true
     }
 
@@ -275,6 +301,7 @@ final class ScreenshotOverlayContentView: NSView {
         }
         if selectionModel.rect == nil, let candidate = windowCandidates.first(where: { $0.contains(point) }) {
             // 按下时仍是窗口预选；超过阈值才从原始按下位置开始自定义框选。
+            requestOutline(for: candidate)
             pendingWindowRect = candidate
             windowClickAnchor = point
             hoveredWindowRect = candidate
@@ -283,6 +310,7 @@ final class ScreenshotOverlayContentView: NSView {
         }
         hoveredWindowRect = nil
         hideSelectionToolbar()
+        if selectionRect == nil { snappedRect = nil; requestOutline(for: nil) }
         selectionModel.begin(at: point, bounds: bounds)
         needsDisplay = true
     }
@@ -293,6 +321,8 @@ final class ScreenshotOverlayContentView: NSView {
         if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         if let anchor = windowClickAnchor {
             guard hypot(point.x - anchor.x, point.y - anchor.y) > 4 else { return }
+            snappedRect = nil
+            requestOutline(for: nil)
             pendingWindowRect = nil
             windowClickAnchor = nil
             hoveredWindowRect = nil
@@ -313,6 +343,7 @@ final class ScreenshotOverlayContentView: NSView {
         if let anchor = windowClickAnchor, let rect = pendingWindowRect {
             if hypot(point.x - anchor.x, point.y - anchor.y) <= 4 {
                 selectionModel = ScreenshotSelectionModel(rect: rect)
+                snappedRect = rect
             } else {
                 selectionModel.begin(at: anchor, bounds: bounds)
                 selectionModel.end(at: point, bounds: bounds)
@@ -344,16 +375,17 @@ final class ScreenshotOverlayContentView: NSView {
         ctx.beginPath()
         ctx.addRect(bounds)
         if let rect = previewRect, rect.width > 1, rect.height > 1 {
-            ctx.addRect(rect)
+            if let path = outline(for: rect) { ctx.addPath(path) } else { ctx.addRect(rect) }
         }
         ctx.drawPath(using: .eoFill)
 
         if let rect = previewRect, rect.width > 1, rect.height > 1 {
 
             OneBoardColors.nsAccent.setStroke()
-            let border = NSBezierPath(rect: rect)
-            border.lineWidth = 2
-            border.stroke()
+            ctx.setStrokeColor(OneBoardColors.nsAccent.cgColor)
+            ctx.setLineWidth(2)
+            ctx.addPath(outline(for: rect) ?? CGPath(rect: rect, transform: nil))
+            ctx.strokePath()
 
             if !isAnnotationLocked {
                 if selectionRect != nil { drawResizeHandles(for: rect) }
@@ -431,7 +463,7 @@ final class ScreenshotOverlayContentView: NSView {
         let screenFrame = window?.screen?.frame ?? window?.frame ?? CGRect(origin: .zero, size: bounds.size)
         hasFinished = true
         onConfirm?(
-            image,
+            ScreenshotWindowOutline.mask(image, selection: rect, outline: outline(for: rect)),
             ScreenshotCropMapper.screenRect(forOverlayRect: rect, screenFrame: screenFrame),
             action
         )
@@ -462,7 +494,7 @@ final class ScreenshotOverlayContentView: NSView {
         }
 
         hasFinished = true
-        let image = NSImage(cgImage: cropped, size: rect.size)
+        let image = ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: rect.size), selection: rect, outline: outline(for: rect))
         onConfirm?(
             image,
             ScreenshotCropMapper.screenRect(forOverlayRect: rect, screenFrame: screen.frame),
@@ -536,9 +568,9 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func installLongCaptureButton(nextTo toolbar: NSView) {
-        let button = longCaptureButton ?? NSButton(title: "长截图", target: self, action: #selector(beginLongCapture))
+        let button = longCaptureButton ?? NSButton(title: L10n.tr("长截图"), target: self, action: #selector(beginLongCapture))
         button.bezelStyle = .rounded
-        button.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: "长截图")
+        button.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: L10n.tr("长截图"))
         button.imagePosition = .imageLeading
         button.sizeToFit()
         let width = max(button.frame.width + 12, 82)
@@ -578,7 +610,7 @@ final class ScreenshotOverlayContentView: NSView {
         guard crop.width > 10,
               crop.height > 10,
               let cropped = cg.cropping(to: crop) else { return nil }
-        return NSImage(cgImage: cropped, size: rect.size)
+        return ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: rect.size), selection: rect, outline: outline(for: rect))
     }
 
     private func hideSelectionToolbar() {
@@ -633,8 +665,8 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func drawHint() {
-        let title = "单击选择窗口，或拖拽自定义截图区域"
-        let subtitle = "松开后可移动和缩放  ·  Esc 取消"
+        let title = L10n.tr("单击选择窗口，或拖拽自定义截图区域")
+        let subtitle = L10n.tr("松开后可移动和缩放  ·  Esc 取消")
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 18, weight: .medium),
             .foregroundColor: NSColor.white

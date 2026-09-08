@@ -60,7 +60,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         button.imagePosition = mode == "cpu" || mode == "memory" ? .noImage : .imageOnly
         switch mode {
         case "cpu": button.title = "CPU \(Int(model.cpu * 100))%"
-        case "memory": button.title = "内存 \(Int(model.memory * 100))%"
+        case "memory": button.title = L10n.format("内存 %@%", String(describing: Int(model.memory * 100)))
         case "network":
             button.title = ""
             button.image = Self.networkImage(upload: model.upload, download: model.download)
@@ -90,48 +90,48 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     /// 原生菜单负责快捷操作，配置和维护集中放在末尾。
     func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
-        let tools = actionItem("工具箱", icon: "curlybraces", action: #selector(openTextTools))
-        menu.addItem(actionItem("剪贴板历史…", icon: "doc.on.clipboard", action: #selector(openClipboard)))
-        menu.addItem(actionItem("文件暂存区…", icon: "tray.full", action: #selector(openFileShelf)))
-        let desktop = NSMenuItem(title: "在桌面新建文件", action: nil, keyEquivalent: "")
+        let tools = actionItem(L10n.tr("工具箱"), icon: "curlybraces", action: #selector(openTextTools))
+        menu.addItem(actionItem(L10n.tr("剪贴板历史…"), icon: "doc.on.clipboard", action: #selector(openClipboard)))
+        menu.addItem(actionItem(L10n.tr("文件暂存区…"), icon: "tray.full", action: #selector(openFileShelf)))
+        let desktop = NSMenuItem(title: L10n.tr("在桌面新建文件"), action: nil, keyEquivalent: "")
         let desktopMenu = NSMenu()
         let enabledTypes = UserDefaults(suiteName: Constants.appGroupIdentifier)?.stringArray(forKey: Constants.UserDefaultsKeys.enabledFileTypes) ?? ["txt", "docx", "xlsx"]
         for kind in enabledTypes.compactMap(FinderFileKind.init(rawValue:)) {
-            let item = actionItem("新建 .\(kind.rawValue) 文件", icon: "doc.badge.plus", action: #selector(createDesktopFile(_:)))
+            let item = actionItem(L10n.format("新建 .%@ 文件", String(describing: kind.rawValue)), icon: "doc.badge.plus", action: #selector(createDesktopFile(_:)))
             item.representedObject = kind.rawValue
             desktopMenu.addItem(item)
         }
         desktop.submenu = desktopMenu
         desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
-        menu.addItem(actionItem("待办列表…", icon: "checklist", action: #selector(openTodoPanel)))
+        menu.addItem(actionItem(L10n.tr("待办列表…"), icon: "checklist", action: #selector(openTodoPanel)))
         menu.addItem(tools)
         menu.addItem(desktop)
         menu.addItem(.separator())
-        let models = NSMenuItem(title: "AI 模型", action: nil, keyEquivalent: "")
+        let models = NSMenuItem(title: L10n.tr("AI 模型"), action: nil, keyEquivalent: "")
         models.image = NSImage(systemSymbolName: "point.3.connected.trianglepath.dotted", accessibilityDescription: nil)
         models.submenu = makeAIModelMenu()
         menu.addItem(models)
-        let accounts = NSMenuItem(title: "Codex 账号", action: nil, keyEquivalent: "")
+        let accounts = NSMenuItem(title: L10n.tr("Codex 账号"), action: nil, keyEquivalent: "")
         accounts.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
         accounts.submenu = makeCodexAccountMenu()
-        let accountRoot = NSMenuItem(title: "账号", action: nil, keyEquivalent: "")
+        let accountRoot = NSMenuItem(title: L10n.tr("账号"), action: nil, keyEquivalent: "")
         accountRoot.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
         let accountMenu = NSMenu()
         accountMenu.addItem(accounts)
-        accountMenu.addItem(actionItem("Claude Code 账号…", icon: "person.crop.rectangle.stack", action: #selector(openClaudeAccountSettings)))
+        accountMenu.addItem(actionItem(L10n.tr("Claude Code 账号…"), icon: "person.crop.rectangle.stack", action: #selector(openClaudeAccountSettings)))
         accountRoot.submenu = accountMenu
         menu.addItem(accountRoot)
-        menu.addItem(actionItem("网关切换…", icon: "network", action: #selector(openGatewaySwitcher), key: "g"))
+        menu.addItem(actionItem(L10n.tr("网关切换…"), icon: "network", action: #selector(openGatewaySwitcher), key: "g"))
         menu.addItem(.separator())
-        menu.addItem(actionItem("设置…", icon: "gearshape", action: #selector(openSettings), key: ","))
-        let maintenance = NSMenuItem(title: "维护", action: nil, keyEquivalent: "")
+        menu.addItem(actionItem(L10n.tr("设置…"), icon: "gearshape", action: #selector(openSettings), key: ","))
+        let maintenance = NSMenuItem(title: L10n.tr("维护"), action: nil, keyEquivalent: "")
         maintenance.image = NSImage(systemSymbolName: "wrench.and.screwdriver", accessibilityDescription: nil)
         let maintenanceMenu = NSMenu()
-        maintenanceMenu.addItem(actionItem("清除 OneBoard 授权…", icon: "lock.slash", action: #selector(clearPrivacyAuthorizations)))
-        maintenanceMenu.addItem(actionItem("彻底卸载并清理残留…", icon: "trash", action: #selector(runUninstaller)))
+        maintenanceMenu.addItem(actionItem(L10n.tr("清除 OneBoard 授权…"), icon: "lock.slash", action: #selector(clearPrivacyAuthorizations)))
+        maintenanceMenu.addItem(actionItem(L10n.tr("彻底卸载并清理残留…"), icon: "trash", action: #selector(runUninstaller)))
         maintenance.submenu = maintenanceMenu
         menu.addItem(maintenance)
-        menu.addItem(actionItem("退出 OneBoard", icon: "power", action: #selector(quitApp), key: "q"))
+        menu.addItem(actionItem(L10n.tr("退出 OneBoard"), icon: "power", action: #selector(quitApp), key: "q"))
         return menu
     }
 
@@ -177,10 +177,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         calendar.button?.image = Self.menuSymbol("calendar")
         calendar.button?.target = self
         calendar.button?.action = #selector(openCalendar)
-        calendar.button?.toolTip = "OneBoard 日历"
+        calendar.button?.toolTip = L10n.tr("OneBoard 日历")
         macStatus.button?.target = self
         macStatus.button?.action = #selector(openMacStatus)
-        macStatus.button?.toolTip = "Mac 状态"
+        macStatus.button?.toolTip = L10n.tr("Mac 状态")
         updateCalendarStatusItemVisibility()
         updateMacStatusItemVisibility()
     }
@@ -246,10 +246,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         Task { @MainActor in
             let message = await AIModelSwitcherViewModel.shared.switchProfile(id: profileID)
             let alert = NSAlert()
-            alert.messageText = "AI 模型"
+            alert.messageText = L10n.tr("AI 模型")
             alert.informativeText = message
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
+            alert.addButton(withTitle: L10n.tr("好"))
             alert.runModal()
         }
     }
@@ -260,10 +260,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         Task { @MainActor in
             let message = await CodexAccountViewModel.shared.requestSwitch(id: accountID)
             let alert = NSAlert()
-            alert.messageText = "Codex 账号"
+            alert.messageText = L10n.tr("Codex 账号")
             alert.informativeText = message
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
+            alert.addButton(withTitle: L10n.tr("好"))
             alert.runModal()
         }
     }
@@ -275,14 +275,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     private func makeCodexAccountMenu() -> NSMenu {
-        let submenu = NSMenu(title: "Codex 账号")
+        let submenu = NSMenu(title: L10n.tr("Codex 账号"))
         let store = CodexAccountStore.shared
         let profiles = store.profiles
         let activeID = store.activeAccountID
         let pendingID = store.pendingAccountID
 
         if profiles.isEmpty {
-            let emptyItem = NSMenuItem(title: "暂无已保存账号", action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: L10n.tr("暂无已保存账号"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
         } else {
@@ -296,7 +296,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
                 item.representedObject = profile.id.uuidString
                 item.state = activeID == profile.id ? .on : .off
                 if pendingID == profile.id {
-                    item.image = NSImage(systemSymbolName: "hourglass", accessibilityDescription: "Codex 账号正在切换")
+                    item.image = NSImage(systemSymbolName: "hourglass", accessibilityDescription: L10n.tr("Codex 账号正在切换"))
                 }
                 item.isEnabled = pendingID == nil && activeID != profile.id
                 submenu.addItem(item)
@@ -305,18 +305,18 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
         submenu.addItem(NSMenuItem.separator())
         let manageItem = NSMenuItem(
-            title: "管理 Codex 账号...",
+            title: L10n.tr("管理 Codex 账号..."),
             action: #selector(openCodexAccountSettings),
             keyEquivalent: ""
         )
         manageItem.target = self
-        manageItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "管理 Codex 账号")
+        manageItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: L10n.tr("管理 Codex 账号"))
         submenu.addItem(manageItem)
         return submenu
     }
 
     private func makeAIModelMenu() -> NSMenu {
-        let root = NSMenu(title: "AI 模型")
+        let root = NSMenu(title: L10n.tr("AI 模型"))
         let store = AIProviderStore.shared
         let profiles = store.profiles
 
@@ -326,7 +326,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             let clientProfiles = profiles.filter { $0.client == client }
             let activeID = store.activeID(for: client)
             if clientProfiles.isEmpty {
-                let empty = NSMenuItem(title: "暂无配置", action: nil, keyEquivalent: "")
+                let empty = NSMenuItem(title: L10n.tr("暂无配置"), action: nil, keyEquivalent: "")
                 empty.isEnabled = false
                 clientMenu.addItem(empty)
             } else {
@@ -348,9 +348,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
 
         root.addItem(NSMenuItem.separator())
-        let manage = NSMenuItem(title: "管理 AI 模型...", action: #selector(openAIModelSettings), keyEquivalent: "")
+        let manage = NSMenuItem(title: L10n.tr("管理 AI 模型..."), action: #selector(openAIModelSettings), keyEquivalent: "")
         manage.target = self
-        manage.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "管理 AI 模型")
+        manage.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: L10n.tr("管理 AI 模型"))
         root.addItem(manage)
         return root
     }
@@ -363,16 +363,16 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func runUninstaller() {
         let alert = NSAlert()
-        alert.messageText = "彻底卸载 OneBoard？"
-        alert.informativeText = "将清理 Codex 账号凭据、AI 供应商密钥、隐私权限、菜单栏状态、偏好设置、缓存和当前 OneBoard.app，并退出应用。"
+        alert.messageText = L10n.tr("彻底卸载 OneBoard？")
+        alert.informativeText = L10n.tr("将清理 Codex 账号凭据、AI 供应商密钥、隐私权限、菜单栏状态、偏好设置、缓存和当前 OneBoard.app，并退出应用。")
         alert.alertStyle = .critical
-        alert.addButton(withTitle: "彻底卸载")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.tr("彻底卸载"))
+        alert.addButton(withTitle: L10n.tr("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         Task { @MainActor in
             do {
-                try await SensitiveOperationAuthorizer().authorize(reason: "确认彻底卸载 OneBoard 并清理本机数据")
+                try await SensitiveOperationAuthorizer().authorize(reason: L10n.tr("确认彻底卸载 OneBoard 并清理本机数据"))
                 LaunchAtLogin.isEnabled = false
                 UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.launchAtLogin)
                 try launchDeferredUninstaller()
@@ -383,10 +383,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
                 }
             } catch {
                 let failure = NSAlert()
-                failure.messageText = "未能开始卸载"
+                failure.messageText = L10n.tr("未能开始卸载")
                 failure.informativeText = error.localizedDescription
                 failure.alertStyle = .warning
-                failure.addButton(withTitle: "好")
+                failure.addButton(withTitle: L10n.tr("好"))
                 failure.runModal()
             }
         }
@@ -757,12 +757,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func clearPrivacyAuthorizations() {
         let confirm = NSAlert()
-        confirm.messageText = "清除 OneBoard 授权？"
-        confirm.informativeText = "可以仅清除辅助功能和屏幕录制，也可以同时卸载网关免密 Helper 并关闭开机自启。普通配置和网关 Profile 不会被删除。"
+        confirm.messageText = L10n.tr("清除 OneBoard 授权？")
+        confirm.informativeText = L10n.tr("可以仅清除辅助功能和屏幕录制，也可以同时卸载网关免密 Helper 并关闭开机自启。普通配置和网关 Profile 不会被删除。")
         confirm.alertStyle = .warning
-        confirm.addButton(withTitle: "仅清除隐私权限")
-        confirm.addButton(withTitle: "清除全部授权")
-        confirm.addButton(withTitle: "取消")
+        confirm.addButton(withTitle: L10n.tr("仅清除隐私权限"))
+        confirm.addButton(withTitle: L10n.tr("清除全部授权"))
+        confirm.addButton(withTitle: L10n.tr("取消"))
 
         let choice = confirm.runModal()
         guard choice != .alertThirdButtonReturn else { return }
@@ -779,7 +779,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             do {
                 try OneBoardGatewayHelper().uninstall()
             } catch {
-                failures.append("网关 Helper 卸载失败：\(error.localizedDescription)")
+                failures.append(L10n.format("网关 Helper 卸载失败：%@", String(describing: error.localizedDescription)))
             }
             LaunchAtLogin.isEnabled = false
             UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.launchAtLogin)
@@ -794,13 +794,13 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
         if failures.isEmpty {
             showPrivacyResetResult(
-                title: "已清除 OneBoard 授权",
+                title: L10n.tr("已清除 OneBoard 授权"),
                 message: choice == .alertSecondButtonReturn
-                    ? "隐私权限、网关免密 Helper 和开机自启已清理。"
-                    : "辅助功能和屏幕录制授权记录已清除。"
+                    ? L10n.tr("隐私权限、网关免密 Helper 和开机自启已清理。")
+                    : L10n.tr("辅助功能和屏幕录制授权记录已清除。")
             )
         } else {
-            showPrivacyResetResult(title: "部分授权清除失败", message: failures.joined(separator: "\n"))
+            showPrivacyResetResult(title: L10n.tr("部分授权清除失败"), message: failures.joined(separator: "\n"))
         }
     }
 
@@ -809,7 +809,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         alert.messageText = title
         alert.informativeText = message
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L10n.tr("好"))
         alert.runModal()
     }
 }

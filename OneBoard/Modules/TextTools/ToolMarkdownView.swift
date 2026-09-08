@@ -65,9 +65,9 @@ struct ToolMarkdownView: View {
                 case .code(let language):
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(language.isEmpty ? "代码" : language).font(.caption).foregroundStyle(.secondary)
+                            Text(language.isEmpty ? L10n.tr("代码") : language).font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            Button("复制代码") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(block.text, forType: .string) }.buttonStyle(.borderless)
+                            Button(L10n.tr("复制代码")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(block.text, forType: .string) }.buttonStyle(.borderless)
                         }
                         ScrollView(.horizontal) { Text(block.text).font(.system(size: 12, design: .monospaced)).fixedSize(horizontal: true, vertical: false) }
                     }.padding(12).background(FeaturePalette.hover, in: RoundedRectangle(cornerRadius: 8))

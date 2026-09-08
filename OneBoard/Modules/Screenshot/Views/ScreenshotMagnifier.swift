@@ -41,7 +41,7 @@ enum ScreenshotMagnifier {
         NSBezierPath(rect: panel.insetBy(dx: 0.5, dy: 0.5)).stroke()
         let lines = ["坐标: \(Int(pixel.x)),\(Int(pixel.y))",
                      hex ? sample.hexText : "RGB:\(sample.red),\(sample.green),\(sample.blue)",
-                     "按 ⌘ + C 复制色值", "按 Shift 切换 RGB/HEX"]
+                     L10n.tr("按 ⌘ + C 复制色值"), L10n.tr("按 Shift 切换 RGB/HEX")]
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                                                    .foregroundColor: NSColor.white]
         for (index, line) in lines.enumerated() {

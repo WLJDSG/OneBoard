@@ -58,9 +58,9 @@ final class FeaturePanelRenderTests: XCTestCase {
                 FeaturePanelHeader(title: "剪贴板", subtitle: "分类筛选 · 点击预览 · 复制或粘贴", icon: "doc.on.clipboard") { EmptyView() }
                 ClipboardBrowserView(viewModel: clipboard)
             }.featurePanelStyle(), size: CGSize(width: 820, height: 480), dark: dark, path: "\(directory)/clipboard-content-\(dark ? "dark" : "light").png")
-            try render(TranslationPanelView(viewModel: model, onTranslate: {}, onSelectService: { _ in }, onClose: {}), size: CGSize(width: 520, height: 480), dark: dark, path: "\(directory)/translation-minimum-\(dark ? "dark" : "light").png")
+            try render(TranslationPanelView(viewModel: model, onTranslate: {}, onSelectService: { _ in }, onClose: {}), size: CGSize(width: 520, height: 540), dark: dark, path: "\(directory)/translation-minimum-\(dark ? "dark" : "light").png")
             model.errorMessage = String(repeating: "HTTP 503：上游暂时不可用，请稍后重试。", count: 8)
-            try render(TranslationPanelView(viewModel: model, onTranslate: {}, onSelectService: { _ in }, onClose: {}), size: CGSize(width: 520, height: 480), dark: dark, path: "\(directory)/translation-error-\(dark ? "dark" : "light").png")
+            try render(TranslationPanelView(viewModel: model, onTranslate: {}, onSelectService: { _ in }, onClose: {}), size: CGSize(width: 520, height: 540), dark: dark, path: "\(directory)/translation-error-\(dark ? "dark" : "light").png")
             model.errorMessage = nil
             defaults.set(SettingsTab.files.rawValue, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
             try render(SettingsView().defaultAppStorage(defaults), size: CGSize(width: 960, height: 680), dark: dark, path: "\(directory)/settings-minimum-\(dark ? "dark" : "light").png")
