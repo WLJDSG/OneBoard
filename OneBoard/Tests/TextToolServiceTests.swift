@@ -19,9 +19,29 @@ final class TextToolServiceTests: XCTestCase {
         XCTAssertEqual(try TextToolService.convertTimestamp("1000", unit: .milliseconds, timeZone: zone),
                        try TextToolService.convertTimestamp("1", unit: .seconds, timeZone: zone))
         XCTAssertTrue(try TextToolService.convertTimestamp("-1", unit: .seconds, timeZone: zone).contains("1969-12-31"))
-        XCTAssertTrue(try TextToolService.convertTimestamp("2026-09-08T08:00:00+08:00", unit: .seconds, timeZone: zone).contains("2026-09-08T00:00:00.000Z"))
+        XCTAssertTrue(try TextToolService.convertTimestamp("2026-09-08T08:00:00+08:00", unit: .seconds, timeZone: zone).contains("2026-09-08 00:00:00（UTC+00:00）"))
         XCTAssertThrowsError(try TextToolService.convertTimestamp("2026-02-30 00:00:00", unit: .seconds, timeZone: zone))
         XCTAssertThrowsError(try TextToolService.convertTimestamp("1e100", unit: .seconds, timeZone: zone))
+    }
+
+    func testTimestampShowsLocalAndUTCWithoutAmbiguousGMTLabel() throws {
+        let result = try TextToolService.convertTimestamp("1788878935", unit: .seconds,
+            timeZone: TimeZone(secondsFromGMT: 0)!, localTimeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(result, """
+        本地时间：2026-09-08 22:48:55（UTC+08:00）
+        UTC 时间：2026-09-08 14:48:55（UTC+00:00）
+        秒时间戳：1788878935
+        毫秒时间戳：1788878935000
+        """)
+    }
+
+    func testTimestampKeepsNonzeroMillisecondsAndFractionalTimeZone() throws {
+        let result = try TextToolService.convertTimestamp("1788878935123", unit: .milliseconds,
+            timeZone: TimeZone(secondsFromGMT: 0)!, localTimeZone: TimeZone(secondsFromGMT: 20700)!)
+        XCTAssertTrue(result.contains("2026-09-08 20:33:55.123（UTC+05:45）"))
+        XCTAssertTrue(result.contains("UTC 时间：2026-09-08 14:48:55.123（UTC+00:00）"))
+        XCTAssertTrue(result.contains("秒时间戳：1788878935.123"))
+
     }
 
     func testEncodingUnicodeRoundTripsAndMalformedInput() throws {

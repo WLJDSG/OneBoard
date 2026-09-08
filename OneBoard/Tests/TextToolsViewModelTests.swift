@@ -16,15 +16,23 @@ final class TextToolsViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testGeneratingKeysForSigningSelectsThePrivateKey() async throws {
+    func testGeneratingKeysPreservesWorkUntilExplicitlyApplied() async throws {
         let model = TextToolsViewModel(tool: .crypto, input: "test")
         model.cryptoOperation = .rsaSign
+        model.key = "existing key"
+        model.output = "existing result"
         let ready = expectation(description: "generated signing key")
-        let subscription = model.$key.filter { $0.contains("BEGIN PRIVATE KEY") }.sink { _ in ready.fulfill() }
+        let subscription = model.$generatedKeyPair.compactMap { $0 }.sink { _ in ready.fulfill() }
         model.generateKeyPair()
         await fulfillment(of: [ready], timeout: 5)
         subscription.cancel()
+        XCTAssertEqual(model.key, "existing key")
+        XCTAssertEqual(model.input, "test")
+        XCTAssertEqual(model.output, "existing result")
+        let pair = try XCTUnwrap(model.generatedKeyPair)
+        model.key = pair.privateKey
         let signature = try OpenSSLCrypto.sign(Data("test".utf8), key: model.key, algorithm: "RS256")
+        XCTAssertTrue(try OpenSSLCrypto.verify(Data("test".utf8), signature: signature, key: pair.publicKey, algorithm: "RS256"))
         XCTAssertFalse(signature.isEmpty)
         model.close()
     }

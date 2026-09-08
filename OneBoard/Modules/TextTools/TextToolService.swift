@@ -118,7 +118,7 @@ enum TextToolService {
         return output
     }
 
-    static func convertTimestamp(_ text: String, unit: TimestampUnit, timeZone: TimeZone) throws -> String {
+    static func convertTimestamp(_ text: String, unit: TimestampUnit, timeZone: TimeZone, localTimeZone: TimeZone = .current) throws -> String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let date: Date
         if let number = Double(value), number.isFinite {
@@ -146,13 +146,22 @@ enum TextToolService {
         guard date.timeIntervalSince1970.isFinite, date.timeIntervalSince1970 >= -62_135_596_800, date.timeIntervalSince1970 <= 253_402_300_799 else {
             throw TextToolError(message: "时间超出支持范围（公元 1–9999 年）")
         }
+        let milliseconds = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let displayDate = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS ZZZZZ"
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return "秒：\(String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), date.timeIntervalSince1970))\n毫秒：\(Int64((date.timeIntervalSince1970 * 1000).rounded()))\n\(timeZone.identifier)：\(formatter.string(from: date))\nUTC：\(iso.string(from: date))"
+        formatter.timeZone = localTimeZone
+        // 两种时区使用相同的可读格式；仅在实际存在毫秒时展示小数。
+        formatter.dateFormat = milliseconds % 1000 == 0
+            ? "yyyy-MM-dd HH:mm:ss'（UTC'xxx'）'"
+            : "yyyy-MM-dd HH:mm:ss.SSS'（UTC'xxx'）'"
+        let local = formatter.string(from: displayDate)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        let utc = formatter.string(from: displayDate)
+        let seconds = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), displayDate.timeIntervalSince1970)
+        let compactSeconds = seconds.hasSuffix(".000") ? String(seconds.dropLast(4)) : seconds
+        return L10n.format("本地时间：%@\nUTC 时间：%@\n秒时间戳：%@\n毫秒时间戳：%@",
+            local, utc, compactSeconds, String(milliseconds))
     }
 
     static func generateKey(bytes: Int = 32) -> String {

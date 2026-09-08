@@ -226,16 +226,23 @@ final class TextToolsViewModel: ObservableObject {
         }
     }
 
+    struct GeneratedKeyPair: Identifiable {
+        let id = UUID()
+        let privateKey: String
+        let publicKey: String
+        let title: String
+    }
+    @Published var generatedKeyPair: GeneratedKeyPair?
+
     func generateKeyPair() {
-        invalidate()
+        invalidate(clearOutput: false)
         let token = generation, sm2 = cryptoOperation.isSM2, bits = rsaBits
         busy = true
         request = Task { [weak self] in
             do {
                 let pair = try await Task.detached { try OpenSSLCrypto.keypair(sm2: sm2, bits: bits) }.value
                 guard let self, !Task.isCancelled, self.generation == token else { return }
-                self.key = (self.cryptoOperation.decrypts || self.cryptoOperation.signs) ? pair.privateKey : pair.publicKey
-                self.output = pair.publicKey + "\n" + pair.privateKey
+                self.generatedKeyPair = GeneratedKeyPair(privateKey: pair.privateKey, publicKey: pair.publicKey, title: sm2 ? "SM2" : "RSA · \(bits)")
                 self.busy = false
             } catch {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
@@ -342,7 +349,10 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
         window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 960, height: 680)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TextToolsView(model: model))
+        let hosting = NSHostingView(rootView: TextToolsView(model: model))
+        // 窗口尺寸由用户和 minSize 管理，不随算法参数的固有尺寸增长。
+        hosting.sizingOptions = []
+        window.contentView = hosting
         return window
     }
 

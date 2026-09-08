@@ -148,19 +148,20 @@ struct WorkspaceNavigationItem: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 11) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 22)
                 Text(L10n.tr(title)).font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .help(L10n.tr(title))
                 Spacer(minLength: 0)
-                if selected {
-                    Circle().fill(SettingsPalette.accent).frame(width: 5, height: 5)
-                }
+                // 选中标记始终占位，避免点击后压缩标题并改变行高。
+                Circle().fill(SettingsPalette.accent).frame(width: 5, height: 5)
+                    .opacity(selected ? 1 : 0).accessibilityHidden(true)
             }
             .foregroundStyle(selected ? SettingsPalette.accent : .secondary)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 10)
             .padding(.vertical, 10)
             .background(selected ? SettingsPalette.accent.opacity(0.1) : Color.primary.opacity(hovered ? 0.04 : 0),
                         in: RoundedRectangle(cornerRadius: 12))

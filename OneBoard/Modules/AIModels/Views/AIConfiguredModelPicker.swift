@@ -81,7 +81,7 @@ struct AIConfiguredModelPickerContent: View {
                                 }.buttonStyle(.plain)
                             }
                             if !accounts.isEmpty {
-                                Text(L10n.tr("Codex 登录账号 · 实验接入")).font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
+                                Text(L10n.tr("Codex 登录账号")).font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
                                 ForEach(accounts) { account in
                                     Button { expandedAccount = expandedAccount == account.id ? nil : account.id } label: {
                                         HStack {
