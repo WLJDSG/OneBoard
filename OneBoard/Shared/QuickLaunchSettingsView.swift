@@ -85,6 +85,36 @@ enum QuickLaunchBindings {
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: storageKey) }
         defaults.set(true, forKey: "quickLaunch.optionMigration")
     }
+    private static var localMonitor: Any?
+    /// 安全输入会阻止 Carbon 全局热键，应用内事件仍经过此处；只消费已绑定的 Option 键。
+    static func localBinding(for event: NSEvent, bindings: [String: QuickLaunchBinding]) -> QuickLaunchBinding? {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option,
+              let index = keys.firstIndex(where: { $0.rawValue == Int(event.keyCode) }) else { return nil }
+        return bindings[rows.flatMap { $0 }.map(String.init)[index]]
+    }
+    static func handleSecureInputEvent(_ event: NSEvent, in targetWindow: NSWindow? = nil, bindings: [String: QuickLaunchBinding],
+                                       perform: (QuickLaunchBinding) -> Void) -> NSEvent? {
+        guard let window = targetWindow ?? event.window,
+              let editor = window.firstResponder as? NSTextView,
+              editor.delegate is NSSecureTextField else { return event }
+        if event.type == .leftMouseDown {
+            let hit = window.contentView.flatMap { $0.hitTest($0.convert(event.locationInWindow, from: nil)) }
+            var current = hit
+            while let view = current {
+                if view is NSTextField || view is NSTextView { return event }
+                current = view.superview
+            }
+            window.makeFirstResponder(nil)
+            return event
+        }
+        guard let binding = localBinding(for: event, bindings: bindings) else { return event }
+        if !event.isARepeat {
+            window.makeFirstResponder(nil)
+            perform(binding)
+        }
+        return nil
+    }
     private static var handlersRegistered = false
     static func register() {
         OptionHoldBindingsPanel.shared.start()
@@ -97,6 +127,11 @@ enum QuickLaunchBindings {
         }
         guard !handlersRegistered else { return }
         handlersRegistered = true
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { event in
+            handleSecureInputEvent(event, bindings: load()) { binding in
+                Task { @MainActor in run(binding) }
+            }
+        }
         for key in rows.flatMap({ $0 }).map(String.init) {
             KeyboardShortcuts.onKeyDown(for: name(key)) {
                 Task { @MainActor in

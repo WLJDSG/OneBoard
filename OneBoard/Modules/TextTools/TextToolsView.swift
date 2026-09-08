@@ -199,6 +199,17 @@ struct TextToolsView: View {
                         Text(model.busy ? L10n.tr("正在处理文本") : L10n.tr("处理后在这里查看结果"))
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.tool == .crypto && model.cryptoOperation == .md5 && model.cryptoOptions.outputFormat == .hex && model.cryptoOptions.md5Output == .all {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(model.output.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                                let parts = line.components(separatedBy: ": ")
+                                if parts.count == 2 {
+                                    MD5ResultRow(title: parts[0], value: parts[1])
+                                }
+                            }
+                        }.padding(14)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ToolResultContent(tool: model.tool, output: model.output, showSource: showSource)
                 }
@@ -302,5 +313,31 @@ struct TextToolsView: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+private struct MD5ResultRow: View {
+    let title: String
+    let value: String
+    @State private var copied = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(value, forType: .string)
+                    copied = true
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 30, height: 30)
+                }.buttonStyle(.borderless).help(L10n.tr(copied ? "已复制" : "复制"))
+                    .accessibilityLabel(L10n.tr("复制") + " " + title)
+            }
+            Text(value).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+            .onChange(of: value) { _, _ in copied = false }
     }
 }

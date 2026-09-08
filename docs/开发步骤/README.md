@@ -1,5 +1,11 @@
 # OneBoard 开发步骤
 
+## 外观、圆角与密钥输入验收
+
+验证点击原点、快照不修改 SwiftUI 子视图、动画清理，以及快速确认仍保留窗口透明角。用已知 MD5 向量验证四种结果，验证 SHA/HMAC/密文 Hex 大小写解码为同一字节。以原生安全编辑器和键盘/鼠标事件验证快捷键分发及焦点退出。按标准流程完成全量测试、Release 构建、DMG 打包与校验。
+
+生成视觉预览：`ONEBOARD_RENDER_DIRECTORY=/tmp/oneboard-visual-review swift test --disable-sandbox --filter FeaturePanelRenderTests/testRenderCryptoAndAppearanceWhenRequested`，从 SwiftPM 根目录执行。桌面人工验收包括浅深色连续切换、菜单外观、菜单窗口截图圆角、密钥输入时按截图快捷键、显示/隐藏与空白点击。渲染或包校验不替代真实交互验收。
+
 ## 2026-09-07 桌面浮窗可读性
 
 日历与 Mac 状态使用随系统深浅色切换的不透明窗口底色，隔离桌面壁纸透色，并保留圆角、细边界及窗口阴影。日历非本月日期以次级文字和较轻字重区分，不对整格降低透明度；周数与 Mac 状态辅助信息提高可读性。改动仅作用于这两个浮窗，悬停、点击关闭和日历置顶行为保持原规则。

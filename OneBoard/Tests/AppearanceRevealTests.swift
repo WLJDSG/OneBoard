@@ -16,17 +16,27 @@ final class AppearanceRevealTests: XCTestCase {
         let content = try XCTUnwrap(window.contentView)
         let originalCount = content.subviews.count
         var changed = false
-        AppearanceReveal.perform(in: window) {
-            XCTAssertEqual(content.subviews.count, originalCount + 1, "切色前必须已经安装旧界面快照")
+        let click = CGPoint(x: 60, y: 80)
+        let origin = window.convertToScreen(content.convert(CGRect(origin: click, size: .zero), to: nil)).origin
+        AppearanceReveal.perform(in: window, origin: origin) {
+            XCTAssertEqual(content.subviews.count, originalCount, "不能改动 SwiftUI 管理的子视图")
             changed = true
         }
         XCTAssertTrue(changed)
-        XCTAssertEqual(content.subviews.count, originalCount + 1)
-        let cover = try XCTUnwrap(content.subviews.last)
+        XCTAssertEqual(content.subviews.count, originalCount)
+        let curtain = try XCTUnwrap(window.childWindows?.first)
+        XCTAssertTrue(curtain.ignoresMouseEvents)
+        let cover = try XCTUnwrap(curtain.contentView)
         let mask = try XCTUnwrap(cover.layer?.mask as? CAShapeLayer)
         XCTAssertEqual(mask.frame, cover.bounds, "遮罩必须覆盖整张旧画面")
         XCTAssertEqual(mask.fillRule, .evenOdd)
-        try await Task.sleep(for: .milliseconds(100))
+        let initial = try XCTUnwrap(mask.path)
+        XCTAssertFalse(initial.contains(click, using: .evenOdd), "初始圆孔必须位于点击点")
+        XCTAssertTrue(initial.contains(CGPoint(x: 250, y: 180), using: .evenOdd), "圆外仍覆盖旧外观")
+        for _ in 0..<100 {
+            if mask.animation(forKey: "appearanceReveal") != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let animation = try XCTUnwrap(mask.animation(forKey: "appearanceReveal") as? CABasicAnimation)
         XCTAssertEqual(animation.keyPath, "path")
         let end = try XCTUnwrap(mask.path)
@@ -34,6 +44,7 @@ final class AppearanceRevealTests: XCTestCase {
         XCTAssertFalse(end.contains(CGPoint(x: 319, y: 239), using: .evenOdd), "圆形扩散结束后必须揭开右上角")
         XCTAssertNil(cover.layer?.animation(forKey: "opacity"), "不得通过整页淡出模拟圆形扩散")
         try await Task.sleep(for: .milliseconds(550))
-        XCTAssertEqual(content.subviews.count, originalCount, "动画结束后不得残留遮挡控件的视图")
+        XCTAssertEqual(content.subviews.count, originalCount)
+        XCTAssertTrue(window.childWindows?.isEmpty ?? true, "动画结束后不得残留遮挡控件的窗口")
     }
 }

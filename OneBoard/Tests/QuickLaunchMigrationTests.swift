@@ -4,6 +4,44 @@ import AppKit
 
 @MainActor
 final class QuickLaunchMigrationTests: XCTestCase {
+    func testSecureInputFallbackOnlyConsumesBoundOptionKeyCodes() throws {
+        let binding = QuickLaunchBinding(kind: "tool", target: "screenshot", title: "截图")
+        func event(_ flags: NSEvent.ModifierFlags, code: UInt16 = 0) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: "å", charactersIgnoringModifiers: "a",
+                isARepeat: false, keyCode: code))
+        }
+        XCTAssertEqual(QuickLaunchBindings.localBinding(for: try event(.option), bindings: ["A": binding])?.target, "screenshot")
+        XCTAssertNil(QuickLaunchBindings.localBinding(for: try event([.option, .command]), bindings: ["A": binding]))
+        XCTAssertNil(QuickLaunchBindings.localBinding(for: try event([]), bindings: ["A": binding]))
+        XCTAssertNil(QuickLaunchBindings.localBinding(for: try event(.option), bindings: [:]))
+    }
+
+    func testSecureFieldReleasesFocusAndRoutesScreenshotWithoutTypingOptionCharacter() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 320, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let field = NSSecureTextField(frame: CGRect(x: 20, y: 60, width: 200, height: 30))
+        field.stringValue = "test-key"
+        window.contentView?.addSubview(field)
+        window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "å", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        var invoked: [String] = []
+        let result = QuickLaunchBindings.handleSecureInputEvent(event, in: window,
+            bindings: ["A": QuickLaunchBinding(kind: "tool", target: "screenshot")]) { invoked.append($0.target) }
+        XCTAssertNil(result)
+        XCTAssertEqual(invoked, ["screenshot"])
+        XCTAssertEqual(field.stringValue, "test-key")
+        XCTAssertNil(field.currentEditor())
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 290, y: 120), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        XCTAssertNotNil(QuickLaunchBindings.handleSecureInputEvent(click, in: window, bindings: [:]) { _ in XCTFail("空白点击不能触发快捷键") })
+        XCTAssertNil(field.currentEditor())
+    }
+
     func testMigrationPreservesOccupiedSlotsAndIsIdempotent() throws {
         let suite = "QuickLaunchTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

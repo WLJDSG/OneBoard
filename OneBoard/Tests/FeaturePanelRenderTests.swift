@@ -6,6 +6,30 @@ import XCTest
 /// 手动视觉验收：ONEBOARD_RENDER_DIRECTORY=/tmp/... swift test --filter FeaturePanelRenderTests
 final class FeaturePanelRenderTests: XCTestCase {
     @MainActor
+    func testRenderCryptoAndAppearanceWhenRequested() throws {
+        guard let directory = ProcessInfo.processInfo.environment["ONEBOARD_RENDER_DIRECTORY"] else {
+            throw XCTSkip("设置 ONEBOARD_RENDER_DIRECTORY 后输出视觉验收图片")
+        }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let defaults = UserDefaults(suiteName: "OneBoard.CryptoVisualReview")!
+        defer { defaults.removePersistentDomain(forName: "OneBoard.CryptoVisualReview") }
+        for dark in [false, true] {
+            for operation: CryptoOperation in [.aesEncrypt, .md5, .hmacSHA256, .rsaPSSSign, .urlEncode] {
+                let model = TextToolsViewModel(tool: .crypto, input: "OneBoard · Hello world")
+                model.cryptoOperation = operation
+                if operation == .md5 {
+                    model.output = try CryptoWorkbenchService.run(model.input, operation: operation, options: model.cryptoOptions)
+                }
+                try render(TextToolsView(model: model), size: CGSize(width: 1160, height: 760), dark: dark,
+                    path: "\(directory)/crypto-\(operation)-\(dark ? "dark" : "light").png")
+            }
+            defaults.set(SettingsTab.appSettings.rawValue, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
+            try render(AppPreferencesView().defaultAppStorage(defaults).background(SettingsBackdrop()), size: CGSize(width: 780, height: 600), dark: dark,
+                path: "\(directory)/appearance-\(dark ? "dark" : "light").png")
+        }
+    }
+
+    @MainActor
     func testRenderPanelsWhenRequested() throws {
         guard let directory = ProcessInfo.processInfo.environment["ONEBOARD_RENDER_DIRECTORY"] else {
             throw XCTSkip("设置 ONEBOARD_RENDER_DIRECTORY 后输出视觉验收图片")

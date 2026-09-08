@@ -28,6 +28,7 @@ final class TextToolsViewModel: ObservableObject {
     @Published var cryptoOperation = CryptoOperation.urlEncode {
         didSet {
             invalidate()
+            if cryptoOperation == .md5 && oldValue != .md5 { cryptoOptions.md5Output = .all }
             cryptoOptions.inputFormat = cryptoOperation.decrypts ? .base64 : .utf8
             cryptoOptions.outputFormat = cryptoOperation.decrypts ? .utf8 : cryptoOperation.isHash || cryptoOperation.rawValue.hasPrefix("HMAC") ? .hex : .base64
         }

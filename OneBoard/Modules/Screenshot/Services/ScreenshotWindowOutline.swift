@@ -61,10 +61,18 @@ final class ScreenshotWindowOutlineSource {
     init(windows: [SCWindow], primaryHeight: CGFloat) {
         self.windows = windows; self.primaryHeight = primaryHeight
     }
-    static func make() async -> ScreenshotWindowOutlineSource? {
+    static func make(windowFrames: [CGRect]) async -> ScreenshotWindowOutlineSource? {
         guard let screen = NSScreen.screens.first,
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
-        return ScreenshotWindowOutlineSource(windows: content.windows, primaryHeight: screen.frame.height)
+        let source = ScreenshotWindowOutlineSource(windows: content.windows, primaryHeight: screen.frame.height)
+        // 菜单在遮罩取得焦点后会消失，必须在截图会话激活之前缓存其真实轮廓。
+        for window in content.windows where window.windowLayer > 0 && window.windowLayer <= NSWindow.Level.popUpMenu.rawValue {
+            let rect = ScreenshotWindowCandidate.appKitRect(from: window.frame, primaryScreenHeight: screen.frame.height)
+            if windowFrames.contains(rect) {
+                _ = await source.outline(for: CGRect(origin: .zero, size: rect.size), screenFrame: rect)
+            }
+        }
+        return source
     }
     func outline(for localRect: CGRect, screenFrame: CGRect) async -> CGPath? {
         guard let target = windows.first(where: {
@@ -81,6 +89,8 @@ final class ScreenshotWindowOutlineSource {
         config.width = max(2, Int(target.frame.width * 2)); config.height = max(2, Int(target.frame.height * 2))
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
+        config.ignoreGlobalClipSingleWindow = true
+        config.includeChildWindows = false
         config.backgroundColor = ScreenshotWindowOutline.captureBackgroundColor
         guard let captured = try? await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: config) else { return nil }

@@ -2,6 +2,16 @@ import Foundation
 
 extension L10n {
     static let english: [String: String] = [
+        "Hex 字母": "Hex letters",
+        "小写": "Lowercase",
+        "大写": "Uppercase",
+        "MD5 输出": "MD5 output",
+        "32 位小写": "32 characters, lowercase",
+        "32 位大写": "32 characters, uppercase",
+        "16 位小写": "16 characters, lowercase",
+        "16 位大写": "16 characters, uppercase",
+        "全部四种": "All four formats",
+        "16 位取 32 位摘要的中间 16 个字符。": "16-character output uses the middle 16 characters of the full digest.",
         "显示密钥": "Show key",
         "隐藏密钥": "Hide key",
         "重启后切换语言": "Restart to change language",

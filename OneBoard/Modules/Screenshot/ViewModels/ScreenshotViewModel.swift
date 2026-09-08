@@ -66,6 +66,7 @@ final class ScreenshotViewModel: ObservableObject {
             PermissionManager.shared.promptScreenRecordingPermission()
             return
         }
+        NSApp.keyWindow?.makeFirstResponder(nil)
         resetRecognitionState()
         closeActiveScreenshotSession()
         // WindowServer 合成是异步的。等待旧标注窗口真正离开屏幕后再抓取，

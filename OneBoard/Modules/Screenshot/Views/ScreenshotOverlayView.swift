@@ -110,6 +110,7 @@ final class ScreenshotOverlayContentView: NSView {
     private var outlineRect: CGRect?
     private var windowOutline: CGPath?
     private var snappedRect: CGRect?
+    private var waitingForOutline = false
 
     private func requestOutline(for rect: CGRect?) {
         guard rect != outlineRect else { return }
@@ -119,10 +120,27 @@ final class ScreenshotOverlayContentView: NSView {
         outlineTask = Task { [weak self] in
             let path = await outlineProvider(rect)
             guard !Task.isCancelled, let self, self.outlineRect == rect, !self.hasFinished else { return }
+            self.outlineTask = nil
             self.windowOutline = path
             self.needsDisplay = true
             if self.snappedRect == rect && !self.isAnnotationLocked { self.showSelectionToolbarIfNeeded() }
         }
+    }
+
+    /// 快速点击工具栏时也必须等待同一选区的轮廓，取消或改变选区后不执行旧动作。
+    private func deferUntilOutlineReady(_ action: @escaping () -> Void) -> Bool {
+        guard let rect = snappedRect, rect == selectionRect, let task = outlineTask else { return false }
+        if !waitingForOutline {
+            waitingForOutline = true
+            Task { [weak self] in
+                await task.value
+                guard let self else { return }
+                self.waitingForOutline = false
+                guard !self.hasFinished, self.selectionRect == rect, self.snappedRect == rect else { return }
+                action()
+            }
+        }
+        return true
     }
 
     private func outline(for rect: CGRect) -> CGPath? {
@@ -410,6 +428,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func beginInlineAnnotation(firstEvent: NSEvent? = nil) {
+        if deferUntilOutlineReady({ [weak self] in self?.beginInlineAnnotation(firstEvent: firstEvent) }) { return }
         guard !hasFinished, !isAnnotationLocked,
               let rect = selectionModel.lock(),
               rect.width > 10,
@@ -470,6 +489,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func finishSelection(_ action: ScreenshotSelectionAction) {
+        if deferUntilOutlineReady({ [weak self] in self?.finishSelection(action) }) { return }
         guard !hasFinished,
               let rect = selectionModel.lock(),
               rect.width > 10,
@@ -593,6 +613,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func finishToolbarOutput(_ image: NSImage, action: ScreenshotSelectionAction) {
+        if deferUntilOutlineReady({ [weak self] in self?.finishToolbarOutput(image, action: action) }) { return }
         guard !hasFinished else { return }
         if !isAnnotationLocked {
             guard selectionModel.lock() != nil else { return }
@@ -661,6 +682,7 @@ final class ScreenshotOverlayContentView: NSView {
     private func finishCancel() {
         guard !hasFinished else { return }
         hasFinished = true
+        outlineTask?.cancel()
         onCancel?()
     }
 

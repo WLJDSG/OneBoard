@@ -38,10 +38,36 @@ enum BinaryFormat: String, CaseIterable, Identifiable {
     }
 }
 
+enum MD5Output: String, CaseIterable, Identifiable {
+    case lower32 = "32 位小写", upper32 = "32 位大写"
+    case lower16 = "16 位小写", upper16 = "16 位大写", all = "全部四种"
+    var id: String { rawValue }
+    func render(_ digest: Data) throws -> String {
+        let full = try BinaryFormat.hex.encode(digest)
+        let middle = String(full.dropFirst(8).prefix(16))
+        switch self {
+        case .lower32: return full
+        case .upper32: return full.uppercased()
+        case .lower16: return middle
+        case .upper16: return middle.uppercased()
+        case .all:
+            return try [MD5Output.lower32, .upper32, .lower16, .upper16].map {
+                L10n.tr($0.rawValue) + ": " + (try $0.render(digest))
+            }.joined(separator: "\n")
+        }
+    }
+}
+
 struct CryptoOptions {
     var key = "", iv = "", signature = "", sm2ID = "1234567812345678"
     var inputFormat = BinaryFormat.utf8, outputFormat = BinaryFormat.base64
     var keyFormat = BinaryFormat.base64, ivFormat = BinaryFormat.base64, signatureFormat = BinaryFormat.base64
+    var md5Output = MD5Output.lower32
+    var uppercaseHex = false
+    func encodeOutput(_ data: Data) throws -> String {
+        let value = try outputFormat.encode(data)
+        return outputFormat == .hex && uppercaseHex ? value.uppercased() : value
+    }
     var padding = true
     var separateAEAD = false
     var tag = "", aad = ""
@@ -113,7 +139,7 @@ enum CryptoWorkbenchService {
                         ciphertext = box.ciphertext; tag = box.tag; combined = box.combined
                     }
                     if o.separateAEAD {
-                        return "密文（\(o.outputFormat.rawValue)）：\n\(try o.outputFormat.encode(ciphertext))\nTag（\(o.signatureFormat.rawValue)）：\n\(try o.signatureFormat.encode(tag))"
+                        return "密文（\(o.outputFormat.rawValue)）：\n\(try o.encodeOutput(ciphertext))\nTag（\(o.signatureFormat.rawValue)）：\n\(try o.signatureFormat.encode(tag))"
                     }
                     result = combined
                 }
@@ -127,7 +153,8 @@ enum CryptoWorkbenchService {
                 result = try OpenSSLCrypto.cipher(input, name: name, key: key, iv: iv, decrypt: op.decrypts, padding: ctr ? false : o.padding)
             }
         }
-        return try o.outputFormat.encode(result)
+        if op == .md5 && o.outputFormat == .hex { return try o.md5Output.render(result) }
+        return try o.encodeOutput(result)
     }
 
     private static func encode(_ text: String, operation: CryptoOperation) throws -> String {

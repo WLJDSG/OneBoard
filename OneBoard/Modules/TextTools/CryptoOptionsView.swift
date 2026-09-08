@@ -6,15 +6,22 @@ struct CryptoOptionsView: View {
     @State private var showEncodingHelp = false
     @State private var showBusy = false
     @State private var showAdvanced = false
+    @State private var showsKey = false
+    @FocusState private var keyFocused: Bool
     private var op: CryptoOperation { model.cryptoOperation }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-            Picker(L10n.tr("分类"), selection: Binding(get: { algorithm.category }, set: { category in
-                if let first = CryptoAlgorithm.all.first(where: { $0.category == category }) { model.cryptoOperation = first.forward }
-            })) {
-                ForEach(CryptoCategory.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.regular).frame(width: 280)
+                HStack(spacing: 4) {
+                    ForEach(CryptoCategory.allCases) { category in
+                        Button(L10n.tr(category.rawValue)) {
+                            if let first = CryptoAlgorithm.all.first(where: { $0.category == category }), algorithm.category != category {
+                                model.cryptoOperation = first.forward
+                            }
+                        }.buttonStyle(SettingsActionStyle(prominent: algorithm.category == category))
+                            .accessibilityAddTraits(algorithm.category == category ? .isSelected : [])
+                    }
+                }
                 Spacer()
                 // 预留固定位置，执行中不改变格式栏宽度或触发换行。
                 HStack(spacing: 8) {
@@ -25,10 +32,15 @@ struct CryptoOptionsView: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { algorithmSelector; Spacer(minLength: 8); actions }
-                    VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .bottom, spacing: 16) {
                         algorithmSelector
-                        HStack { Spacer(); actions }
+                        if !op.isEncoding { formats }
+                        Spacer(minLength: 8)
+                        actions
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack { algorithmSelector; Spacer(); actions }
+                        if !op.isEncoding { formats }
                     }
                 }
                 if op.isEncoding {
@@ -39,14 +51,30 @@ struct CryptoOptionsView: View {
                         Text(L10n.tr(algorithm.encodingHelp)).font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    Divider()
-                    formats
+                    if op.isHash || model.cryptoOptions.outputFormat == .hex { Divider() }
+                    if op != .md5 && model.cryptoOptions.outputFormat == .hex {
+                        Picker(L10n.tr("Hex 字母"), selection: $model.cryptoOptions.uppercaseHex) {
+                            Text(L10n.tr("小写")).tag(false)
+                            Text(L10n.tr("大写")).tag(true)
+                        }.pickerStyle(.segmented).frame(width: 220)
+                    }
+                    if op == .md5 && model.cryptoOptions.outputFormat == .hex {
+                        HStack(spacing: 12) {
+                            Text(L10n.tr("MD5 输出")).font(.system(size: 11, weight: .medium))
+                            Picker("", selection: $model.cryptoOptions.md5Output) {
+                                ForEach(MD5Output.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
+                            }.labelsHidden().frame(width: 140)
+                            Text(L10n.tr("16 位取 32 位摘要的中间 16 个字符。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if op.isHash { Text(L10n.tr(op.help)).font(.caption).foregroundStyle(.secondary) }
                 }
             }.padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))
             if !op.isEncoding && !op.isHash { parameters }
-        }.onChange(of: algorithm.id) { _, _ in showAdvanced = false }
+        }.onChange(of: algorithm.id) { _, _ in showAdvanced = false; showsKey = false }
+        .onDisappear { showsKey = false }
         .task(id: model.busy) {
             showBusy = false
             guard model.busy else { return }
@@ -67,11 +95,10 @@ struct CryptoOptionsView: View {
                 }
             }.fixedSize(horizontal: true, vertical: false)
         } else {
-            Picker(L10n.tr("算法"), selection: Binding(get: { algorithm.id }, set: { model.cryptoOperation = $0 })) {
-                ForEach(CryptoAlgorithm.all.filter { $0.category == algorithm.category }) { item in
-                    Text(item.title).tag(item.id)
-                }
-            }.frame(width: 260)
+            CryptoChoice(title: L10n.tr("算法"), selection: Binding(get: { algorithm.id }, set: { model.cryptoOperation = $0 }),
+                options: CryptoAlgorithm.all.filter { $0.category == algorithm.category }.map { ($0.id, $0.title) })
+                .frame(width: 210)
+
         }
     }
 
@@ -99,7 +126,6 @@ struct CryptoOptionsView: View {
                 format(L10n.tr("输入格式"), selection: $model.cryptoOptions.inputFormat)
                 format(algorithm.category == .signature ? L10n.tr("签名输出") : L10n.tr("结果格式"), selection: $model.cryptoOptions.outputFormat)
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -116,7 +142,20 @@ struct CryptoOptionsView: View {
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L10n.tr("密钥")).font(.system(size: 11, weight: .medium))
-                        SecureField(L10n.tr("输入密钥"), text: $model.key).textFieldStyle(.roundedBorder)
+                        HStack(spacing: 6) {
+                            Group {
+                                if showsKey { TextField(L10n.tr("输入密钥"), text: $model.key) }
+                                else { SecureField(L10n.tr("输入密钥"), text: $model.key) }
+                            }.textFieldStyle(.plain).font(.system(size: 12, design: .monospaced))
+                                .focused($keyFocused).onExitCommand { keyFocused = false }
+                            Button { showsKey.toggle() } label: {
+                                Image(systemName: showsKey ? "eye.slash" : "eye").frame(width: 30, height: 30)
+                            }.buttonStyle(.plain)
+                                .help(L10n.tr(showsKey ? "隐藏密钥" : "显示密钥"))
+                                .accessibilityLabel(L10n.tr(showsKey ? "隐藏密钥" : "显示密钥"))
+                        }.padding(.leading, 10)
+                            .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(keyFocused ? FeaturePalette.accent.opacity(0.55) : FeaturePalette.border))
                     }
                     format(L10n.tr("密钥格式"), selection: $model.cryptoOptions.keyFormat)
                 }
@@ -134,9 +173,7 @@ struct CryptoOptionsView: View {
             }
             Divider()
             DisclosureGroup(isExpanded: $showAdvanced) {
-                ScrollView {
-                    advancedParameters.padding(.top, 10)
-                }.frame(height: 170)
+                ScrollView { advancedParameters.padding(.top, 10) }.frame(maxHeight: 170)
             } label: {
                 Text(model.cryptoOptions.separateAEAD && op.isAEAD ? L10n.tr("高级选项 · 已启用分离模式") : L10n.tr("高级选项"))
                     .font(.system(size: 11, weight: .medium))
@@ -199,7 +236,8 @@ struct CryptoOptionsView: View {
         return op.help
     }
     private func format(_ title: String, selection: Binding<BinaryFormat>) -> some View {
-        Picker(title, selection: selection) { ForEach(BinaryFormat.allCases) { Text(L10n.tr($0.rawValue)).tag($0) } }.frame(width: 190)
+        CryptoChoice(title: title, selection: selection,
+                     options: BinaryFormat.allCases.map { ($0, $0.rawValue) }).frame(width: 135)
     }
     private func ivField(bytes: Int) -> some View {
         HStack {
@@ -212,4 +250,54 @@ struct CryptoOptionsView: View {
         }
     }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+}
+
+/// 标签与控件分层，统一高度及命中范围，避免原生 Picker 的隐式标签留白。
+private struct CryptoChoice<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [(Value, String)]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            CryptoPopup(title: title, selection: $selection, options: options)
+                .padding(.horizontal, 6).frame(height: 30)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct CryptoPopup<Value: Hashable>: NSViewRepresentable {
+    let title: String
+    @Binding var selection: Value
+    let options: [(Value, String)]
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 12)
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.select(_:))
+        return button
+    }
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.parent = self
+        let titles = options.map { L10n.tr($0.1) }
+        if button.itemTitles != titles {
+            button.removeAllItems()
+            button.addItems(withTitles: titles)
+        }
+        if let index = options.firstIndex(where: { $0.0 == selection }) { button.selectItem(at: index) }
+        button.setAccessibilityLabel(title)
+    }
+    final class Coordinator: NSObject {
+        var parent: CryptoPopup
+        init(_ parent: CryptoPopup) { self.parent = parent }
+        @objc func select(_ sender: NSPopUpButton) {
+            guard parent.options.indices.contains(sender.indexOfSelectedItem) else { return }
+            parent.selection = parent.options[sender.indexOfSelectedItem].0
+        }
+    }
 }

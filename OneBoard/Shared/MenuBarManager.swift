@@ -83,7 +83,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let anchorView = anchor ?? statusItem?.button
         if let anchorView {
             activeMenu = menu
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.minY - 4), in: anchorView)
+            let previousAppearance = anchorView.appearance
+            anchorView.appearance = NSApp.effectiveAppearance
+            defer { anchorView.appearance = previousAppearance }
+            NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.minY - 4), in: anchorView)
+            }
         }
     }
 

@@ -7,6 +7,32 @@ final class ScreenshotSelectionTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
 
     @MainActor
+    func testImmediateToolbarCopyWaitsForWindowOutline() async throws {
+        let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(), windowCandidates: [rect])
+        view.frame = bounds
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = view
+        defer { window.close() }
+        view.outlineProvider = { rect in
+            try? await Task.sleep(for: .milliseconds(100))
+            return CGPath(roundedRect: rect, cornerWidth: 25, cornerHeight: 25, transform: nil)
+        }
+        let point = CGPoint(x: 150, y: 150)
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: point))
+        view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: point))
+        let toolbar = try XCTUnwrap(view.subviews.compactMap { $0 as? NSHostingView<AnnotationToolbarView> }.first)
+        var result: NSImage?
+        view.onConfirm = { image, _, _ in result = image }
+        toolbar.rootView.handleTranslationOutput(toolbar.rootView.baseImage)
+        XCTAssertNil(result, "轮廓未返回时不能提前输出矩形")
+        try await Task.sleep(for: .milliseconds(250))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(result?.tiffRepresentation)))
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 0, y: 0)).alphaComponent, 0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 150, y: 100)).alphaComponent, 1, accuracy: 0.01)
+    }
+
+    @MainActor
     func testToolbarMouseDoesNotRestartSelectionAndTranslationFinishesOnce() throws {
         let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager())
         view.frame = bounds

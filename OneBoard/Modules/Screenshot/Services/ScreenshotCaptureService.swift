@@ -27,7 +27,7 @@ final class ScreenshotCaptureService: NSObject {
     func captureRegion() async -> ScreenshotResult? {
         // 每块显示器独立截图，避免混合 Retina/非 Retina 像素后按主屏尺寸误裁。
         let windowFrames = ScreenshotWindowCandidate.snapshot()
-        let outlineSource = await ScreenshotWindowOutlineSource.make()
+        let outlineSource = await ScreenshotWindowOutlineSource.make(windowFrames: windowFrames)
         let screens = NSScreen.screens
         let plans = ScreenshotDisplayCapturePlan.make(screenFrames: screens.map(\.frame))
         var captures: [(screen: NSScreen, plan: ScreenshotDisplayCapturePlan, image: NSImage)] = []
