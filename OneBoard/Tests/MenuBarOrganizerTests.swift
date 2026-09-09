@@ -5,6 +5,21 @@ import XCTest
 
 final class MenuBarOrganizerTests: XCTestCase {
     @MainActor
+    func testPanelWidthTracksHiddenMembershipAndKeepsEmptyMinimum() {
+        let icons = (1...5).map { item(UInt32($0), bundle: "fixture", title: "Icon\($0)") }
+        let defaults = UserDefaults(suiteName: "PanelSize." + UUID().uuidString)!
+        let model = MenuBarOrganizer(defaults: defaults, initialItems: icons)
+        model.preferences.hiddenKeys = Set(icons.compactMap(\.stableKey))
+        let before = model.panelContentSize
+        model.preferences.hiddenKeys.remove(icons[0].stableKey!)
+        let after = model.panelContentSize
+        XCTAssertEqual(before.width - after.width, icons[0].displayWidth + 4)
+        XCTAssertEqual(before.height, after.height)
+        model.preferences.hiddenKeys.removeAll()
+        XCTAssertEqual(model.panelContentSize.width, 120)
+    }
+
+    @MainActor
     func testSystemIconRejectsStaleNeighborIdentity() {
         let neighbor = MenuBarOrganizerSystem.Identity(pid: 1, bundle: "com.oneboard.mac", name: "OneBoard", identifier: "OneBoard.MacStatus", label: "Mac 状态", frame: .zero)
         XCTAssertNil(MenuBarOrganizerSystem.verifiedIdentity(neighbor, ownerBundle: "com.apple.controlcenter", windowTitle: "WiFi"))
@@ -264,5 +279,59 @@ extension MenuBarOrganizerTests {
         preferences.knownKeys = [old]
         preferences.migrateSystemIdentifiers()
         XCTAssertEqual(preferences.hiddenKeys, [current])
+    }
+}
+
+
+extension MenuBarOrganizerTests {
+    func testReorderPreviewMovesNeighborsAroundVacantSlot() {
+        // C -> B：保留 A，B 让到右侧，虚线落点占据 B 原位置。
+        let backward = OrganizerReorderPreview.frames(widths: [30, 30], insertion: 1, draggedWidth: 30)
+        XCTAssertEqual(backward.items.map(\.minX), [0, 68])
+        XCTAssertEqual(backward.placeholder.minX, 34)
+        // A -> B：B 向前补位，A 的落点仍在第二个槽位。
+        let forward = OrganizerReorderPreview.frames(widths: [30, 30], insertion: 1, draggedWidth: 30)
+        XCTAssertEqual(forward.items[0].minX, 0)
+        XCTAssertEqual(forward.placeholder.minX, 34)
+        let wide = OrganizerReorderPreview.frames(widths: [48, 30], insertion: 0, draggedWidth: 40)
+        XCTAssertEqual(wide.items.map(\.minX), [44, 96])
+        XCTAssertEqual(wide.placeholder.width, 40)
+    }
+
+    @MainActor
+    func testBlankCaptureCannotReplacePreviewAndWhiteGlyphAdapts() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
+                                            bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        XCTAssertNil(MenuBarOrganizerSystem.previewImage(try XCTUnwrap(context.makeImage()), size: CGSize(width: 16, height: 16)))
+        context.clear(CGRect(x: 0, y: 0, width: 32, height: 32))
+        context.fill(CGRect(x: 8, y: 8, width: 16, height: 16))
+        let glyph = try XCTUnwrap(MenuBarOrganizerSystem.previewImage(try XCTUnwrap(context.makeImage()), size: CGSize(width: 16, height: 16)))
+        XCTAssertTrue(glyph.isTemplate)
+    }
+}
+
+
+extension MenuBarOrganizerTests {
+    @MainActor
+    func testDragPreviewMakesRoomAndCancellationRestoresIcons() async throws {
+        let defaults = UserDefaults(suiteName: "DragPreview." + UUID().uuidString)!
+        let icons = (1...3).map { item(UInt32($0), bundle: "fixture", title: "Icon\($0)") }
+        let model = MenuBarOrganizer(defaults: defaults, initialItems: icons)
+        let row = OrganizerDragRow(frame: CGRect(x: 0, y: 0, width: 110, height: 30))
+        row.update(model: model, hidden: false)
+        row.layout()
+        let buttons = row.subviews.compactMap { $0 as? OrganizerDragIcon }
+        let source = try XCTUnwrap(buttons.last)
+        row.preview(source, at: CGPoint(x: 45, y: 15))
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(source.isHidden)
+        XCTAssertEqual(buttons[1].frame.minX, 68, accuracy: 0.5)
+        row.update(model: model, hidden: false)
+        row.layout()
+        XCTAssertFalse(source.isHidden)
+        XCTAssertEqual(buttons.map { $0.frame.minX }, [0, 34, 68])
     }
 }

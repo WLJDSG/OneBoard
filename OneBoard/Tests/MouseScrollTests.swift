@@ -35,6 +35,39 @@ final class MouseScrollTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testMovingWithinTargetDoesNotDiscardScrollTail() {
+        XCTAssertTrue(MouseScrollService.continuesInTarget(origin: .zero, cursor: CGPoint(x: 12, y: 6), previousWindow: 10, currentWindow: 10))
+        XCTAssertFalse(MouseScrollService.continuesInTarget(origin: .zero, cursor: CGPoint(x: 1, y: 0), previousWindow: 10, currentWindow: 11))
+    }
+
+    @MainActor
+    func testDispatchedFramesPreserveDistanceDirectionAndTarget() throws {
+        let original = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: 0, wheel3: 0))
+        original.setIntegerValueField(.eventTargetUnixProcessID, value: 123)
+        for reverse in [false, true] {
+            var config = MouseScrollConfiguration()
+            config.minimumStep = 15
+            config.speed = 2
+            config.reverse = reverse
+            for rate in [60.0, 120] {
+                var animation = MouseScrollAnimation()
+                animation.add(config.distance(15), at: 0, duration: 0.35)
+                var total = 0.0
+                for frame in 1...Int(rate) {
+                    let delta = animation.advance(to: Double(frame) / rate)
+                    let event = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: delta, phase: 2))
+                    let native = try XCTUnwrap(NSEvent(cgEvent: event))
+                    XCTAssertTrue(native.hasPreciseScrollingDeltas)
+                    XCTAssertEqual(event.getIntegerValueField(.eventTargetUnixProcessID), 123)
+                    XCTAssertFalse(MouseScrollService.isDiscreteWheel(event))
+                    total += native.scrollingDeltaY
+                }
+                XCTAssertEqual(total, reverse ? -30 : 30)
+            }
+        }
+    }
+
     func testRepeatedTicksAccumulateAndReversalCancelsOldTail() {
         var animation = MouseScrollAnimation()
         animation.add(100, at: 0, duration: 1)

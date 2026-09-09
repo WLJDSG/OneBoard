@@ -15,7 +15,9 @@ final class OrganizerDragRow: NSView {
     weak var model: MenuBarOrganizer?
     var hiddenGroup = false
     private var buttons: [OrganizerDragIcon] = []
-    private var insertion: CGFloat?
+    private var insertion: CGRect?
+    private weak var previewSource: OrganizerDragIcon?
+    private var previewIndex: Int?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -27,6 +29,7 @@ final class OrganizerDragRow: NSView {
         self.model = model
         self.hiddenGroup = hidden
         guard !model.dragging else { return }
+        if previewIndex != nil { clearPreview() }
         let values = model.items.filter { $0.title != "OneBoard.Main" && model.isHidden($0) == hidden }
         for button in buttons where !values.contains(where: { $0.id == button.item?.id }) { button.removeFromSuperview() }
         buttons = values.map { item in
@@ -47,6 +50,7 @@ final class OrganizerDragRow: NSView {
     }
     override func layout() {
         super.layout()
+        guard previewIndex == nil else { return }
         var x: CGFloat = 0
         for button in buttons {
             let width = button.item?.displayWidth ?? 30
@@ -60,28 +64,70 @@ final class OrganizerDragRow: NSView {
         return sender.draggingPasteboard.string(forType: Self.pasteboardType)
     }
     private func target(_ sender: NSDraggingInfo) -> OrganizerDragIcon? {
-        let point = convert(sender.draggingLocation, from: nil)
-        return buttons.first { $0.frame.midX > point.x && $0 !== sender.draggingSource as? OrganizerDragIcon }
+        let remaining = buttons.filter { $0 !== sender.draggingSource as? OrganizerDragIcon }
+        guard let previewIndex, previewIndex < remaining.count else { return nil }
+        return remaining[previewIndex]
+    }
+    private func clearPreview() {
+        previewSource?.isHidden = false
+        previewSource = nil
+        previewIndex = nil
+        insertion = nil
+        layout()
+        needsDisplay = true
+    }
+    private func preview(_ sender: NSDraggingInfo) {
+        guard let source = sender.draggingSource as? OrganizerDragIcon else { return }
+        preview(source, at: convert(sender.draggingLocation, from: nil))
+    }
+    func preview(_ source: OrganizerDragIcon, at point: CGPoint) {
+        // 用未动画的逻辑槽位命中，避免让位后的图标反复触发相反方向的重排。
+        var x: CGFloat = 0
+        var slot = buttons.count
+        for (index, button) in buttons.enumerated() {
+            let width = button.item?.displayWidth ?? 30
+            if point.x < x + width + 2 { slot = index; break }
+            x += width + 4
+        }
+        let remaining = buttons.filter { $0 !== source }
+        let index = min(slot, remaining.count)
+        guard previewSource !== source || previewIndex != index else { return }
+        previewSource?.isHidden = false
+        previewSource = source
+        previewIndex = index
+        source.isHidden = buttons.contains { $0 === source }
+        let width = source.item?.displayWidth ?? 30
+        let arrangement = OrganizerReorderPreview.frames(widths: remaining.map { $0.item?.displayWidth ?? 30 }, insertion: index, draggedWidth: width)
+        insertion = arrangement.placeholder
+        let frames = zip(remaining, arrangement.items)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.8, 0.25, 1)
+            for (button, frame) in frames { button.animator().frame = frame }
+        }
+        needsDisplay = true
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard payload(sender) != nil, model?.busy == false else { return [] }
-        insertion = target(sender)?.frame.minX ?? intrinsicContentSize.width - 3
-        needsDisplay = true
+        preview(sender)
         return .move
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) { insertion = nil; needsDisplay = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) { clearPreview() }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { payload(sender) != nil }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        defer { insertion = nil; needsDisplay = true }
+        defer { clearPreview() }
         guard let value = payload(sender), let model else { return false }
         return model.receiveDrop([value], hidden: hiddenGroup, before: target(sender)?.item?.id)
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if let insertion {
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: NSRect(x: insertion, y: 3, width: 2, height: 28), xRadius: 1, yRadius: 1).fill()
+            NSColor.controlAccentColor.setStroke()
+            let path = NSBezierPath(roundedRect: insertion.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+            path.lineWidth = 1
+            path.setLineDash([3, 3], count: 2, phase: 0)
+            path.stroke()
         }
     }
 }
@@ -159,10 +205,35 @@ final class OrganizerDragIcon: NSImageView, NSDraggingSource {
 /// 仅本应用拖出图标时存在的透明投放层，提供系统菜单栏的真实插入位置反馈。
 final class OrganizerMenuDropTarget: NSView {
     weak var model: MenuBarOrganizer?
-    private var insertion: CGFloat?
+    private var insertion: CGRect?
+    private var previews: [CGWindowID: NSImageView] = [:]
+    private let backdrop = NSVisualEffectView()
+    private let outline = CAShapeLayer()
+    private let snapshot: [OrganizedMenuItem]
     init(model: MenuBarOrganizer) {
         self.model = model
+        snapshot = model.items.filter { !model.isHidden($0) }
         super.init(frame: .zero)
+        backdrop.material = .menu
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.isHidden = true
+        addSubview(backdrop)
+        wantsLayer = true
+        outline.fillColor = NSColor.clear.cgColor
+        outline.strokeColor = NSColor.controlAccentColor.cgColor
+        outline.lineWidth = 1.5
+        outline.lineDashPattern = [4, 3]
+        outline.zPosition = 10
+        layer?.addSublayer(outline)
+        for item in snapshot {
+            let view = NSImageView()
+            view.image = item.image ?? MenuBarOrganizerSystem.statusImage(item)
+            view.imageScaling = .scaleProportionallyDown
+            view.contentTintColor = .labelColor
+            backdrop.addSubview(view)
+            previews[item.id] = view
+        }
         registerForDraggedTypes([OrganizerDragRow.pasteboardType])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -174,21 +245,63 @@ final class OrganizerMenuDropTarget: NSView {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let source = source(sender), let model, !model.busy, let window else { return [] }
         let point = window.convertPoint(toScreen: sender.draggingLocation)
-        let target = model.items.first { !model.isHidden($0) && $0.id != source.item?.id && $0.frame.midX > point.x }
-        insertion = (target?.frame.minX ?? point.x) - window.frame.minX
-        needsDisplay = true
+        let target = snapshot.first { $0.id != source.item?.id && $0.frame.midX > point.x }
+        let width = source.item?.frame.width ?? 24
+        let boundary = target?.frame.minX ?? snapshot.last?.frame.maxX ?? point.x
+        // 菜单栏右侧固定；落点左侧让位，预览保持与原生最终布局相同的右侧锚点。
+        let left = min(snapshot.first?.frame.minX ?? boundary, boundary) - width
+        let right = max(snapshot.last?.frame.maxX ?? boundary, boundary)
+        backdrop.frame = CGRect(x: left - window.frame.minX, y: 0, width: right - left, height: bounds.height)
+        backdrop.isHidden = !snapshot.allSatisfy { previews[$0.id]?.image != nil }
+        if insertion == nil {
+            for item in snapshot {
+                previews[item.id]?.frame = CGRect(x: item.frame.minX - left, y: 0, width: item.frame.width, height: bounds.height)
+            }
+        }
+        let next = CGRect(x: boundary - width - window.frame.minX, y: 3, width: width, height: max(12, bounds.height - 6))
+        if insertion != next {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.28
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.8, 0.25, 1)
+                for item in snapshot {
+                    let x = item.frame.minX - (item.frame.minX < boundary ? width : 0) - left
+                    previews[item.id]?.animator().frame = CGRect(x: x, y: 0, width: item.frame.width, height: bounds.height)
+                }
+            }
+        }
+        insertion = next
+        outline.path = CGPath(roundedRect: next.insetBy(dx: 1, dy: 1), cornerWidth: 5, cornerHeight: 5, transform: nil)
         return .move
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) { insertion = nil; needsDisplay = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        insertion = nil
+        backdrop.isHidden = true
+        outline.path = nil
+    }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { source(sender) != nil }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let item = source(sender)?.item, let model, let window else { return false }
         model.finishDragOnMenuBar(item, at: window.convertPoint(toScreen: sender.draggingLocation))
         return true
     }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let insertion else { return }
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x: insertion, y: 6, width: 3, height: max(12, bounds.height - 12)), xRadius: 1.5, yRadius: 1.5).fill()
+}
+
+/// 原生视图动画与落点虚线共用逻辑几何；widths 不包含正在拖动的项目。
+enum OrganizerReorderPreview {
+    static func frames(widths: [CGFloat], insertion: Int, draggedWidth: CGFloat) -> (items: [CGRect], placeholder: CGRect) {
+        var x: CGFloat = 0
+        var frames: [CGRect] = []
+        var placeholder = CGRect.zero
+        for index in 0...widths.count {
+            if index == min(max(0, insertion), widths.count) {
+                placeholder = CGRect(x: x, y: 1, width: draggedWidth, height: 28)
+                x += draggedWidth + 4
+            }
+            if index < widths.count {
+                frames.append(CGRect(x: x, y: 0, width: widths[index], height: 30))
+                x += widths[index] + 4
+            }
+        }
+        return (frames, placeholder)
     }
 }

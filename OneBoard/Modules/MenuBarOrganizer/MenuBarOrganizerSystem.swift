@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-/// WindowServer 只读枚举和菜单栏事件适配，不安装输入监控或事件 tap。
+/// WindowServer 只读枚举和菜单栏事件适配，复用辅助功能权限确认自身合成事件，不安装输入监控。
 @MainActor
 enum MenuBarOrganizerSystem {
     static var isSynthesizingPointer = false
@@ -168,12 +168,27 @@ enum MenuBarOrganizerSystem {
     }()
 
     // ScreenCaptureKit 未枚举部分托管/屏外菜单栏项；保留独立窗口捕获兼容路径。
-    private static func statusImage(_ item: OrganizedMenuItem) -> NSImage? {
+    static func statusImage(_ item: OrganizedMenuItem) -> NSImage? {
         var pointer = UnsafeRawPointer(bitPattern: UInt(item.id))
         guard let array = CFArrayCreate(nil, &pointer, 1, nil),
               let capture = windowCapture,
               let pixels = capture(.null, array, CGWindowImageOption.boundsIgnoreFraming.union(.bestResolution).rawValue)?.takeRetainedValue() else { return nil }
-        let image = NSImage(cgImage: pixels, size: item.frame.size)
+        return previewImage(pixels, size: item.frame.size)
+    }
+
+    /// 拒绝窗口移动或离屏捕获返回的纯色帧，不用空白覆盖已缓存的真实图标。
+    static func previewImage(_ pixels: CGImage, size: CGSize) -> NSImage? {
+        var bytes = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        guard let context = CGContext(data: &bytes, width: 16, height: 16, bitsPerComponent: 8,
+                                      bytesPerRow: 64, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(pixels, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        let hasDetail = (0..<4).contains { channel in
+            let values = stride(from: channel, to: bytes.count, by: 4).map { Int(bytes[$0]) }
+            return (values.max() ?? 0) - (values.min() ?? 0) > 12
+        }
+        guard hasDetail else { return nil }
+        let image = NSImage(cgImage: pixels, size: size)
         image.isTemplate = isMonochromeGlyph(pixels)
         return image
     }
@@ -218,7 +233,7 @@ enum MenuBarOrganizerSystem {
             config.ignoreShadowsSingleWindow = true
             config.captureResolution = .best
             if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
-                result[item.id] = NSImage(cgImage: image, size: item.frame.size)
+                result[item.id] = previewImage(image, size: item.frame.size)
             }
         }
         // macOS 的托管状态项不一定出现在 SCWindow 列表中。对可见项目仅捕获菜单栏条带后裁剪。
@@ -245,7 +260,7 @@ enum MenuBarOrganizerSystem {
             for item in missing {
                 let crop = CGRect(x: (item.frame.minX - strip.minX) * scale, y: (item.frame.minY - strip.minY) * scale,
                                   width: item.frame.width * scale, height: item.frame.height * scale).integral
-                if let image = stripImage.cropping(to: crop) { result[item.id] = NSImage(cgImage: image, size: item.frame.size) }
+                if let image = stripImage.cropping(to: crop) { result[item.id] = previewImage(image, size: item.frame.size) }
             }
         }
         return result
@@ -267,6 +282,7 @@ enum MenuBarOrganizerSystem {
                               command: Bool, right: Bool = false) -> CGEvent? {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return nil }
         source.localEventsSuppressionInterval = 0
+        source.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
         source.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateRemoteMouseDrag)
         guard let event = CGEvent(mouseEventSource: source, mouseType: type,
                                   mouseCursorPosition: point, mouseButton: right ? .right : .left) else { return nil }
@@ -299,15 +315,49 @@ enum MenuBarOrganizerSystem {
         throw CancellationError()
     }
 
+    private static var pointerDepth = 0
+    private static let sessionSource: CGEventSource? = {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.localEventsSuppressionInterval = 0
+        for state in [CGEventSuppressionState.eventSuppressionStateRemoteMouseDrag, .eventSuppressionStateSuppressionInterval] {
+            source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: state)
+        }
+        return source
+    }()
+
+    /// 一次用户操作只隐藏/恢复一次，嵌套点击与移动、移动重试共享同一周期。
+    static func withHiddenPointer(_ operation: () async throws -> Void) async rethrows {
+        let outermost = pointerDepth == 0
+        let cursor = outermost ? CGEvent(source: nil)?.location : nil
+        // 接管期间保留原位置的指针画面，避免 hide/show 本身造成肉眼可见的空帧。
+        let presentation = outermost ? PointerPresentation() : nil
+        _ = sessionSource
+        let hidden = outermost && CGDisplayHideCursor(CGMainDisplayID()) == .success
+        pointerDepth += 1
+        isSynthesizingPointer = true
+        defer {
+            pointerDepth -= 1
+            if outermost {
+                if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
+                if hidden { CGDisplayShowCursor(CGMainDisplayID()) }
+                presentation?.close()
+                isSynthesizingPointer = false
+            }
+        }
+        try await operation()
+    }
+
     static func move(_ item: OrganizedMenuItem, beside boundary: CGWindowID, hidden: Bool, force: Bool = false) async throws {
-        try await waitForIdlePointer()
-        for attempt in 0..<3 {
-            do {
-                try await performMove(item, beside: boundary, hidden: hidden, force: force)
-                return
-            } catch OperationError.failed where attempt < 2 {
-                // 系统托管进程偶尔还在结束上一轮拖动；重新读取位置后有限重试。
-                try await Task.sleep(nanoseconds: 150_000_000)
+        if !isSynthesizingPointer { try await waitForIdlePointer() }
+        try await withHiddenPointer {
+            for attempt in 0..<3 {
+                do {
+                    try await performMove(item, beside: boundary, hidden: hidden, force: force)
+                    return
+                } catch OperationError.failed where attempt < 2 {
+                    // 系统托管进程偶尔还在结束上一轮拖动；重新读取位置后有限重试。
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                }
             }
         }
     }
@@ -317,27 +367,23 @@ enum MenuBarOrganizerSystem {
         guard let start = currentFrame(item.id), let divider = currentFrame(boundary) else { throw OperationError.missing }
         if !force && (hidden ? start.maxX <= divider.minX + 1 : start.minX >= divider.maxX - 1) { return }
         let destination = CGPoint(x: hidden ? divider.minX - 1 : divider.maxX + 1, y: divider.midY)
-        let origin = CGPoint(x: start.midX, y: start.midY)
+        let origin = CGPoint(x: 20_000, y: 20_000)
         let destinationItem = OrganizedMenuItem(id: boundary, pid: item.pid, bundleID: "", title: "", applicationName: "", frame: divider)
         guard let down = event(.leftMouseDown, item: item, point: origin, command: true),
-              let drag = event(.leftMouseDragged, item: item, point: destination, command: true),
-              let up = event(.leftMouseUp, item: destinationItem, point: destination, command: true) else { throw OperationError.failed }
-        isSynthesizingPointer = true
-        defer { isSynthesizingPointer = false }
-        let cursor = CGEvent(source: nil)?.location
+              let up = event(.leftMouseUp, item: destinationItem, point: destination, command: false) else { throw OperationError.failed }
+        up.setIntegerValueField(.mouseEventClickState, value: 0)
         var released = false
-        let cursorHidden = CGDisplayHideCursor(CGMainDisplayID()) == .success
-        down.post(tap: .cgSessionEventTap)
-        // 即便任务被取消，也必须配对 mouseUp，避免留下系统拖动状态。
         defer {
             if !released { up.post(tap: .cgSessionEventTap) }
-            if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
-            if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()) }
         }
-        try await Task.sleep(nanoseconds: 60_000_000)
-        drag.post(tap: .cgSessionEventTap)
-        try await Task.sleep(nanoseconds: 60_000_000)
-        up.post(tap: .cgSessionEventTap)
+        // 托管状态项由进程入口唤起、会话路由后送回所属进程；不模拟可见拖拽轨迹。
+        try await postAndReceive(down, relayPID: item.pid)
+        // 进程入口收到按下后仍需时间进入状态项移动状态。
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(10))
+            if currentFrame(item.id) != start { break }
+        }
+        try await postAndReceive(up, relayPID: item.pid)
         released = true
         for _ in 0..<8 {
             try await Task.sleep(nanoseconds: 60_000_000)
@@ -354,40 +400,211 @@ enum MenuBarOrganizerSystem {
         throw OperationError.failed
     }
 
+    /// 在会话尾端收到本次事件后才继续；固定 sleep 不能证明系统已经处理 mouseUp。
+    /// defaultTap 复用 AX 权限，短暂订阅单一鼠标事件并原样放行，不申请输入监控。
+    private static func postAndReceive(_ event: CGEvent, relayPID: pid_t? = nil, throughHID: Bool = false) async throws {
+        try Task.checkCancellation()
+        let receipt = PointerEventReceipt(event: event, relayPID: relayPID)
+        let mask = CGEventMask(1) << event.type.rawValue
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+            options: .defaultTap, eventsOfInterest: mask, callback: { _, type, received, context in
+                if let context {
+                    MainActor.assumeIsolated {
+                        let receipt = Unmanaged<PointerEventReceipt>.fromOpaque(context).takeUnretainedValue()
+                        if receipt.matches(received, type: type) {
+                            if let pid = receipt.relayPID { received.postToPid(pid) }
+                            receipt.complete(nil)
+                        } else if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                            receipt.complete(MenuBarOrganizerSystem.OperationError.failed)
+                        }
+                    }
+                }
+                return Unmanaged.passUnretained(received)
+            }, userInfo: Unmanaged.passUnretained(receipt).toOpaque()),
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { throw OperationError.permission }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        defer {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFMachPortInvalidate(tap)
+        }
+        var processTap: CFMachPort?
+        var processSource: CFRunLoopSource?
+        defer {
+            if let processTap { CGEvent.tapEnable(tap: processTap, enable: false); CFMachPortInvalidate(processTap) }
+            if let processSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), processSource, .commonModes) }
+        }
+        if let relayPID {
+            guard let tap = CGEvent.tapCreateForPid(pid: relayPID, place: .tailAppendEventTap, options: .defaultTap,
+                eventsOfInterest: 1 << CGEventType.null.rawValue, callback: { _, type, received, context in
+                    guard let context else { return Unmanaged.passUnretained(received) }
+                    return MainActor.assumeIsolated {
+                        let receipt = Unmanaged<PointerEventReceipt>.fromOpaque(context).takeUnretainedValue()
+                        guard type == .null, received.getIntegerValueField(.eventSourceUserData) == receipt.wakeupMarker else {
+                            return Unmanaged.passUnretained(received)
+                        }
+                        receipt.event.post(tap: .cgSessionEventTap)
+                        return nil
+                    }
+                }, userInfo: Unmanaged.passUnretained(receipt).toOpaque()),
+                let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { throw OperationError.permission }
+            processTap = tap
+            processSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                receipt.continuation = continuation
+                if let relayPID, let wakeup = CGEvent(source: nil) {
+                    wakeup.setIntegerValueField(.eventSourceUserData, value: receipt.wakeupMarker)
+                    wakeup.postToPid(relayPID)
+                } else { event.post(tap: throughHID ? .cghidEventTap : .cgSessionEventTap) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { receipt.complete(MenuBarOrganizerSystem.OperationError.failed) }
+            }
+        } onCancel: {
+            Task { @MainActor in receipt.complete(CancellationError()) }
+        }
+        try Task.checkCancellation()
+    }
+
+    private final class PointerEventReceipt {
+        let event: CGEvent
+        let relayPID: pid_t?
+        let wakeupMarker = Int64.random(in: 1...Int64.max)
+        var continuation: CheckedContinuation<Void, Error>?
+        init(event: CGEvent, relayPID: pid_t?) { self.event = event; self.relayPID = relayPID }
+        func matches(_ received: CGEvent, type: CGEventType) -> Bool {
+            guard continuation != nil, type == event.type else { return false }
+            return [CGEventField.eventSourceUserData, .mouseEventWindowUnderMousePointer,
+                    .mouseEventWindowUnderMousePointerThatCanHandleThisEvent].allSatisfy {
+                received.getIntegerValueField($0) == event.getIntegerValueField($0)
+            }
+        }
+        func complete(_ error: Error?) {
+            guard let continuation else { return }
+            self.continuation = nil
+            if let error { continuation.resume(throwing: error) }
+            else { continuation.resume() }
+        }
+    }
+
     static func click(_ item: OrganizedMenuItem, right: Bool) async throws {
         guard AXIsProcessTrusted() else { throw OperationError.permission }
-        try await waitForIdlePointer()
+        if !isSynthesizingPointer { try await waitForIdlePointer() }
+        try await Task.sleep(for: .milliseconds(80))
         guard let frame = currentFrame(item.id) else { throw OperationError.missing }
         let point = CGPoint(x: frame.midX, y: frame.midY)
-        // 图标已经移入可见区；普通点击交给系统命中测试，避免托管窗口 ID 干扰左键路由。
-        guard let source = CGEventSource(stateID: .hidSystemState),
-              let down = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseDown : .leftMouseDown,
-                                 mouseCursorPosition: point, mouseButton: right ? .right : .left),
-              let up = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseUp : .leftMouseUp,
-                               mouseCursorPosition: point, mouseButton: right ? .right : .left) else { throw OperationError.failed }
-        down.flags = []
-        up.flags = []
-        down.setIntegerValueField(.mouseEventClickState, value: 1)
-        up.setIntegerValueField(.mouseEventClickState, value: 1)
-        source.localEventsSuppressionInterval = 0
-        source.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
-        try Task.checkCancellation()
-        isSynthesizingPointer = true
-        defer { isSynthesizingPointer = false }
-        let cursor = CGEvent(source: nil)?.location
-        let cursorHidden = CGDisplayHideCursor(CGMainDisplayID()) == .success
-        CGWarpMouseCursorPosition(point)
-        var released = false
-        down.post(tap: .cgSessionEventTap)
-        defer {
-            if !released { up.post(tap: .cgSessionEventTap) }
-            if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
-            if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()) }
+        // 点击使用已验证的屏幕位置；托管窗口字段只用于移动，不能混入标准 HID 点击。
+        guard let down = event(right ? .rightMouseDown : .leftMouseDown, item: item, point: point, command: false, right: right),
+              let up = event(right ? .rightMouseUp : .leftMouseUp, item: item, point: point, command: false, right: right) else {
+            throw OperationError.failed
         }
-        try await Task.sleep(nanoseconds: 40_000_000)
-        up.post(tap: .cgSessionEventTap)
-        released = true
-        // NSStatusBarButton 的跟踪循环需先处理 mouseUp，再恢复光标。
-        try await Task.sleep(nanoseconds: 80_000_000)
+        try Task.checkCancellation()
+        try await withHiddenPointer {
+            var released = false
+            defer {
+                if !released { up.post(tap: .cghidEventTap) }
+            }
+            for clickEvent in [down, up] {
+                for field in [CGEventField.eventTargetUnixProcessID, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent, CGEventField(rawValue: 0x33)!] {
+                    clickEvent.setIntegerValueField(field, value: 0)
+                }
+            }
+            CGWarpMouseCursorPosition(point)
+            try await postAndReceive(down, throughHID: true)
+            try await Task.sleep(for: .milliseconds(40))
+            try await postAndReceive(up, throughHID: true)
+            released = true
+            // session 回执不等同 AppKit 跟踪循环结束；在同一隐藏周期内等松开被处理。
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+}
+
+/// 只显示当前指针图像；窗口透传、不激活，真实指针恢复后同一主线程周期移除。
+@MainActor
+private final class PointerPresentation {
+    private let window: NSPanel
+    init() {
+        let cursor = NSCursor.current
+        let image = cursor.image
+        let point = NSEvent.mouseLocation
+        let rect = CGRect(x: point.x - cursor.hotSpot.x,
+                          y: point.y - image.size.height + cursor.hotSpot.y,
+                          width: image.size.width, height: image.size.height)
+        window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.cursorWindow)))
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let view = NSImageView(frame: CGRect(origin: .zero, size: rect.size))
+        view.image = image
+        window.contentView = view
+        window.orderFrontRegardless()
+        window.displayIfNeeded()
+    }
+    func close() { window.orderOut(nil) }
+}
+
+/// 在原生 Command 拖动的 mouseUp 到达系统之前改写落点，避免先回弹再另起一次拖动。
+@MainActor
+final class OrganizerNativeDrop {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    var target: CGRect
+    private let boundary: CGWindowID
+    private let item: OrganizedMenuItem
+    private let completion: (CGPoint) -> Void
+
+    init?(target: CGRect, boundary: CGWindowID, item: OrganizedMenuItem, completion: @escaping (CGPoint) -> Void) {
+        self.target = target
+        self.boundary = boundary
+        self.item = item
+        self.completion = completion
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: 1 << CGEventType.leftMouseUp.rawValue, callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                MainActor.assumeIsolated {
+                    let bridge = Unmanaged<OrganizerNativeDrop>.fromOpaque(context).takeUnretainedValue()
+                    if type == .leftMouseUp { bridge.receive(event) }
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+            let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return nil }
+        self.tap = tap
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func receive(_ event: CGEvent) {
+        guard event.getIntegerValueField(.eventSourceUserData) != MenuBarOrganizerSystem.eventMarker,
+              target.contains(event.location), let edge = MenuBarOrganizerSystem.currentFrame(boundary) else { return }
+        let original = event.location
+        event.location = CGPoint(x: edge.minX - 1, y: edge.midY)
+        event.flags = []
+        event.setIntegerValueField(.mouseEventClickState, value: 0)
+        event.setIntegerValueField(.eventSourceUserData, value: MenuBarOrganizerSystem.eventMarker)
+        event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(item.pid))
+        for field in [CGEventField.mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent, CGEventField(rawValue: 0x33)!] {
+            event.setIntegerValueField(field, value: Int64(boundary))
+        }
+        // 回调返回后再释放 tap；保留系统原始 down/drag/up 序列。
+        DispatchQueue.main.async { [self] in
+            stop()
+            completion(original)
+        }
+    }
+
+    func stop() {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil
+        source = nil
     }
 }

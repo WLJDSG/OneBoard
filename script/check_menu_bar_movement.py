@@ -2,6 +2,7 @@
 """在独立 AppKit 入口测试生产菜单栏事件代码；只移动两个临时测试图标。"""
 from pathlib import Path
 import subprocess
+import os
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
@@ -10,6 +11,10 @@ sources = root / "OneBoard/Modules/MenuBarOrganizer"
 source = "\n".join((sources / name).read_text() for name in [
     "MenuBarOrganizerModels.swift", "MenuBarOrganizerSystem.swift"
 ])
+if os.environ.get("ONEBOARD_MENU_BASELINE") == "1":
+    source = (sources / "MenuBarOrganizerModels.swift").read_text() + "\n" + subprocess.check_output(
+        ["git", "show", "HEAD:OneBoard/Modules/MenuBarOrganizer/MenuBarOrganizerSystem.swift"], cwd=root, text=True)
+
 source += r'''
 enum L10n { static func tr(_ value: String) -> String { value } }
 @MainActor final class Receiver: NSObject {
@@ -52,6 +57,25 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             return
         }
         do {
+            if ProcessInfo.processInfo.environment["ONEBOARD_MENU_CLICK_ONLY"] == "1" {
+                guard let visibleAnchor = MenuBarOrganizerSystem.items(excluding: [item.id]).last(where: { $0.frame.minX > 0 && abs($0.frame.height - item.frame.height) < 1 }) else { return }
+                try await MenuBarOrganizerSystem.move(item, beside: visibleAnchor.id, hidden: true, force: true)
+                print("SMOKE fixture", MenuBarOrganizerSystem.currentFrame(item.id) as Any)
+                let cursor = CGEvent(source: nil)!.location
+                try await MenuBarOrganizerSystem.click(item, right: false)
+                try await Task.sleep(for: .milliseconds(300))
+                try await MenuBarOrganizerSystem.click(item, right: true)
+                try await Task.sleep(for: .milliseconds(300))
+                let after = CGEvent(source: nil)!.location
+                guard receiver.left == 1, receiver.right == 1,
+                      hypot(cursor.x - after.x, cursor.y - after.y) < 1 else {
+                    print("SMOKE FAIL: clicks/cursor", receiver.left, receiver.right, cursor, after)
+                    return
+                }
+                print("SMOKE clicks and cursor restoration PASS")
+                print("SMOKE COMPLETE")
+                return
+            }
             guard let anchorID = MenuBarOrganizerSystem.statusWindowID(anchor),
                   let dividerInfo = MenuBarOrganizerSystem.items(excluding: []).first(where: { $0.id == boundaryID }) else {
                 print("SMOKE FAIL: anchor unavailable")

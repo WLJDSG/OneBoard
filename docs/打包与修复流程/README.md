@@ -28,6 +28,16 @@ script/package_app.sh
 
 ## 签名身份
 
+### macOS 26 启动后菜单栏图标缺失
+
+先确认进程存活、系统“允许在菜单栏显示”开关和 WindowServer 中真实的状态窗口。`NSStatusItem.isVisible` 或应用内代理窗口存在不足以证明图标显示。
+
+如果 ControlCenter 日志出现针对 OneBoard 的 `Moving host to blocked list`，但自身显示开关已开启，检查系统菜单栏配置 `group.com.apple.controlcenter.plist` 中 `trackedApplications` 的跨应用 `menuItemLocations` 关联。禁用的开发宿主记录可能错误引用正式版 `com.oneboard.mac`，使自身允许开关失效；只重置控制中心布局不一定清除这种关联。
+
+诊断副本须通过已授权的文件访问取得；不要自动申请完全磁盘访问、清空整个系统配置或再次更换正式 Bundle ID。确认冲突后先备份，仅修正已证实的错误关联，保留其他应用及布局，并以原安装包连续启动和真实状态窗口验证。详见[本次修复记录](../../开发日志/2026-09-09-菜单栏BundleID错误关联修复.md)。
+
+开发测试继续使用独立 Bundle ID，正式安装验收经 Launch Services 启动，避免直接执行正式 `.app` 内的二进制而被开发宿主关联；这些措施不能保证清除已有系统记录。
+
 默认情况下，脚本会尝试查找可用的 `Developer ID Application` 或 `Apple Development` 签名身份。
 
 日常安装测试使用同一本机开发证书；证书不可用时先解决签名问题，不降级为 ad-hoc 安装包。仅用于不安装的临时构建时，可以显式使用 ad-hoc 签名：

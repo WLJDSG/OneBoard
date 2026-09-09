@@ -2,7 +2,7 @@ import AppKit
 
 /// 只订阅滚轮事件，复用辅助功能权限；不建立键盘或输入监控监听。
 @MainActor
-final class MouseScrollService: ObservableObject {
+final class MouseScrollService: NSObject, ObservableObject {
     static let shared = MouseScrollService()
     static let eventMarker: Int64 = 0x4F4E4542534352
 
@@ -10,12 +10,16 @@ final class MouseScrollService: ObservableObject {
     @Published private(set) var status = "已关闭"
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var timer: Timer?
+    private var displayLink: CADisplayLink?
+    private var permissionCheckedAt = 0.0
     private var observers: [NSObjectProtocol] = []
     private var vertical = MouseScrollAnimation()
     private var horizontal = MouseScrollAnimation()
     private var original: CGEvent?
-    private var frontPID: pid_t?
+    private var targetPID: pid_t?
+    private var targetWindow: CGWindowID?
+    private var checkedPointer = CGPoint.zero
+    private var pointerCheckedAt = 0.0
     private var began = false
 
     func start() {
@@ -143,35 +147,61 @@ final class MouseScrollService: ObservableObject {
         let y = configuration.distance(delta(.scrollWheelEventPointDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventDeltaAxis1))
         let x = configuration.distance(delta(.scrollWheelEventPointDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventDeltaAxis2))
         guard x != 0 || y != 0, let copy = event.copy() else { return Unmanaged.passUnretained(event) }
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if let original, original.location != event.location || original.flags != event.flags || frontPID != pid {
+        // 使用事件实际目标，后台窗口也可滚动；光标在同一目标内移动不丢失尾部距离。
+        let pid = pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID)) ?? 0
+        guard pid > 0 else {
+            cancelAnimation()
+            if configuration.reverse { Self.reverse(event) }
+            return Unmanaged.passUnretained(event)
+        }
+        let window = Self.windowAtPoint(event.location)
+        if let original, original.flags != event.flags || targetPID != pid || targetWindow != window {
             cancelAnimation()
         }
         original = copy
-        frontPID = pid
+        targetPID = pid
+        targetWindow = window
+        checkedPointer = event.location
         let now = ProcessInfo.processInfo.systemUptime
         vertical.add(y, at: now, duration: configuration.duration)
         horizontal.add(x, at: now, duration: configuration.duration)
-        if timer == nil {
-            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
+        if displayLink == nil {
+            let screen = NSScreen.screens.first { screen in
+                let p = CGPoint(x: event.location.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - event.location.y)
+                return screen.frame.contains(p)
+            } ?? NSScreen.main
+            guard let screen else { cancelAnimation(); return Unmanaged.passUnretained(event) }
+            let link = screen.displayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
         }
         return nil
     }
 
-    private func tick() {
-        guard let original else { cancelAnimation(); return }
-        guard AXIsProcessTrusted() else { removeTap(); status = "需要辅助功能权限"; return }
-        guard frontPID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let cursor = CGEvent(source: nil),
-              hypot(cursor.location.x - original.location.x, cursor.location.y - original.location.y) < 4 else {
+    @objc private func tick() {
+        guard original != nil, let targetPID,
+              NSRunningApplication(processIdentifier: targetPID)?.isTerminated == false else {
             cancelAnimation()
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
+        // 权限查询不放在每帧热路径；撤销后最多一个检查周期停止。
+        if now - permissionCheckedAt >= 0.5 {
+            permissionCheckedAt = now
+            guard AXIsProcessTrusted() else { removeTap(); status = "需要辅助功能权限"; return }
+        }
+        // 只在鼠标实际移动时核对目标窗口；同一窗口内移动不截断滚动。
+        if now - pointerCheckedAt >= 0.05, let cursor = CGEvent(source: nil)?.location {
+            pointerCheckedAt = now
+            if cursor != checkedPointer {
+                guard Self.continuesInTarget(origin: checkedPointer, cursor: cursor, previousWindow: targetWindow,
+                                             currentWindow: Self.windowAtPoint(cursor)) else {
+                    cancelAnimation()
+                    return
+                }
+                checkedPointer = cursor
+            }
+        }
         let y = vertical.advance(to: now)
         let x = horizontal.advance(to: now)
         if x != 0 || y != 0 {
@@ -181,24 +211,56 @@ final class MouseScrollService: ObservableObject {
         if vertical.remaining == 0 && horizontal.remaining == 0 { cancelAnimation() }
     }
 
-    private func post(x: Int32, y: Int32, phase: Int64) {
-        guard let original,
-              let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                                  wheel1: y, wheel2: x, wheel3: 0) else { return }
-        event.location = original.location
-        event.flags = original.flags
-        event.setIntegerValueField(.eventSourceUserData, value: Self.eventMarker)
+    static func continuesInTarget(origin: CGPoint, cursor: CGPoint, previousWindow: CGWindowID?, currentWindow: CGWindowID?) -> Bool {
+        if let previousWindow { return previousWindow == currentWindow }
+        return currentWindow == nil && hypot(cursor.x - origin.x, cursor.y - origin.y) < 4
+    }
+
+    private static func windowAtPoint(_ point: CGPoint) -> CGWindowID? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return list.first { info in
+            guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return false }
+            return rect.contains(point)
+        }?[kCGWindowNumber as String] as? CGWindowID
+    }
+
+    /// 保留原事件设备字段；由会话层完成窗口路由，自身标记防止重复平滑。
+    static func smoothEvent(from original: CGEvent, x: Int32, y: Int32, phase: Int64) -> CGEvent? {
+        guard let event = original.copy() else { return nil }
+        event.setIntegerValueField(.eventSourceUserData, value: eventMarker)
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        for (line, fixed, point, value): (CGEventField, CGEventField, CGEventField, Int32) in [
+            (.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventPointDeltaAxis1, y),
+            (.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2, x),
+            (.scrollWheelEventDeltaAxis3, .scrollWheelEventFixedPtDeltaAxis3, .scrollWheelEventPointDeltaAxis3, 0)
+        ] {
+            event.setIntegerValueField(line, value: Int64(value / 10))
+            event.setDoubleValueField(fixed, value: Double(value) / 10)
+            event.setDoubleValueField(point, value: Double(value))
+        }
+        return event
+    }
+
+    private func post(x: Int32, y: Int32, phase: Int64) {
+        guard let original, targetPID != nil,
+              let event = Self.smoothEvent(from: original, x: x, y: y, phase: phase) else { return }
+        // 直接 postToPid 在当前 AppKit 接收链中可能吞掉全部事件。
+        // 交回会话层完成窗口路由；handle 首先旁路自身标记，不会递归处理。
         event.post(tap: .cgSessionEventTap)
     }
 
     private func cancelAnimation() {
-        timer?.invalidate()
-        timer = nil
+        displayLink?.invalidate()
+        displayLink = nil
         if began { post(x: 0, y: 0, phase: 4) }
         began = false
         original = nil
-        frontPID = nil
+        targetPID = nil
+        targetWindow = nil
         vertical = MouseScrollAnimation()
         horizontal = MouseScrollAnimation()
     }

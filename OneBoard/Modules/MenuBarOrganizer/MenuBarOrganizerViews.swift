@@ -3,6 +3,13 @@ import AppKit
 
 struct MenuBarOrganizerSettingsView: View {
     @ObservedObject var model = MenuBarOrganizer.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var awaitingDrop = false
+    @State private var draggedID: CGWindowID?
+    @State private var previewItems: [OrganizedMenuItem] = []
+    @State private var previewHidden = false
+    @State private var endMonitor: Any?
+    @State private var outsideMonitor: Any?
     var body: some View {
         SettingsForm {
             Section {
@@ -55,14 +62,32 @@ struct MenuBarOrganizerSettingsView: View {
                 itemGroup(hidden: true)
             } header: { Text(L10n.tr("图标分组")) }
         }
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.refresh()
+            endMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyDown]) { event in
+                if event.type == .leftMouseUp || event.keyCode == 53 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if !awaitingDrop { resetPreview() } }
+                }
+                return event
+            }
+            outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if !awaitingDrop { resetPreview() } }
+            }
+        }
+        .onDisappear {
+            if let endMonitor { NSEvent.removeMonitor(endMonitor) }
+            if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+            endMonitor = nil
+            outsideMonitor = nil
+            resetPreview()
+        }
         .onChange(of: model.preferences.icon) { _, _ in model.saveAppearance() }
         .onChange(of: model.preferences.style) { _, _ in model.saveAppearance() }
         .onChange(of: model.preferences.position) { _, _ in model.saveAppearance() }
     }
 
     @ViewBuilder private func itemGroup(hidden: Bool) -> some View {
-        let group = model.items.filter { model.isHidden($0) == hidden }
+        let group = (draggedID == nil ? model.items : previewItems).filter { ($0.id == draggedID ? previewHidden : model.isHidden($0)) == hidden }
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.tr(hidden ? "收起隐藏" : "常驻显示")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(group) { item in
@@ -76,14 +101,88 @@ struct MenuBarOrganizerSettingsView: View {
                         .disabled(model.busy || !model.canConfigure(item))
                 }
                 .padding(8).background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                .draggable(model.canConfigure(item) ? model.dragPayload(item) : "")
-                .dropDestination(for: String.self) { values, _ in model.receiveDrop(values, hidden: hidden, before: item.id) }
+                .opacity(draggedID == item.id ? 0.08 : 1)
+                .overlay {
+                    if draggedID == item.id {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(SettingsPalette.accent.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                            .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onDrag {
+                    guard model.canConfigure(item), !model.busy else { return NSItemProvider() }
+                    previewItems = model.items
+                    draggedID = item.id
+                    previewHidden = hidden
+                    model.dragging = true
+                    return NSItemProvider(object: model.dragPayload(item) as NSString)
+                }
+                .onDrop(of: ["public.utf8-plain-text"], delegate: OrganizerSettingsDrop(
+                    payload: draggedID.flatMap { id in previewItems.first(where: { $0.id == id }).map(model.dragPayload) },
+                    begin: { awaitingDrop = true }, cancel: { resetPreview() },
+                    enter: { preview(item.id, hidden: hidden) },
+                    commit: { commitPreview(hidden: hidden) }))
             }
             if group.isEmpty { Text(L10n.tr("拖到这里")).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 42) }
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .dropDestination(for: String.self) { values, _ in model.receiveDrop(values, hidden: hidden) }
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: group.map(\.id))
+        .onDrop(of: ["public.utf8-plain-text"], delegate: OrganizerSettingsDrop(
+            payload: draggedID.flatMap { id in previewItems.first(where: { $0.id == id }).map(model.dragPayload) }, begin: { awaitingDrop = true }, cancel: { resetPreview() },
+            enter: { if group.isEmpty { previewHidden = hidden } },
+            commit: { commitPreview(hidden: hidden) }))
+    }
+
+    private func resetPreview() {
+        awaitingDrop = false
+        guard draggedID != nil else { return }
+        draggedID = nil
+        previewItems = []
+        model.dragging = false
+    }
+
+    private func preview(_ target: CGWindowID, hidden: Bool) {
+        guard let source = draggedID, source != target,
+              let from = previewItems.firstIndex(where: { $0.id == source }),
+              let to = previewItems.firstIndex(where: { $0.id == target }) else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+            previewHidden = hidden
+            let value = previewItems.remove(at: from)
+            previewItems.insert(value, at: to)
+        }
+    }
+
+    private func commitPreview(hidden: Bool) -> Bool {
+        defer { resetPreview() }
+        guard let source = draggedID, let item = previewItems.first(where: { $0.id == source }) else { return false }
+        let group = previewItems.filter { $0.id == source || model.isHidden($0) == hidden }
+        let index = group.firstIndex(where: { $0.id == source })!
+        let before = index + 1 < group.count ? group[index + 1].id : nil
+        return model.receiveDrop([model.dragPayload(item)], hidden: hidden, before: before)
+    }
+}
+
+private struct OrganizerSettingsDrop: DropDelegate {
+    let payload: String?
+    let begin: () -> Void
+    let cancel: () -> Void
+    let enter: () -> Void
+    let commit: () -> Bool
+    func validateDrop(info: DropInfo) -> Bool { payload != nil && info.hasItemsConforming(to: ["public.utf8-plain-text"]) }
+    func dropEntered(info: DropInfo) { if payload != nil { enter() } }
+    func dropUpdated(info: DropInfo) -> DropProposal? { payload != nil ? DropProposal(operation: .move) : nil }
+    func performDrop(info: DropInfo) -> Bool {
+        guard let payload, let provider = info.itemProviders(for: ["public.utf8-plain-text"]).first,
+              provider.canLoadObject(ofClass: NSString.self) else { return false }
+        begin()
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            DispatchQueue.main.async {
+                if object as? String == payload { _ = commit() } else { cancel() }
+            }
+        }
+        return true
     }
 }
 

@@ -15,16 +15,16 @@ struct MouseScrollSettingsView: View {
         SettingsForm {
             Section {
                 Toggle(L10n.tr("启用鼠标滚动调整"), isOn: binding(\.enabled))
-                HStack {
-                    Text(L10n.tr(service.status)).foregroundStyle(.secondary)
-                    Spacer()
-                    if service.configuration.enabled && !PermissionManager.shared.hasAccessibilityPermission {
-                        Button(L10n.tr("辅助功能授权")) { PermissionManager.shared.promptAccessibilityPermission() }
-                        Button(L10n.tr("重试")) { service.refresh() }
+                if service.configuration.enabled && service.status != "已启用" && service.status != "已关闭" {
+                    HStack {
+                        Text(L10n.tr(service.status)).foregroundStyle(.secondary)
+                        Spacer()
+                        if service.configuration.enabled && !PermissionManager.shared.hasAccessibilityPermission {
+                            Button(L10n.tr("辅助功能授权")) { PermissionManager.shared.promptAccessibilityPermission() }
+                            Button(L10n.tr("重试")) { service.refresh() }
+                        }
                     }
                 }
-            } footer: {
-                Text(L10n.tr("仅对鼠标滚轮生效，不影响触控板。请勿同时启用其他滚动工具。"))
             }
             Section {
                 Toggle(L10n.tr("平滑滚动"), isOn: binding(\.smooth))
