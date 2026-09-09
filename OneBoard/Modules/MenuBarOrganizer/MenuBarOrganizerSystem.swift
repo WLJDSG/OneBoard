@@ -176,6 +176,39 @@ enum MenuBarOrganizerSystem {
         return previewImage(pixels, size: item.frame.size)
     }
 
+    /// 排除状态项宿主后捕获系统合成背景，避免独立窗口捕获丢失透明层下的壁纸。
+    static func menuBarBackground(near frame: CGRect, items: [OrganizedMenuItem]) async throws -> (image: NSImage, frame: CGRect, icons: [CGWindowID: NSImage])? {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
+        let bounds = CGRect(x: display.frame.minX, y: display.frame.minY, width: display.frame.width, height: frame.height)
+        let owners = Set(windows().filter {
+            ($0[kCGWindowLayer as String] as? Int) == 25 && Self.frame($0)?.intersects(bounds) == true
+        }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+        let excluded = content.applications.filter { owners.contains($0.processID) }
+        let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+        filter.includeMenuBar = true
+        let scale = CGFloat(CGDisplayPixelsWide(display.displayID)) / display.frame.width
+        let config = SCStreamConfiguration()
+        config.sourceRect = CGRect(origin: .zero, size: bounds.size)
+        config.width = max(1, Int(bounds.width * scale))
+        config.height = max(1, Int(bounds.height * scale))
+        config.showsCursor = false
+        let pixels = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try Task.checkCancellation()
+        let visibleFilter = SCContentFilter(display: display, excludingWindows: [])
+        visibleFilter.includeMenuBar = true
+        let visible = try await SCScreenshotManager.captureImage(contentFilter: visibleFilter, configuration: config)
+        try Task.checkCancellation()
+        var icons: [CGWindowID: NSImage] = [:]
+        for item in items where bounds.contains(item.frame) {
+            let crop = CGRect(x: (item.frame.minX - bounds.minX) * scale,
+                              y: (item.frame.minY - bounds.minY) * scale,
+                              width: item.frame.width * scale, height: item.frame.height * scale).integral
+            if let icon = visible.cropping(to: crop) { icons[item.id] = NSImage(cgImage: icon, size: item.frame.size) }
+        }
+        return (NSImage(cgImage: pixels, size: bounds.size), bounds, icons)
+    }
+
     /// 拒绝窗口移动或离屏捕获返回的纯色帧，不用空白覆盖已缓存的真实图标。
     static func previewImage(_ pixels: CGImage, size: CGSize) -> NSImage? {
         var bytes = [UInt8](repeating: 0, count: 16 * 16 * 4)
@@ -316,6 +349,7 @@ enum MenuBarOrganizerSystem {
     }
 
     private static var pointerDepth = 0
+    private static var pointerOrigin: CGPoint?
     private static let sessionSource: CGEventSource? = {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.localEventsSuppressionInterval = 0
@@ -325,12 +359,20 @@ enum MenuBarOrganizerSystem {
         return source
     }()
 
-    /// 一次用户操作只隐藏/恢复一次，嵌套点击与移动、移动重试共享同一周期。
-    static func withHiddenPointer(_ operation: () async throws -> Void) async rethrows {
+    /// 整次移动与点击共用原始 CG 坐标；不绘制第二个指针，也不累计合成事件的移动量。
+    static func withHiddenPointer(restoreFocus: Bool = true, _ operation: () async throws -> Void) async rethrows {
         let outermost = pointerDepth == 0
-        let cursor = outermost ? CGEvent(source: nil)?.location : nil
-        // 接管期间保留原位置的指针画面，避免 hide/show 本身造成肉眼可见的空帧。
-        let presentation = outermost ? PointerPresentation() : nil
+        let originalLocation = outermost ? CGEvent(source: nil)?.location : nil
+        let previousApplication = outermost ? NSWorkspace.shared.frontmostApplication : nil
+        let needsActivation = outermost && !NSApp.isActive
+        if needsActivation {
+            NSApp.activate(ignoringOtherApps: true)
+            // 后台调用隐藏光标可返回成功但不生效，必须等待前台状态再投递鼠标事件。
+            for _ in 0..<15 where !NSApp.isActive {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        if outermost { pointerOrigin = originalLocation }
         _ = sessionSource
         let hidden = outermost && CGDisplayHideCursor(CGMainDisplayID()) == .success
         pointerDepth += 1
@@ -338,10 +380,11 @@ enum MenuBarOrganizerSystem {
         defer {
             pointerDepth -= 1
             if outermost {
-                if let cursor, !isDraggingMenuItem { CGWarpMouseCursorPosition(cursor) }
+                if let originalLocation, !isDraggingMenuItem { CGWarpMouseCursorPosition(originalLocation) }
                 if hidden { CGDisplayShowCursor(CGMainDisplayID()) }
-                presentation?.close()
+                pointerOrigin = nil
                 isSynthesizingPointer = false
+                if restoreFocus, needsActivation, NSApp.isActive { previousApplication?.activate() }
             }
         }
         try await operation()
@@ -404,6 +447,10 @@ enum MenuBarOrganizerSystem {
     /// defaultTap 复用 AX 权限，短暂订阅单一鼠标事件并原样放行，不申请输入监控。
     private static func postAndReceive(_ event: CGEvent, relayPID: pid_t? = nil, throughHID: Bool = false) async throws {
         try Task.checkCancellation()
+        // 回执返回即还原位置，不让指针停在屏外或目标上等待后续帧校验。
+        defer {
+            if pointerDepth > 0, let origin = pointerOrigin, !isDraggingMenuItem { CGWarpMouseCursorPosition(origin) }
+        }
         let receipt = PointerEventReceipt(event: event, relayPID: relayPID)
         let mask = CGEventMask(1) << event.type.rawValue
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
@@ -493,10 +540,9 @@ enum MenuBarOrganizerSystem {
     static func click(_ item: OrganizedMenuItem, right: Bool) async throws {
         guard AXIsProcessTrusted() else { throw OperationError.permission }
         if !isSynthesizingPointer { try await waitForIdlePointer() }
-        try await Task.sleep(for: .milliseconds(80))
         guard let frame = currentFrame(item.id) else { throw OperationError.missing }
         let point = CGPoint(x: frame.midX, y: frame.midY)
-        // 点击使用已验证的屏幕位置；托管窗口字段只用于移动，不能混入标准 HID 点击。
+        // 通过会话路由点击已验证的目标窗口，不先 warp 到图标中心，不走 HID 命中重定向。
         guard let down = event(right ? .rightMouseDown : .leftMouseDown, item: item, point: point, command: false, right: right),
               let up = event(right ? .rightMouseUp : .leftMouseUp, item: item, point: point, command: false, right: right) else {
             throw OperationError.failed
@@ -504,51 +550,12 @@ enum MenuBarOrganizerSystem {
         try Task.checkCancellation()
         try await withHiddenPointer {
             var released = false
-            defer {
-                if !released { up.post(tap: .cghidEventTap) }
-            }
-            for clickEvent in [down, up] {
-                for field in [CGEventField.eventTargetUnixProcessID, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent, CGEventField(rawValue: 0x33)!] {
-                    clickEvent.setIntegerValueField(field, value: 0)
-                }
-            }
-            CGWarpMouseCursorPosition(point)
-            try await postAndReceive(down, throughHID: true)
-            try await Task.sleep(for: .milliseconds(40))
-            try await postAndReceive(up, throughHID: true)
+            defer { if !released { up.post(tap: .cgSessionEventTap) } }
+            try await postAndReceive(down)
+            try await postAndReceive(up)
             released = true
-            // session 回执不等同 AppKit 跟踪循环结束；在同一隐藏周期内等松开被处理。
-            try await Task.sleep(for: .milliseconds(80))
         }
     }
-}
-
-/// 只显示当前指针图像；窗口透传、不激活，真实指针恢复后同一主线程周期移除。
-@MainActor
-private final class PointerPresentation {
-    private let window: NSPanel
-    init() {
-        let cursor = NSCursor.current
-        let image = cursor.image
-        let point = NSEvent.mouseLocation
-        let rect = CGRect(x: point.x - cursor.hotSpot.x,
-                          y: point.y - image.size.height + cursor.hotSpot.y,
-                          width: image.size.width, height: image.size.height)
-        window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.cursorWindow)))
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let view = NSImageView(frame: CGRect(origin: .zero, size: rect.size))
-        view.image = image
-        window.contentView = view
-        window.orderFrontRegardless()
-        window.displayIfNeeded()
-    }
-    func close() { window.orderOut(nil) }
 }
 
 /// 在原生 Command 拖动的 mouseUp 到达系统之前改写落点，避免先回弹再另起一次拖动。
@@ -557,6 +564,7 @@ final class OrganizerNativeDrop {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     var target: CGRect
+    private let start = CGEvent(source: nil)?.location ?? .zero
     private let boundary: CGWindowID
     private let item: OrganizedMenuItem
     private let completion: (CGPoint) -> Void
@@ -584,6 +592,8 @@ final class OrganizerNativeDrop {
 
     private func receive(_ event: CGEvent) {
         guard event.getIntegerValueField(.eventSourceUserData) != MenuBarOrganizerSystem.eventMarker,
+              event.flags.contains(.maskCommand),
+              hypot(event.location.x - start.x, event.location.y - start.y) > 4,
               target.contains(event.location), let edge = MenuBarOrganizerSystem.currentFrame(boundary) else { return }
         let original = event.location
         event.location = CGPoint(x: edge.minX - 1, y: edge.midY)

@@ -31,6 +31,12 @@ final class MenuBarOrganizerRenderTests: XCTestCase {
                 try render(OrganizerBarView(model: model), size: CGSize(width: width, height: 30 + style.padding * 2), dark: dark,
                            path: "\(path)/bar-\(style.rawValue)-\(dark ? "dark" : "light").png")
             }
+            for count in 0...2 {
+                model.preferences.hiddenKeys = Set(items.prefix(count).compactMap(\.stableKey))
+                try render(OrganizerBarView(model: model), size: model.panelContentSize, dark: dark,
+                           path: "\(path)/bar-count-\(count)-\(dark ? "dark" : "light").png")
+            }
+            model.preferences.hiddenKeys = Set(items.compactMap(\.stableKey))
             try render(MenuBarOrganizerSettingsView(model: model).background(SettingsBackdrop()), size: CGSize(width: 750, height: 620), dark: dark,
                        path: "\(path)/settings-\(dark ? "dark" : "light").png")
             try render(MouseScrollSettingsView().background(SettingsBackdrop()), size: CGSize(width: 750, height: 620), dark: dark,

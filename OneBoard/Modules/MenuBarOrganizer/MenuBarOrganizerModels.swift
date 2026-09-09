@@ -23,7 +23,7 @@ struct OrganizedMenuItem: Identifiable {
     var isProtected: Bool {
         bundleID == "com.apple.screencaptureui" ||
         (bundleID == Bundle.main.bundleIdentifier && title != "OneBoard.Calendar" && title != "OneBoard.MacStatus") ||
-        (bundleID == "com.apple.controlcenter" && ["BentoBox", "BentoBox-0", "Clock", "AudioVideo", "com.apple.menuextra.audiovideo", "com.apple.menuextra.clock", "com.apple.menuextra.controlcenter"].contains(title))
+        (bundleID == "com.apple.controlcenter" && ["BentoBox", "BentoBox-0", "Clock", "AudioVideo", "AudioVideoModule", "com.apple.menuextra.audiovideo", "com.apple.menuextra.clock", "com.apple.menuextra.controlcenter"].contains(title))
     }
 }
 
@@ -138,5 +138,13 @@ enum OrganizerStatusPersistence {
     static func seedTogglePosition(in defaults: UserDefaults) {
         let key = positionKey(toggleName)
         if defaults.object(forKey: key) == nil { defaults.set(0, forKey: key) }
+    }
+}
+
+/// 收纳只命中入口中央，左右边缘保留给原生排序，不合并拖动前后的窗口范围。
+enum OrganizerDragHitRegion {
+    static func collectionTarget(anchor: CGRect) -> CGRect {
+        guard anchor.width > 0, anchor.height > 0 else { return .zero }
+        return anchor.insetBy(dx: min(6, anchor.width / 4), dy: 3)
     }
 }

@@ -16,6 +16,9 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
     private var dividerItem: NSStatusItem?
     private var panel: NSPanel?
     private var menuDropWindow: NSPanel?
+    @Published private(set) var panelDepartureID: CGWindowID?
+    private var panelDragCancelled = false
+    private var panelDragKeyMonitor: Any?
     private var panelTransition = UUID()
     private var panelAnchorX: CGFloat?
     private var panelTargetFrame: CGRect?
@@ -32,10 +35,14 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
 
     private var operation: Task<Void, Never>?
     private var imageTask: Task<Void, Never>?
+    private(set) var menuPreviewBackground: (image: NSImage, frame: CGRect)?
+    private(set) var menuPreviewImages: [CGWindowID: NSImage] = [:]
     private var discoveryTask: Task<Void, Never>?
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private var activeItem: OrganizedMenuItem?
+    private var interactionApplication: NSRunningApplication?
+    private var dragApplication: NSRunningApplication?
     private var interactionStarted = Date.distantPast
     private var baselineWindows: Set<CGWindowID> = []
     private var returnNeighbor: CGWindowID?
@@ -125,6 +132,7 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
         hasArranged = false
         retryRequired = false
         activeItem = nil
+        restoreInteractionApplication()
         dividerItem?.length = 1
         // AppKit 隐藏状态项可能清除已保存的位置；开关功能时保留用户自己的排序。
         for (item, name) in [(toggleItem, OrganizerStatusPersistence.toggleName), (dividerItem, OrganizerStatusPersistence.dividerName)] {
@@ -407,7 +415,8 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
         guard !busy, preferences.enabled, activeItem == nil,
               let item = items.first(where: { $0.id == id }), canConfigure(item),
               targetID != id else { return }
-        let target = targetID.flatMap { target in items.first { $0.id == target && isHidden($0) == hidden } }
+        let candidates = hidden ? items.filter { isHidden($0) } : menuDragPreviewItems
+        let target = targetID.flatMap { target in candidates.first { $0.id == target } }
         if targetID != nil && target == nil { return }
         run { [self] in
             guard let boundaryID else { throw MenuBarOrganizerSystem.OperationError.missing }
@@ -450,7 +459,7 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
                 dragging = true
                 nativeDropBridge?.stop()
                 if let item = nativeDragItem, let boundaryID {
-                    let rect = nativeDragAnchor.insetBy(dx: -5, dy: -3)
+                    let rect = OrganizerDragHitRegion.collectionTarget(anchor: nativeDragAnchor)
                     let target = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
                     nativeDropBridge = OrganizerNativeDrop(target: target, boundary: boundaryID, item: item) { [weak self] point in
                         guard let self else { return }
@@ -477,7 +486,7 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
             }
         }
         if event.type == .leftMouseDragged, nativeDragItem != nil {
-            let rect = nativeDragAnchor.union(anchorItem?.button?.window?.frame ?? nativeDragAnchor).insetBy(dx: -5, dy: -3)
+            let rect = OrganizerDragHitRegion.collectionTarget(anchor: anchorItem?.button?.window?.frame ?? nativeDragAnchor)
             nativeDropBridge?.target = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
         if event.type == .leftMouseUp, let item = nativeDragItem {
@@ -485,9 +494,9 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
             nativeDropBridge = nil
             nativeDragItem = nil
             dragging = false
-            let target = nativeDragAnchor.union(anchorItem?.button?.window?.frame ?? nativeDragAnchor).insetBy(dx: -5, dy: -3)
+            let target = OrganizerDragHitRegion.collectionTarget(anchor: anchorItem?.button?.window?.frame ?? nativeDragAnchor)
             traceDrag("native up=\(point) target=\(target) hit=\(target.contains(point))")
-            if hypot(point.x - nativeDragStart.x, point.y - nativeDragStart.y) > 4 && target.contains(point) {
+            if event.modifierFlags.contains(.command), hypot(point.x - nativeDragStart.x, point.y - nativeDragStart.y) > 4 && target.contains(point) {
                 nativeDropTask = Task { @MainActor [weak self] in
                     guard let self else { return }
                     while self.busy {
@@ -501,42 +510,54 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
     }
 
     private func showCollectionFeedback(_ item: OrganizedMenuItem, at point: CGPoint) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let rect = CGRect(x: point.x - 18, y: point.y - 18, width: 36, height: 36)
-        let window = OrganizerPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.level = .popUpMenu
-        let view = NSImageView(frame: CGRect(origin: .zero, size: rect.size))
-        view.image = item.image
-        view.imageScaling = .scaleProportionallyDown
-        view.contentTintColor = .labelColor
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 18
-        view.layer?.borderWidth = 1.5
-        view.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        window.contentView = view
-        window.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.24
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(rect.insetBy(dx: 14, dy: 14), display: true)
-            window.animator().alphaValue = 0
-        } completionHandler: { window.orderOut(nil) }
+        guard let image = item.image else { return }
+        OrganizerCollectionEffect.show(image: image, at: point)
     }
 
     func finishDragOnMenuBar(_ item: OrganizedMenuItem, at point: NSPoint) {
-        guard let screen = anchorItem?.button?.window?.screen,
+        guard !panelDragCancelled, let screen = anchorItem?.button?.window?.screen,
               point.y >= screen.visibleFrame.maxY, point.y <= screen.frame.maxY else { return }
-        let target = items.first { !isHidden($0) && $0.id != item.id && $0.frame.midX > point.x }
+        let target = menuDragPreviewItems.first { $0.id != item.id && $0.frame.midX > point.x }
         drop(item.id, hidden: false, before: target?.id)
+    }
+
+    /// 控制项不参与设置列表，但让位预览必须包含入口的真实按钮图像。
+    var menuDragPreviewItems: [OrganizedMenuItem] {
+        var result = items.filter { !isHidden($0) }
+        if let anchor = anchorItem, let id = MenuBarOrganizerSystem.statusWindowID(anchor),
+           !result.contains(where: { $0.id == id }), let frame = MenuBarOrganizerSystem.currentFrame(id) {
+            var entry = OrganizedMenuItem(id: id, pid: getpid(), bundleID: Bundle.main.bundleIdentifier ?? "",
+                title: "OneBoard.Main", applicationName: "OneBoard", frame: frame)
+            entry.image = MenuBarOrganizerSystem.statusImage(entry)
+            result.append(entry)
+        }
+        return result.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    func previewPanelDeparture(_ id: CGWindowID?) {
+        guard dragging, panelDepartureID != id else { return }
+        panelDepartureID = id
+        resizePanelIfNeeded(duringDrag: true)
+    }
+
+    func updatePanelDrag(_ item: OrganizedMenuItem, at point: CGPoint) {
+        guard dragging else { return }
+        let outside = panel?.frame.insetBy(dx: -4, dy: -4).contains(point) != true
+        previewPanelDeparture(outside ? item.id : nil)
+        guard let window = menuDropWindow, let view = window.contentView as? OrganizerMenuDropTarget else { return }
+        if window.frame.contains(point) { view.preview(item: item, at: point) }
+        else { view.clearPreview() }
     }
 
     func beginPanelDrag() {
         dragging = true
+        panelDragCancelled = false
+        dragApplication = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        panelDragKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { self?.panelDragCancelled = true }
+            return event
+        }
         guard let screen = anchorItem?.button?.window?.screen else { return }
         let rect = NSRect(x: screen.frame.minX, y: screen.visibleFrame.maxY,
                           width: screen.frame.width, height: screen.frame.maxY - screen.visibleFrame.maxY)
@@ -555,13 +576,27 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
         let dropWindow = menuDropWindow
         menuDropWindow = nil
         dragging = false
+        if let panelDragKeyMonitor { NSEvent.removeMonitor(panelDragKeyMonitor) }
+        panelDragKeyMonitor = nil
         if busy, let dropWindow {
             Task { @MainActor [weak self] in
                 while self?.busy == true { try? await Task.sleep(for: .milliseconds(20)) }
                 dropWindow.orderOut(nil)
+                self?.panelDepartureID = nil
+                self?.resizePanelIfNeeded()
+                self?.restoreDragApplication()
             }
-        } else { dropWindow?.orderOut(nil) }
+        } else {
+            dropWindow?.orderOut(nil)
+            panelDepartureID = nil
+            restoreDragApplication()
+        }
         resizePanelIfNeeded()
+    }
+
+    private func restoreDragApplication() {
+        defer { dragApplication = nil }
+        if NSApp.isActive { dragApplication?.activate() }
     }
 
     @objc private func toggleClicked() {
@@ -571,17 +606,33 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
     }
 
     func togglePanel() {
-        guard preferences.enabled else { return }
+        guard preferences.enabled, !dragging,
+              NSApp.currentEvent?.modifierFlags.contains(.command) != true else { return }
         if busy { pendingPanelToggle.toggle(); return }
-        if activeItem != nil { finishInteraction(); return }
+        if activeItem != nil {
+            pendingPanelToggle = true
+            finishInteraction()
+            return
+        }
         if expanded { dismissPanel(); return }
         readItems()
         showPanel()
         imageTask?.cancel()
         let snapshot = items.filter { $0.image == nil || !isHidden($0) }
+        menuPreviewBackground = nil
+        menuPreviewImages = [:]
+        let previewItems = menuDragPreviewItems.filter { $0.frame.minX >= 0 }
+        let backgroundAnchor = previewItems.first?.frame
         imageTask = Task { @MainActor [weak self] in
             guard CGPreflightScreenCaptureAccess() else { return }
             do {
+                if let backgroundAnchor {
+                    let background = try await MenuBarOrganizerSystem.menuBarBackground(near: backgroundAnchor, items: previewItems)
+                    try Task.checkCancellation()
+                    guard let self, self.expanded, !self.busy, !self.dragging else { return }
+                    self.menuPreviewBackground = background.map { ($0.image, $0.frame) }
+                    self.menuPreviewImages = background?.icons ?? [:]
+                }
                 let images = try await MenuBarOrganizerSystem.images(for: snapshot)
                 try Task.checkCancellation()
                 guard let self, self.expanded, !self.busy, !self.dragging, self.activeItem == nil else { return }
@@ -594,13 +645,13 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
 
     var panelContentSize: CGSize {
         let style = OrganizerStyle(rawValue: preferences.style) ?? .rounded
-        return CGSize(width: max(120, items.filter { isHidden($0) }.reduce(CGFloat(0)) { $0 + $1.displayWidth + 4 } + 43 + style.padding * 2),
+        return CGSize(width: max(120, items.filter { isHidden($0) && $0.id != panelDepartureID }.reduce(CGFloat(0)) { $0 + $1.displayWidth + 4 } + 43 + style.padding * 2),
                       height: 30 + style.padding * 2)
     }
 
     /// 拖放成功与项目刷新共用此路径；保留当前 HostingView 和鼠标下方的原锚点。
-    private func resizePanelIfNeeded() {
-        guard expanded, !busy, !dragging, let panel, let anchor = anchorItem?.button?.window,
+    private func resizePanelIfNeeded(duringDrag: Bool = false) {
+        guard expanded, !busy, (!dragging || duringDrag), let panel, let anchor = anchorItem?.button?.window,
               let screen = anchor.screen else { return }
         let position = OrganizerPosition(rawValue: preferences.position) ?? .icon
         let x = position == .center ? screen.frame.midX : position == .mouse ? (panelAnchorX ?? panel.frame.midX) : anchor.frame.midX
@@ -717,7 +768,10 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
             // 保持其他隐藏图标折叠，仅把当前图标移动到分隔项右侧。
             baselineWindows = Set(MenuBarOrganizerSystem.windows().filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
             try await MenuBarOrganizerSystem.waitForIdlePointer()
-            try await MenuBarOrganizerSystem.withHiddenPointer {
+            interactionApplication = NSWorkspace.shared.frontmostApplication
+            var opened = false
+            defer { if !opened { restoreInteractionApplication() } }
+            try await MenuBarOrganizerSystem.withHiddenPointer(restoreFocus: false) {
                 try await MenuBarOrganizerSystem.move(item, beside: boundaryID, hidden: false)
                 activeItem = item
                 interactionStarted = Date()
@@ -725,7 +779,13 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
                 try Task.checkCancellation()
                 try await MenuBarOrganizerSystem.click(item, right: right)
             }
+            opened = true
         }
+    }
+
+    private func restoreInteractionApplication() {
+        defer { interactionApplication = nil }
+        if NSApp.isActive { interactionApplication?.activate() }
     }
 
     private func checkInteraction(_ item: OrganizedMenuItem) {
@@ -743,8 +803,9 @@ public final class MenuBarOrganizer: NSObject, ObservableObject {
 
     private func finishInteraction() {
         guard let item = activeItem, !busy, NSEvent.pressedMouseButtons == 0 else { return }
-        guard isHidden(item), preferences.enabled else { activeItem = nil; return }
+        guard isHidden(item), preferences.enabled else { activeItem = nil; restoreInteractionApplication(); return }
         run { [self] in
+            defer { restoreInteractionApplication() }
             guard let boundaryID else { return }
             // 仅归还临时显示的目标，不能展开全部隐藏图标。
             if MenuBarOrganizerSystem.currentFrame(item.id) != nil {

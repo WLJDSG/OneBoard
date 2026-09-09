@@ -35,6 +35,7 @@ final class MenuBarOrganizerTests: XCTestCase {
         XCTAssertTrue(indicator.isProtected)
         XCTAssertFalse(model.isHidden(indicator))
         XCTAssertFalse(model.canConfigure(indicator))
+        XCTAssertTrue(item(89, bundle: "com.apple.controlcenter", title: "AudioVideoModule").isProtected)
     }
     func testPreferencesRoundTripAndDefaultNewItemsVisible() throws {
         let name = "MenuBarOrganizerTests." + UUID().uuidString
@@ -333,5 +334,101 @@ extension MenuBarOrganizerTests {
         row.layout()
         XCTAssertFalse(source.isHidden)
         XCTAssertEqual(buttons.map { $0.frame.minX }, [0, 34, 68])
+    }
+}
+
+extension MenuBarOrganizerTests {
+    @MainActor
+    func testSmallHiddenRowDoesNotReservePhantomScrollWidth() throws {
+        let model = MenuBarOrganizer(defaults: UserDefaults(suiteName: "CompactRow." + UUID().uuidString)!,
+                                     initialItems: [item(1, bundle: "fixture", title: "One")])
+        let row = OrganizerDragRow()
+        row.update(model: model, hidden: false)
+        XCTAssertEqual(row.intrinsicContentSize.width, 34)
+    }
+
+    @MainActor
+    func testPlainMouseDragDoesNotStartSessionOrActivateOnRelease() throws {
+        let model = MenuBarOrganizer(defaults: UserDefaults(suiteName: "CommandDrag." + UUID().uuidString)!,
+                                     initialItems: [item(1, bundle: "fixture", title: "One")])
+        let row = OrganizerDragRow(frame: CGRect(x: 0, y: 0, width: 34, height: 30))
+        row.update(model: model, hidden: false)
+        row.layout()
+        let icon = try XCTUnwrap(row.subviews.first as? OrganizerDragIcon)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 15), modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        icon.mouseDown(with: try event(.leftMouseDown, 5))
+        icon.mouseDragged(with: try event(.leftMouseDragged, 20))
+        icon.mouseUp(with: try event(.leftMouseUp, 20))
+        XCTAssertFalse(model.dragging)
+        XCTAssertFalse(model.busy, "被拒绝的拖动松手不能误开原应用菜单")
+    }
+}
+
+extension MenuBarOrganizerTests {
+    func testCollectionTargetLeavesBothReorderEdgesAvailable() {
+        let anchor = CGRect(x: 500, y: 800, width: 30, height: 24)
+        let target = OrganizerDragHitRegion.collectionTarget(anchor: anchor)
+        XCTAssertTrue(target.contains(CGPoint(x: 515, y: 812)))
+        XCTAssertFalse(target.contains(CGPoint(x: 501, y: 812)))
+        XCTAssertFalse(target.contains(CGPoint(x: 529, y: 812)))
+        let shifted = OrganizerDragHitRegion.collectionTarget(anchor: anchor.offsetBy(dx: -50, dy: 0))
+        XCTAssertFalse(shifted.contains(CGPoint(x: 490, y: 812)))
+        XCTAssertFalse(shifted.contains(CGPoint(x: 515, y: 812)))
+        XCTAssertEqual(OrganizerDragHitRegion.collectionTarget(anchor: .zero), .zero)
+    }
+}
+
+extension MenuBarOrganizerTests {
+    @MainActor
+    func testPanelDragDepartureShrinksBeforeDropAndCancellationRestoresMembership() throws {
+        let icons = (1...4).map { item(UInt32($0), bundle: "fixture", title: "Live\($0)") }
+        let defaults = UserDefaults(suiteName: "LiveDeparture." + UUID().uuidString)!
+        let model = MenuBarOrganizer(defaults: defaults, initialItems: icons)
+        model.preferences.hiddenKeys = Set(icons.compactMap(\.stableKey))
+        let saved = model.preferences
+        let row = OrganizerDragRow()
+        row.update(model: model, hidden: true)
+        let initialSize = model.panelContentSize
+        let source = try XCTUnwrap(row.subviews.first as? OrganizerDragIcon)
+        model.beginPanelDrag()
+        model.previewPanelDeparture(icons[0].id)
+        row.update(model: model, hidden: true)
+        XCTAssertEqual(model.panelContentSize.width, initialSize.width - icons[0].displayWidth - 4)
+        XCTAssertTrue(source.isHidden)
+        XCTAssertTrue(source.superview === row, "拖放源必须存活到会话结束")
+        XCTAssertEqual(row.intrinsicContentSize.width, 3 * 34)
+        XCTAssertEqual(model.preferences, saved, "预览不能提前持久化分组")
+        model.previewPanelDeparture(nil)
+        row.update(model: model, hidden: true)
+        XCTAssertFalse(source.isHidden)
+        XCTAssertEqual(model.panelContentSize, initialSize)
+        model.endPanelDrag()
+        XCTAssertEqual(model.preferences, saved)
+    }
+
+    @MainActor
+    func testMenuPreviewRespondsToSourceMovementBeforeAnyDestinationCallback() throws {
+        let icons = (1...3).map { index in
+            OrganizedMenuItem(id: UInt32(index), pid: 0, bundleID: "fixture", title: "Live\(index)",
+                applicationName: "Fixture", frame: CGRect(x: 100 + index * 30, y: 0, width: 30, height: 24),
+                image: NSImage(size: NSSize(width: 18, height: 18)))
+        }
+        let model = MenuBarOrganizer(defaults: UserDefaults(suiteName: "LiveGap." + UUID().uuidString)!, initialItems: icons)
+        let view = OrganizerMenuDropTarget(model: model, background: (NSImage(size: NSSize(width: 600, height: 24)), CGRect(x: 0, y: 0, width: 600, height: 24)))
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 800, width: 600, height: 24), styleMask: .borderless,
+                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.preview(item: item(10, bundle: "fixture", title: "D"), at: CGPoint(x: 162, y: 812))
+        XCTAssertNotNil(view.insertionFrame)
+        XCTAssertTrue(view.isShowingDisplacement)
+        XCTAssertEqual(view.previewFrames[icons[0].id]?.minX, 106)
+        XCTAssertEqual(view.previewFrames[icons[1].id]?.minX, 160)
+        view.clearPreview()
+        XCTAssertNil(view.insertionFrame)
     }
 }

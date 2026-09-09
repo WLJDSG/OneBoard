@@ -191,10 +191,7 @@ struct OrganizerBarView: View {
     private var style: OrganizerStyle { OrganizerStyle(rawValue: model.preferences.style) ?? .rounded }
     var body: some View {
         HStack(spacing: 6) {
-            ScrollView(.horizontal) {
-                OrganizerDragBar(model: model, hidden: true).fixedSize(horizontal: true, vertical: false)
-                    .frame(minHeight: 30)
-            }.scrollIndicators(.hidden).frame(height: 30)
+            OrganizerScrollableBar(model: model).frame(height: 30)
             Divider().frame(height: 18)
             Button { SettingsWindowManager.shared.show(selectedTab: .menuBarOrganizer) } label: {
                 Image(systemName: "slider.horizontal.3").frame(width: 30, height: 30)
