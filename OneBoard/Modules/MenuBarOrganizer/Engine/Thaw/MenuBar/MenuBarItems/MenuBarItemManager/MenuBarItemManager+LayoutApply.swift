@@ -2462,9 +2462,10 @@ extension MenuBarItemManager {
     static nonisolated func shouldRebuildControlItems(
         consecutiveFailures: Int,
         alreadyRebuilt: Bool = false,
+        hasRegisteredWindow: Bool = true,
         threshold: Int = MenuBarItemManager.controlItemRebuildThreshold
     ) -> Bool {
-        !alreadyRebuilt && consecutiveFailures >= threshold
+        hasRegisteredWindow && !alreadyRebuilt && consecutiveFailures >= threshold
     }
 
     /// The wait a change-detector recache must respect while control-item

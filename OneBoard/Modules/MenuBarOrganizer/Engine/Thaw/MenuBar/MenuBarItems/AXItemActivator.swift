@@ -66,15 +66,21 @@ enum AXItemActivator {
             throw ActivationError.frameMismatch
         }
 
+        // Control Center AXShowMenu opens the “Remove” context menu. A left
+        // activation must only press the item; failure falls back to a left click.
         let snapshot = ClickReactionVerifier.snapshot(for: item)
         let worked = Self.performFirstEffectiveAction(
-            [.showMenu, .press],
+            activationActions(isControlCenter: item.tag.namespace == .controlCenter),
             perform: { (try? element.performAction($0)) != nil },
             didReact: { ClickReactionVerifier.reactionSoFar(against: snapshot)?.didReact == true }
         )
         guard worked else {
             throw ActivationError.actionFailed
         }
+    }
+
+    static nonisolated func activationActions(isControlCenter: Bool) -> [AXSwift6.Action] {
+        isControlCenter ? [.press] : [.showMenu, .press]
     }
 
     /// Performs `actions` in order, stopping at the first one that has an

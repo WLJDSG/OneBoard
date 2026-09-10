@@ -7,6 +7,24 @@ final class ScreenshotSelectionTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
 
     @MainActor
+    func testSnapToDragCancelsPendingOutlineBeforeCapture() async throws {
+        let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(), windowCandidates: [rect])
+        view.frame = bounds
+        var captures = 0
+        view.outlineProvider = { rect in
+            captures += 1
+            return CGPath(rect: rect, transform: nil)
+        }
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: CGPoint(x: 150, y: 150)))
+        await Task.yield()
+        view.mouseDragged(with: try mouseEvent(type: .leftMouseDragged, location: CGPoint(x: 240, y: 230)))
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(captures, 0, "切入手动框选后不能继续启动窗口捕获")
+        XCTAssertEqual(try selectionModel(from: view).rect, CGRect(x: 150, y: 150, width: 90, height: 80))
+    }
+
+    @MainActor
     func testImmediateToolbarCopyWaitsForWindowOutline() async throws {
         let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
         let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(), windowCandidates: [rect])
@@ -23,10 +41,11 @@ final class ScreenshotSelectionTests: XCTestCase {
         view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: point))
         let toolbar = try XCTUnwrap(view.subviews.compactMap { $0 as? NSHostingView<AnnotationToolbarView> }.first)
         var result: NSImage?
-        view.onConfirm = { image, _, _ in result = image }
+        let confirmed = expectation(description: "outline applied before output")
+        view.onConfirm = { image, _, _ in result = image; confirmed.fulfill() }
         toolbar.rootView.handleTranslationOutput(toolbar.rootView.baseImage)
         XCTAssertNil(result, "轮廓未返回时不能提前输出矩形")
-        try await Task.sleep(for: .milliseconds(250))
+        await fulfillment(of: [confirmed], timeout: 3)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(result?.tiffRepresentation)))
         XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 0, y: 0)).alphaComponent, 0, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 150, y: 100)).alphaComponent, 1, accuracy: 0.01)

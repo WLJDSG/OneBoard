@@ -35,9 +35,7 @@ enum MenuBarGlyphAppearance {
             peak = max(peak, strength)
         }
         guard peak > 0 else { return nil }
-        for offset in stride(from: 3, to: width * height * 4, by: 4) {
-            bytes[offset] = UInt8(clamping: (Int(bytes[offset]) * 255 + peak / 2) / peak)
-        }
+        // Absolute opacity conveys disconnected/weak signal state; do not normalize it.
         return context.makeImage()
     }
 

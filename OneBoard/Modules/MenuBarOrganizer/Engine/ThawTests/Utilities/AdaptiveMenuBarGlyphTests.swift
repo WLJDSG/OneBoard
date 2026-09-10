@@ -22,7 +22,7 @@ final class AdaptiveMenuBarGlyphTests: XCTestCase {
         XCTAssertFalse(MenuBarGlyphAppearance.isNeutralGlyph(try image(clear + black + white)))
         XCTAssertFalse(MenuBarGlyphAppearance.isNeutralGlyph(try image(white + white + white)))
     }
-    func testTranslucentWifiMaskHasReadablePeakAndKeepsSignalLevels() throws {
+    func testTranslucentWifiMaskPreservesDisconnectedOpacityAndSignalLevels() throws {
         let original = try image([0,0,0,0, 48,48,48,48, 24,24,24,24])
         let mask = try XCTUnwrap(MenuBarGlyphAppearance.wifiTemplateMask(original))
         let context = try XCTUnwrap(CGContext(data: nil, width: 3, height: 1,
@@ -31,8 +31,8 @@ final class AdaptiveMenuBarGlyphTests: XCTestCase {
         context.draw(mask, in: CGRect(x: 0,y: 0,width: 3,height: 1))
         let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         XCTAssertEqual(bytes[3], 0)
-        XCTAssertEqual(bytes[7], 255)
-        XCTAssertEqual(Int(bytes[11]), 128, accuracy: 1)
+        XCTAssertEqual(bytes[7], 48)
+        XCTAssertEqual(Int(bytes[11]), 24, accuracy: 1)
         XCTAssertNil(MenuBarGlyphAppearance.wifiTemplateMask(try image([0,0,0,0, 255,0,0,255, 255,255,255,255])))
         XCTAssertNil(MenuBarGlyphAppearance.wifiTemplateMask(try image([255,255,255,255, 255,255,255,255, 255,255,255,255])))
     }

@@ -1571,7 +1571,10 @@ extension MenuBarItemManager {
 
             if MenuBarItemManager.shouldRebuildControlItems(
                 consecutiveFailures: failureStreak,
-                alreadyRebuilt: didRebuildControlItemsForCurrentFailureEpisode
+                alreadyRebuilt: didRebuildControlItemsForCurrentFailureEpisode,
+                // macOS 26 initially exposes a hosted proxy number outside the
+                // CGWindowID range. Recreating it only restarts registration.
+                hasRegisteredWindow: hiddenControlItemWID != nil
             ) {
                 MenuBarItemManager.diagLog.warning("cacheItemsRegardless: \(failureStreak) consecutive control item lookup failures, rebuilding hidden/always-hidden status items")
                 await MainActor.run {

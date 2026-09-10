@@ -19,6 +19,7 @@ enum ScreenshotWindowOutline {
         var left: [CGPoint] = [], right: [CGPoint] = []
         // 按行取最外侧不透明像素，保留异形外缘而不将文字内部透明区域挖空。
         for row in 0..<height {
+            if Task.isCancelled { return nil }
             var first = 0, last = width - 1
             while first < width && bytes[(row * width + first) * 4 + 3] < 128 { first += 1 }
             guard first < width else { continue }
@@ -75,6 +76,7 @@ final class ScreenshotWindowOutlineSource {
         return source
     }
     func outline(for localRect: CGRect, screenFrame: CGRect) async -> CGPath? {
+        guard !Task.isCancelled else { return nil }
         guard let target = windows.first(where: {
             let rect = ScreenshotWindowCandidate.appKitRect(from: $0.frame, primaryScreenHeight: primaryHeight).intersection(screenFrame)
                 .offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
@@ -94,11 +96,17 @@ final class ScreenshotWindowOutlineSource {
         config.backgroundColor = ScreenshotWindowOutline.captureBackgroundColor
         guard let captured = try? await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: config) else { return nil }
+        guard !Task.isCancelled else { return nil }
         let size = fullRect.size
-        let path = await Task.detached(priority: .userInitiated) {
+        let worker = Task.detached(priority: .userInitiated) {
             ScreenshotWindowOutline.path(image: captured, in: CGRect(origin: .zero, size: size))
-        }.value
-        guard let path else { return nil }
+        }
+        let path = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled, let path else { return nil }
         cache[target.windowID] = path
         return path.copy(using: &offset)
     }

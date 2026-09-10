@@ -21,6 +21,13 @@ import Testing
 /// messaging timeout expires on exactly the calls that succeeded (#924).
 @Suite("AX activation escalation")
 struct AXActivationEscalationTests {
+    @Test("Control Center left activation never opens its removal menu")
+    func controlCenterUsesPressOnly() {
+        let actions = AXItemActivator.activationActions(isControlCenter: true).map(\.rawValue)
+        #expect(actions == ["AXPress"])
+        #expect(AXItemActivator.activationActions(isControlCenter: false).map(\.rawValue) == ["AXShowMenu", "AXPress"])
+    }
+
     /// Records what was tried, so a test can assert on what was *not*.
     private final class Recorder {
         var attempted = [String]()

@@ -29,6 +29,14 @@ import Testing
 /// guard succeeds, never inside the failure branch.
 @Suite("Control item recovery")
 struct ControlItemRecoveryTests {
+    @Test("Unregistered hosted windows must settle without recreation")
+    func unregisteredWindowDoesNotRebuild() {
+        for count in 1 ... 10 {
+            #expect(!MenuBarItemManager.shouldRebuildControlItems(
+                consecutiveFailures: count, hasRegisteredWindow: false))
+        }
+    }
+
     @Test("Below the threshold, no rebuild is requested")
     func belowThresholdDoesNotRebuild() {
         for count in 0 ..< MenuBarItemManager.controlItemRebuildThreshold {

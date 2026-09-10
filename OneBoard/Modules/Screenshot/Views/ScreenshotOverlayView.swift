@@ -115,9 +115,13 @@ final class ScreenshotOverlayContentView: NSView {
     private func requestOutline(for rect: CGRect?) {
         guard rect != outlineRect else { return }
         outlineTask?.cancel()
+        outlineTask = nil
         outlineRect = rect; windowOutline = nil
         guard let rect, let outlineProvider else { return }
         outlineTask = Task { [weak self] in
+            // A passing hover or the start of a drag should not capture a window.
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard !Task.isCancelled else { return }
             let path = await outlineProvider(rect)
             guard !Task.isCancelled, let self, self.outlineRect == rect, !self.hasFinished else { return }
             self.outlineTask = nil
@@ -238,6 +242,8 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     override func removeFromSuperview() {
+        outlineTask?.cancel()
+        outlineTask = nil
         selectionToolbarView?.removeFromSuperview()
         selectionToolbarView = nil
         longCaptureButton?.removeFromSuperview()
@@ -363,6 +369,8 @@ final class ScreenshotOverlayContentView: NSView {
                 selectionModel = ScreenshotSelectionModel(rect: rect)
                 snappedRect = rect
             } else {
+                snappedRect = nil
+                requestOutline(for: nil)
                 selectionModel.begin(at: anchor, bounds: bounds)
                 selectionModel.end(at: point, bounds: bounds)
             }
