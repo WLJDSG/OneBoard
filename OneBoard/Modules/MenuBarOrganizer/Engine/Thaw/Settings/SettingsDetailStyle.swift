@@ -40,6 +40,10 @@ extension PrimitiveButtonStyle where Self == SettingsGlassButtonStyle {
 
 // The engine is a separate bundle; keep these surface values aligned with SettingsPalette.
 enum EmbeddedSettingsStyle {
+    static let previewBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.15, alpha: 1) : NSColor(white: 0.935, alpha: 1)
+    })
     static let surface = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.18, alpha: 1) : .white
     })

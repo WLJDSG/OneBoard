@@ -12,6 +12,8 @@ import SwiftUI
 nonisolated enum SectionDividerStyle: Int, CaseIterable, Identifiable {
     case noDivider = 0
     case chevron = 1
+    case dot = 2
+    case line = 3
 
     var id: Int {
         rawValue
@@ -22,6 +24,8 @@ nonisolated enum SectionDividerStyle: Int, CaseIterable, Identifiable {
         switch self {
         case .noDivider: "None"
         case .chevron: "Chevron"
+        case .dot: "圆点"
+        case .line: "竖线"
         }
     }
 }

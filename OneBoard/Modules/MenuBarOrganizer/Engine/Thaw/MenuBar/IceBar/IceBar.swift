@@ -354,6 +354,7 @@ private final class IceBarHostingView: NSHostingView<IceBarContentView> {
 // MARK: - IceBarContentView
 
 private struct IceBarContentView: View {
+    @AppStorage("OneBoard.ExpandedBarStyle", store: Defaults.store) private var embeddedBarStyle = EmbeddedBarStyle.rounded.rawValue
     let appState: AppState
     @Environment(\.colorScheme) private var colorScheme
     let colorManager: IceBarColorManager
@@ -462,7 +463,9 @@ private struct IceBarContentView: View {
     }
 
     private var clipShape: some InsettableShape {
-        if configuration.hasRoundedShape {
+        if EmbeddedHost.runtime != nil {
+            RoundedRectangle(cornerRadius: EmbeddedBarStyle(rawValue: embeddedBarStyle)?.cornerRadius(height: contentHeight) ?? contentHeight / 4)
+        } else if configuration.hasRoundedShape {
             RoundedRectangle(cornerRadius: contentHeight / 2, style: .circular)
         } else {
             RoundedRectangle(cornerRadius: contentHeight / 4, style: .continuous)
@@ -819,7 +822,7 @@ private struct IceBarItemView: View {
         guard let cachedImage = imageCache.images[item.tag] else {
             return nil
         }
-        return EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage : cachedImage.nsImage
+        return EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage(for: item.tag) : cachedImage.nsImage
     }
 
     private func targetSize(for image: NSImage) -> CGSize {

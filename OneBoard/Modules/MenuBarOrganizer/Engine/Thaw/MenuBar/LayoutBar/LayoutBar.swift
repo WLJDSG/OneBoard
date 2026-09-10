@@ -49,12 +49,8 @@ struct LayoutBar: View {
 
     @ViewBuilder
     private var mainContent: some View {
-        if imageCache.cacheFailed(for: section) {
-            // Avoid flicker during rapid cache refreshes; hold a blank placeholder instead of the error text.
-            Color.clear
-                .frame(height: 20)
-        } else {
-            Representable(appState: appState, section: section)
-        }
+        // Item views already retain captures and resolve application-icon fallbacks.
+        // A missing capture must not remove the entire editor while items are hidden.
+        Representable(appState: appState, section: section)
     }
 }

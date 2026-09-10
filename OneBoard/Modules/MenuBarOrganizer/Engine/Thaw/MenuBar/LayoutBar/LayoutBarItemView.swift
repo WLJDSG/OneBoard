@@ -300,7 +300,7 @@ final class LayoutBarItemView: LayoutBarArrangedView {
     override func draw(_: NSRect) {
         if !isDraggingPlaceholder {
             if let cachedImage {
-                let capturedImage = EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage : cachedImage.nsImage
+                let capturedImage = EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage(for: item.tag) : cachedImage.nsImage
                 let displayImage = capturedImage.isTemplate ? NSImage(size: capturedImage.size, flipped: false) { rect in
                     capturedImage.draw(in: rect)
                     NSColor.labelColor.setFill()

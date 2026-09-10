@@ -10,6 +10,7 @@ import SwiftUI
 
 struct MenuBarLayoutSettingsPane: View {
     @Environment(AppState.self) var appState: AppState
+    @Environment(\.embeddedOneBoardSettings) private var embedded
     let itemManager: MenuBarItemManager
     @Bindable var advancedSettings: AdvancedSettings
 
@@ -45,21 +46,21 @@ struct MenuBarLayoutSettingsPane: View {
             IceForm {
                 layoutBarsSection
                 layoutSectionsCard
-                iconPreviewsCard
+                if !embedded { iconPreviewsCard }
                 advancedLayoutControlsCard
-                resetControls
+                if !embedded || isAdvancedExpanded { resetControls }
             }
             .onAppear {
                 // Enable background cache prewarming while the layout settings
                 // pane is open.
-                appState.imageCache.markSettingsPaneOpened()
+                if !embedded { appState.imageCache.markSettingsPaneOpened() }
             }
             .onDisappear {
                 // Disable background cache prewarming once the layout settings
                 // pane is no longer visible, bounding how long perpetual
                 // background captures (including the leaking SkyLight offscreen
                 // path) can run (#759).
-                appState.imageCache.markSettingsPaneClosed()
+                if !embedded { appState.imageCache.markSettingsPaneClosed() }
             }
             .onReceive(
                 NotificationCenter.default
@@ -82,7 +83,8 @@ struct MenuBarLayoutSettingsPane: View {
                 "Enable the always-hidden section",
                 isOn: $advancedSettings.enableAlwaysHiddenSection
             )
-            sectionDividerStyle
+            .annotation("普通展开也不显示这一区域的图标；可通过 Option 点击等手势单独打开。")
+            if !embedded { sectionDividerStyle }
         }
     }
 
@@ -388,6 +390,10 @@ struct MenuBarLayoutSettingsPane: View {
                     .font(.headline)
                     .padding(.leading, 8)
 
+                if embedded {
+                    Text(name == .visible ? "一直显示在菜单栏中" : name == .hidden ? "展开后显示，收起时隐藏" : "普通展开也不显示，需单独打开")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 8)
+                }
                 LayoutBar(imageCache: appState.imageCache, section: name)
             }
         }

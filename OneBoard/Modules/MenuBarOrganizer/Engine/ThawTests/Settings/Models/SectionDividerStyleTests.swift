@@ -37,7 +37,7 @@ struct SectionDividerStyleTests {
 
     @Test("An out-of-range raw value initializes nothing")
     func initFromInvalidRawValue() {
-        #expect(SectionDividerStyle(rawValue: 2) == nil)
+        #expect(SectionDividerStyle(rawValue: 4) == nil)
         #expect(SectionDividerStyle(rawValue: -1) == nil)
     }
 
@@ -52,9 +52,9 @@ struct SectionDividerStyleTests {
 
     // MARK: - CaseIterable Tests
 
-    @Test("There are two styles")
+    @Test("Every supported divider is available")
     func allCasesCount() {
-        #expect(SectionDividerStyle.allCases.count == 2)
+        #expect(SectionDividerStyle.allCases.count == 4)
     }
 
     @Test("allCases lists every style")

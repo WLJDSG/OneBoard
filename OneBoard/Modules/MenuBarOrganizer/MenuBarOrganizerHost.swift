@@ -116,19 +116,6 @@ struct MenuBarOrganizerHostSettingsView: View {
     @ObservedObject private var model = MenuBarOrganizerHost.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsCard {
-                HStack(spacing: 16) {
-                    Toggle("启用菜单栏管理", isOn: Binding(get: { model.enabled }, set: model.setEnabled))
-                        .toggleStyle(SettingsToggleStyle())
-                    if model.ready {
-                        Button("展开图标") { model.togglePanel() }
-                            .buttonStyle(SettingsActionStyle())
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-            }
-            .padding(.horizontal, InterfaceMetrics.pageInset)
             if !model.error.isEmpty {
                 HStack {
                     Text(model.error).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -142,7 +129,6 @@ struct MenuBarOrganizerHostSettingsView: View {
             if model.ready { MenuBarEngineSettingsContent(model: model) }
             else { Spacer() }
         }
-        .padding(.top, 8)
         .tint(SettingsPalette.accent)
     }
 }
@@ -151,4 +137,16 @@ private struct MenuBarEngineSettingsContent: NSViewRepresentable {
     let model: MenuBarOrganizerHost
     func makeNSView(context: Context) -> NSView { model.makeSettingsView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+struct MenuBarOrganizerEnableControl: View {
+    @ObservedObject private var model = MenuBarOrganizerHost.shared
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle("启用菜单栏管理", isOn: Binding(get: { model.enabled }, set: model.setEnabled))
+                .labelsHidden().toggleStyle(.switch).tint(SettingsPalette.accent)
+            Text("启用菜单栏管理").font(.system(size: 13, weight: .medium))
+        }
+    }
 }

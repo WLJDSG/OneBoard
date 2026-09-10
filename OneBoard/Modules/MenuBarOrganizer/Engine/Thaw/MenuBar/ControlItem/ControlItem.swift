@@ -660,6 +660,14 @@ final class ControlItem {
                         // We still want a subtle marker between sections.
                         button.title = "|"
                     }
+                case .dot, .line:
+                    updateStatusItemVisibility(true)
+                    button.appearsDisabled = false
+                    button.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?.resized(to: CGSize(width: 4, height: 4))
+                    if appState.settings.advanced.sectionDividerStyle == .line {
+                        button.image = nil
+                        button.title = "│"
+                    }
                 case .chevron:
                     updateStatusItemVisibility(true)
                     button.appearsDisabled = false

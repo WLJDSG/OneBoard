@@ -203,12 +203,20 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(selectedSettingsTab.title)
                             .font(.system(size: 24, weight: .semibold))
+                        if selectedSettingsTab == .menuBarOrganizer {
+                            Text("整理图标，自定义展开方式")
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
+                    if selectedSettingsTab == .menuBarOrganizer {
+                        MenuBarOrganizerEnableControl()
+                    } else {
                     Image(systemName: selectedSettingsTab.systemImage)
                         .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(SettingsPalette.accent)
                         .frame(width: 40, height: 40)
+                    }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 22)

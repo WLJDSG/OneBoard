@@ -101,7 +101,13 @@ final class MenuBarItemImageCache: @unchecked Sendable {
         }
 
         /// Retint only uniform neutral glyphs. Colored and multi-tone artwork keeps its pixels.
-        var appearanceAdaptiveImage: NSImage {
+        func appearanceAdaptiveImage(for tag: MenuBarItemTag) -> NSImage {
+            if tag.namespace == .controlCenter, tag.title == "WiFi",
+               let mask = MenuBarGlyphAppearance.wifiTemplateMask(cgImage) {
+                let image = NSImage(cgImage: mask, size: scaledSize)
+                image.isTemplate = true
+                return image
+            }
             let image = nsImage
             image.isTemplate = MenuBarGlyphAppearance.isNeutralGlyph(cgImage)
             return image
