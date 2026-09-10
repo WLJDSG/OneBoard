@@ -6,7 +6,7 @@ import Foundation
 let architecture = ProcessInfo.processInfo.machineArchitecture
 let opensslRoot = ProcessInfo.processInfo.environment["ONEBOARD_OPENSSL_ROOT"]
     ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("build/openssl-3.6.3-" + architecture).path
+        .appendingPathComponent(".build-work/openssl-3.6.3-" + architecture).path
 
 extension ProcessInfo {
     var machineArchitecture: String {
@@ -17,6 +17,28 @@ extension ProcessInfo {
         #endif
     }
 }
+
+// 源码目录内的职责说明不参与编译。
+let hostDocumentation = [
+    "App/README.md",
+    "Core/README.md",
+    "Modules/AIModels/README.md",
+    "Modules/Calendar/README.md",
+    "Modules/Clipboard/README.md",
+    "Modules/CloudSync/README.md",
+    "Modules/CodexAccounts/README.md",
+    "Modules/FileStaging/README.md",
+    "Modules/Gateway/README.md",
+    "Modules/MenuBarOrganizer/README.md",
+    "Modules/MouseScrolling/README.md",
+    "Modules/README.md",
+    "Modules/Screenshot/README.md",
+    "Modules/SystemStatus/README.md",
+    "Modules/TextTools/README.md",
+    "Modules/Todo/README.md",
+    "README.md",
+    "Shared/README.md",
+]
 
 let package = Package(
     name: "OneBoard",
@@ -30,14 +52,14 @@ let package = Package(
         .package(url: "https://github.com/sindresorhus/LaunchAtLogin", from: "4.0.0"),
     ],
     targets: [
-        .target(name: "CryptoBridge", path: "CryptoBridge", publicHeadersPath: "include",
+        .target(name: "CryptoBridge", path: "CryptoBridge", exclude: ["README.md"], publicHeadersPath: "include",
                 cSettings: [.unsafeFlags(["-I" + opensslRoot + "/include"])],
                 linkerSettings: [.unsafeFlags([opensslRoot + "/lib/libcrypto.a"])]),
         .executableTarget(
             name: "OneBoard",
             dependencies: ["OneBoardKit"],
             path: ".",
-            exclude: ["Tests", "App", "Core", "Modules", "Shared", "FinderSync", "Resources", "CryptoBridge"],
+            exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "Resources", "CryptoBridge"],
             sources: ["App_minimal"]
         ),
         .target(
@@ -50,7 +72,8 @@ let package = Package(
                 .product(name: "LaunchAtLogin", package: "LaunchAtLogin"),
             ],
             path: ".",
-            exclude: ["Tests", "App_minimal", "FinderSync", "Resources", "CryptoBridge"],
+            // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
+            exclude: ["Tests", "App_minimal", "FinderSync", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime"] + hostDocumentation,
             sources: ["App", "Core", "Modules", "Shared"],
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),
@@ -61,7 +84,8 @@ let package = Package(
         .testTarget(
             name: "OneBoardTests",
             dependencies: ["OneBoardKit"],
-            path: "Tests"
+            path: "Tests",
+            exclude: ["README.md"]
         )
     ]
 )

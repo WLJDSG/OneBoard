@@ -14,7 +14,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
     private let writer: AIModelConfigurationWriting
     private let proxyCoordinator: AIProxyCoordinating
     private let applicationLifecycle: CodexApplicationLifecycleControlling
-    private let ccSwitchImporter: CCSwitchProviderImporter
+    private let externalProviderImporter: ExternalProviderImporter
 
     init(
         store: AIProviderStore = .shared,
@@ -22,14 +22,14 @@ final class AIModelSwitcherViewModel: ObservableObject {
         writer: AIModelConfigurationWriting = AIModelConfigurationWriter(),
         proxyCoordinator: AIProxyCoordinating = AIProxyCoordinator.shared,
         applicationLifecycle: CodexApplicationLifecycleControlling? = nil,
-        ccSwitchImporter: CCSwitchProviderImporter = CCSwitchProviderImporter()
+        externalProviderImporter: ExternalProviderImporter = ExternalProviderImporter()
     ) {
         self.store = store
         self.vault = vault
         self.writer = writer
         self.proxyCoordinator = proxyCoordinator
         self.applicationLifecycle = applicationLifecycle ?? SystemCodexApplicationLifecycleController()
-        self.ccSwitchImporter = ccSwitchImporter
+        self.externalProviderImporter = externalProviderImporter
         reload()
     }
 
@@ -264,12 +264,12 @@ final class AIModelSwitcherViewModel: ObservableObject {
         }
     }
 
-    func importFromCCSwitch() {
+    func importFromExternalProvider() {
         do {
-            let summary = try OneBoardMaintenance.importCCSwitch(
+            let summary = try OneBoardMaintenance.importExternalProvider(
                 store: store,
                 vault: vault,
-                importer: ccSwitchImporter
+                importer: externalProviderImporter
             )
             reload()
             let skipped = summary.skippedNames.isEmpty

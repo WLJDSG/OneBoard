@@ -34,7 +34,6 @@ extension L10n {
         "菜单栏管理": "Menu Bar Organizer",
         "选择常驻图标和展开栏样式。": "Choose visible icons and the expanded bar appearance.",
         "启用菜单栏管理": "Enable menu bar organizer",
-        "点击入口展开全部图标，右键入口打开设置。使用前请关闭 Ice 等工具的菜单栏管理。": "Click to show all icons; right-click to open settings. Turn off menu bar management in Ice or similar tools first.",
         "屏幕录制授权": "Screen Recording Permission",
         "刷新图标": "Refresh Icons",
         "入口图标": "Menu Bar Icon",

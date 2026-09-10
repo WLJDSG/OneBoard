@@ -1,0 +1,42 @@
+# OneBoard 工程结构
+
+这里是 SwiftPM 工程根目录，也是全部功能实现的归属目录。按职责分为应用装配、基础设施、功能模块和独立运行组件。
+
+| 目录 | 负责什么 |
+| --- | --- |
+| [App_minimal](App_minimal/README.md) | 极简程序入口，创建并持有菜单栏状态项 |
+| [App](App/README.md) | 应用启动、退出、全局设置及模块装配 |
+| [Core](Core/README.md) | 数据库、主题、本地化及基础工具 |
+| [Modules](Modules/README.md) | 13 个用户功能模块，含各模块职责说明 |
+| [Shared](Shared/README.md) | 权限、快捷键、浮窗、Finder 请求等跨模块系统协调 |
+| [CryptoBridge](CryptoBridge/README.md) | Swift 调用静态密码库的 C 接口 |
+| [FinderSync](FinderSync/README.md) | Finder 独立扩展及菜单请求 |
+| [Resources](Resources/README.md) | 主应用图标、权限、隐私与系统声明 |
+| [Tests](Tests/README.md) | 宿主回归测试 |
+| [Package.swift](Package.swift) | SwiftPM 目标、编译范围和依赖声明 |
+| [Package.resolved](Package.resolved) | SwiftPM 锁定依赖版本 |
+
+## 编译与运行关系
+
+`App_minimal` 编译为 OneBoard 可执行程序；`App`、`Core`、`Shared` 与功能模块中的 Swift 代码编译为 OneBoardKit，密码 C 接口单独编译为 CryptoBridge。
+
+两项实现直接归属对应功能，但保留各自构建方式：
+
+- [菜单栏引擎](Modules/MenuBarOrganizer/Engine/ONEBOARD-INTEGRATION.md)：Xcode 构建 Bundle 与 XPC 服务，宿主通过 MenuBarOrganizerHost 接入。
+- [模型代理](Modules/AIModels/ProxyRuntime/README.md)：Cargo 构建 Rust 可执行程序，宿主通过 AIProxyRuntime 管理子进程。
+
+FinderSync 由打包脚本构建为独立扩展。以上独立组件都不会作为 OneBoardKit 源码重复编译。
+
+## 新代码放在哪里
+
+- 先按用户功能选择 Modules 下的模块；只服务一个功能的实现留在该模块。
+- 跨功能系统协调放 Shared，通用持久化、视觉、本地化和基础工具放 Core。
+- App 只做应用装配；App_minimal 保持极简，不承载业务逻辑。
+- 大模块使用 Models、Services、ViewModels、Views，原生窗口可使用 WindowManagement；小模块可平铺，不创建空层级。
+- 新增或调整模块时同步本目录与模块 README。实现细节以源码为准，产品用法见根 README，工程约束统一见 AGENTS.md。
+
+## 本轮结构调整
+
+菜单栏引擎和模型代理已移入所属功能模块；根目录不再单独维护 Vendor 与 ProxySidecar。各目录保留职责说明。App_minimal、CryptoBridge、FinderSync 保留独立边界，避免为目录形式改变程序入口、链接与扩展行为。
+
+构建与发布命令见[打包与修复流程](../docs/打包与修复流程/README.md)。

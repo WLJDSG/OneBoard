@@ -114,7 +114,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        ThawOrganizer.shared.stop()
+        MenuBarOrganizerHost.shared.stop()
         MouseScrollService.shared.stop()
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }

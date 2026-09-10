@@ -70,7 +70,7 @@ struct AIModelSettingsView: View {
                         Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     HStack(spacing: 14) {
-                        Button { viewModel.importFromCCSwitch() } label: {
+                        Button { viewModel.importFromExternalProvider() } label: {
                             Label(L10n.tr("从 CC Switch 导入"), systemImage: "square.and.arrow.down")
                         }
                         Spacer()

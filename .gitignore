@@ -24,7 +24,7 @@ Carthage/Build/
 .DS_Store
 *.swp
 *.lock
-!ProxySidecar/Cargo.lock
+!OneBoard/Modules/AIModels/ProxyRuntime/Cargo.lock
 Thumbs.db
 
 # App bundle
@@ -46,6 +46,9 @@ dist/
 .superpowers/
 
 # Vendored Thaw build recipe is part of corresponding source.
-!Vendor/Thaw/Thaw.xcodeproj/
-!Vendor/Thaw/Thaw.xcodeproj/**
-Vendor/Thaw/Thaw.xcodeproj/**/xcuserdata/
+!OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/
+!OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/**
+OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/**/xcuserdata/
+
+# Intermediate build work; build/ contains the final DMG only.
+.build-work/

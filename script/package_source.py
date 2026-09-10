@@ -7,14 +7,14 @@ import subprocess
 import tarfile
 
 root = Path(__file__).resolve().parent.parent
-output = root / 'build/OneBoard-Source.tar.gz'
+output = root / '.build-work/OneBoard-Source.tar.gz'
 if (root / 'SOURCE-SHA256.json').is_file() and not (root / '.git').exists():
     # An extracted release can be rebuilt and packaged without a Git checkout.
     paths = list(json.loads((root / 'SOURCE-SHA256.json').read_text()))
 else:
     paths = subprocess.check_output([
         'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-        'OneBoard', 'Vendor', 'ProxySidecar', 'script', 'ThirdPartyNotices', 'LICENSE', 'README.md', 'docs'
+        'OneBoard', 'script', 'LICENSE', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'docs'
     ], cwd=root).decode().split('\0')
 files = sorted({p for p in paths if p and (root / p).is_file()})
 manifest = {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files}

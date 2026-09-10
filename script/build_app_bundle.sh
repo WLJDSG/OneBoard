@@ -3,23 +3,23 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_DIR="$ROOT_DIR/OneBoard"
-BUILD_DIR="$ROOT_DIR/build"
+BUILD_DIR="$ROOT_DIR/.build-work"
 APP_DIR="$BUILD_DIR/OneBoard.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 LOGIN_ITEMS_DIR="$CONTENTS_DIR/Library/LoginItems"
 HELPERS_DIR="$CONTENTS_DIR/Helpers"
-PROXY_MANIFEST="$ROOT_DIR/ProxySidecar/Cargo.toml"
-PROXY_BINARY="$ROOT_DIR/ProxySidecar/target/release/oneboard-ai-proxy"
+PROXY_MANIFEST="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.toml"
+PROXY_BINARY="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/target/release/oneboard-ai-proxy"
 
 bash "$ROOT_DIR/script/build_crypto_library.sh"
 
 echo "Building embedded AI proxy..."
 if [ ! -x "$PROXY_BINARY" ] \
     || [ "$PROXY_MANIFEST" -nt "$PROXY_BINARY" ] \
-    || [ "$ROOT_DIR/ProxySidecar/Cargo.lock" -nt "$PROXY_BINARY" ] \
-    || [ "$ROOT_DIR/ProxySidecar/src/main.rs" -nt "$PROXY_BINARY" ]; then
+    || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.lock" -nt "$PROXY_BINARY" ] \
+    || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/src/main.rs" -nt "$PROXY_BINARY" ]; then
     env -u ONEBOARD_CODESIGN_IDENTITY cargo build --release --locked --manifest-path "$PROXY_MANIFEST"
 else
     echo "Using current embedded AI proxy binary."
@@ -44,8 +44,6 @@ cp "Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 chmod +x "$MACOS_DIR/OneBoard"
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
-mkdir -p "$RESOURCES_DIR/ThirdPartyNotices"
-cp "$ROOT_DIR"/ThirdPartyNotices/*.txt "$RESOURCES_DIR/ThirdPartyNotices/"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
 
 # --- Finder Sync Extension ---
@@ -57,7 +55,7 @@ CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
     -parse-as-library \
     -target "${BUILD_ARCH}-apple-macosx14.0" \
     "FinderSync/FinderSyncController.swift" \
-    "Shared/FinderFileCreation.swift" \
+    "Shared/FileIntegration/FinderFileCreation.swift" \
     -framework Cocoa \
     -framework FinderSync \
     -Xlinker -e \

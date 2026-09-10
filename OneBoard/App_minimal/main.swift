@@ -4,7 +4,7 @@ import OneBoardKit
 
 if CommandLine.arguments.contains("--import-cc-switch") {
     do {
-        print(try OneBoardCommandLine.importCCSwitch())
+        print(try OneBoardCommandLine.importExternalProvider())
         exit(EXIT_SUCCESS)
     } catch {
         fputs("CC Switch import failed: \(error.localizedDescription)\n", stderr)
@@ -16,7 +16,7 @@ if CommandLine.arguments.contains("--import-cc-switch") {
 // 业务代码全部在 OneBoardKit 独立模块中
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-MainActor.assumeIsolated { ThawOrganizer.prepareForLaunch() }
+MainActor.assumeIsolated { MenuBarOrganizerHost.prepareForLaunch() }
 
 let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let calendarItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -24,7 +24,7 @@ let macItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLen
 statusItem.autosaveName = "OneBoard.Main"
 calendarItem.autosaveName = "OneBoard.Calendar"
 macItem.autosaveName = "OneBoard.MacStatus"
-// Thaw 先完成自己的偏好预初始化，再通过入口模块创建分隔项。
+// 菜单栏引擎先完成自己的偏好预初始化，再通过入口模块创建分隔项。
 // 保留 macOS 26 的入口模块创建约束，同时严格沿用上游创建时序。
 @MainActor
 final class OrganizerStatusItemFactory: NSObject {
@@ -38,7 +38,7 @@ final class OrganizerStatusItemFactory: NSObject {
 let organizerFactory = MainActor.assumeIsolated { OrganizerStatusItemFactory() }
 MainActor.assumeIsolated {
     MenuBarManager.shared.configure(statusItem: statusItem, calendarItem: calendarItem, macItem: macItem)
-    ThawOrganizer.shared.configure(main: statusItem, factory: organizerFactory)
+    MenuBarOrganizerHost.shared.configure(main: statusItem, factory: organizerFactory)
 }
 
 let delegate = MainActor.assumeIsolated { AppDelegate() }

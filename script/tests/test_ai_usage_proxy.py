@@ -64,7 +64,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 root = Path(__file__).resolve().parents[2]
-binary = os.environ.get('ONEBOARD_TEST_PROXY', str(root / 'ProxySidecar/target/debug/oneboard-ai-proxy'))
+binary = os.environ.get('ONEBOARD_TEST_PROXY', str(root / 'OneBoard/Modules/AIModels/ProxyRuntime/target/debug/oneboard-ai-proxy'))
 payload = {'listenPort': 0, 'enableLogging': True, 'providers': [{
     'appType': 'claude', 'current': True, 'provider': {
         'id': 'test-provider', 'name': 'Fixture',

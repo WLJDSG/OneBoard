@@ -35,7 +35,7 @@ final class PrivateDataRepositoryTests: XCTestCase {
         )
     }
 
-    func testCCSwitchImportPersistsProfilesKeysAndCurrentSelection() throws {
+    func testExternalProviderImportPersistsProfilesKeysAndCurrentSelection() throws {
         let context = try makeContext()
         let sourceURL = context.directory.appendingPathComponent("cc-switch.db")
         let source = try DatabaseQueue(path: sourceURL.path)
@@ -84,10 +84,10 @@ final class PrivateDataRepositoryTests: XCTestCase {
         let store = AIProviderStore(repository: context.repository, legacyDefaults: UserDefaults())
         let vault = SQLiteAIProviderSecretVault(repository: context.repository)
 
-        let summary = try OneBoardMaintenance.importCCSwitch(
+        let summary = try OneBoardMaintenance.importExternalProvider(
             store: store,
             vault: vault,
-            importer: CCSwitchProviderImporter(databaseURL: sourceURL)
+            importer: ExternalProviderImporter(databaseURL: sourceURL)
         )
 
         XCTAssertEqual(summary.importedCount, 2)

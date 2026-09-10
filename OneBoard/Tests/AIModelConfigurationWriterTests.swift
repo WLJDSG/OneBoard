@@ -162,7 +162,7 @@ final class AIModelConfigurationWriterTests: XCTestCase {
         XCTAssertFalse(String(data: try Data(contentsOf: context.claudeURL), encoding: .utf8)!.contains("must-not-reach-client-config"))
     }
 
-    func testProxySnapshotCarriesCCSwitchRuntimeMetadataAndSecretOnlyInMemoryPayload() throws {
+    func testProxySnapshotCarriesExternalProviderRuntimeMetadataAndSecretOnlyInMemoryPayload() throws {
         let profile = AIProviderProfile(
             client: .claude,
             title: "Converted Relay",

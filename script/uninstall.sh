@@ -57,11 +57,11 @@ if [ -d "$APP_PATH" ]; then
     rm -rf "$APP_PATH"
 fi
 
-# 也清理 build 目录下的临时 app
+# 兼容清理新旧构建目录下的临时 app
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-if [ -d "$PROJECT_DIR/build/OneBoard.app" ]; then
-    rm -rf "$PROJECT_DIR/build/OneBoard.app"
-fi
+for temporary_app in "$PROJECT_DIR/build/OneBoard.app" "$PROJECT_DIR/.build-work/OneBoard.app"; do
+    if [ -d "$temporary_app" ]; then rm -rf "$temporary_app"; fi
+done
 
 # ---- 5. 清理 Control Center 状态栏记录 ----
 echo "🧹 清理菜单栏状态..."

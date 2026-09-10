@@ -3,8 +3,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="${1:?usage: build_thaw_engine.sh app-directory signing-identity}"
 SIGNING_IDENTITY="${2:?missing signing identity}"
-DERIVED_DIR="$ROOT_DIR/build/thaw-derived"
-xcodebuild -project "$ROOT_DIR/Vendor/Thaw/Thaw.xcodeproj" -scheme Thaw \
+DERIVED_DIR="$ROOT_DIR/.build-work/thaw-derived"
+xcodebuild -project "$ROOT_DIR/OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj" -scheme Thaw \
     -configuration Release -derivedDataPath "$DERIVED_DIR" \
     -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 PRODUCTS="$DERIVED_DIR/Build/Products/Release"

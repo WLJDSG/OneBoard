@@ -280,7 +280,7 @@ struct SettingsView: View {
         case .calendar:
             CalendarSettingsView()
         case .menuBarOrganizer:
-            ThawOrganizerSettingsView()
+            MenuBarOrganizerHostSettingsView()
         case .macStatus:
             MacStatusSettingsView()
         case .iCloud:
