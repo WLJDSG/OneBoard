@@ -56,7 +56,7 @@ final class MouseScrollTests: XCTestCase {
                 var total = 0.0
                 for frame in 1...Int(rate) {
                     let delta = animation.advance(to: Double(frame) / rate)
-                    let event = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: delta, phase: 2))
+                    let event = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: delta))
                     let native = try XCTUnwrap(NSEvent(cgEvent: event))
                     XCTAssertTrue(native.hasPreciseScrollingDeltas)
                     XCTAssertEqual(event.getIntegerValueField(.eventTargetUnixProcessID), 123)
@@ -65,6 +65,19 @@ final class MouseScrollTests: XCTestCase {
                 }
                 XCTAssertEqual(total, reverse ? -30 : 30)
             }
+        }
+    }
+
+    @MainActor
+    func testSmoothWheelDoesNotHoldElasticDragAtPageBoundary() throws {
+        let original = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -3, wheel2: 0, wheel3: 0))
+        for delta: Int32 in [-30, -5, -1] {
+            let event = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: delta))
+            let native = try XCTUnwrap(NSEvent(cgEvent: event))
+            XCTAssertTrue(native.phase.isEmpty, "滚轮缓动不得模拟持续按住的触控板手势")
+            XCTAssertTrue(native.momentumPhase.isEmpty)
+            XCTAssertTrue(native.hasPreciseScrollingDeltas)
+            XCTAssertEqual(native.scrollingDeltaY, CGFloat(delta))
         }
     }
 
@@ -106,5 +119,44 @@ final class MouseScrollTests: XCTestCase {
         XCTAssertEqual(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1), -original.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
         XCTAssertEqual(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1), -original.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
         XCTAssertEqual(event.flags, .maskShift)
+    }
+}
+
+
+extension MouseScrollTests {
+    func testWheelInputBeforeEveryDisplayFrameDoesNotStarveAnimation() {
+        var animation = MouseScrollAnimation()
+        var emitted = 0
+        for index in 1...120 {
+            let frame = Double(index) / 120
+            animation.add(25, at: frame - 0.0001, duration: 0.35)
+            emitted += Int(animation.advance(to: frame))
+        }
+        XCTAssertGreaterThan(emitted, 2000, "连续滚轮输入不能不断重置起点，导致滚动期间停住、松手后冲出")
+        XCTAssertEqual(emitted + Int(animation.advance(to: 2)), 3000)
+    }
+
+    @MainActor
+    func testSmoothFramesHaveFreshIncreasingTimestamps() throws {
+        let original = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
+        original.timestamp = 1
+        let first = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: 4))
+        let second = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: 4))
+        XCTAssertGreaterThan(first.timestamp, original.timestamp)
+        XCTAssertGreaterThan(second.timestamp, first.timestamp, "每帧沿用旧输入时间会使接收应用合并或误判滚动节奏")
+    }
+}
+
+
+extension MouseScrollTests {
+    @MainActor
+    func testSmoothFrameUsesCurrentPointerInsteadOfWheelOrigin() throws {
+        let original = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
+        let cursor = try XCTUnwrap(CGEvent(source: nil)).location
+        original.location = CGPoint(x: cursor.x + 100, y: cursor.y + 100)
+        let frame = try XCTUnwrap(MouseScrollService.smoothEvent(from: original, x: 0, y: 4))
+        XCTAssertLessThan(hypot(frame.location.x - cursor.x, frame.location.y - cursor.y), 4,
+                          "缓动帧不能携带旧滚轮坐标，将正在移动的指针拉回")
+        XCTAssertEqual(original.location, CGPoint(x: cursor.x + 100, y: cursor.y + 100))
     }
 }

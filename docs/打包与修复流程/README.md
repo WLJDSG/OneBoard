@@ -6,6 +6,7 @@
 
 - 标准安装包只交付 `build/OneBoard.dmg`
 - DMG 内应包含 `OneBoard.app` 和 `Applications` 软链接
+- GPL 版本随 DMG 附带 `OneBoard-Source.tar.gz`，包含本次工作区项目源码、许可、依赖锁定文件、构建脚本和 SHA-256 清单；发布前核对源码与二进制同一批构建。依赖的获取方式和版本由构建脚本、Package.resolved、Cargo.lock 固定。
 - 不额外交付 `.app`、`.pkg`、zip 或其他安装产物，除非用户明确要求
 
 ## 标准打包命令

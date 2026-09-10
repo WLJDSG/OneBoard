@@ -37,33 +37,44 @@ struct MouseScrollConfiguration: Codable, Equatable {
 
 /// 有界缓动：累计目标距离，按实际经过时间输出差值，末帧补齐像素舍入余量。
 struct MouseScrollAnimation {
+    private struct Impulse {
+        let distance: Double
+        let started: Double
+        let duration: Double
+    }
     private(set) var remaining = 0.0
-    private var total = 0.0
+    private var impulses: [Impulse] = []
     private var emitted = 0.0
-    private var started = 0.0
-    private var duration = 0.35
 
     mutating func add(_ distance: Double, at time: Double, duration: Double) {
-        guard distance.isFinite, distance != 0 else { return }
-        // 反向时立即取消旧方向尾部，避免滚轮回拉仍向前滑动。
-        if remaining * distance < 0 { remaining = 0 }
-        total = min(20_000, max(-20_000, remaining + distance))
-        remaining = total
-        emitted = 0
-        started = time
-        self.duration = max(0.1, duration)
+        guard distance.isFinite, distance != 0, time.isFinite else { return }
+        // 每个刻度保持自己的时间起点；后来的刻度不能推迟已经在输出的缓动。
+        if remaining * distance < 0 { self = Self() }
+        let bounded = min(20_000, max(-20_000, remaining + distance)) - remaining
+        guard bounded != 0 else { return }
+        impulses.append(Impulse(distance: bounded, started: time,
+                                duration: duration.isFinite ? max(0.1, duration) : 0.35))
+        remaining += bounded
     }
 
     mutating func advance(to time: Double) -> Int32 {
-        guard remaining != 0 else { return 0 }
-        let progress = min(1, max(0, (time - started) / duration))
-        let target = total * (1 - pow(1 - progress, 3))
+        guard remaining != 0, time.isFinite else { return 0 }
+        var target = 0.0
+        var completed = 0.0
+        for impulse in impulses {
+            let progress = time >= impulse.started + impulse.duration ? 1 : max(0, (time - impulse.started) / impulse.duration)
+            target += impulse.distance * (1 - pow(1 - progress, 3))
+            if progress >= 1 { completed += impulse.distance }
+        }
         let delta = (target - emitted).rounded(.towardZero)
         emitted += delta
-        remaining = total - emitted
-        if progress >= 1 {
+        remaining -= delta
+        impulses.removeAll { time >= $0.started + $0.duration }
+        // 去掉已经结束的刻度，但保留尚未凑足一个像素的累计余量。
+        emitted -= completed
+        if impulses.isEmpty {
             let tail = remaining.rounded()
-            remaining = 0
+            self = Self()
             return Int32(delta + tail)
         }
         return Int32(delta)

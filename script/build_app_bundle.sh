@@ -45,9 +45,8 @@ chmod +x "$MACOS_DIR/OneBoard"
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
 mkdir -p "$RESOURCES_DIR/ThirdPartyNotices"
-cp "$ROOT_DIR/ThirdPartyNotices/CC-Switch-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/CC-Switch-LICENSE.txt"
-cp "$ROOT_DIR/ThirdPartyNotices/OpenSSL-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/OpenSSL-LICENSE.txt"
-cp "$ROOT_DIR/ThirdPartyNotices/LunarSwift-LICENSE.txt" "$RESOURCES_DIR/ThirdPartyNotices/LunarSwift-LICENSE.txt"
+cp "$ROOT_DIR"/ThirdPartyNotices/*.txt "$RESOURCES_DIR/ThirdPartyNotices/"
+cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
@@ -128,6 +127,8 @@ else
     echo "Missing LaunchAtLogin helper zip: $HELPER_ZIP" >&2
     exit 1
 fi
+
+bash "$ROOT_DIR/script/build_thaw_engine.sh" "$APP_DIR" "$ONEBOARD_CODESIGN_IDENTITY"
 
 echo "Signing with identity: $ONEBOARD_CODESIGN_IDENTITY"
 # 先签名扩展（必须在主应用之前）

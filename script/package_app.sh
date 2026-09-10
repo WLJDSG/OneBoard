@@ -13,6 +13,8 @@ rm -rf "$DMG_ROOT" "$DMG_PATH"
 mkdir -p "$DMG_ROOT"
 cp -R "$APP_DIR" "$DMG_ROOT/OneBoard.app"
 ln -s /Applications "$DMG_ROOT/Applications"
+python3 "$ROOT_DIR/script/package_source.py"
+cp "$BUILD_DIR/OneBoard-Source.tar.gz" "$DMG_ROOT/OneBoard-Source.tar.gz"
 
 # 创建可双击运行的卸载脚本
 UNINSTALL_CMD="$DMG_ROOT/卸载残留.command"

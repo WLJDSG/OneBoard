@@ -44,3 +44,8 @@ dist/
 # Temporary
 /tmp/
 .superpowers/
+
+# Vendored Thaw build recipe is part of corresponding source.
+!Vendor/Thaw/Thaw.xcodeproj/
+!Vendor/Thaw/Thaw.xcodeproj/**
+Vendor/Thaw/Thaw.xcodeproj/**/xcuserdata/

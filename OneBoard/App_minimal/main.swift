@@ -16,6 +16,7 @@ if CommandLine.arguments.contains("--import-cc-switch") {
 // 业务代码全部在 OneBoardKit 独立模块中
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+MainActor.assumeIsolated { ThawOrganizer.prepareForLaunch() }
 
 let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let calendarItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -23,11 +24,21 @@ let macItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLen
 statusItem.autosaveName = "OneBoard.Main"
 calendarItem.autosaveName = "OneBoard.Calendar"
 macItem.autosaveName = "OneBoard.MacStatus"
-let organizerToggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-let organizerDivider = NSStatusBar.system.statusItem(withLength: 1)
+// Thaw 先完成自己的偏好预初始化，再通过入口模块创建分隔项。
+// 保留 macOS 26 的入口模块创建约束，同时严格沿用上游创建时序。
+@MainActor
+final class OrganizerStatusItemFactory: NSObject {
+    private var items: [String: NSStatusItem] = [:]
+    @objc func createStatusItem(_ name: NSString) -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        items[name as String] = item
+        return item
+    }
+}
+let organizerFactory = MainActor.assumeIsolated { OrganizerStatusItemFactory() }
 MainActor.assumeIsolated {
-    MenuBarOrganizer.shared.configure(toggle: organizerToggle, divider: organizerDivider)
     MenuBarManager.shared.configure(statusItem: statusItem, calendarItem: calendarItem, macItem: macItem)
+    ThawOrganizer.shared.configure(main: statusItem, factory: organizerFactory)
 }
 
 let delegate = MainActor.assumeIsolated { AppDelegate() }

@@ -80,8 +80,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     @MainActor @objc private func handleClick() {
-        if MenuBarOrganizer.shared.preferences.enabled && NSApp.currentEvent?.type != .rightMouseUp {
-            MenuBarOrganizer.shared.togglePanel()
+        if ThawOrganizer.shared.enabled && NSApp.currentEvent?.type != .rightMouseUp {
+            ThawOrganizer.shared.togglePanel()
         } else { showMenu() }
     }
 
@@ -199,7 +199,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         macStatus.button?.toolTip = L10n.tr("Mac 状态")
         macStatus.button?.setAccessibilityLabel(L10n.tr("Mac 状态"))
         macStatus.button?.setAccessibilityIdentifier("OneBoard.MacStatus")
-        MenuBarOrganizerSystem.ownItems = [(statusItem, "OneBoard.Main", "OneBoard", "square.stack.3d.up"), (calendar, "OneBoard.Calendar", "OneBoard 日历", "calendar"), (macStatus, "OneBoard.MacStatus", "Mac 状态", "gauge.with.dots.needle.50percent")]
         updateCalendarStatusItemVisibility()
         updateMacStatusItemVisibility()
     }

@@ -73,7 +73,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // 文件与偏好服务检查不占用主线程；仅验证修复成功后刷新当前用户控制中心。
+        Task { @MainActor in
+            let repaired = await Task.detached(priority: .utility) { MenuBarStartupRecovery.run() }.value
+            guard repaired, !isTerminating else { return }
+            for controlCenter in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter") {
+                _ = controlCenter.terminate()
+            }
+        }
+
         print("[AppDelegate] OneBoard 启动完成")
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // 即使系统暂时不显示主图标，用户重新打开应用仍可进入设置。
+        SettingsWindowManager.shared.show()
+        return false
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
@@ -99,7 +114,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        MenuBarOrganizer.shared.stop()
+        ThawOrganizer.shared.stop()
         MouseScrollService.shared.stop()
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
@@ -151,6 +166,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
 
+        let settingsItem = NSMenuItem(title: L10n.tr("设置…"), action: #selector(handleSettingsFromMainMenu), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+
         let quitItem = NSMenuItem(
             title: "退出 OneBoard",
             action: #selector(handleQuitFromMainMenu),
@@ -170,6 +190,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(editItem)
         NSApp.mainMenu = mainMenu
         print("[AppDelegate] 隐藏主菜单已设置（Cmd+Q 修复）")
+    }
+
+    @objc private func handleSettingsFromMainMenu() {
+        SettingsWindowManager.shared.show()
     }
 
     @objc private func handleQuitFromMainMenu() {

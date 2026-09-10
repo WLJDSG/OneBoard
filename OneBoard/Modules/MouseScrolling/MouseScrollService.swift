@@ -20,7 +20,6 @@ final class MouseScrollService: NSObject, ObservableObject {
     private var targetWindow: CGWindowID?
     private var checkedPointer = CGPoint.zero
     private var pointerCheckedAt = 0.0
-    private var began = false
 
     func start() {
         guard observers.isEmpty else { return }
@@ -154,7 +153,9 @@ final class MouseScrollService: NSObject, ObservableObject {
             if configuration.reverse { Self.reverse(event) }
             return Unmanaged.passUnretained(event)
         }
-        let window = Self.windowAtPoint(event.location)
+        // 系统已给出目标窗口时直接复用，避免每个滚轮刻度同步枚举整个桌面。
+        let eventWindow = CGWindowID(exactly: event.getIntegerValueField(.mouseEventWindowUnderMousePointer))
+        let window = eventWindow.flatMap { $0 == 0 ? nil : $0 } ?? Self.windowAtPoint(event.location)
         if let original, original.flags != event.flags || targetPID != pid || targetWindow != window {
             cancelAnimation()
         }
@@ -205,8 +206,7 @@ final class MouseScrollService: NSObject, ObservableObject {
         let y = vertical.advance(to: now)
         let x = horizontal.advance(to: now)
         if x != 0 || y != 0 {
-            post(x: x, y: y, phase: began ? 2 : 1)
-            began = true
+            post(x: x, y: y)
         }
         if vertical.remaining == 0 && horizontal.remaining == 0 { cancelAnimation() }
     }
@@ -227,11 +227,17 @@ final class MouseScrollService: NSObject, ObservableObject {
     }
 
     /// 保留原事件设备字段；由会话层完成窗口路由，自身标记防止重复平滑。
-    static func smoothEvent(from original: CGEvent, x: Int32, y: Int32, phase: Int64) -> CGEvent? {
-        guard let event = original.copy() else { return nil }
+    static func smoothEvent(from original: CGEvent, x: Int32, y: Int32) -> CGEvent? {
+        guard let event = original.copy(), let cursor = CGEvent(source: nil)?.location else { return nil }
+        // 缓动期间指针可能已移动；会话层投递旧坐标会将指针反复拉回滚轮触发点。
+        // 每帧临近投递时读取当前位置，不复用 50ms 目标检查缓存。
+        event.location = cursor
+        // 一张物理事件会展开成多帧；每帧必须使用当前单调时间。
+        event.timestamp = DispatchTime.now().uptimeNanoseconds
         event.setIntegerValueField(.eventSourceUserData, value: eventMarker)
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        // 精确像素滚轮不伪装触控板拖拽，避免触底后缓动尾帧持续拉住弹性区域。
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: 0)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
         for (line, fixed, point, value): (CGEventField, CGEventField, CGEventField, Int32) in [
             (.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventPointDeltaAxis1, y),
@@ -245,9 +251,9 @@ final class MouseScrollService: NSObject, ObservableObject {
         return event
     }
 
-    private func post(x: Int32, y: Int32, phase: Int64) {
+    private func post(x: Int32, y: Int32) {
         guard let original, targetPID != nil,
-              let event = Self.smoothEvent(from: original, x: x, y: y, phase: phase) else { return }
+              let event = Self.smoothEvent(from: original, x: x, y: y) else { return }
         // 直接 postToPid 在当前 AppKit 接收链中可能吞掉全部事件。
         // 交回会话层完成窗口路由；handle 首先旁路自身标记，不会递归处理。
         event.post(tap: .cgSessionEventTap)
@@ -256,8 +262,6 @@ final class MouseScrollService: NSObject, ObservableObject {
     private func cancelAnimation() {
         displayLink?.invalidate()
         displayLink = nil
-        if began { post(x: 0, y: 0, phase: 4) }
-        began = false
         original = nil
         targetPID = nil
         targetWindow = nil

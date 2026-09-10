@@ -124,6 +124,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        window.identifier = NSUserInterfaceItemIdentifier("SettingsWindow")
         window.title = L10n.tr("OneBoard 设置")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -279,7 +280,7 @@ struct SettingsView: View {
         case .calendar:
             CalendarSettingsView()
         case .menuBarOrganizer:
-            MenuBarOrganizerSettingsView()
+            ThawOrganizerSettingsView()
         case .macStatus:
             MacStatusSettingsView()
         case .iCloud:
