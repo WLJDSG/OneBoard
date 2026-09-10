@@ -57,6 +57,13 @@ nonisolated struct DisplayIceBarConfiguration: Codable, Equatable {
         itemSpacingOffset: 0
     )
 
+    /// Fixed OneBoard presentation; legacy per-display values remain stored.
+    static let oneBoardConfiguration = DisplayIceBarConfiguration(
+        useIceBar: true, useThawBarForAlwaysHidden: true,
+        iceBarLocation: .iceIcon, alwaysShowHiddenItems: false,
+        iceBarLayout: .horizontal, gridColumns: 4, itemSpacingOffset: 0
+    )
+
     /// Returns a new configuration with the `useIceBar` flag replaced.
     func withUseIceBar(_ value: Bool) -> DisplayIceBarConfiguration {
         DisplayIceBarConfiguration(

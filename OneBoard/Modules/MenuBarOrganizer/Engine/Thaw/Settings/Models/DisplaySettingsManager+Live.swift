@@ -241,7 +241,7 @@ extension DisplaySettingsManager {
     ///
     /// Internal rather than private because `configurations`'s `didSet` —
     /// which stays in the measured file — re-derives spacing through it.
-    func applyActiveDisplaySpacing(reason: String) {
+    func applyActiveDisplaySpacing(reason: String, confirmed: Bool = false) {
         guard let appState else { return }
         let desired = activeDisplaySpacingOffset
         // A display transition can fire the relaunch wave with no warning.
@@ -251,12 +251,27 @@ extension DisplaySettingsManager {
         // so the next genuine transition re-prompts. The in-pane Apply and
         // global broadcast carry their own confirmations, so only the
         // automatic path is gated here.
-        if reason == "screenParametersChanged",
+        if reason == "screenParametersChanged", !confirmed,
            confirmSpacingRelaunch,
-           appState.spacingManager.willRelaunch(forOffset: desired),
-           !presentSpacingRelaunchConfirmation()
+           appState.spacingManager.willRelaunch(forOffset: desired)
         {
-            diagLog.info("User declined the spacing relaunch confirmation for a display transition; skipping apply")
+            guard spacingConfirmation == nil else { return }
+            let displayUUID = Bridging.getActiveMenuBarDisplayUUID()
+            let confirmation = SpacingRelaunchConfirmation { [weak self] apply, suppress in
+                guard let self else { return }
+                self.spacingConfirmation = nil
+                guard apply else { return }
+                // Approval belongs only to the display and value the user saw.
+                guard displayUUID == Bridging.getActiveMenuBarDisplayUUID(),
+                      desired == self.activeDisplaySpacingOffset else {
+                    self.applyActiveDisplaySpacing(reason: reason)
+                    return
+                }
+                if suppress { self.confirmSpacingRelaunch = false }
+                self.applyActiveDisplaySpacing(reason: reason, confirmed: true)
+            }
+            spacingConfirmation = confirmation
+            confirmation.show()
             return
         }
         let previousAppliedUUID = lastAppliedActiveDisplayUUID
@@ -304,25 +319,52 @@ extension DisplaySettingsManager {
         }
     }
 
-    /// Presents an app-modal confirmation before a display transition fires
-    /// the relaunch wave. Returns true when the user approves the relaunch,
-    /// false when they cancel. Runs modally so it surfaces even with the
-    /// Settings window closed; ticking the suppression checkbox while pressing
-    /// Apply turns confirmSpacingRelaunch off so future transitions apply
-    /// silently. Cancelling never changes that setting.
-    private func presentSpacingRelaunchConfirmation() -> Bool {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+}
+
+/// An ordinary window keeps screenshot shortcuts and their async work available.
+/// Applying remains explicit; closing the window is equivalent to Cancel.
+@MainActor
+final class SpacingRelaunchConfirmation: NSObject, NSWindowDelegate {
+    private let alert = NSAlert()
+    private var completion: ((Bool, Bool) -> Void)?
+
+    init(completion: @escaping (Bool, Bool) -> Void) {
+        self.completion = completion
+        super.init()
         alert.messageText = String(localized: "Apply menu bar spacing change?")
-        alert.informativeText = String(localized: "When a display transition requires Thaw to apply a different menu bar spacing, Thaw relaunches apps with menu bar items. Relaunching apps may cause unsaved input, progress, or transient app state to be lost.")
-        alert.addButton(withTitle: String(localized: "Apply"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        let message = String(localized: "When a display transition requires Thaw to apply a different menu bar spacing, Thaw relaunches apps with menu bar items. Relaunching apps may cause unsaved input, progress, or transient app state to be lost.")
+        alert.informativeText = EmbeddedHost.runtime == nil ? message : message.replacingOccurrences(of: "Thaw", with: "OneBoard")
+        if EmbeddedHost.runtime != nil { alert.icon = NSApp.applicationIconImage }
+        let apply = alert.addButton(withTitle: String(localized: "Apply"))
+        apply.target = self
+        apply.action = #selector(applyChange)
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        cancel.target = self
+        cancel.action = #selector(cancelChange)
+        cancel.keyEquivalent = "\u{1b}"
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = String(localized: "Don't ask again")
-        let apply = alert.runModal() == .alertFirstButtonReturn
-        if apply, alert.suppressionButton?.state == .on {
-            confirmSpacingRelaunch = false
-        }
-        return apply
+        alert.window.delegate = self
+    }
+
+    func show() {
+        alert.layout()
+        alert.window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func applyChange() { finish(apply: true) }
+    @objc private func cancelChange() { finish(apply: false) }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        finish(apply: false)
+        return false
+    }
+
+    private func finish(apply: Bool) {
+        guard let completion else { return }
+        self.completion = nil
+        alert.window.orderOut(nil)
+        completion(apply, apply && alert.suppressionButton?.state == .on)
     }
 }

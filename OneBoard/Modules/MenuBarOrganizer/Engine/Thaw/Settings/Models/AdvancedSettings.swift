@@ -16,6 +16,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class AdvancedSettings {
+    /// Reapply after loading a legacy profile so removed controls cannot reactivate.
+    func applyOneBoardPolicy() {
+        guard EmbeddedHost.runtime != nil else { return }
+        enableAlwaysHiddenSection = true
+        useOptionClickToShowAlwaysHiddenSection = true
+        useDoubleClickToShowAlwaysHiddenSection = false
+        sectionDividerStyle = .line
+        iconRefreshInterval = Defaults.DefaultValue.iconRefreshInterval
+    }
+
     /// A Boolean value that indicates whether the always-hidden section
     /// is enabled.
     var enableAlwaysHiddenSection = Defaults.DefaultValue.enableAlwaysHiddenSection {

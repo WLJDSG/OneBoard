@@ -42,6 +42,8 @@ struct MenuBarLayoutSettingsPane: View {
             missingScreenRecordingPermissions
         } else if appState.menuBarManager.isMenuBarHiddenBySystemUserDefaults {
             cannotArrange
+        } else if embedded {
+            embeddedEditor
         } else {
             IceForm {
                 layoutBarsSection
@@ -74,6 +76,31 @@ struct MenuBarLayoutSettingsPane: View {
             ) { _ in
                 displayTitleRefreshToken &+= 1
             }
+        }
+    }
+
+    private var embeddedEditor: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("图标整理").font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 12)
+                if let name = editingDisplayName {
+                    Text("当前显示器：\(name)")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Text("拖动图标，调整顺序或移到另一组。")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+            layoutBars
+        }
+        .padding(20)
+        .background(EmbeddedSettingsStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.05)))
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            displayTitleRefreshToken &+= 1
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            displayTitleRefreshToken &+= 1
         }
     }
 
@@ -247,8 +274,9 @@ struct MenuBarLayoutSettingsPane: View {
     }
 
     private var layoutBars: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: embedded ? 0 : 20) {
             ForEach(MenuBarSection.Name.allCases, id: \.self) { section in
+                if embedded { Divider() }
                 layoutBar(for: section)
             }
         }
@@ -371,9 +399,15 @@ struct MenuBarLayoutSettingsPane: View {
                 .font(.title2)
 
             Button {
-                appState.navigationState.settingsNavigationIdentifier = .advanced
+                if embedded {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } else {
+                    appState.navigationState.settingsNavigationIdentifier = .advanced
+                }
             } label: {
-                Text("Go to Advanced Settings")
+                Text(embedded ? "打开屏幕录制权限设置" : "Go to Advanced Settings")
             }
             .buttonStyle(.link)
         }
@@ -385,6 +419,20 @@ struct MenuBarLayoutSettingsPane: View {
             let section = appState.menuBarManager.section(withName: name),
             section.isEnabled
         {
+            if embedded {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 24) {
+                        embeddedSectionLabel(name).frame(width: 140, alignment: .leading)
+                        LayoutBar(imageCache: appState.imageCache, section: name)
+                            .frame(minWidth: 240)
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        embeddedSectionLabel(name)
+                        LayoutBar(imageCache: appState.imageCache, section: name)
+                    }
+                }
+                .padding(.vertical, 20)
+            } else {
             VStack(alignment: .leading) {
                 Text(name.localized)
                     .font(.headline)
@@ -395,6 +443,21 @@ struct MenuBarLayoutSettingsPane: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 8)
                 }
                 LayoutBar(imageCache: appState.imageCache, section: name)
+            }
+            }
+        }
+    }
+
+    private func embeddedSectionLabel(_ name: MenuBarSection.Name) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name == .visible ? "常驻图标" : name == .hidden ? "收起的图标" : "永久隐藏")
+                .font(.system(size: 13, weight: .semibold))
+            Text(name == .visible ? "始终显示在菜单栏" : name == .hidden ? "点击菜单栏管理图标后显示" : "普通展开时不显示")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if name == .alwaysHidden {
+                Text("⌥ 点击管理图标可查看")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
     }

@@ -2,6 +2,38 @@
 import AppKit
 
 enum MenuBarGlyphAppearance {
+    /// Captures include the status-window padding. Trim only transparent margins,
+    /// leaving the actual pixels (including colored artwork and weak Wi-Fi arcs) intact.
+    nonisolated static func trimmingTransparentMargins(_ image: CGImage) -> CGImage {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return image }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            for x in 0..<width where bytes[(y * width + x) * 4 + 3] > 0 {
+                minX = min(minX, x); maxX = max(maxX, x)
+                minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return image }
+        // Retain a small transparent edge for antialiasing and template classification.
+        let left = max(0, minX - 2), top = max(0, minY - 2)
+        let right = min(width, maxX + 3), bottom = min(height, maxY + 3)
+        return image.cropping(to: CGRect(x: left, y: top, width: right - left, height: bottom - top)) ?? image
+    }
+
+    nonisolated static func presentationSize(for size: CGSize) -> CGSize {
+        let ratio = size.width / max(1, size.height)
+        let height: CGFloat = ratio > 3 ? 16 : 22
+        let scale = min(height / max(1, size.height), 220 / max(1, size.width))
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
     /// Wi-Fi uses translucent signal arcs. Keep their relative strengths while
     /// allowing the host to draw a legible foreground in either appearance.
     nonisolated static func wifiTemplateMask(_ image: CGImage) -> CGImage? {

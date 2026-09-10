@@ -949,6 +949,10 @@ final class MenuBarItemManager {
 
     /// Loads the persisted placement preference for newly detected menu bar items.
     private func loadNewItemsPlacementPreference() {
+        if EmbeddedHost.runtime != nil {
+            newItemsPlacement = NewItemsPlacement(sectionKey: sectionKey(for: .visible), anchorIdentifier: nil, relation: .sectionDefault)
+            return
+        }
         if let data = Defaults.data(forKey: .newItemsPlacementData),
            let stored = try? JSONDecoder().decode(NewItemsPlacement.self, from: data)
         {
@@ -1334,6 +1338,7 @@ final class MenuBarItemManager {
         section: MenuBarSection.Name,
         arrangedViews: [LayoutBarArrangedView]
     ) {
+        guard EmbeddedHost.runtime == nil else { return }
         let resolvedSection: MenuBarSection.Name = if section == .alwaysHidden, appState?.settings.advanced.enableAlwaysHiddenSection != true {
             .hidden
         } else {
@@ -1410,6 +1415,7 @@ final class MenuBarItemManager {
     /// the clock-side edge of the section; the spot users reach first
     /// when they expand the hidden section.
     func applyNewItemsPlacement(_ placement: NewItemsPlacement) {
+        guard EmbeddedHost.runtime == nil else { return }
         let preferredSection = sectionName(for: placement.sectionKey) ?? .hidden
         let alwaysHiddenDisabled = appState?.settings.advanced.enableAlwaysHiddenSection != true
         let clampedToHidden = preferredSection == .alwaysHidden && alwaysHiddenDisabled

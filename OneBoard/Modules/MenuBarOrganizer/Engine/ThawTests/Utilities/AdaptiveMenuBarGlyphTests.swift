@@ -36,4 +36,37 @@ final class AdaptiveMenuBarGlyphTests: XCTestCase {
         XCTAssertNil(MenuBarGlyphAppearance.wifiTemplateMask(try image([0,0,0,0, 255,0,0,255, 255,255,255,255])))
         XCTAssertNil(MenuBarGlyphAppearance.wifiTemplateMask(try image([255,255,255,255, 255,255,255,255, 255,255,255,255])))
     }
+    func testTransparentCapturePaddingIsTrimmedWithoutChangingArtwork() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 80, height: 60,
+            bitsPerComponent: 8, bytesPerRow: 320, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.red.cgColor)
+        context.fill(CGRect(x: 30, y: 20, width: 20, height: 20))
+        let cropped = MenuBarGlyphAppearance.trimmingTransparentMargins(try XCTUnwrap(context.makeImage()))
+        XCTAssertEqual(cropped.width, 24)
+        XCTAssertEqual(cropped.height, 24)
+        XCTAssertFalse(MenuBarGlyphAppearance.isNeutralGlyph(cropped))
+        let size = MenuBarGlyphAppearance.presentationSize(for: CGSize(width: cropped.width, height: cropped.height))
+        XCTAssertEqual(size, CGSize(width: 22, height: 22))
+    }
+
+    func testOpaqueAndEmptyCapturesKeepTheirBounds() throws {
+        for alpha: CGFloat in [0, 1] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 80, height: 60,
+                bitsPerComponent: 8, bytesPerRow: 320, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(NSColor.black.withAlphaComponent(alpha).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 80, height: 60))
+            let result = MenuBarGlyphAppearance.trimmingTransparentMargins(try XCTUnwrap(context.makeImage()))
+            XCTAssertEqual(result.width, 80)
+            XCTAssertEqual(result.height, 60)
+        }
+    }
+
+    func testWideStatusTextKeepsAspectRatioAndReadableHeight() {
+        let size = MenuBarGlyphAppearance.presentationSize(for: CGSize(width: 120, height: 16))
+        XCTAssertEqual(size.height, 16)
+        XCTAssertEqual(size.width / size.height, 7.5)
+    }
+
 }

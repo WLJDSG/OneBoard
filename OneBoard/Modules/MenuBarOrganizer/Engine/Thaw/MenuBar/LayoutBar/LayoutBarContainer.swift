@@ -73,6 +73,19 @@ final class LayoutBarContainer: NSView {
         }
     }
 
+    let wrapsItems: Bool
+    var wrappingWidth: CGFloat = 400 {
+        didSet {
+            guard wrappingWidth != oldValue else { return }
+            shouldAnimateNextLayoutPass = false
+            layoutArrangedViews()
+        }
+    }
+
+    var wrappedArrangement: MenuBarFlowGeometry.Result {
+        MenuBarFlowGeometry.arrange(sizes: arrangedViews.map(\.frame.size), maxWidth: wrappingWidth, spacing: 12, rowSpacing: 12)
+    }
+
     private var cancellables = Set<AnyCancellable>()
 
     /// Task observing `AdvancedSettings.enableAlwaysHiddenSection`, which is
@@ -101,7 +114,8 @@ final class LayoutBarContainer: NSView {
     /// - Parameters:
     ///   - appState: The shared app state instance.
     ///   - section: The section whose items are represented.
-    init(appState: AppState, section: MenuBarSection.Name) {
+    init(appState: AppState, section: MenuBarSection.Name, wrapsItems: Bool = false) {
+        self.wrapsItems = wrapsItems
         self.appState = appState
         self.section = section
         super.init(frame: .zero)
@@ -241,6 +255,19 @@ final class LayoutBarContainer: NSView {
             view.hasContainer = false
         }
 
+        if wrapsItems {
+            let result = wrappedArrangement
+            for (view, rect) in zip(arrangedViews, result.frames) {
+                if view.superview !== self { addSubview(view); view.hasContainer = true }
+                // Drag feedback follows the pointer immediately; do not animate layout constraints.
+                view.setFrameOrigin(CGPoint(x: rect.minX, y: result.size.height - rect.maxY))
+            }
+            widthConstraint.constant = wrappingWidth
+            heightConstraint.constant = max(28, result.size.height)
+            superview?.invalidateIntrinsicContentSize()
+            return
+        }
+
         // retain the previous view on each iteration; use its frame
         // to calculate the x coordinate of the next view's origin
         var previous: NSView?
@@ -316,7 +343,7 @@ final class LayoutBarContainer: NSView {
                 newViews.append(view)
             }
         }
-        if let badgeIndex {
+        if let badgeIndex, !wrapsItems {
             let badgeView = arrangedViews.first(where: { $0.isNewItemsBadge }) ?? LayoutBarNewItemsBadgeView()
             badgeView.averageColorInfo = appState.menuBarManager.averageColorInfo
             let insertionIndex = badgeIndex.clamped(to: newViews.startIndex ... newViews.endIndex)
@@ -379,7 +406,7 @@ final class LayoutBarContainer: NSView {
                 return .move
             }
             guard
-                let destinationView = arrangedView(nearestTo: draggingLocation.x, excludingBadge: excludeBadge),
+                let destinationView = arrangedView(nearestTo: draggingLocation, excludingBadge: excludeBadge),
                 destinationView !== sourceView,
                 // don't rearrange if destination is disabled
                 destinationView.isEnabled,
@@ -393,7 +420,7 @@ final class LayoutBarContainer: NSView {
             // view to trigger a swap
             let midX = destinationView.frame.midX
             let offset = destinationView.frame.width / 2
-            if !((midX - offset) ... (midX + offset)).contains(draggingLocation.x),
+            if !wrapsItems, !((midX - offset) ... (midX + offset)).contains(draggingLocation.x),
                sourceView.oldContainerInfo?.container === self
             {
                 return .move
@@ -452,6 +479,15 @@ final class LayoutBarContainer: NSView {
     ///   - excludingBadge: If `true`, the New Items badge is excluded from
     ///     consideration. Use this when dragging regular items to prevent
     ///     them from swapping with the badge.
+    func arrangedView(nearestTo point: CGPoint, excludingBadge: Bool = false) -> LayoutBarArrangedView? {
+        guard wrapsItems else { return arrangedView(nearestTo: point.x, excludingBadge: excludingBadge) }
+        let candidates = arrangedViews.filter { !excludingBadge || !$0.isNewItemsBadge }
+        // Choose the row first, then the icon. Identical x positions on different rows
+        // must not send a drop back to the first row.
+        guard let index = MenuBarFlowGeometry.nearestIndex(to: point, frames: candidates.map(\.frame)) else { return nil }
+        return candidates[index]
+    }
+
     func arrangedView(nearestTo xPosition: CGFloat, excludingBadge: Bool = false) -> LayoutBarArrangedView? {
         let candidates = excludingBadge ? arrangedViews.filter { !$0.isNewItemsBadge } : arrangedViews
         return candidates.min { view1, view2 in

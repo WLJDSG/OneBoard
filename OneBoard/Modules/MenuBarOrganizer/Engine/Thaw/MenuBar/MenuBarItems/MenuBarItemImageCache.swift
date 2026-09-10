@@ -113,6 +113,12 @@ final class MenuBarItemImageCache: @unchecked Sendable {
             return image
         }
 
+        /// Settings and the expanded shelf size the visible glyph, not its status window.
+        func presentationImage(for tag: MenuBarItemTag) -> NSImage {
+            let cropped = MenuBarGlyphAppearance.trimmingTransparentMargins(cgImage)
+            return CapturedImage(cgImage: cropped, scale: scale).appearanceAdaptiveImage(for: tag)
+        }
+
         /// Returns whether two optional captured images have equivalent visual content.
         ///
         /// Uses pointer equality on `CGImage` as a fast path, falling back to
@@ -356,6 +362,7 @@ final class MenuBarItemImageCache: @unchecked Sendable {
     @MainActor
     func markSettingsPaneOpened() {
         isSettingsPaneOpen = true
+        startLiveRefreshIfNeeded()
     }
 
     /// Marks that the MenuBarLayoutSettingsPane has been closed.
@@ -365,6 +372,7 @@ final class MenuBarItemImageCache: @unchecked Sendable {
     @MainActor
     func markSettingsPaneClosed() {
         isSettingsPaneOpen = false
+        startLiveRefreshIfNeeded()
     }
 
     // MARK: Disk Persistence
@@ -710,6 +718,7 @@ final class MenuBarItemImageCache: @unchecked Sendable {
 
     /// Returns whether any visible surface currently needs live item captures.
     private func hasVisibleCaptureConsumer(nav: NavigationStateSnapshot) -> Bool {
+        if EmbeddedHost.runtime != nil, isSettingsPaneOpen { return true }
         if nav.isIceBarPresented || nav.isSearchPresented {
             return true
         }
@@ -825,8 +834,8 @@ final class MenuBarItemImageCache: @unchecked Sendable {
 
             // Determine which sections to refresh based on what's visible
             let sections: [MenuBarSection.Name]
-            let isLayoutPane = nav.isSettingsPresented
-                && nav.settingsNavigationIdentifier == .menuBarLayout
+            let isLayoutPane = (EmbeddedHost.runtime != nil && isSettingsPaneOpen)
+                || (nav.isSettingsPresented && nav.settingsNavigationIdentifier == .menuBarLayout)
             // The Hotkeys pane only needs item icons while its per-item list
             // disclosure is expanded.
             let isHotkeyListVisible = nav.isSettingsPresented
@@ -2006,7 +2015,7 @@ final class MenuBarItemImageCache: @unchecked Sendable {
 
         var sectionsNeedingDisplay = [MenuBarSection.Name]()
 
-        if navSnapshot.isSettingsPresented || navSnapshot.isSearchPresented {
+        if (EmbeddedHost.runtime != nil && isSettingsPaneOpen) || navSnapshot.isSettingsPresented || navSnapshot.isSearchPresented {
             sectionsNeedingDisplay = MenuBarSection.Name.allCases
         } else if navSnapshot.isIceBarPresented, let section = appState.menuBarManager.iceBarPanel
             .currentSection

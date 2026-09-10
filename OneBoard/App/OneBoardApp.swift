@@ -204,7 +204,7 @@ struct SettingsView: View {
                         Text(selectedSettingsTab.title)
                             .font(.system(size: 24, weight: .semibold))
                         if selectedSettingsTab == .menuBarOrganizer {
-                            Text("整理图标，自定义展开方式")
+                            Text("隐藏不常用的图标，让菜单栏更清爽")
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                     }

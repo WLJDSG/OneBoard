@@ -1695,6 +1695,11 @@ nonisolated enum LayoutSolver {
         if title.contains(".Spacer.") {
             return false
         }
+        // The embedded host owns two additional status items. They are not
+        // section controls, but their saved placement must survive startup.
+        if title == "OneBoard.Calendar" || title == "OneBoard.MacStatus" {
+            return false
+        }
         return ControlItem.Identifier(rawValue: title) == nil
     }
 

@@ -17,6 +17,14 @@ import Testing
 /// either landed keep their damaged layout forever. This is the heal.
 @Suite("Pruned section order")
 struct PrunedSectionOrderTests {
+    @Test("Embedded host status positions survive startup pruning")
+    func preservesHostStatusPositions() {
+        let own = MenuBarItemTag.Namespace.thaw.description
+        let order = ["\(own):OneBoard.MacStatus", "\(own):OneBoard.Calendar", "\(own):OneBoard.Main", "com.apple.controlcenter:Bluetooth"]
+        #expect(LayoutSolver.prunedSectionOrder(["visible": order])["visible"] == order)
+        #expect(LayoutSolver.prunedSectionOrder(["visible": ["\(own):WiFi"]])["visible"] == [])
+    }
+
     // MARK: Provisional-identity duplicates (#788)
 
     /// The reporter's exact pair: BetterTouchTool's item saved once under its

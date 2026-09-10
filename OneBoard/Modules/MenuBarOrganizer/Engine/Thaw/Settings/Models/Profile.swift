@@ -87,6 +87,7 @@ nonisolated struct GeneralSettingsSnapshot: Codable {
             settings.rehideStrategy = strategy
         }
         settings.rehideInterval = rehideInterval
+        settings.applyOneBoardPolicy()
     }
 }
 
@@ -178,6 +179,7 @@ nonisolated struct AdvancedSettingsSnapshot: Codable {
         settings.searchIncludeHidden = searchIncludeHidden
         settings.searchIncludeAlwaysHidden = searchIncludeAlwaysHidden
         settings.moveCursorToRevealedItem = moveCursorToRevealedItem
+        settings.applyOneBoardPolicy()
     }
 
     enum CodingKeys: String, CodingKey {

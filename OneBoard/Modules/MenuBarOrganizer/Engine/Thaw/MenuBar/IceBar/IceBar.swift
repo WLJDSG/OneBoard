@@ -354,7 +354,6 @@ private final class IceBarHostingView: NSHostingView<IceBarContentView> {
 // MARK: - IceBarContentView
 
 private struct IceBarContentView: View {
-    @AppStorage("OneBoard.ExpandedBarStyle", store: Defaults.store) private var embeddedBarStyle = EmbeddedBarStyle.rounded.rawValue
     let appState: AppState
     @Environment(\.colorScheme) private var colorScheme
     let colorManager: IceBarColorManager
@@ -464,7 +463,7 @@ private struct IceBarContentView: View {
 
     private var clipShape: some InsettableShape {
         if EmbeddedHost.runtime != nil {
-            RoundedRectangle(cornerRadius: EmbeddedBarStyle(rawValue: embeddedBarStyle)?.cornerRadius(height: contentHeight) ?? contentHeight / 4)
+            RoundedRectangle(cornerRadius: 10)
         } else if configuration.hasRoundedShape {
             RoundedRectangle(cornerRadius: contentHeight / 2, style: .circular)
         } else {
@@ -475,7 +474,9 @@ private struct IceBarContentView: View {
     var body: some View {
         ZStack {
             Group {
-                if layout == .horizontal {
+                if EmbeddedHost.runtime != nil {
+                    content
+                } else if layout == .horizontal {
                     content.frame(height: contentHeight)
                 } else {
                     content.frame(height: min(totalContentHeight, maxContentHeight))
@@ -498,7 +499,7 @@ private struct IceBarContentView: View {
         }
         .padding(5)
         .frame(maxWidth: screen.frame.width)
-        .fixedSize(horizontal: true, vertical: layout == .horizontal)
+        .fixedSize(horizontal: true, vertical: EmbeddedHost.runtime != nil || layout == .horizontal)
         .onAppear {
             Self.diagLog.notice("""
             IceBarContentView appeared: \
@@ -621,6 +622,20 @@ private struct IceBarContentView: View {
             }
         } else {
             let isLightBackground = EmbeddedHost.runtime != nil ? colorScheme == .light : colorManager.colorInfo?.isBright(for: screen) == true
+            if EmbeddedHost.runtime != nil {
+                MenuBarFlowLayout(maxWidth: min(560, screen.visibleFrame.width - 40), spacing: 4, rowSpacing: 6) {
+                    ForEach(items, id: \.windowID) { item in
+                        IceBarItemView(
+                            imageCache: imageCache, itemManager: itemManager,
+                            menuBarManager: menuBarManager, item: item, section: section,
+                            displayID: screen.displayID, maxHeight: itemMaxHeight,
+                            hasRoundedShape: true, tooltipDelay: appState.settings.advanced.tooltipDelay,
+                            isLightBackground: isLightBackground
+                        )
+                    }
+                }
+                .padding(8)
+            } else {
             switch layout {
             case .horizontal:
                 ScrollView(.horizontal) {
@@ -717,6 +732,7 @@ private struct IceBarContentView: View {
                     scrollIndicatorsFlashTrigger += 1
                 }
             }
+            }
         }
     }
 }
@@ -724,6 +740,7 @@ private struct IceBarContentView: View {
 // MARK: - IceBarItemView
 
 private struct IceBarItemView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let diagLog = DiagLog(category: "IceBar.ItemView")
 
     let imageCache: MenuBarItemImageCache
@@ -822,7 +839,7 @@ private struct IceBarItemView: View {
         guard let cachedImage = imageCache.images[item.tag] else {
             return nil
         }
-        return EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage(for: item.tag) : cachedImage.nsImage
+        return EmbeddedHost.runtime != nil ? cachedImage.presentationImage(for: item.tag) : cachedImage.nsImage
     }
 
     private func targetSize(for image: NSImage) -> CGSize {
@@ -841,6 +858,9 @@ private struct IceBarItemView: View {
         // MacBook Pro where the captured item height can be smaller than the
         // IceBar's content height derived from the full notch-area menu bar).
         let scale = maxHeight / intrinsic.height
+        if EmbeddedHost.runtime != nil {
+            return MenuBarGlyphAppearance.presentationSize(for: intrinsic)
+        }
         return CGSize(width: intrinsic.width * scale, height: maxHeight)
     }
 
@@ -852,6 +872,7 @@ private struct IceBarItemView: View {
                 .antialiased(true)
                 .resizable()
                 .frame(width: size.width, height: size.height)
+                .frame(minWidth: EmbeddedHost.runtime != nil ? 32 : nil, minHeight: EmbeddedHost.runtime != nil ? 32 : nil)
                 .background {
                     RoundedRectangle(cornerRadius: pillCornerRadius, style: hasRoundedShape ? .circular : .continuous)
                         .fill((isLightBackground ? Color.black : Color.white).opacity(isHovered ? 0.15 : 0))
@@ -869,7 +890,7 @@ private struct IceBarItemView: View {
                         }
                     )
                 }
-                .animation(.easeInOut(duration: 0.15), value: isHovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isHovered)
                 .accessibilityLabel(item.displayName)
                 .accessibilityAction(named: "left click", leftClickAction)
                 .accessibilityAction(named: "right click", rightClickAction)
@@ -949,7 +970,7 @@ private struct IceBarItemClickView: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) {
             super.mouseEntered(with: event)
-            tooltipController.scheduleShow(delay: tooltipDelay)
+            if EmbeddedHost.runtime == nil { tooltipController.scheduleShow(delay: tooltipDelay) }
             onHover(true)
         }
 

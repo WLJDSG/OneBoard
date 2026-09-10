@@ -44,13 +44,22 @@ final class LayoutBarPaddingView: NSView {
     /// - Parameters:
     ///   - appState: The shared app state instance.
     ///   - section: The section whose items are represented.
-    init(appState: AppState, section: MenuBarSection.Name) {
-        self.container = LayoutBarContainer(appState: appState, section: section)
+    init(appState: AppState, section: MenuBarSection.Name, wrapsItems: Bool = false) {
+        self.container = LayoutBarContainer(appState: appState, section: section, wrapsItems: wrapsItems)
 
         super.init(frame: .zero)
 
         addSubview(container)
         self.translatesAutoresizingMaskIntoConstraints = false
+
+        if wrapsItems {
+            NSLayoutConstraint.activate([
+                container.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                container.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
+            registerForDraggedTypes([.layoutBarItem])
+            return
+        }
 
         let leadingInsetConstraint = leadingAnchor.constraint(lessThanOrEqualTo: container.leadingAnchor, constant: -7.5)
         self.containerLeadingInsetConstraint = leadingInsetConstraint
@@ -70,6 +79,27 @@ final class LayoutBarPaddingView: NSView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func wrappedSize(for width: CGFloat) -> CGSize {
+        // SwiftUI probes with infinity when finding a flexible view's ideal size.
+        // Measurement must be pure: never write a probe into Auto Layout constraints.
+        let finiteWidth = MenuBarFlowGeometry.finiteWidth(width)
+        let result = MenuBarFlowGeometry.arrange(
+            sizes: arrangedViews.map(\.frame.size), maxWidth: max(1, finiteWidth - 24),
+            spacing: 12, rowSpacing: 12
+        )
+        return CGSize(width: finiteWidth, height: max(56, result.size.height + 24))
+    }
+
+    override var intrinsicContentSize: NSSize {
+        guard container.wrapsItems else { return super.intrinsicContentSize }
+        return CGSize(width: NSView.noIntrinsicMetric, height: max(56, container.wrappedArrangement.size.height + 24))
+    }
+
+    override func layout() {
+        super.layout()
+        if container.wrapsItems { container.wrappingWidth = max(1, bounds.width - 24) }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -814,6 +844,7 @@ final class LayoutBarPaddingView: NSView {
 
     private func updateNotchPresentation() {
         guard
+            !container.wrapsItems,
             container.section == .visible,
             let screen = NSScreen.screenWithActiveMenuBar ?? NSScreen.main,
             screen.hasNotch,

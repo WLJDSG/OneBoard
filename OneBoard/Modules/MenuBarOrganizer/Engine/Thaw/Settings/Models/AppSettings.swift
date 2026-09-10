@@ -46,5 +46,7 @@ final class AppSettings {
         general.performSetup(with: appState)
         hotkeys.performSetup(with: appState)
         displaySettings.performSetup(with: appState)
+        general.applyOneBoardPolicy()
+        advanced.applyOneBoardPolicy()
     }
 }

@@ -16,6 +16,19 @@ import SwiftUI
 @Observable
 final class GeneralSettings {
     private let diagLog = DiagLog(category: "GeneralSettings")
+    /// Reapply after loading a legacy profile so removed controls cannot reactivate.
+    func applyOneBoardPolicy() {
+        guard EmbeddedHost.runtime != nil else { return }
+        showOnClick = false
+        showOnDoubleClick = false
+        showOnHover = false
+        showOnScroll = false
+        autoRehide = true
+        rehideStrategy = .smart
+        rehideInterval = Defaults.DefaultValue.rehideInterval
+        iceBarLocationOnHotkey = false
+    }
+
     /// A Boolean value that indicates whether the Ice icon
     /// should be shown.
     var showIceIcon = Defaults.DefaultValue.showIceIcon {
@@ -244,6 +257,8 @@ final class GeneralSettings {
     /// Handles settings changed externally via Settings URI scheme.
     private func handleExternalSettingsChange(_ change: ExternalSettingsChange) {
         let key = change.key
+        if EmbeddedHost.runtime != nil,
+           ["showOnClick", "showOnDoubleClick", "showOnHover", "showOnScroll", "autoRehide", "rehideStrategy", "iceBarLocationOnHotkey"].contains(key) { return }
 
         // Handle boolean values
         if let boolValue = change.boolValue {

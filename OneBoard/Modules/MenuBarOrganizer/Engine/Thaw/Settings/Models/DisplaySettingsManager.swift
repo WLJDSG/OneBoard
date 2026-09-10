@@ -24,6 +24,9 @@ final class DisplaySettingsManager {
     @ObservationIgnored
     let diagLog = DiagLog(category: "DisplaySettingsManager")
 
+    @ObservationIgnored
+    var spacingConfirmation: SpacingRelaunchConfirmation?
+
     /// Per-display configurations, keyed by display UUID string.
     ///
     /// `didSet` both persists the new value and re-derives the active
@@ -582,15 +585,15 @@ final class DisplaySettingsManager {
     /// spacing to the system default.
     func configuration(for displayID: CGDirectDisplayID) -> DisplayIceBarConfiguration {
         guard let uuid = Bridging.getDisplayUUIDString(for: displayID) else {
-            return globalConfiguration
+            return effectiveConfiguration(globalConfiguration)
         }
-        return configurations[uuid] ?? globalConfiguration
+        return effectiveConfiguration(configurations[uuid] ?? globalConfiguration)
     }
 
     /// Returns the configuration for the display with the active menu bar.
     func configurationForActiveDisplay() -> DisplayIceBarConfiguration {
         guard let displayID = Bridging.getActiveMenuBarDisplayID() else {
-            return globalConfiguration
+            return effectiveConfiguration(globalConfiguration)
         }
         return configuration(for: displayID)
     }
@@ -760,10 +763,14 @@ final class DisplaySettingsManager {
             + disconnected.sorted { $0.name < $1.name }
     }
 
-    /// Returns the configuration for a display UUID, inheriting the global
-    /// template when no override exists.
+    /// Resolve presentation without rewriting saved system icon spacing.
+    private func effectiveConfiguration(_ stored: DisplayIceBarConfiguration) -> DisplayIceBarConfiguration {
+        EmbeddedHost.runtime != nil ? .oneBoardConfiguration.withItemSpacingOffset(stored.itemSpacingOffset) : stored
+    }
+
+    /// Returns the effective configuration for a display UUID.
     func configuration(forUUID uuid: String) -> DisplayIceBarConfiguration {
-        configurations[uuid] ?? globalConfiguration
+        effectiveConfiguration(configurations[uuid] ?? globalConfiguration)
     }
 }
 

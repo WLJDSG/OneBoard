@@ -8,6 +8,8 @@ import tempfile
 root = Path(__file__).resolve().parent.parent
 folder = Path(os.environ.get("ONEBOARD_SCROLL_SOURCE", root / "OneBoard/Modules/MouseScrolling"))
 source = "\n".join((folder / name).read_text() for name in ["MouseScrollConfiguration.swift", "MouseScrollService.swift"])
+# Isolate fixture output from a concurrently running installed OneBoard.
+source = source.replace('0x4F4E4542534352', '0x4F4E4542544553')
 source += r'''
 extension Notification.Name {
  static let permissionFlowCompleted = Notification.Name("fixturePermission")
@@ -18,9 +20,14 @@ extension MouseScrollService {
   configuration = MouseScrollConfiguration()
   configuration.enabled = true
   configuration.reverse = ProcessInfo.processInfo.environment["ONEBOARD_SCROLL_REVERSE"] == "1"
-  refresh()
+  permissionCheckedAt = ProcessInfo.processInfo.systemUptime
  }
- func inputCadence(_ event: CGEvent) { _ = handle(type: .scrollWheel, event: event) }
+ func inputCadence(_ event: CGEvent) {
+  let input = event.copy()!
+  if let response = handle(type: .scrollWheel, event: input)?.takeUnretainedValue() {
+   response.post(tap: .cgSessionEventTap)
+  }
+ }
 }
 final class Document: NSView { override var isFlipped: Bool { true } }
 final class Receiver: NSScrollView {
@@ -28,6 +35,7 @@ final class Receiver: NSScrollView {
  var count = 0
  var timestamps: [TimeInterval] = []
  override func scrollWheel(with event: NSEvent) {
+  guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) == MouseScrollService.eventMarker else { return }
   distance += event.scrollingDeltaY
   count += 1
   timestamps.append(event.timestamp)

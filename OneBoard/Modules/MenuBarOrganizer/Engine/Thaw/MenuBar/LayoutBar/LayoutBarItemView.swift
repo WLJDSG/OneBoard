@@ -64,6 +64,7 @@ final class LayoutBarItemView: LayoutBarArrangedView {
 
     private lazy var tooltipController = CustomTooltipController(text: item.displayName, view: self)
     private var tooltipTrackingArea: NSTrackingArea?
+    private var pointerInside = false
     /// The image drawn inside the placeholder bubble when no capture is
     /// cached. Re-resolved lazily in ``drawPlaceholder`` so an app that was
     /// not launchable when this view was created can still supply its icon
@@ -144,11 +145,15 @@ final class LayoutBarItemView: LayoutBarArrangedView {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        tooltipController.scheduleShow(delay: tooltipDelay)
+        pointerInside = true
+        needsDisplay = true
+        if EmbeddedHost.runtime == nil { tooltipController.scheduleShow(delay: tooltipDelay) }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        pointerInside = false
+        needsDisplay = true
         tooltipController.cancel()
     }
 
@@ -299,8 +304,12 @@ final class LayoutBarItemView: LayoutBarArrangedView {
 
     override func draw(_: NSRect) {
         if !isDraggingPlaceholder {
+            if EmbeddedHost.runtime != nil, pointerInside, isEnabled {
+                NSColor.labelColor.withAlphaComponent(0.05).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            }
             if let cachedImage {
-                let capturedImage = EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage(for: item.tag) : cachedImage.nsImage
+                let capturedImage = EmbeddedHost.runtime != nil ? cachedImage.presentationImage(for: item.tag) : cachedImage.nsImage
                 let displayImage = capturedImage.isTemplate ? NSImage(size: capturedImage.size, flipped: false) { rect in
                     capturedImage.draw(in: rect)
                     NSColor.labelColor.setFill()
@@ -308,7 +317,7 @@ final class LayoutBarItemView: LayoutBarArrangedView {
                     return true
                 } : capturedImage
                 displayImage.draw(
-                    in: bounds,
+                    in: EmbeddedHost.runtime != nil ? fittedImageRect(displayImage.size) : bounds,
                     from: .zero,
                     operation: .sourceOver,
                     fraction: isEnabled ? 1.0 : 0.67
@@ -388,6 +397,11 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
+    private func fittedImageRect(_ size: CGSize) -> CGRect {
+        let fitted = MenuBarGlyphAppearance.presentationSize(for: size)
+        return CGRect(x: bounds.midX - fitted.width / 2, y: bounds.midY - fitted.height / 2, width: fitted.width, height: fitted.height)
+    }
+
     private func preferredSize(for image: MenuBarItemImageCache.CapturedImage?) -> CGSize {
         Self.preferredSize(for: item, image: image)
     }
@@ -396,6 +410,11 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         for item: MenuBarItem,
         image: MenuBarItemImageCache.CapturedImage?
     ) -> CGSize {
+        if EmbeddedHost.runtime != nil {
+            let imageSize = image?.presentationImage(for: item.tag).size ?? CGSize(width: 22, height: 22)
+            let size = MenuBarGlyphAppearance.presentationSize(for: imageSize)
+            return CGSize(width: max(32, size.width + 8), height: 32)
+        }
         if let image {
             return image.scaledSize
         }

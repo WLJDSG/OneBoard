@@ -160,3 +160,58 @@ extension MouseScrollTests {
         XCTAssertEqual(original.location, CGPoint(x: cursor.x + 100, y: cursor.y + 100))
     }
 }
+
+
+extension MouseScrollTests {
+    @MainActor
+    func testTemporarilyUndeliverableFramesRetainBothAxesUntilDelivery() {
+        let service = MouseScrollService()
+        service.addImpulse(x: -40, y: 83, at: 0)
+        for time in [0.1, 0.3, 1.0] {
+            service.advanceFrame(at: time) { _, _ in .retry }
+        }
+        var x: Int32 = 0
+        var y: Int32 = 0
+        service.advanceFrame(at: 10) { dx, dy in x += dx; y += dy; return .sent }
+        XCTAssertEqual(x, -40)
+        XCTAssertEqual(y, 83, "指针检查暂缓发送时，不能扣掉尚未送达的滚动距离")
+        service.advanceFrame(at: 20) { _, _ in XCTFail("不得重复发送"); return .sent }
+    }
+}
+
+
+extension MouseScrollTests {
+    @MainActor
+    func testTargetValidationPauseDoesNotReleaseAnEntireTailInOneFrame() {
+        let service = MouseScrollService()
+        service.addImpulse(x: 0, y: 83, at: 0)
+        service.advanceFrame(at: 3) { _, _ in .retry }
+        var delivered: Int32 = 0
+        service.advanceFrame(at: 3.01) { _, y in delivered += y; return .sent }
+        XCTAssertLessThan(delivered, 83, "目标查询恢复后不能突然冲出全部积压距离")
+        service.advanceFrame(at: 10) { _, y in delivered += y; return .sent }
+        XCTAssertEqual(delivered, 83)
+    }
+}
+
+
+extension MouseScrollTests {
+    func testContinuousResponseIsPromptAndConsistentAcrossRefreshRates() {
+        var first = MouseScrollAnimation()
+        first.add(60, at: 0, duration: 0.5)
+        XCTAssertEqual(first.advance(to: 0), 0, "输入时不再一次跳过 80% 位移")
+        let next = first.advance(to: 1.0 / 60)
+        XCTAssertGreaterThan(next, 0, "首帧必须响应")
+        XCTAssertLessThan(next, 30, "起步保持平滑，不能先大幅跳动")
+        var distances: [Int32] = []
+        for rate in [30.0, 60, 120] {
+            var animation = MouseScrollAnimation()
+            animation.add(60, at: 0, duration: 0.5)
+            var distance: Int32 = 0
+            for frame in 1...Int(rate / 10) { distance += animation.advance(to: Double(frame) / rate) }
+            distances.append(distance)
+        }
+        XCTAssertLessThanOrEqual(distances.max()! - distances.min()!, 1,
+                                 "同一时间的响应不应随显示器刷新率变化")
+    }
+}

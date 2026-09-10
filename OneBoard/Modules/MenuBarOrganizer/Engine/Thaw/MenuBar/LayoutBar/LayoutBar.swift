@@ -24,6 +24,21 @@ struct LayoutBar: View {
         }
     }
 
+    private struct WrappingRepresentable: NSViewRepresentable {
+        let appState: AppState
+        let section: MenuBarSection.Name
+        func makeNSView(context: Context) -> LayoutBarPaddingView {
+            LayoutBarPaddingView(appState: appState, section: section, wrapsItems: true)
+        }
+        func updateNSView(_ view: LayoutBarPaddingView, context: Context) {
+            view.invalidateIntrinsicContentSize()
+        }
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: LayoutBarPaddingView, context: Context) -> CGSize? {
+            nsView.wrappedSize(for: proposal.width ?? 400)
+        }
+    }
+
+    @Environment(\.embeddedOneBoardSettings) private var embedded
     @Environment(AppState.self) var appState: AppState
     let imageCache: MenuBarItemImageCache
 
@@ -35,7 +50,7 @@ struct LayoutBar: View {
 
     var body: some View {
         mainContent
-            .frame(height: 48)
+            .frame(minHeight: embedded ? 56 : 48, maxHeight: embedded ? nil : 48)
             .frame(maxWidth: .infinity)
             .menuBarItemContainer(appState: appState)
             .containerShape(backgroundShape)
@@ -51,6 +66,20 @@ struct LayoutBar: View {
     private var mainContent: some View {
         // Item views already retain captures and resolve application-icon fallbacks.
         // A missing capture must not remove the entire editor while items are hidden.
-        Representable(appState: appState, section: section)
+        if embedded {
+            // Register cache dependencies so image/row size changes remeasure the native view.
+            let _ = imageCache.images
+            let _ = appState.itemManager.itemCache
+            WrappingRepresentable(appState: appState, section: section)
+                .overlay(alignment: .leading) {
+                    if appState.itemManager.itemCache.managedItems(for: section).isEmpty {
+                        Text("拖动图标到这里")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 16).allowsHitTesting(false)
+                    }
+                }
+        } else {
+            Representable(appState: appState, section: section)
+        }
     }
 }
