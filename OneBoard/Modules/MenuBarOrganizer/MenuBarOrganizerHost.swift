@@ -115,22 +115,35 @@ public final class MenuBarOrganizerHost: ObservableObject {
 struct MenuBarOrganizerHostSettingsView: View {
     @ObservedObject private var model = MenuBarOrganizerHost.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Toggle("启用菜单栏管理", isOn: Binding(get: { model.enabled }, set: model.setEnabled))
-                    .toggleStyle(.switch)
-                Spacer()
-                if model.ready { Button("展开图标") { model.togglePanel() } }
-            }.padding(16)
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsCard {
+                HStack(spacing: 16) {
+                    Toggle("启用菜单栏管理", isOn: Binding(get: { model.enabled }, set: model.setEnabled))
+                        .toggleStyle(SettingsToggleStyle())
+                    if model.ready {
+                        Button("展开图标") { model.togglePanel() }
+                            .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+            }
+            .padding(.horizontal, InterfaceMetrics.pageInset)
             if !model.error.isEmpty {
-                Text(model.error).foregroundStyle(.secondary)
-                Button("重试") { model.start() }
+                HStack {
+                    Text(model.error).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("重试") { model.start() }.buttonStyle(SettingsActionStyle())
+                }.padding(.horizontal, InterfaceMetrics.pageInset)
             } else if model.enabled && !model.ready {
-                ProgressView("正在启动 菜单栏管理…")
+                ProgressView("正在启动菜单栏管理…")
+                    .padding(.horizontal, InterfaceMetrics.pageInset)
             }
             if model.ready { MenuBarEngineSettingsContent(model: model) }
             else { Spacer() }
         }
+        .padding(.top, 8)
+        .tint(SettingsPalette.accent)
     }
 }
 

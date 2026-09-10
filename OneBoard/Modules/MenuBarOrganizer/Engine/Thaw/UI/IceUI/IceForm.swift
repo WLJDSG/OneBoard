@@ -9,6 +9,7 @@
 import SwiftUI
 
 struct IceForm<Content: View>: View {
+    @Environment(\.embeddedOneBoardSettings) private var embedded
     @State private var formWidth: CGFloat = 0
 
     private let content: Content
@@ -18,6 +19,23 @@ struct IceForm<Content: View>: View {
     }
 
     var body: some View {
+        if embedded {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) { content }
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+            .toggleStyle(EmbeddedSettingsToggleStyle())
+            .labeledContentStyle(EmbeddedSettingsFieldStyle())
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            nativeForm
+        }
+    }
+
+    private var nativeForm: some View {
         // The pane title lives in the window's toolbar (navigationTitle);
         // rendering it here too produced a double header. Form scrolls
         // full-width so the scrollbar tracks the detail pane / window edge;

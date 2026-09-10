@@ -65,14 +65,7 @@ final class OneBoardThawRuntime: NSObject {
 
     @objc func settingsView() -> NSView {
         guard let state else { return NSTextField(labelWithString: "菜单栏管理尚未启动") }
-        return NSHostingView(rootView: TabView {
-            MenuBarLayoutSettingsPane(itemManager: state.itemManager, advancedSettings: state.settings.advanced)
-                .tabItem { Text("图标布局") }
-            GeneralSettingsPane(settings: state.settings.general, advancedSettings: state.settings.advanced)
-                .tabItem { Text("交互") }
-            DisplaySettingsPane(displaySettings: state.settings.displaySettings)
-                .tabItem { Text("展开栏") }
-        }.environment(state).frame(minWidth: 600, minHeight: 450))
+        return NSHostingView(rootView: EmbeddedMenuBarSettings(state: state))
     }
 
     @objc func openSettings() {
@@ -113,5 +106,50 @@ final class OneBoardThawRuntime: NSObject {
         }
         EmbeddedHost.items = [:]
         EmbeddedHost.factory = nil
+    }
+}
+
+/// Keep navigation inside the embedded page instead of promoting native tabs into the host toolbar.
+private struct EmbeddedMenuBarSettings: View {
+    let state: AppState
+    @State private var selection = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 4) {
+                ForEach(Array(["图标布局", "交互", "展开栏"].enumerated()), id: \.offset) { index, title in
+                    Button {
+                        selection = index
+                    } label: {
+                        Text(title)
+                            .font(.system(size: 12, weight: selection == index ? .semibold : .medium))
+                            .frame(minWidth: 72, minHeight: 30)
+                            .foregroundStyle(selection == index ? EmbeddedSettingsStyle.accent : .secondary)
+                            .background(selection == index ? EmbeddedSettingsStyle.accent.opacity(0.10) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selection == index ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(EmbeddedSettingsStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 28)
+            Group {
+                switch selection {
+                case 1: GeneralSettingsPane(settings: state.settings.general, advancedSettings: state.settings.advanced)
+                case 2: DisplaySettingsPane(displaySettings: state.settings.displaySettings)
+                default: MenuBarLayoutSettingsPane(itemManager: state.itemManager, advancedSettings: state.settings.advanced)
+                }
+            }
+            .id(selection)
+            .transition(.opacity)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selection)
+        .environment(state)
+        .environment(\.embeddedOneBoardSettings, true)
+        .tint(EmbeddedSettingsStyle.accent)
+        .frame(minWidth: 480, minHeight: 350)
     }
 }

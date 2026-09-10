@@ -27,15 +27,18 @@ final class ScreenshotCaptureService: NSObject {
     func captureRegion() async -> ScreenshotResult? {
         // 每块显示器独立截图，避免混合 Retina/非 Retina 像素后按主屏尺寸误裁。
         let windowFrames = ScreenshotWindowCandidate.snapshot()
-        let outlineSource = await ScreenshotWindowOutlineSource.make(windowFrames: windowFrames)
+        async let pendingOutlineSource = ScreenshotWindowOutlineSource.make(windowFrames: windowFrames)
         let screens = NSScreen.screens
         let plans = ScreenshotDisplayCapturePlan.make(screenFrames: screens.map(\.frame))
-        var captures: [(screen: NSScreen, plan: ScreenshotDisplayCapturePlan, image: NSImage)] = []
-        for (screen, plan) in zip(screens, plans) {
-            if let image = await captureDisplay(displayNumber: plan.displayNumber) {
-                captures.append((screen, plan, image))
-            }
+        let images = await Self.captureDisplays(plans: plans) { [self] plan in
+            await captureDisplay(displayNumber: plan.displayNumber)
         }
+        let captures = zip(zip(screens, plans), images).compactMap { pair, image -> (screen: NSScreen, plan: ScreenshotDisplayCapturePlan, image: NSImage)? in
+            guard let image else { return nil }
+            return (pair.0, pair.1, image)
+        }
+        // 所有捕获都完成后才激活遮罩，保留临时菜单的真实轮廓。
+        let outlineSource = await pendingOutlineSource
         guard !captures.isEmpty else {
             print("[Screenshot] 所有显示器截图均失败")
             return nil
@@ -106,6 +109,17 @@ final class ScreenshotCaptureService: NSObject {
             }
         }
         return result
+    }
+
+    /// 同时启动各屏捕获，并按屏幕顺序收集结果；失败不能改变屏幕与位图的对应关系。
+    static func captureDisplays(
+        plans: [ScreenshotDisplayCapturePlan],
+        capture: @escaping @MainActor (ScreenshotDisplayCapturePlan) async -> NSImage?
+    ) async -> [NSImage?] {
+        let tasks = plans.map { plan in Task { @MainActor in await capture(plan) } }
+        var images: [NSImage?] = []
+        for task in tasks { images.append(await task.value) }
+        return images
     }
 
     /// 标注阶段仍复用原框选遮罩；完成或取消整个截图会话时统一关闭。

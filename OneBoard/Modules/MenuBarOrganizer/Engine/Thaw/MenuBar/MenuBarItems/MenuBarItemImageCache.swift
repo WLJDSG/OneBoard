@@ -100,6 +100,13 @@ final class MenuBarItemImageCache: @unchecked Sendable {
             NSImage(cgImage: cgImage, size: scaledSize)
         }
 
+        /// Retint only uniform neutral glyphs. Colored and multi-tone artwork keeps its pixels.
+        var appearanceAdaptiveImage: NSImage {
+            let image = nsImage
+            image.isTemplate = MenuBarGlyphAppearance.isNeutralGlyph(cgImage)
+            return image
+        }
+
         /// Returns whether two optional captured images have equivalent visual content.
         ///
         /// Uses pointer equality on `CGImage` as a fast path, falling back to

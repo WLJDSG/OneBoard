@@ -9,6 +9,7 @@
 import SwiftUI
 
 struct IceSection<Header: View, Content: View, Footer: View>: View {
+    @Environment(\.embeddedOneBoardSettings) private var embedded
     private let header: Header
     private let content: Content
     private let footer: Footer
@@ -90,7 +91,29 @@ struct IceSection<Header: View, Content: View, Footer: View>: View {
         //   ``IceForm``). Wrapping it in an intermediate container such as a
         //   `VStack` collapses it into a single plain row, losing the grouped
         //   card, insets, and separators.
-        if isBordered {
+        if embedded {
+            VStack(alignment: .leading, spacing: 10) {
+                headerView
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                VStack(spacing: 0) {
+                    Group(subviews: content) { rows in
+                        ForEach(rows) { row in
+                            if row.id != rows.first?.id { Divider().opacity(0.45).padding(.horizontal, 20) }
+                            row
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 14)
+                        }
+                    }
+                }
+                .background(isBordered ? EmbeddedSettingsStyle.surface : .clear, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(isBordered ? 0.09 : 0)))
+                footerView.font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+        } else if isBordered {
             nativeSection
         } else {
             nativeSection

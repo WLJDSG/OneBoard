@@ -123,3 +123,35 @@ extension ScreenshotExperienceRegressionTests {
         }
     }
 }
+
+extension ScreenshotExperienceRegressionTests {
+    @MainActor
+    func testDisplayCapturesStartTogetherAndKeepFailedDisplaySlot() async {
+        let plans = ScreenshotDisplayCapturePlan.make(screenFrames: [
+            CGRect(x: 0, y: 0, width: 100, height: 100),
+            CGRect(x: 100, y: 0, width: 200, height: 100)
+        ])
+        let started = expectation(description: "Both captures start before either completes")
+        started.expectedFulfillmentCount = 2
+        var pending: [Int: CheckedContinuation<NSImage?, Never>] = [:]
+        let image = NSImage(size: CGSize(width: 200, height: 100))
+        var released = false
+        let task = Task { @MainActor in
+            await ScreenshotCaptureService.captureDisplays(plans: plans) { plan in
+                if released { return nil }
+                return await withCheckedContinuation { continuation in
+                    pending[plan.displayNumber] = continuation
+                    started.fulfill()
+                }
+            }
+        }
+        await fulfillment(of: [started], timeout: 1)
+        released = true
+        pending[2]?.resume(returning: image)
+        pending[1]?.resume(returning: nil)
+        let results = await task.value
+        XCTAssertEqual(results.count, 2)
+        XCTAssertNil(results[0])
+        XCTAssertTrue(results[1] === image)
+    }
+}

@@ -37,3 +37,48 @@ extension PrimitiveButtonStyle where Self == SettingsGlassButtonStyle {
         .init()
     }
 }
+
+// The engine is a separate bundle; keep these surface values aligned with SettingsPalette.
+enum EmbeddedSettingsStyle {
+    static let surface = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.18, alpha: 1) : .white
+    })
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1)
+            : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+    })
+}
+
+private struct EmbeddedOneBoardSettingsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+extension EnvironmentValues {
+    var embeddedOneBoardSettings: Bool {
+        get { self[EmbeddedOneBoardSettingsKey.self] }
+        set { self[EmbeddedOneBoardSettingsKey.self] = newValue }
+    }
+}
+
+struct EmbeddedSettingsToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 16) {
+            configuration.label
+            Spacer(minLength: 16)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+}
+
+struct EmbeddedSettingsFieldStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 16) {
+            configuration.label
+            Spacer(minLength: 16)
+            configuration.content
+        }
+    }
+}

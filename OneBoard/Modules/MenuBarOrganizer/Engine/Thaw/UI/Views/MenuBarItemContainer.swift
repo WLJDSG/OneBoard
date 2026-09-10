@@ -37,7 +37,8 @@ struct MenuBarItemContainer<Content: View>: View {
     }
 
     private var foreground: Color {
-        colorInfo?.isBright(for: screen) == true ? .black : .white
+        if EmbeddedHost.runtime != nil { return .primary }
+        return colorInfo?.isBright(for: screen) == true ? .black : .white
     }
 
     private var configuration: MenuBarAppearancePartialConfiguration {
@@ -68,7 +69,9 @@ struct MenuBarItemContainer<Content: View>: View {
 
     @ViewBuilder
     private var contentBackground: some View {
-        if let colorInfo {
+        if EmbeddedHost.runtime != nil {
+            EmbeddedSettingsStyle.surface
+        } else if let colorInfo {
             // Trust sampled color when available - it reflects the actual
             // space where the window is displayed.
             Color(cgColor: colorInfo.color)
@@ -83,7 +86,7 @@ struct MenuBarItemContainer<Content: View>: View {
     private var contentOverlay: some View {
         // Show tint when we have sampled color info (window on non-fullscreen space)
         // or when activeSpace is not fullscreen.
-        if colorInfo != nil || !appState.activeSpace.isFullscreen {
+        if EmbeddedHost.runtime == nil && (colorInfo != nil || !appState.activeSpace.isFullscreen) {
             if case .solid = configuration.tintKind {
                 Color(cgColor: configuration.tintColor)
             } else if

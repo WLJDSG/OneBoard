@@ -10,6 +10,7 @@ import CompactSlider
 import SwiftUI
 
 struct IceSlider<Value: BinaryFloatingPoint, ValueLabel: View>: View {
+    @Environment(\.embeddedOneBoardSettings) private var embedded
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding private var value: Value
 
@@ -67,6 +68,29 @@ struct IceSlider<Value: BinaryFloatingPoint, ValueLabel: View>: View {
     }
 
     var body: some View {
+        if embedded {
+            HStack(spacing: 12) {
+                Slider(value: Binding(get: { Double(value) }, set: { value = Value($0) }),
+                       in: Double(bounds.lowerBound)...Double(bounds.upperBound), step: Double(step ?? 0.01))
+                    .scaleEffect(x: reversed ? -1 : 1, y: 1)
+                    .frame(maxWidth: 220)
+                    .accessibilityLabel(Text("Adjust value"))
+                valueLabel
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 48, alignment: .trailing)
+                if showsValue {
+                    Text(value.formatted()).monospacedDigit()
+                    if let unit { Text(unit) }
+                }
+            }
+        } else {
+            nativeSlider
+        }
+    }
+
+    private var nativeSlider: some View {
         CompactSlider(value: $value, in: bounds, step: step ?? 0)
             .frame(height: height)
             .onContinuousHover { phase in

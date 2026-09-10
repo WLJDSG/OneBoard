@@ -33,6 +33,6 @@
 
 ## 卸载与许可
 
-使用 App 菜单“彻底卸载并清理残留”，或运行 DMG 中的卸载脚本；该操作会清理本机配置和凭据。
+使用 App 菜单“彻底卸载并清理残留”；该操作会清理本机配置和凭据。
 
-项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可；对应源码包随 DMG 提供。菜单栏引擎的来源和修改见[集成说明](OneBoard/Modules/MenuBarOrganizer/Engine/ONEBOARD-INTEGRATION.md)。
+项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可；对应源码包位于 DMG 的隐藏目录 `.support/OneBoard-Source.tar.gz`（可在 Finder 中按 ⇧⌘G 输入 `/Volumes/OneBoard/.support` 访问）。菜单栏引擎的来源和修改见[集成说明](OneBoard/Modules/MenuBarOrganizer/Engine/ONEBOARD-INTEGRATION.md)。

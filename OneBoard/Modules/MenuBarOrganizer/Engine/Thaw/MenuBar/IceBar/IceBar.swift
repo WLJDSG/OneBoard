@@ -355,6 +355,7 @@ private final class IceBarHostingView: NSHostingView<IceBarContentView> {
 
 private struct IceBarContentView: View {
     let appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
     let colorManager: IceBarColorManager
     let itemManager: MenuBarItemManager
     let imageCache: MenuBarItemImageCache
@@ -480,10 +481,12 @@ private struct IceBarContentView: View {
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .menuBarItemContainer(appState: appState, colorInfo: colorManager.colorInfo)
-            .foregroundStyle(colorManager.colorInfo?.isBright(for: screen) == true ? .black : .white)
+            .foregroundStyle(EmbeddedHost.runtime != nil ? Color.primary : (colorManager.colorInfo?.isBright(for: screen) == true ? .black : .white))
             .clipShape(clipShape)
 
-            if configuration.current.borderOnThawBar {
+            if EmbeddedHost.runtime != nil {
+                clipShape.strokeBorder(.primary.opacity(0.09), lineWidth: 1)
+            } else if configuration.current.borderOnThawBar {
                 clipShape
                     .inset(by: configuration.current.borderWidth / 2)
                     .stroke(lineWidth: configuration.current.borderWidth)
@@ -614,7 +617,7 @@ private struct IceBarContentView: View {
                 Self.diagLog.warning("IceBar content: showing '\(self.cacheGracePeriodActive ? "Loading…" : "Unable to display")' for section \(self.section.logString) — imageCache.cacheFailed=true (grace period active: \(self.cacheGracePeriodActive), loadingTimedOut: \(self.loadingTimedOut), cached images count: \(self.imageCache.images.count), items in section: \(self.itemManager.itemCache[self.section].count))")
             }
         } else {
-            let isLightBackground = colorManager.colorInfo?.isBright(for: screen) == true
+            let isLightBackground = EmbeddedHost.runtime != nil ? colorScheme == .light : colorManager.colorInfo?.isBright(for: screen) == true
             switch layout {
             case .horizontal:
                 ScrollView(.horizontal) {
@@ -816,7 +819,7 @@ private struct IceBarItemView: View {
         guard let cachedImage = imageCache.images[item.tag] else {
             return nil
         }
-        return cachedImage.nsImage
+        return EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage : cachedImage.nsImage
     }
 
     private func targetSize(for image: NSImage) -> CGSize {

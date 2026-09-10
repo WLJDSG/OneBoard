@@ -11,7 +11,9 @@ hdiutil verify build/OneBoard.dmg
 
 脚本按需构建密码库、Rust 代理、主程序、Finder 扩展和菜单栏引擎，嵌入 Helper 与资源后签名。先校验临时镜像，再替换最终安装包。
 
-`build/` 只保留 `OneBoard.dmg`。DMG 包含 App、Applications 链接、卸载入口及对应源码归档；源码归档含构建脚本、锁定依赖与 SHA-256 清单。
+`build/` 只保留 `OneBoard.dmg`。DMG 安装窗口只显示 OneBoard 和“应用程序”链接，固定为 660×460pt 的拖拽安装窗口，使用双分辨率背景。对应源码归档位于卷内隐藏的 `.support/OneBoard-Source.tar.gz`，包含构建脚本、锁定依赖与 SHA-256 清单；Finder 中按 ⇧⌘G 输入该路径即可访问。卸载使用 App 自带入口，不在安装页放置脚本。
+
+打包布局由 `script/dmg_settings.py` 管理，背景由 `script/dmg_background.swift` 生成，背景引用使用系统原生书签，并在最终镜像重新挂载后验证解析；`dmgbuild` 及其锁定依赖仅安装到 `.build-work/dmg-tools`，不随应用分发。
 
 ## 签名与缓存
 

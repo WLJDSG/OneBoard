@@ -299,8 +299,15 @@ final class LayoutBarItemView: LayoutBarArrangedView {
 
     override func draw(_: NSRect) {
         if !isDraggingPlaceholder {
-            if let capturedImage = cachedImage?.nsImage {
-                capturedImage.draw(
+            if let cachedImage {
+                let capturedImage = EmbeddedHost.runtime != nil ? cachedImage.appearanceAdaptiveImage : cachedImage.nsImage
+                let displayImage = capturedImage.isTemplate ? NSImage(size: capturedImage.size, flipped: false) { rect in
+                    capturedImage.draw(in: rect)
+                    NSColor.labelColor.setFill()
+                    rect.fill(using: .sourceIn)
+                    return true
+                } : capturedImage
+                displayImage.draw(
                     in: bounds,
                     from: .zero,
                     operation: .sourceOver,

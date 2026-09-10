@@ -37,6 +37,7 @@ final class IceBarColorManager {
 
     func performSetup(with iceBarPanel: IceBarPanel) {
         self.iceBarPanel = iceBarPanel
+        guard EmbeddedHost.runtime == nil else { return }
         configureCancellables()
     }
 
@@ -267,6 +268,7 @@ final class IceBarColorManager {
     }
 
     func updateAllProperties(with frame: CGRect, screen: NSScreen) {
+        guard EmbeddedHost.runtime == nil else { return }
         // Keep the public signature synchronous so IceBar.show doesn't ripple
         // async upstream. Wraps the async refresh+color combo in a Task so
         // updateColorInfo reads the fresh capture instead of the previous
