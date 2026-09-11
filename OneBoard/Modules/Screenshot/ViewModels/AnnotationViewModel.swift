@@ -307,6 +307,10 @@ final class AnnotationViewModel: ObservableObject {
 
     // MARK: - 文字输入
 
+    var isCalloutTextInput: Bool {
+        pendingCalloutRect != nil || annotationService.layers.first(where: { $0.id == editingTextLayerID })?.tool == .callout
+    }
+
     func commitText(_ text: String) {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isTextInput, !trimmedText.isEmpty else {

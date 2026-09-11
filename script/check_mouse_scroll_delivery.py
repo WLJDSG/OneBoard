@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify production scroll handling reaches a real AppKit window; restore cursor on exit."""
 from pathlib import Path
+from mouse_scroll_fixture import runtime_stubs
 import subprocess
 import tempfile
 
@@ -10,6 +11,7 @@ source = "\n".join((root / "OneBoard/Modules/MouseScrolling" / name).read_text()
 ])
 # Isolate fixture output from a concurrently running installed OneBoard.
 source = source.replace('0x4F4E4542534352', '0x4F4E4542544553')
+source += runtime_stubs()
 source += r'''
 extension Notification.Name {
  static let permissionFlowCompleted = Notification.Name("fixturePermission")

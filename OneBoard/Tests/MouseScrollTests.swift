@@ -3,6 +3,16 @@ import XCTest
 @testable import OneBoardKit
 
 final class MouseScrollTests: XCTestCase {
+    func testWebPaneLandmarksAreIndependentScrollTargets() {
+        for subrole in ["AXLandmarkMain", "AXLandmarkNavigation", "AXLandmarkComplementary", "AXApplicationLog"] {
+            XCTAssertTrue(MouseScrollService.isScrollRegion(role: "AXGroup", subrole: subrole))
+        }
+        XCTAssertTrue(MouseScrollService.isScrollRegion(role: "AXScrollArea", subrole: nil))
+        XCTAssertFalse(MouseScrollService.isScrollRegion(role: "AXGroup", subrole: nil))
+        XCTAssertFalse(MouseScrollService.isScrollRegion(role: "AXWebArea", subrole: nil),
+            "不能把整个网页中互相独立的滚动区合并为同一个目标")
+    }
+
     @MainActor func testPhysicalWheelPointerJitterDoesNotSuspendDelivery() {
         let origin = CGPoint(x: 641.93359375, y: 798.52734375)
         XCTAssertFalse(MouseScrollService.needsRegionValidation(origin: origin,

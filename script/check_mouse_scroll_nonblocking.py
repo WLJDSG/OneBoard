@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inject slow AX replies into production source; wheel interception must not wait."""
 from pathlib import Path
+from mouse_scroll_fixture import runtime_stubs
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ folder = Path(os.environ.get("ONEBOARD_SCROLL_SOURCE", root / "OneBoard/Modules/
 source = "\n".join((folder / name).read_text() for name in ["MouseScrollConfiguration.swift", "MouseScrollService.swift"])
 # The same injection applies before and after the async fix. No event is posted.
 source = source.replace("let app = AXUIElementCreateApplication(pid)", "Thread.sleep(forTimeInterval: 0.08); let app = AXUIElementCreateApplication(pid)")
+source += runtime_stubs()
 source += r'''
 extension Notification.Name {
  static let permissionFlowCompleted = Notification.Name("fixturePermission")

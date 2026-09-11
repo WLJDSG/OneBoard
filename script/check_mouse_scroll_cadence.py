@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive sustained wheel input through the production service and a real NSScrollView."""
 from pathlib import Path
+from mouse_scroll_fixture import runtime_stubs
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ folder = Path(os.environ.get("ONEBOARD_SCROLL_SOURCE", root / "OneBoard/Modules/
 source = "\n".join((folder / name).read_text() for name in ["MouseScrollConfiguration.swift", "MouseScrollService.swift"])
 # Isolate fixture output from a concurrently running installed OneBoard.
 source = source.replace('0x4F4E4542534352', '0x4F4E4542544553')
+source += runtime_stubs()
 source += r'''
 extension Notification.Name {
  static let permissionFlowCompleted = Notification.Name("fixturePermission")

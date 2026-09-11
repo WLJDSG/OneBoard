@@ -6,7 +6,7 @@ enum CalloutGeometry {
         let height = max(30, fontSize * 1.8)
         let below = target.maxY + 36
         let y = below + height <= canvas.height ? below : max(0, target.minY - height - 36)
-        return CGRect(x: min(max(0, target.midX), max(0, canvas.width - width)), y: y, width: width, height: height)
+        return CGRect(x: min(max(0, target.midX - width / 2), max(0, canvas.width - width)), y: y, width: width, height: height)
     }
 
     /// 从文字框边缘出发，箭头指向被标注框的边缘。
@@ -19,7 +19,14 @@ enum CalloutGeometry {
             guard scale.isFinite else { return center }
             return CGPoint(x: center.x + dx * scale, y: center.y + dy * scale)
         }
-        return (edge(of: label, toward: CGPoint(x: target.midX, y: target.midY)),
-                edge(of: target, toward: CGPoint(x: label.midX, y: label.midY)))
+        let start: CGPoint
+        if label.minY >= target.maxY {
+            start = CGPoint(x: label.midX, y: label.minY)
+        } else if label.maxY <= target.minY {
+            start = CGPoint(x: label.midX, y: label.maxY)
+        } else {
+            start = edge(of: label, toward: CGPoint(x: target.midX, y: target.midY))
+        }
+        return (start, edge(of: target, toward: start))
     }
 }

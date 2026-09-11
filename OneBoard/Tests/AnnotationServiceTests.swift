@@ -297,6 +297,40 @@ final class AnnotationServiceTests: XCTestCase {
         }
     }
 
+    func testCalloutArrowRemainsCenteredWhenLabelIsClampedAtCanvasEdge() {
+        for target in [CGRect(x: 0, y: 20, width: 40, height: 60),
+                       CGRect(x: 360, y: 220, width: 40, height: 60)] {
+            let label = CalloutGeometry.textRect(for: target, canvas: CGSize(width: 400, height: 300), fontSize: 20)
+            let points = CalloutGeometry.connector(target: target, label: label)
+            XCTAssertEqual(points.start.x, label.midX, accuracy: 0.01)
+            XCTAssertTrue(label.minX >= 0 && label.maxX <= 400)
+        }
+    }
+
+    func testCalloutTextAndArrowShareHorizontalCenterInExport() throws {
+        let size = CGSize(width: 400, height: 300)
+        let image = makeImage(points: size, pixels: size)
+        let service = AnnotationService()
+        let target = CGRect(x: 40, y: 30, width: 320, height: 110)
+        let label = CalloutGeometry.textRect(for: target, canvas: size, fontSize: 20)
+        XCTAssertEqual(label.midX, target.midX, accuracy: 0.01)
+        service.addCallout(target: target, label: label, text: "左边")
+        let output = service.renderToImage(baseImage: image, displaySize: size)
+        let rep = try XCTUnwrap(output.representations.first as? NSBitmapImageRep)
+        var columns: [Int] = []
+        for y in Int(label.minY + 2)..<Int(label.maxY) {
+            for x in Int(label.minX)..<Int(label.maxX) where isMostlyRed(rep.colorAt(x: x, y: y)) {
+                columns.append(x)
+            }
+        }
+        let minX = try XCTUnwrap(columns.min()), maxX = try XCTUnwrap(columns.max())
+        XCTAssertEqual(Double(minX + maxX) / 2, label.midX, accuracy: 3,
+            "框选文字应居中在箭头下方，不能只把文本框居中而文字仍左对齐")
+        if let path = ProcessInfo.processInfo.environment["ONEBOARD_CALLOUT_PREVIEW_PATH"] {
+            try XCTUnwrap(output.pngData).write(to: URL(fileURLWithPath: path))
+        }
+    }
+
     private func makeImage(points: CGSize, pixels: CGSize) -> NSImage {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

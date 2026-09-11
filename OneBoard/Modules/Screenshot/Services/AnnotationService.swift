@@ -545,9 +545,12 @@ final class AnnotationService: ObservableObject {
             guard let text = layer.text else { return }
             let pixelFontSize = layer.fontSize * scaleY
             let font = NSFont.systemFont(ofSize: pixelFontSize)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = layer.tool == .callout ? .center : .left
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: layer.color
+                .foregroundColor: layer.color,
+                .paragraphStyle: paragraph
             ]
             let pixelRect = toPixelRect(layer.rect, scaleX: scaleX, scaleY: scaleY, pixelHeight: pixelHeight)
             let drawRect = pixelRect.insetBy(dx: 4 * scaleX, dy: 0)

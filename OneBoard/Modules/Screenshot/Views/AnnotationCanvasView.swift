@@ -152,11 +152,12 @@ struct AnnotationCanvasView: View {
             // 透明背景 TextField，直接显示在图片上
             TextField(L10n.tr("输入文字…"), text: $textFieldValue)
                 .textFieldStyle(.plain)
+                .multilineTextAlignment(viewModel.isCalloutTextInput ? .center : .leading)
                 .font(.system(size: fontSize))
                 .foregroundColor(color)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .frame(width: rect.width, height: rect.height, alignment: .topLeading)
+                .frame(width: rect.width, height: rect.height, alignment: viewModel.isCalloutTextInput ? .top : .topLeading)
                 .focused($isTextFieldFocused)
                 .onSubmit {
                     viewModel.commitText(textFieldValue)
@@ -458,11 +459,12 @@ struct AnnotationLayerView: View {
     private var textLayerView: some View {
         ZStack {
             Text(layer.text ?? "")
+                .multilineTextAlignment(layer.tool == .callout ? .center : .leading)
                 .font(.system(size: layer.fontSize))
                 .foregroundColor(Color(nsColor: layer.color))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .frame(width: layer.rect.width, height: layer.rect.height, alignment: .topLeading)
+                .frame(width: layer.rect.width, height: layer.rect.height, alignment: layer.tool == .callout ? .top : .topLeading)
                 .fixedSize(horizontal: false, vertical: false)
                 .opacity(hidesText ? 0 : 1)
 

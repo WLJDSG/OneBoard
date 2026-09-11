@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify pointer movement during smooth wheel tail frames in a real NSScrollView."""
 from pathlib import Path
+from mouse_scroll_fixture import runtime_stubs
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,12 @@ folder = Path(os.environ.get("ONEBOARD_SCROLL_SOURCE", root / "OneBoard/Modules/
 source = "\n".join((folder / name).read_text() for name in ["MouseScrollConfiguration.swift", "MouseScrollService.swift"])
 # Isolate fixture output from a concurrently running installed OneBoard.
 source = source.replace('0x4F4E4542534352', '0x4F4E4542544553')
+if os.environ.get("ONEBOARD_SCROLL_REMOTE") == "1":
+    source = source.replace("pid == getpid()", "pid == -1").replace("pid != getpid()", "pid != -1").replace("targetPID != getpid()", "targetPID != -1")
+# Exercise the real event-tap return path, scoped to this disposable probe process.
+if os.environ.get("ONEBOARD_SCROLL_TAP") == "1":
+    source = source.replace("return service.handle(type: type, event: event)", "guard event.getIntegerValueField(.eventSourceUserData) == MouseScrollService.eventMarker || event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) else { return Unmanaged.passUnretained(event) }; return service.handle(type: type, event: event)", 1)
+source += runtime_stubs()
 source += r'''
 extension Notification.Name {
  static let permissionFlowCompleted = Notification.Name("fixturePermission")
@@ -21,7 +28,9 @@ extension MouseScrollService {
   configuration.enabled = true
   configuration.reverse = ProcessInfo.processInfo.environment["ONEBOARD_SCROLL_REVERSE"] == "1"
   permissionCheckedAt = ProcessInfo.processInfo.systemUptime
+  if ProcessInfo.processInfo.environment["ONEBOARD_SCROLL_TAP"] == "1" { refresh() }
  }
+ func reportRegion() { print("REGION", regionReady, regionBounds as Any) }
  func inputCadence(_ event: CGEvent) {
   let input = event.copy()!
   if let response = handle(type: .scrollWheel, event: input)?.takeUnretainedValue() {
@@ -74,9 +83,12 @@ DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
    if wait > 0 { try? await Task.sleep(for:.seconds(wait)) }
    let observed = CGEvent(source:nil)!.location
    maxDrift = max(maxDrift, hypot(observed.x-input.location.x, observed.y-input.location.y))
+   input.location.x = window.frame.midX + Double(index % 4) * 30
+   CGWarpMouseCursorPosition(input.location)
    input.timestamp = DispatchTime.now().uptimeNanoseconds
    service.inputCadence(input)
   }
+  service.reportRegion()
   let during = abs(scroll.distance)
   let movedPointer = CGPoint(x:input.location.x+60,y:input.location.y+30)
   CGWarpMouseCursorPosition(movedPointer)
@@ -87,6 +99,8 @@ DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
   try? await Task.sleep(for:.milliseconds(500))
   let expected = service.configuration.reverse ? -3600.0 : 3600.0
   let stale = zip(scroll.timestamps,scroll.timestamps.dropFirst()).filter { $0 >= $1 }.count
+  let gaps = zip(scroll.timestamps, scroll.timestamps.dropFirst()).map { $1 - $0 }
+  print("FRAME maximum_gap_ms", (gaps.max() ?? 0) * 1000)
   let moved = startPosition - scroll.contentView.bounds.minY
   print("CADENCE during",during,"total",scroll.distance,"frames",scroll.count,"stale_timestamps",stale,"page_moved",moved)
   guard pointerError < 2, during > 2600, abs(scroll.distance-expected)<0.01, stale == 0, abs(moved-expected)<2 else {

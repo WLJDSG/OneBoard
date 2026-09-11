@@ -27,6 +27,41 @@ final class MouseScrollService: NSObject, ObservableObject {
     private var regionLookup: Task<Void, Never>?
     private var regionGeneration = 0
     private var regionReady = false
+    private var regionBounds: CGRect?
+    private var pendingInputs: [CGEvent] = []
+    private var targetWindows: [WindowGeometry] = []
+    private var regionCheckedAt = 0.0
+    private var inputButtons = MouseScrollService.buttonSequence()
+    private var deliveryTarget: DeliveryTarget?
+
+    private struct WindowGeometry: Sendable {
+        let id: CGWindowID
+        let bounds: CGRect
+    }
+
+    private struct DeliveryTarget {
+        let startedAt: UInt64
+        let buttons: [UInt32]
+        var window: CGWindowID?
+        var windows: [WindowGeometry]
+        var bounds: CGRect?
+        var origin: CGPoint
+    }
+
+    /// 读取鼠标按键计数即可发现按下后已松开的点击，不扩大 event tap 订阅范围。
+    private static func buttonSequence() -> [UInt32] {
+        [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].map { type in
+            CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
+        }
+    }
+
+    private func cancelAfterClick() -> Bool {
+        let buttons = Self.buttonSequence()
+        guard buttons != inputButtons else { return false }
+        inputButtons = buttons
+        cancelAnimation()
+        return true
+    }
 
     // AX 引用只在后台读取，主线程仅比较对象身份。
     private enum ScrollRegion: Equatable, @unchecked Sendable {
@@ -151,7 +186,28 @@ final class MouseScrollService: NSObject, ObservableObject {
             return Unmanaged.passUnretained(event)
         }
         guard type == .scrollWheel else { return Unmanaged.passUnretained(event) }
-        if event.getIntegerValueField(.eventSourceUserData) == Self.eventMarker { return Unmanaged.passUnretained(event) }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.eventMarker {
+            // 在会话层真正分发之前再检查，拦住已排队但已被点击或目标切换作废的帧。
+            guard !cancelAfterClick(), let target = deliveryTarget,
+                  event.timestamp >= target.startedAt,
+                  let cursor = CGEvent(source: nil)?.location else { return nil }
+            guard Self.permitsDelivery(target, at: cursor) else {
+                // 起步帧可能已排队，鼠标随后移动，而首次 AX 结果尚未返回。
+                // 此时把未发送的距离还给当前动画；跨区、点击、换会话则直接作废。
+                if target.bounds == nil, original != nil, regionLookup != nil,
+                   target.windows.isEmpty || Self.windowAtPoint(cursor, windows: target.windows) == target.window {
+                    let x = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+                    let y = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+                    addImpulse(x: horizontal.remaining * x >= 0 ? x : 0,
+                               y: vertical.remaining * y >= 0 ? y : 0,
+                               at: ProcessInfo.processInfo.systemUptime)
+                }
+                return nil
+            }
+            event.location = cursor
+            return Unmanaged.passUnretained(event)
+        }
+        _ = cancelAfterClick()
         guard Self.isDiscreteWheel(event) else {
             cancelAnimation()
             return Unmanaged.passUnretained(event)
@@ -204,9 +260,17 @@ final class MouseScrollService: NSObject, ObservableObject {
             || (pid == getpid() && targetRegion != localRegion) {
             cancelAnimation()
         }
-        // 大幅移动后的新刻度开启新目标；细微移动不排队，不阻塞正在滚动的页面。
+        // 首次查询尚未完成时暂存移动后的真实刻度，避免反复取消查询而永远得不到区域。
+        // 原位置的尾帧仍由 post 拦截；确认区域后再按输入顺序路由。
+        if original != nil, pid != getpid(), !regionReady,
+           hypot(event.location.x - checkedPointer.x, event.location.y - checkedPointer.y) >= 4 {
+            pendingInputs.append(copy)
+            return nil
+        }
+        // 已确认的同一列表内移动继续累积；跨出边界的新刻度不能继承旧动量。
         if original != nil, pid != getpid(),
-           hypot(event.location.x - wheelOrigin.x, event.location.y - wheelOrigin.y) >= 24 {
+           !isInsideResolvedRegion(event.location),
+           (regionBounds != nil || hypot(event.location.x - wheelOrigin.x, event.location.y - wheelOrigin.y) >= 24) {
             cancelAnimation()
         }
         let starting = original == nil
@@ -214,6 +278,9 @@ final class MouseScrollService: NSObject, ObservableObject {
         targetPID = pid
         if starting || window != nil { targetWindow = window }
         if starting {
+            inputButtons = Self.buttonSequence()
+            deliveryTarget = DeliveryTarget(startedAt: DispatchTime.now().uptimeNanoseconds,
+                buttons: inputButtons, window: window, windows: [], bounds: nil, origin: event.location)
             wheelOrigin = event.location
             checkedPointer = event.location
             targetRegion = localRegion
@@ -239,7 +306,9 @@ final class MouseScrollService: NSObject, ObservableObject {
     }
 
     @objc private func tick() {
-        guard original != nil, let targetPID,
+        guard !cancelAfterClick() else { return }
+        guard original != nil else { return }
+        guard let targetPID,
               NSRunningApplication(processIdentifier: targetPID)?.isTerminated == false else {
             cancelAnimation()
             return
@@ -276,7 +345,10 @@ final class MouseScrollService: NSObject, ObservableObject {
         }
         vertical = nextVertical
         horizontal = nextHorizontal
-        if vertical.remaining == 0 && horizontal.remaining == 0 { cancelAnimation() }
+        if vertical.remaining == 0 && horizontal.remaining == 0 && pendingInputs.isEmpty {
+            // 最后一帧仍可能等待会话层分发；自然结束不能把它当作被取消的帧。
+            cancelAnimation(cancelPostedEvents: false)
+        }
     }
 
     func addImpulse(x: Double, y: Double, at now: TimeInterval) {
@@ -310,28 +382,118 @@ final class MouseScrollService: NSObject, ObservableObject {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + 0.02
+        var crossedWebArea = false
         for _ in 0..<32 {
             guard ProcessInfo.processInfo.systemUptime < deadline, let element = hit else { return nil }
             AXUIElementSetMessagingTimeout(element, 0.005)
-            var role: CFTypeRef?
-            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-            if role as? String == kAXScrollAreaRole { return .remote(element) }
-            var parent: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
-                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
-            hit = (parent as! AXUIElement)
+            var attributes: CFArray?
+            let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute] as CFArray
+            guard AXUIElementCopyMultipleAttributeValues(element, names, [], &attributes) == .success,
+                  let values = attributes as? [AnyObject], values.count == 3 else { return nil }
+            let role = values[0] as? String, subrole = values[1] as? String
+            if role == "AXWebArea" { crossedWebArea = true }
+            if Self.isScrollRegion(role: role, subrole: subrole) {
+                // 整个网页外壳不是网页内各独立面板的共同滚动目标。
+                return role == kAXScrollAreaRole && crossedWebArea ? nil : .remote(element)
+            }
+            guard CFGetTypeID(values[2]) == AXUIElementGetTypeID() else { return nil }
+            hit = (values[2] as! AXUIElement)
         }
         return nil
     }
 
+    nonisolated static func isWebScrollRegion(subrole: String?) -> Bool {
+        // Chromium 的主内容、导航和补充栏以 AXGroup + landmark 暴露，不是 AXScrollArea。
+        ["AXLandmarkMain", "AXLandmarkNavigation", "AXLandmarkComplementary", "AXApplicationLog"].contains(subrole)
+    }
+
+    nonisolated static func isScrollRegion(role: String?, subrole: String?) -> Bool {
+        role == kAXScrollAreaRole || isWebScrollRegion(subrole: subrole)
+    }
+
+    private func isInsideResolvedRegion(_ point: CGPoint) -> Bool {
+        regionReady && regionBounds?.contains(point) == true
+    }
+
+    /// Web 语义面板只检查祖先裁切；原生视口另检查嵌套区域，不枚举网页内容树。
+    nonisolated private static func remoteRegionBounds(_ region: ScrollRegion?) -> CGRect? {
+        guard case let .remote(element) = region else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.04
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            AXUIElementSetMessagingTimeout(element, 0.005)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+            return value
+        }
+        func frame(_ element: AXUIElement) -> CGRect? {
+            guard let position = attribute(element, kAXPositionAttribute),
+                  let size = attribute(element, kAXSizeAttribute),
+                  CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+            var point = CGPoint.zero
+            var dimensions = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+                  AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+            let rect = CGRect(origin: point, size: dimensions)
+            return rect.isEmpty || rect.isInfinite || rect.isNull ? nil : rect
+        }
+        guard var bounds = frame(element) else { return nil }
+        // 视口还必须受祖先容器裁切，避免部分遮住或移出窗口的区域被当作安全区。
+        var parent = attribute(element, kAXParentAttribute)
+        var ancestorCount = 0
+        var foundWindow = false
+        while let value = parent, CFGetTypeID(value) == AXUIElementGetTypeID() {
+            ancestorCount += 1
+            guard ancestorCount <= 32, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            let ancestor = value as! AXUIElement
+            if let rect = frame(ancestor) { bounds = bounds.intersection(rect) }
+            if attribute(ancestor, kAXRoleAttribute) as? String == kAXWindowRole {
+                foundWindow = true
+                break
+            }
+            parent = attribute(ancestor, kAXParentAttribute)
+        }
+        guard !bounds.isEmpty, foundWindow else { return nil }
+        // Web landmark 是独立语义面板。只读取命中点的祖先路径，不能枚举整个会话的内容树。
+        if isWebScrollRegion(subrole: attribute(element, kAXSubroleAttribute) as? String) { return bounds }
+        var pending = [element]
+        var visited = 0
+        while let node = pending.popLast() {
+            visited += 1
+            guard visited <= 256, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            var children: CFTypeRef?
+            AXUIElementSetMessagingTimeout(node, 0.005)
+            let result = AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &children)
+            if result == .attributeUnsupported || result == .noValue { continue }
+            guard result == .success, let items = children as? [AXUIElement], items.count <= 256 else { return nil }
+            for child in items {
+                guard let role = attribute(child, kAXRoleAttribute) as? String else { return nil }
+                // 嵌套区域可能随文档滚动而移动，因此不复用这类视口的矩形。
+                if role == kAXScrollAreaRole || role == "AXWebArea"
+                    || isWebScrollRegion(subrole: attribute(child, kAXSubroleAttribute) as? String) { return nil }
+                pending.append(child)
+            }
+        }
+        return ProcessInfo.processInfo.systemUptime < deadline ? bounds : nil
+    }
+
     nonisolated private static func windowAtPoint(_ point: CGPoint) -> CGWindowID? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        return list.first { info in
+        windowAtPoint(point, windows: windowStack())
+    }
+
+    nonisolated private static func windowAtPoint(_ point: CGPoint, windows: [WindowGeometry]) -> CGWindowID? {
+        windows.first { $0.bounds.contains(point) }?.id
+    }
+
+    nonisolated private static func windowStack() -> [WindowGeometry] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
             guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds),
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return false }
-            return rect.contains(point)
-        }?[kCGWindowNumber as String] as? CGWindowID
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
+            return WindowGeometry(id: id, bounds: rect)
+        }
     }
 
     private func resolveRemoteRegion(at point: CGPoint, pid: pid_t, initial: Bool) {
@@ -341,9 +503,13 @@ final class MouseScrollService: NSObject, ObservableObject {
         regionLookup = Task { [weak self] in
             // 同步跨进程查询完全离开主线程和事件 tap；每次只允许一个查询。
             let result = await Task.detached(priority: .userInitiated) {
-                (Self.windowAtPoint(point), Self.remoteScrollRegion(at: point, pid: pid))
+                let windows = Self.windowStack()
+                let window = Self.windowAtPoint(point, windows: windows)
+                let region = Self.remoteScrollRegion(at: point, pid: pid)
+                return (window, region, Self.remoteRegionBounds(region), windows)
             }.value
-            guard !Task.isCancelled, let self, self.regionGeneration == generation else { return }
+            guard !Task.isCancelled, let self, self.regionGeneration == generation,
+                  !self.cancelAfterClick() else { return }
             self.regionLookup = nil
             guard (initial && expectedWindow == nil) || Self.continuesInTarget(origin: self.wheelOrigin, cursor: point,
                                          previousWindow: expectedWindow, currentWindow: result.0) else {
@@ -361,7 +527,21 @@ final class MouseScrollService: NSObject, ObservableObject {
                     return
                 }
             }
+            self.regionBounds = result.2
+            self.targetWindows = result.3
+            self.regionCheckedAt = ProcessInfo.processInfo.systemUptime
+            self.deliveryTarget?.window = self.targetWindow
+            self.deliveryTarget?.windows = result.3
+            self.deliveryTarget?.bounds = result.2
             self.checkedPointer = point
+            let inputs = self.pendingInputs
+            self.pendingInputs.removeAll(keepingCapacity: true)
+            for input in inputs {
+                if let response = self.handle(type: .scrollWheel, event: input)?.takeUnretainedValue() {
+                    response.setIntegerValueField(.eventSourceUserData, value: Self.eventMarker)
+                    response.post(tap: .cgSessionEventTap)
+                }
+            }
         }
     }
 
@@ -400,7 +580,16 @@ final class MouseScrollService: NSObject, ObservableObject {
         // 检查的就是即将投递的坐标，不能在目标检查后重新读取指针并换目标。
         let cursor = event.location
         if targetPID != getpid() {
-            if Self.needsRegionValidation(origin: wheelOrigin, cursor: cursor, checked: checkedPointer) {
+            // 逐帧只读取已缓存的几何数据；窗口枚举和 AX 全部在后台更新。
+            if !targetWindows.isEmpty,
+               Self.windowAtPoint(cursor, windows: targetWindows) != targetWindow { return .cancelled }
+            if regionBounds != nil {
+                guard isInsideResolvedRegion(cursor) else { return .cancelled }
+                if ProcessInfo.processInfo.systemUptime - regionCheckedAt >= 0.1 {
+                    resolveRemoteRegion(at: cursor, pid: targetPID, initial: false)
+                }
+                checkedPointer = cursor
+            } else if Self.needsRegionValidation(origin: wheelOrigin, cursor: cursor, checked: checkedPointer) {
                 guard regionReady else { return .retry }
                 resolveRemoteRegion(at: cursor, pid: targetPID, initial: false)
                 return .retry
@@ -409,25 +598,35 @@ final class MouseScrollService: NSObject, ObservableObject {
             guard Self.continuesInTarget(origin: wheelOrigin, cursor: cursor, previousWindow: targetWindow,
                                          currentWindow: Self.windowAtPoint(cursor)),
                   targetRegion.map({ $0 == Self.scrollRegion(at: cursor, pid: targetPID) })
-                    ?? (hypot(cursor.x - wheelOrigin.x, cursor.y - wheelOrigin.y) < 4) else {
-                cancelAnimation()
-                return .cancelled
-            }
+                    ?? (hypot(cursor.x - wheelOrigin.x, cursor.y - wheelOrigin.y) < 4) else { return .cancelled }
             checkedPointer = cursor
         }
-        // 查询后指针继续移动时暂缓发送并保留距离，避免旧坐标回拉指针。
-        guard CGEvent(source: nil)?.location == cursor else { return .retry }
+        deliveryTarget?.origin = cursor
+        // 不再要求两次读指针坐标完全相同：真实鼠标持续移动时这个条件会饿死平滑帧。
+        // 排队期间再次移动/点击，由 handle 的标记事件分支在实际分发前拒绝。
         // 直接 postToPid 在当前 AppKit 接收链中可能吞掉全部事件。
         // 交回会话层完成窗口路由；handle 首先旁路自身标记，不会递归处理。
         event.post(tap: .cgSessionEventTap)
         return .sent
     }
 
-    private func cancelAnimation() {
+    private static func permitsDelivery(_ target: DeliveryTarget, at cursor: CGPoint) -> Bool {
+        guard target.buttons == buttonSequence() else { return false }
+        if !target.windows.isEmpty, windowAtPoint(cursor, windows: target.windows) != target.window { return false }
+        if let bounds = target.bounds { return bounds.contains(cursor) }
+        return hypot(cursor.x - target.origin.x, cursor.y - target.origin.y) < 4
+    }
+
+    private func cancelAnimation(cancelPostedEvents: Bool = true) {
+        if cancelPostedEvents { deliveryTarget = nil }
         regionGeneration &+= 1
         regionLookup?.cancel()
         regionLookup = nil
         regionReady = false
+        regionBounds = nil
+        targetWindows.removeAll(keepingCapacity: true)
+        regionCheckedAt = 0
+        pendingInputs.removeAll(keepingCapacity: true)
         lastFrameTime = nil
         displayLink?.invalidate()
         displayLink = nil
