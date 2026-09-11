@@ -40,6 +40,55 @@ final class AppPreferencesAndOutlineTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 1, y: 98)).alphaComponent, 1, accuracy: 0.01)
     }
 
+    func testTranslucentWindowMaterialDoesNotCollapseToOpaqueText() throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8,
+            bytesPerRow: 320, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.3))
+        ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 20, y: 30, width: 40, height: 10))
+        let rect = CGRect(x: 0, y: 0, width: 80, height: 80)
+        let path = try XCTUnwrap(ScreenshotWindowOutline.path(image: try XCTUnwrap(ctx.makeImage()), in: rect))
+        XCTAssertEqual(path.boundingBoxOfPath, rect)
+        XCTAssertTrue(path.contains(CGPoint(x: 5, y: 5)))
+    }
+
+    func testDisconnectedAlphaRowsDoNotBridgeTransparentGap() throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8,
+            bytesPerRow: 320, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 5, y: 5, width: 20, height: 20))
+        ctx.fill(CGRect(x: 55, y: 55, width: 20, height: 20))
+        let path = try XCTUnwrap(ScreenshotWindowOutline.path(image: try XCTUnwrap(ctx.makeImage()), in: CGRect(x: 0, y: 0, width: 80, height: 80)))
+        XCTAssertFalse(path.contains(CGPoint(x: 40, y: 40)))
+        XCTAssertTrue(path.contains(CGPoint(x: 15, y: 15)))
+        XCTAssertTrue(path.contains(CGPoint(x: 65, y: 65)))
+    }
+
+    func testCrossDisplayOutlineStaysInsideLocalCandidate() throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8,
+            bytesPerRow: 320, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        let full = CGRect(x: -40, y: -20, width: 80, height: 80)
+        let local = CGRect(x: 0, y: 0, width: 40, height: 60)
+        let path = try XCTUnwrap(ScreenshotWindowOutline.path(image: try XCTUnwrap(ctx.makeImage()), in: full, clippingTo: local))
+        XCTAssertEqual(path.boundingBoxOfPath, local)
+        XCTAssertFalse(path.contains(CGPoint(x: -10, y: 10)))
+        XCTAssertTrue(path.contains(CGPoint(x: 10, y: 10)))
+    }
+
+    func testWindowCaptureUsesFilterScaleAndFillsOutputCanvas() {
+        for scale: CGFloat in [1, 2] {
+            let config = ScreenshotWindowOutline.configuration(contentSize: CGSize(width: 2560, height: 1410), pointPixelScale: scale)
+            XCTAssertEqual(config.width, Int(2560 * scale))
+            XCTAssertEqual(config.height, Int(1410 * scale))
+            XCTAssertTrue(config.scalesToFit, "禁止因输出画布大于原生内容而产生四分之一轮廓")
+            XCTAssertTrue(config.ignoreShadowsSingleWindow)
+            XCTAssertEqual(config.backgroundColor.alpha, 0)
+        }
+    }
+
     func testCaptureBackgroundSurvivesConfigurationCopy() throws {
         let config = SCStreamConfiguration()
         autoreleasepool { config.backgroundColor = ScreenshotWindowOutline.captureBackgroundColor }

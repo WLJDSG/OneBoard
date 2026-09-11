@@ -8,28 +8,36 @@
 
 ## 验证代码
 
-从仓库根目录准备密码库，然后进入 SwiftPM 根目录：
+默认按影响范围验证，不在每次代码改动后运行全量测试：
+
+- 小范围修复只运行直接相关的测试和必要的编译检查；修复应补充能复现症状的回归。
+- 涉及公共基础逻辑、跨模块行为，或定向测试发现异常时，按实际影响扩大验证范围；需要全量测试时简要说明原因。
+- 同一份代码已通过的检查不重复运行；后续有改动时只重跑受影响的检查。不得仅因准备交付或打包再跑一遍全量测试。
+- 测试日志保存到文件，默认只读取失败信息和最终汇总；只有定位具体问题时才展开相关日志，减少等待、无效输出和 token 消耗。
+- 纯文档调整只检查差异、链接和规则一致性，不运行测试、编译或打包。
+
+测试需要密码库且尚未准备好时，在仓库根目录运行 `bash script/build_crypto_library.sh`。SwiftPM 命令在 `OneBoard/` 内执行，定向验证示例：
 
 ```bash
-bash script/build_crypto_library.sh
 cd OneBoard
-swift test --disable-sandbox
-swift build -c release --disable-sandbox
+swift test --disable-sandbox --filter ScreenshotSelectionTests
 ```
 
-修复应包含能复现症状的回归；涉及代理时，在仓库根目录补充：
+将示例中的测试类替换为本次受影响的测试。必要时运行 `swift build --disable-sandbox`；需要全量测试时运行 `swift test --disable-sandbox`。标准打包脚本已包含 Release 构建，准备打包时无需预先重复执行同一构建；单独验证 Release 时使用 `swift build -c release --disable-sandbox`。
+
+修改 Rust 代理时，在仓库根目录补充：
 
 ```bash
 cargo check --locked --manifest-path OneBoard/Modules/AIModels/ProxyRuntime/Cargo.toml
 ```
 
-定向测试通过不能代替全量结果；进程退出码为零但没有完整测试汇总时不能宣称全部通过。环境失败、产品失败和跳过分别记录。
+报告实际运行的验证范围：定向通过只说明相关测试通过，不冒充全量通过；退出码为零但没有对应测试汇总时不能宣称测试全部通过。环境失败、产品失败和跳过分别记录。
 
 ## 桌面验收与交付
 
 - 涉及窗口、权限、悬停、拖放、鼠标或首次打开时，使用真实 macOS 图形会话验证；渲染、构建和签名不能替代交互验收。
 - 打包使用[标准发布流程](../打包与修复流程/README.md)，保留原开发证书，最终输出 `build/OneBoard.dmg`。
-- 纯文档调整检查链接、规则完整性与差异，不必重复编译或重打包；不得将上次安装包描述为本轮重新构建。
+- 不得将上次安装包描述为本轮重新构建。
 - 最终说明完成内容、验证依据和仍未完成的验收；未授权不提交或推送。
 
 这里不维护已完成阶段列表。历史进度以日志和 Git 为准。

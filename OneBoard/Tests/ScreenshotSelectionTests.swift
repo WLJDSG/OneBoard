@@ -7,12 +7,54 @@ final class ScreenshotSelectionTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
 
     @MainActor
+    func testTransparentFrontWindowFallsThroughToSameFrameWindowByID() async throws {
+        let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(),
+            windowTargets: [ScreenshotWindowTarget(windowID: 11, rect: rect), ScreenshotWindowTarget(windowID: 22, rect: rect)])
+        view.frame = bounds
+        var requested: [CGWindowID] = []
+        let resolved = expectation(description: "back window resolved by identity")
+        view.outlineProvider = { target in
+            requested.append(target.windowID)
+            if target.windowID == 11 { return CGMutablePath() }
+            resolved.fulfill()
+            return CGPath(rect: target.rect, transform: nil)
+        }
+        let point = CGPoint(x: 150, y: 150)
+        view.mouseMoved(with: try mouseEvent(type: .mouseMoved, location: point))
+        await fulfillment(of: [resolved], timeout: 3)
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: point))
+        view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: point))
+        XCTAssertEqual(requested, [11, 22])
+        XCTAssertEqual(try selectionModel(from: view).rect, rect)
+    }
+
+    @MainActor
+    func testLateTransparentOutlineDoesNotReplaceManuallyResizedSelection() async throws {
+        let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(), windowCandidates: [rect])
+        view.frame = bounds
+        view.outlineProvider = { _ in CGMutablePath() }
+        let point = CGPoint(x: 150, y: 150)
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: point))
+        view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: point))
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: CGPoint(x: rect.maxX, y: rect.maxY)))
+        view.mouseDragged(with: try mouseEvent(type: .leftMouseDragged, location: CGPoint(x: 450, y: 350)))
+        view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: CGPoint(x: 450, y: 350)))
+        let resized = try XCTUnwrap(selectionModel(from: view).rect)
+        XCTAssertNotEqual(resized, rect)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(try selectionModel(from: view).rect, resized)
+    }
+
+    @MainActor
     func testSnapToDragCancelsPendingOutlineBeforeCapture() async throws {
         let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
         let view = ScreenshotOverlayContentView(screenshot: try makeRasterImage(size: bounds.size), eventManager: OverlayEventManager(), windowCandidates: [rect])
         view.frame = bounds
         var captures = 0
-        view.outlineProvider = { rect in
+        view.outlineProvider = { target in
+            let rect = target.rect
             captures += 1
             return CGPath(rect: rect, transform: nil)
         }
@@ -32,7 +74,8 @@ final class ScreenshotSelectionTests: XCTestCase {
         let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.close() }
-        view.outlineProvider = { rect in
+        view.outlineProvider = { target in
+            let rect = target.rect
             try? await Task.sleep(for: .milliseconds(100))
             return CGPath(roundedRect: rect, cornerWidth: 25, cornerHeight: 25, transform: nil)
         }

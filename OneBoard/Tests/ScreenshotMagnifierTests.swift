@@ -45,6 +45,39 @@ final class ScreenshotMagnifierTests: XCTestCase {
         XCTAssertFalse(view.isMagnifierVisible)
     }
 
+    func testPointerCrossesDisplaysWithoutWaitingForOldExitEvent() throws {
+        let frames = [CGRect(x: 0, y: 0, width: 800, height: 600), CGRect(x: 800, y: -100, width: 800, height: 600)]
+        let candidate = CGRect(x: 20, y: 20, width: 700, height: 500)
+        let views = try frames.map { _ in ScreenshotOverlayContentView(screenshot: try image(), eventManager: OverlayEventManager(), windowCandidates: [candidate]) }
+        let windows = zip(frames, views).map { frame, view in
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        ScreenshotCaptureService.routePointer(at: CGPoint(x: 100, y: 100), windows: windows)
+        XCTAssertTrue(views[0].isMagnifierVisible)
+        XCTAssertEqual(views[0].hoveredWindowRectForTesting, candidate)
+        XCTAssertFalse(views[1].isMagnifierVisible)
+        // 不发送旧屏 mouseExited，新屏事件本身必须清除旧屏预览。
+        ScreenshotCaptureService.routePointer(at: CGPoint(x: 900, y: 100), windows: windows)
+        XCTAssertFalse(views[0].isMagnifierVisible)
+        XCTAssertNil(views[0].hoveredWindowRectForTesting)
+        XCTAssertTrue(views[1].isMagnifierVisible)
+        XCTAssertEqual(views[1].hoveredWindowRectForTesting, candidate)
+        ScreenshotCaptureService.routePointer(at: CGPoint(x: 100, y: 100), windows: windows)
+        XCTAssertTrue(views[0].isMagnifierVisible)
+        XCTAssertFalse(views[1].isMagnifierVisible)
+        XCTAssertNil(views[1].hoveredWindowRectForTesting)
+        // 已按下的选择不能跨屏重新吸附；只有放大镜跟随指针。
+        views[0].mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 100)))
+        ScreenshotCaptureService.routePointer(at: CGPoint(x: 900, y: 100), windows: windows)
+        XCTAssertFalse(views[0].isMagnifierVisible)
+        XCTAssertTrue(views[1].isMagnifierVisible)
+        XCTAssertNil(views[1].hoveredWindowRectForTesting)
+    }
+
     func testMagnifierRendersOriginalPixelsAndReadablePanel() throws {
         let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
         let source = try image()

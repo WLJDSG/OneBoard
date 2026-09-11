@@ -79,6 +79,22 @@ extension ScreenshotExperienceRegressionTests {
         XCTAssertEqual(frames, [popup, back].map { ScreenshotWindowCandidate.appKitRect(from: $0, primaryScreenHeight: 900) })
     }
 
+    func testMenuBarSurfacesAreExcludedWithoutDroppingPopupWindows() {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 1112)
+        func info(id: Int, layer: Int, rect: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowBounds as String: rect.dictionaryRepresentation,
+             kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1]
+        }
+        let targets = ScreenshotWindowCandidate.targets(from: [
+            info(id: 1, layer: 25, rect: CGRect(x: 1408, y: 0, width: 24, height: 39)),
+            info(id: 2, layer: 24, rect: CGRect(x: 0, y: 0, width: 1710, height: 44)),
+            info(id: 3, layer: 101, rect: CGRect(x: 1200, y: 39, width: 300, height: 400)),
+            info(id: 4, layer: 25, rect: CGRect(x: 100, y: 200, width: 400, height: 300))
+        ], primaryScreenHeight: screen.height, screenFrames: [screen])
+        XCTAssertEqual(targets.map(\.windowID), [3, 4])
+        XCTAssertEqual(ScreenshotWindowCandidate.localTargets(targets, screenFrame: screen).map(\.windowID), [3, 4])
+    }
+
     func testDockFullScreenSurfaceDoesNotMaskAppOrCalendarCandidates() {
         func info(_ rect: CGRect, layer: Int, pid: Int32) -> [String: Any] {
             [kCGWindowBounds as String: rect.dictionaryRepresentation, kCGWindowLayer as String: layer,

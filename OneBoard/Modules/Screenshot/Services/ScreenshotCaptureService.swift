@@ -21,13 +21,14 @@ private final class ScreenshotOverlayWindow: NSWindow {
 final class ScreenshotCaptureService: NSObject {
 
     private var overlayWindows: [NSWindow] = []
+    private var pointerMonitor: Any?
     private var overlayEventManagers: [OverlayEventManager] = []
 
     /// 捕获屏幕截图（静默全屏截图 → 自定义遮罩框选）
     func captureRegion() async -> ScreenshotResult? {
         // 每块显示器独立截图，避免混合 Retina/非 Retina 像素后按主屏尺寸误裁。
         let windowFrames = ScreenshotWindowCandidate.snapshot()
-        async let pendingOutlineSource = ScreenshotWindowOutlineSource.make(windowFrames: windowFrames)
+        async let pendingOutlineSource = ScreenshotWindowOutlineSource.make(targets: windowFrames)
         let screens = NSScreen.screens
         let plans = ScreenshotDisplayCapturePlan.make(screenFrames: screens.map(\.frame))
         let images = await Self.captureDisplays(plans: plans) { [self] plan in
@@ -64,11 +65,12 @@ final class ScreenshotCaptureService: NSObject {
                     let overlayView = ScreenshotOverlayContentView(
                         screenshot: capture.image,
                         eventManager: eventManager,
-                        windowCandidates: ScreenshotWindowCandidate.localRects(windowFrames, screenFrame: capture.plan.screenFrame),
+                        windowTargets: ScreenshotWindowCandidate.localTargets(windowFrames, screenFrame: capture.plan.screenFrame),
                         toolbarVisibleFrame: capture.screen.visibleFrame.offsetBy(dx: -capture.plan.screenFrame.minX, dy: -capture.plan.screenFrame.minY)
                     )
-                    overlayView.outlineProvider = { rect in
-                        await outlineSource?.outline(for: rect, screenFrame: capture.plan.screenFrame)
+                    overlayView.onPointerRefresh = { [weak self] in self?.refreshPointer() }
+                    overlayView.outlineProvider = { target in
+                        await outlineSource?.outline(for: target, screenFrame: capture.plan.screenFrame)
                     }
                     overlayView.onConfirm = { img, rect, action in
                         finish(ScreenshotResult(image: img, selectionRect: rect, action: action))
@@ -97,6 +99,10 @@ final class ScreenshotCaptureService: NSObject {
                     self.overlayEventManagers.append(eventManager)
                 }
 
+                self.pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+                    self?.refreshPointer()
+                    return event
+                }
                 let mouseLocation = NSEvent.mouseLocation
                 let activeWindow = self.overlayWindows.first { $0.frame.contains(mouseLocation) }
                     ?? self.overlayWindows.first
@@ -109,6 +115,26 @@ final class ScreenshotCaptureService: NSObject {
             }
         }
         return result
+    }
+
+    private func refreshPointer() {
+        Self.routePointer(at: NSEvent.mouseLocation, windows: overlayWindows)
+    }
+
+    /// 一次更新整个会话，不能依赖不同屏幕的 entered/exited 事件到达顺序。
+    static func routePointer(at point: CGPoint, windows: [NSWindow]) {
+        let views = windows.compactMap { $0.contentView as? ScreenshotOverlayContentView }
+        let isDragging = views.contains { $0.isPointerPressed }
+        let hasSelection = views.contains { $0.hasCompletedSelection }
+        for window in windows {
+            guard let view = window.contentView as? ScreenshotOverlayContentView else { continue }
+            if window.frame.contains(point) && !hasSelection {
+                view.updatePointer(at: view.convert(window.convertPoint(fromScreen: point), from: nil), allowsHover: !isDragging)
+                if !isDragging && !window.isKeyWindow { window.makeKey(); window.makeFirstResponder(view) }
+            } else {
+                view.updatePointer(at: nil)
+            }
+        }
     }
 
     /// 同时启动各屏捕获，并按屏幕顺序收集结果；失败不能改变屏幕与位图的对应关系。
@@ -124,6 +150,9 @@ final class ScreenshotCaptureService: NSObject {
 
     /// 标注阶段仍复用原框选遮罩；完成或取消整个截图会话时统一关闭。
     func closeOverlay() {
+        if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
+        pointerMonitor = nil
+        overlayWindows.forEach { ($0.contentView as? ScreenshotOverlayContentView)?.onPointerRefresh = nil }
         ScreenshotColorSampler.shared.surfaces = []
         overlayEventManagers.forEach { $0.cleanup() }
         overlayEventManagers.removeAll()

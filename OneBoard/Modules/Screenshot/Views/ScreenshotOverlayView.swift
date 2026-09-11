@@ -98,36 +98,67 @@ final class ScreenshotOverlayContentView: NSView {
     let eventManager: OverlayEventManager
     var onConfirm: ((NSImage, CGRect, ScreenshotSelectionAction) -> Void)?
     var onCancel: (() -> Void)?
+    var onPointerRefresh: (() -> Void)?
+    private(set) var isPointerPressed = false
+    var hasCompletedSelection: Bool { selectionModel.rect != nil && !isPointerPressed && selectionModel.phase != .selecting }
+    var hoveredWindowRectForTesting: CGRect? { hoveredWindowRect }
 
     private let cachedCGImage: CGImage?
     private let imagePixelSize: CGSize
     private var selectionModel = ScreenshotSelectionModel()
-    private let windowCandidates: [CGRect]
+    private let windowCandidates: [ScreenshotWindowTarget]
     private let toolbarVisibleFrame: CGRect?
     private var hoveredWindowRect: CGRect?
-    var outlineProvider: ((CGRect) async -> CGPath?)?
+    var outlineProvider: ((ScreenshotWindowTarget) async -> CGPath?)?
+    private var outlineTarget: ScreenshotWindowTarget?
+    private var resolvedOutlines: [CGWindowID: CGPath] = [:]
+    private var hoverPoint: CGPoint?
+    private var snappedPoint: CGPoint?
     private var outlineTask: Task<Void, Never>?
     private var outlineRect: CGRect?
     private var windowOutline: CGPath?
     private var snappedRect: CGRect?
     private var waitingForOutline = false
 
-    private func requestOutline(for rect: CGRect?) {
-        guard rect != outlineRect else { return }
+    private func requestOutline(for target: ScreenshotWindowTarget?) {
+        guard target != outlineTarget else { return }
+        outlineTarget = target
+        let rect = target?.rect
         outlineTask?.cancel()
         outlineTask = nil
         outlineRect = rect; windowOutline = nil
-        guard let rect, let outlineProvider else { return }
+        guard let target else { return }
+        if let cached = resolvedOutlines[target.windowID] { windowOutline = cached; return }
+        guard let outlineProvider else { return }
         outlineTask = Task { [weak self] in
             // A passing hover or the start of a drag should not capture a window.
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             guard !Task.isCancelled else { return }
-            let path = await outlineProvider(rect)
-            guard !Task.isCancelled, let self, self.outlineRect == rect, !self.hasFinished else { return }
+            let path = await outlineProvider(target)
+            guard !Task.isCancelled, let self, self.outlineTarget == target, !self.hasFinished else { return }
             self.outlineTask = nil
             self.windowOutline = path
+            if let path {
+                self.resolvedOutlines[target.windowID] = path
+                // 外接矩形内的透明区域应继续命中后方窗口，而不是锁住不可见的前景层。
+                if !self.isAnnotationLocked,
+                   self.selectionRect == nil || self.selectionRect == self.snappedRect,
+                   let point = self.windowClickAnchor ?? self.snappedPoint ?? self.hoverPoint,
+                   !path.contains(point) {
+                    let next = self.windowTarget(at: point)
+                    if self.snappedRect != nil {
+                        self.snappedRect = next?.rect
+                        self.selectionModel = ScreenshotSelectionModel(rect: next?.rect)
+                        if next == nil { self.hideSelectionToolbar() }
+                    } else {
+                        self.hoveredWindowRect = next?.rect
+                        if self.windowClickAnchor != nil { self.pendingWindowRect = next?.rect }
+                    }
+                    self.requestOutline(for: next)
+                }
+            }
             self.needsDisplay = true
-            if self.snappedRect == rect && !self.isAnnotationLocked { self.showSelectionToolbarIfNeeded() }
+            if self.snappedRect != nil && !self.isAnnotationLocked { self.showSelectionToolbarIfNeeded() }
         }
     }
 
@@ -185,9 +216,15 @@ final class ScreenshotOverlayContentView: NSView {
         selectionRect.flatMap { croppedImage(for: $0) } != nil
     }
 
-    init(screenshot: NSImage, eventManager: OverlayEventManager, windowCandidates: [CGRect] = [], toolbarVisibleFrame: CGRect? = nil) {
+    convenience init(screenshot: NSImage, eventManager: OverlayEventManager, windowCandidates: [CGRect] = [], toolbarVisibleFrame: CGRect? = nil) {
+        self.init(screenshot: screenshot, eventManager: eventManager,
+                  windowTargets: windowCandidates.enumerated().map { ScreenshotWindowTarget(windowID: CGWindowID($0.offset), rect: $0.element) },
+                  toolbarVisibleFrame: toolbarVisibleFrame)
+    }
+
+    init(screenshot: NSImage, eventManager: OverlayEventManager, windowTargets: [ScreenshotWindowTarget], toolbarVisibleFrame: CGRect? = nil) {
         self.toolbarVisibleFrame = toolbarVisibleFrame
-        self.windowCandidates = windowCandidates
+        self.windowCandidates = windowTargets
         self.screenshot = screenshot
         self.eventManager = eventManager
         // 安全获取 CGImage：NSImage.cgImage 在部分显示器配置下可能崩溃
@@ -263,12 +300,14 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if let onPointerRefresh { onPointerRefresh(); return }
         window?.makeKey()
         if !isAnnotationLocked { window?.makeFirstResponder(self) }
         updateWindowHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseMoved(with event: NSEvent) {
+        if let onPointerRefresh { onPointerRefresh(); return }
         updateWindowHover(at: convert(event.locationInWindow, from: nil))
     }
 
@@ -278,11 +317,41 @@ final class ScreenshotOverlayContentView: NSView {
         refreshPointerHover()
     }
 
+    private func windowTarget(at point: CGPoint) -> ScreenshotWindowTarget? {
+        windowCandidates.first { target in
+            target.rect.contains(point) && (resolvedOutlines[target.windowID]?.contains(point) ?? true)
+        }
+    }
+
+    func updatePointer(at point: CGPoint?, allowsHover: Bool = true) {
+        guard let point, bounds.contains(point) else {
+            magnifierPoint = nil
+            hoverPoint = nil
+            if selectionModel.rect == nil && windowClickAnchor == nil {
+                hoveredWindowRect = nil
+                requestOutline(for: nil)
+            }
+            needsDisplay = true
+            return
+        }
+        if !magnifierDismissed { magnifierPoint = point }
+        if allowsHover { updateWindowHover(at: point) }
+        else if selectionModel.rect == nil && windowClickAnchor == nil {
+            hoveredWindowRect = nil
+            hoverPoint = nil
+            requestOutline(for: nil)
+        }
+        needsDisplay = true
+    }
+
     private func updateWindowHover(at point: CGPoint) {
+        guard bounds.contains(point) else { updatePointer(at: nil); return }
         if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         guard !hasFinished, !isAnnotationLocked, selectionModel.rect == nil, windowClickAnchor == nil else { return }
-        hoveredWindowRect = windowCandidates.first { $0.contains(point) }
-        requestOutline(for: hoveredWindowRect)
+        hoverPoint = point
+        let target = windowTarget(at: point)
+        hoveredWindowRect = target?.rect
+        requestOutline(for: target)
         needsDisplay = true
     }
 
@@ -308,6 +377,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     func refreshPointerHover() {
+        if let onPointerRefresh { onPointerRefresh(); return }
         guard let window else { return }
         updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
     }
@@ -323,12 +393,13 @@ final class ScreenshotOverlayContentView: NSView {
             beginInlineAnnotation(firstEvent: event)
             return
         }
-        if selectionModel.rect == nil, let candidate = windowCandidates.first(where: { $0.contains(point) }) {
+        isPointerPressed = true
+        if selectionModel.rect == nil, let candidate = windowTarget(at: point) {
             // 按下时仍是窗口预选；超过阈值才从原始按下位置开始自定义框选。
             requestOutline(for: candidate)
-            pendingWindowRect = candidate
+            pendingWindowRect = candidate.rect
             windowClickAnchor = point
-            hoveredWindowRect = candidate
+            hoveredWindowRect = candidate.rect
             needsDisplay = true
             return
         }
@@ -346,6 +417,7 @@ final class ScreenshotOverlayContentView: NSView {
         if let anchor = windowClickAnchor {
             guard hypot(point.x - anchor.x, point.y - anchor.y) > 4 else { return }
             snappedRect = nil
+            snappedPoint = nil
             requestOutline(for: nil)
             pendingWindowRect = nil
             windowClickAnchor = nil
@@ -357,6 +429,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        defer { isPointerPressed = false; onPointerRefresh?() }
         if isToolbarMouseInteraction {
             isToolbarMouseInteraction = false
             return
@@ -368,8 +441,10 @@ final class ScreenshotOverlayContentView: NSView {
             if hypot(point.x - anchor.x, point.y - anchor.y) <= 4 {
                 selectionModel = ScreenshotSelectionModel(rect: rect)
                 snappedRect = rect
+                snappedPoint = anchor
             } else {
                 snappedRect = nil
+                snappedPoint = nil
                 requestOutline(for: nil)
                 selectionModel.begin(at: anchor, bounds: bounds)
                 selectionModel.end(at: point, bounds: bounds)

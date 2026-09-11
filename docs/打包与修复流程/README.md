@@ -2,7 +2,7 @@
 
 ## 标准发布
 
-先完成[开发流程](../开发步骤/README.md)中的测试与 Release 验证，再从仓库根目录执行：
+先按[开发流程](../开发步骤/README.md#验证代码)完成本次影响范围内的验证，再从仓库根目录执行；Release 构建由打包脚本完成：
 
 ```bash
 bash script/package_app.sh
