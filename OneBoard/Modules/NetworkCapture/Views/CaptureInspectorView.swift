@@ -29,66 +29,12 @@ struct CaptureHeaderGrid: View {
     }
 }
 
-struct CaptureMessageInspector: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.flow == rhs.flow && lhs.request == rhs.request }
+struct CaptureMessageInspector: NSViewRepresentable, Equatable {
     let flow: CaptureFlow
     let request: Bool
-    @State private var section = "正文"
-    @State private var style: String
-    init(flow: CaptureFlow, request: Bool) {
-        self.flow = flow; self.request = request
-        let type = request ? flow.requestHeaders.first { $0.name.lowercased() == "content-type" }?.value ?? "" : flow.contentType
-        _style = State(initialValue: type.lowercased().hasPrefix("image/") ? "图片" : type.localizedCaseInsensitiveContains("json") ? "JSON" : "文本")
-    }
-    private var headers: [CaptureHeader] { request ? flow.requestHeaders : flow.responseHeaders }
-    private var parameters: [CaptureHeader] {
-        (URLComponents(string: flow.url)?.queryItems ?? []).map { CaptureHeader(name: $0.name, value: $0.value ?? "") }
-    }
-    private var bytes: Data { request ? (flow.requestDecoded ?? flow.requestBody) : (flow.responseDecoded ?? flow.responseBody) }
-    private var contentType: String { request ? headers.first { $0.name.lowercased() == "content-type" }?.value ?? "" : flow.contentType }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                sectionButton("正文", title: "正文")
-                sectionButton("头", title: "\(request ? "请求头" : "响应头") · \(headers.count)")
-                if request && !parameters.isEmpty {
-                    sectionButton("参数", title: "参数 · \(parameters.count)")
-                }
-                Spacer(minLength: 8)
-                if section == "正文" && !bytes.isEmpty {
-                    Picker("正文预览", selection: $style) {
-                        Text("文本").tag("文本")
-                        Text("JSON").tag("JSON")
-                        Text("十六进制").tag("十六进制")
-                        if contentType.lowercased().hasPrefix("image/") { Text("图片").tag("图片") }
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
-                }
-                Text(ByteCountFormatter.string(fromByteCount: Int64(bytes.count), countStyle: .file))
-                    .foregroundStyle(.secondary).monospacedDigit()
-                if (request ? flow.requestTruncated : flow.responseTruncated) ?? flow.truncated {
-                    Label("已截断", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-                }
-            }.font(.system(size: 11)).padding(.horizontal, 12).padding(.vertical, 6)
-            Divider()
-            if section == "正文" {
-                if bytes.isEmpty {
-                    Text(flow.completed == false && !request ? "等待响应" : "无正文")
-                        .foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    CaptureBodyView(data: bytes, style: style).equatable()
-                }
-            } else {
-                ScrollView {
-                    CaptureHeaderGrid(headers: section == "头" ? headers : parameters)
-                        .frame(maxWidth: .infinity, alignment: .topLeading).padding(16)
-                }
-            }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-    private func sectionButton(_ value: String, title: String) -> some View {
-        Button(title) { section = value }
-            .buttonStyle(FeatureSelectionStyle(selected: section == value))
-    }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.flow == rhs.flow && lhs.request == rhs.request }
+    func makeNSView(context: Context) -> CaptureMessageInspectorView { CaptureMessageInspectorView() }
+    func updateNSView(_ view: CaptureMessageInspectorView, context: Context) { view.update(flow: flow, request: request) }
 }
 
 struct CaptureOverview: View {

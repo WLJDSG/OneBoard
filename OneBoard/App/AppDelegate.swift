@@ -114,6 +114,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        BasicInteractionHost.shared.stopAll()
         MenuBarOrganizerHost.shared.stop()
         MouseScrollService.shared.stop()
         CodexTextBridge.cancel()

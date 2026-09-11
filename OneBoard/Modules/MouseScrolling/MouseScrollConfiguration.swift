@@ -72,6 +72,13 @@ struct MouseScrollAnimation {
         let portion = pending * (1 - exp(-(time - lastTime) / responseTime))
         pending -= portion
         fraction += portion
+        // 指数尾段已不足一个像素时就结清余量，不能静止数百毫秒后
+        // 再在 finishTime 补发最后一像素，造成“停住后又滑一下”。
+        if abs(pending) < 1 {
+            let tail = Int32(remaining.rounded())
+            self = Self()
+            return tail
+        }
         let pixels = fraction.rounded(.towardZero)
         fraction -= pixels
         return Int32(pixels)

@@ -11,6 +11,7 @@ final class MouseScrollService: NSObject, ObservableObject {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var displayLink: CADisplayLink?
+    private var animationActivity: NSObjectProtocol?
     private var permissionCheckedAt = 0.0
     private var observers: [NSObjectProtocol] = []
     private var vertical = MouseScrollAnimation()
@@ -60,6 +61,11 @@ final class MouseScrollService: NSObject, ObservableObject {
     }
 
     func refresh() {
+        if BasicInteractionRuntime.role == nil {
+            BasicInteractionHost.shared.configureMouse(configuration)
+            if !configuration.enabled { status = "已关闭" }
+            return
+        }
         guard configuration.enabled else { removeTap(); status = "已关闭"; return }
         guard AXIsProcessTrusted() else { removeTap(); status = "需要辅助功能权限"; return }
         if let tap {
@@ -90,11 +96,20 @@ final class MouseScrollService: NSObject, ObservableObject {
     }
 
     func stop() {
+        if BasicInteractionRuntime.role == nil { BasicInteractionHost.shared.stop(.scroll) }
         removeTap()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         status = "已关闭"
     }
+
+    func applyRuntimeConfiguration(_ value: MouseScrollConfiguration) {
+        configuration = value.validated
+        removeTap()
+        refresh()
+    }
+
+    func reportRuntimeStatus(_ value: String) { status = value }
 
     private func removeTap() {
         cancelAnimation()
@@ -209,6 +224,8 @@ final class MouseScrollService: NSObject, ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         addImpulse(x: x, y: y, at: now)
         if displayLink == nil {
+            animationActivity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                     reason: "Deliver physical mouse wheel input")
             let screen = NSScreen.screens.first { screen in
                 let p = CGPoint(x: event.location.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - event.location.y)
                 return screen.frame.contains(p)
@@ -383,7 +400,7 @@ final class MouseScrollService: NSObject, ObservableObject {
         // 检查的就是即将投递的坐标，不能在目标检查后重新读取指针并换目标。
         let cursor = event.location
         if targetPID != getpid() {
-            if cursor != wheelOrigin && cursor != checkedPointer {
+            if Self.needsRegionValidation(origin: wheelOrigin, cursor: cursor, checked: checkedPointer) {
                 guard regionReady else { return .retry }
                 resolveRemoteRegion(at: cursor, pid: targetPID, initial: false)
                 return .retry
@@ -414,11 +431,19 @@ final class MouseScrollService: NSObject, ObservableObject {
         lastFrameTime = nil
         displayLink?.invalidate()
         displayLink = nil
+        if let animationActivity { ProcessInfo.processInfo.endActivity(animationActivity) }
+        animationActivity = nil
         original = nil
         targetPID = nil
         targetWindow = nil
         targetRegion = nil
         vertical = MouseScrollAnimation()
         horizontal = MouseScrollAnimation()
+    }
+
+    static func needsRegionValidation(origin: CGPoint, cursor: CGPoint, checked: CGPoint) -> Bool {
+        // Physical wheel input refreshes the origin. Subpixel hand jitter must not
+        // suspend delivery behind a cross-process accessibility lookup.
+        cursor != checked && hypot(cursor.x - origin.x, cursor.y - origin.y) >= 4
     }
 }

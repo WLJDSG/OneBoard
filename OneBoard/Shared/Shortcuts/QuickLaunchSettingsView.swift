@@ -116,7 +116,47 @@ enum QuickLaunchBindings {
         return nil
     }
     private static var handlersRegistered = false
+    private static var screenshotRuntimeKeys: [String] = []
+    private static var screenshotRuntimeHandlers: Set<String> = []
+    private static var screenshotRuntimeCapture: (@MainActor () -> Void)?
+    private static func screenshotRuntimeName(_ key: String) -> KeyboardShortcuts.Name { .init("basicScreenshot." + key) }
+    static func registerScreenshotRuntime(keys requested: [String], capture: (@MainActor () -> Void)? = nil) {
+        screenshotRuntimeCapture = capture
+        KeyboardShortcuts.disable(screenshotRuntimeKeys.map(screenshotRuntimeName))
+        for key in screenshotRuntimeKeys { KeyboardShortcuts.setShortcut(nil, for: screenshotRuntimeName(key)) }
+        let letters = rows.flatMap { $0 }.map(String.init)
+        screenshotRuntimeKeys = requested.filter { letters.contains($0) }
+        for key in screenshotRuntimeKeys {
+            guard let index = letters.firstIndex(of: key) else { continue }
+            KeyboardShortcuts.setShortcut(.init(keys[index], modifiers: [.option]), for: screenshotRuntimeName(key))
+            if screenshotRuntimeHandlers.insert(key).inserted {
+                KeyboardShortcuts.onKeyDown(for: screenshotRuntimeName(key)) {
+                    Task { @MainActor in
+                        guard screenshotRuntimeKeys.contains(key) else { return }
+                        screenshotRuntimeCapture?()
+                    }
+                }
+            }
+            KeyboardShortcuts.enable(screenshotRuntimeName(key))
+        }
+    }
+
+    static func finishScreenshotHandoff() {
+        // Rebinding may have moved the previous screenshot key to another tool.
+        // Retry after the child has released that key, without registering a second handler.
+        for (key, binding) in load() where binding.kind != "tool" || binding.target != "screenshot" {
+            KeyboardShortcuts.disable(name(key))
+            KeyboardShortcuts.enable(name(key))
+        }
+    }
+
     static func register() {
+        defer {
+            let screenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
+            if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(screenshotKeys.map(name)) }
+            else { KeyboardShortcuts.enable(screenshotKeys.map(name)) }
+            BasicInteractionHost.shared.configureScreenshotKeys(screenshotKeys)
+        }
         OptionHoldBindingsPanel.shared.start()
         migrate()
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
@@ -166,7 +206,7 @@ enum QuickLaunchBindings {
             case "status": MacStatusWindowManager.shared.card.toggle()
             case "shelf": FileStagingViewModel.shared.toggleFloatingShelf()
             case "todo": TodoSlidePanelWindowManager.shared.toggle()
-            case "screenshot": Task { await ScreenshotViewModel.shared.startCapture() }
+            case "screenshot": BasicInteractionHost.shared.capture()
             case "polish": Task { await TextToolsWindowManager.shared.showSelected(tool: .polish) }
             case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
             case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }

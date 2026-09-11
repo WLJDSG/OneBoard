@@ -195,45 +195,21 @@ struct CaptureWorkbenchView: View {
         }
     }
     private var requestList: some View {
-        Table(model.sortedVisible(using: sortOrder), selection: Binding(get: {
-            Set(model.selected.map(\.id))
-        }, set: { model.selectRows($0) }), sortOrder: $sortOrder) {
-            TableColumn("方法", value: \.method) { flow in
-                Text(flow.method).font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(model.selectedIDs.contains(flow.id) ? AnyShapeStyle(.primary) : AnyShapeStyle(flow.method == "GET" ? SettingsPalette.accent : SettingsPalette.ink))
-            }.width(58)
-            TableColumn("状态", value: \.status) { flow in CaptureStatusBadge(flow: flow, selected: model.selectedIDs.contains(flow.id)) }.width(62)
-            TableColumn("路径", value: \.path) { flow in
-                HStack(spacing: 5) {
-                    if model.favoriteIDs.contains(flow.id) { Image(systemName: "star.fill").foregroundStyle(.orange).font(.system(size: 9)) }
-                    Text(flow.path.isEmpty ? "/" : flow.path).lineLimit(1).truncationMode(.middle)
-                }.help(flow.url)
-            }.width(min: 160, ideal: 340)
-            TableColumn("域名", value: \.host) { flow in
-                Text(flow.host).foregroundStyle(.secondary).lineLimit(1).help(flow.host)
-            }.width(min: 110, ideal: 180)
-            TableColumn("耗时", value: \.duration) { flow in
-                Text(flow.completed == false ? "—" : "\(Int(flow.duration)) ms")
-                    .monospacedDigit().foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
-            }.width(72)
-            TableColumn("大小", value: \.responseBytes) { flow in
-                Text(ByteCountFormatter.string(fromByteCount: Int64(flow.responseBytes), countStyle: .file))
-                    .monospacedDigit().foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
-            }.width(66)
-        }
-        .tableStyle(.inset(alternatesRowBackgrounds: true))
-        .contextMenu(forSelectionType: String.self) { ids in
+        CaptureRequestTable(flows: model.sortedVisible(using: sortOrder), selectedIDs: Set(model.selected.map(\.id)),
+                            favoriteIDs: model.favoriteIDs, sortOrder: $sortOrder, select: model.selectRows) { ids in
+            var actions: [CaptureRequestTable.MenuEntry] = []
             if ids.count == 1, let flow = model.source.first(where: { ids.contains($0.id) }) {
-                Button("编辑重放…") { model.prepareReplay(flow) }.disabled(!flow.canReplay)
-                Button("复制 URL") { copy(flow.url) }
-                Button("复制脱敏 cURL") { copy(CaptureTransfer.curl(flow)) }
-                Button(model.favoriteIDs.contains(flow.id) ? "取消收藏" : "收藏") { model.toggleFavorite(flow) }
-                Divider()
-                Button("仅看此域名") { model.hostFilter = flow.host; model.showFilters = true }
+                actions.append(.init(title: "编辑重放…", enabled: flow.canReplay, action: { model.prepareReplay(flow) }))
+                actions.append(.init(title: "复制 URL", action: { copy(flow.url) }))
+                actions.append(.init(title: "复制脱敏 cURL", action: { copy(CaptureTransfer.curl(flow)) }))
+                actions.append(.init(title: model.favoriteIDs.contains(flow.id) ? "取消收藏" : "收藏", action: { model.toggleFavorite(flow) }))
+                actions.append(.separator)
+                actions.append(.init(title: "仅看此域名", action: { model.hostFilter = flow.host; model.showFilters = true }))
             }
-            if ids.count == 2 { Button("对比请求") { model.selectRows(ids); model.compareSelection() } }
-        } primaryAction: { ids in
-            model.selectRows(ids)
+            if ids.count == 2 {
+                actions.append(.init(title: "对比请求", action: { model.selectRows(ids); model.compareSelection() }))
+            }
+            return actions
         }
         .overlay {
             if model.visible.isEmpty {
@@ -277,7 +253,6 @@ struct CaptureWorkbenchView: View {
                 Group {
                     if model.detailTab == "请求" || model.detailTab == "响应" {
                         CaptureMessageInspector(flow: flow, request: model.detailTab == "请求").equatable()
-                            .id(flow.id + model.detailTab)
                     } else if model.detailTab == "概览" {
                         ScrollView { CaptureOverview(flow: flow).padding(14) }
                     } else {
@@ -673,6 +648,7 @@ final class CaptureWindowManager: NSObject, NSWindowDelegate {
             w.isMovableByWindowBackground = false
             let host = NSHostingView(rootView: CaptureWorkbenchView(model: model)); host.sizingOptions = []
             w.contentView = host; w.center(); window = w
+
         }
         NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
     }

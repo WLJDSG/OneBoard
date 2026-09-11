@@ -162,8 +162,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         DesktopFileCreation.create(kind: kind)
     }
 
-    @objc private func captureScreenshot() {
-        Task { @MainActor in await ScreenshotViewModel.shared.startCapture() }
+    @MainActor @objc private func captureScreenshot() {
+        BasicInteractionHost.shared.capture()
     }
 
     @objc private func openTranslation() {

@@ -3,6 +3,13 @@ import XCTest
 @testable import OneBoardKit
 
 final class MouseScrollTests: XCTestCase {
+    @MainActor func testPhysicalWheelPointerJitterDoesNotSuspendDelivery() {
+        let origin = CGPoint(x: 641.93359375, y: 798.52734375)
+        XCTAssertFalse(MouseScrollService.needsRegionValidation(origin: origin,
+            cursor: CGPoint(x: 642.90234375, y: 795.53125), checked: .zero))
+        XCTAssertTrue(MouseScrollService.needsRegionValidation(origin: origin,
+            cursor: CGPoint(x: 757.9140625, y: 806.8828125), checked: .zero))
+    }
     func testDefaultsPersistenceAndParameterBounds() {
         let name = "OneBoard.MouseScrollTests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
@@ -32,6 +39,30 @@ final class MouseScrollTests: XCTestCase {
             for index in 0...Int(rate) { sum += animation.advance(to: Double(index) / rate) }
             XCTAssertEqual(sum, 83)
             XCTAssertEqual(animation.remaining, 0)
+        }
+    }
+
+    func testSubpixelTailDoesNotRestartAfterAVisiblePause() {
+        for duration in [0.4, 0.7] {
+            for rate in [60.0, 120] {
+                for distance in [-30.0, 30.0, 83.0] {
+                    var animation = MouseScrollAnimation()
+                    animation.add(distance, at: 0, duration: duration)
+                    var total: Int32 = 0
+                    var previousMotion = 0.0
+                    for frame in 1...Int(rate * (duration + 0.2)) {
+                        let time = Double(frame) / rate
+                        let pixels = animation.advance(to: time)
+                        guard pixels != 0 else { continue }
+                        XCTAssertLessThanOrEqual(time - previousMotion, duration / 4 + 1 / rate,
+                            "不能看似停止后，到截止时间才补发最后一像素")
+                        previousMotion = time
+                        total += pixels
+                    }
+                    XCTAssertEqual(total, Int32(distance))
+                    XCTAssertEqual(animation.remaining, 0)
+                }
+            }
         }
     }
 

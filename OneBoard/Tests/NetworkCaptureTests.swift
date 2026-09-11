@@ -5,6 +5,170 @@ import AppKit
 @testable import OneBoardKit
 
 final class NetworkCaptureTests: XCTestCase {
+    @MainActor func testRequestSelectionKeepsHeaderViewportAndAcceptsFirstWheel() async throws {
+        var first = CaptureFlow()
+        first.responseHeaders = (0..<80).map { .init(name: "Header-\($0)", value: "Value-\($0)") }
+        first.responseBody = Data("{\"data\":[1,2,3]}".utf8)
+        var second = first; second.id = UUID().uuidString
+        second.responseHeaders[0] = .init(name: "Changed", value: "new request")
+        let model = CaptureViewModel(); model.flows = [first, second]; model.selectRows([first.id])
+        let host = NSHostingView(rootView: CaptureWorkbenchView(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 850), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        host.layoutSubtreeIfNeeded()
+        func inspectors(_ view: NSView) -> [CaptureMessageInspectorView] {
+            (view as? CaptureMessageInspectorView).map { [$0] } ?? view.subviews.flatMap(inspectors)
+        }
+        let inspector = try XCTUnwrap(inspectors(host).first)
+        inspector.selectSection(1)
+        let viewport = inspector.headersViewport
+        for index in 0..<10 {
+            model.selectRows([index.isMultiple(of: 2) ? second.id : first.id])
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+            XCTAssertTrue(inspectors(host).first === inspector, "切换请求不能重建详情容器")
+            XCTAssertFalse(viewport.isHidden, "选中的响应头页应保留，不能先重建正文预览")
+            viewport.contentView.scroll(to: .zero); viewport.tile()
+            let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0))
+            viewport.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)))
+            // AppKit may apply the clip offset on its next display pass, after
+            // scrollWheel returns. No additional wheel event may be needed.
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+            while viewport.contentView.bounds.minY == 0 && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            XCTAssertGreaterThan(viewport.contentView.bounds.minY, 0, "切换后的第一个原生滚轮事件必须立即移动内容")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(viewport.isHidden, "过期的异步正文结果不能盖住当前响应头")
+    }
+
+    @MainActor func testJSONAccessibilityDoesNotMaterializeOffscreenViews() throws {
+        let document = FoldableJSONDocument(formattedText: "[\n" + (0..<4000).map { "  \($0)," }.joined(separator: "\n") + "\n]")
+        let host = NSHostingView(rootView: CaptureJSONTable(document: document, documentID: UUID(), collapsed: [], contentWidth: 800, toggle: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func tables(_ view: NSView) -> [NSTableView] {
+            (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
+        }
+        let table = try XCTUnwrap(tables(host).first)
+        let rows = try XCTUnwrap(table.accessibilityAttributeValue(.rows) as? [NSObject])
+        let cells = try XCTUnwrap(rows[3000].accessibilityAttributeValue(.children) as? [NSObject])
+        for cell in cells {
+            for name in cell.accessibilityAttributeNames() { _ = cell.accessibilityAttributeValue(name) }
+        }
+        XCTAssertNil(table.rowView(atRow: 3000, makeIfNecessary: false), "辅助功能查询不能实例化离屏 JSON 行的按钮、文字视图和布局")
+    }
+
+    @MainActor func testRequestTableInspectionDoesNotBlockFollowingInput() async throws {
+        _ = NSApplication.shared
+        let model = CaptureViewModel()
+        model.flows = (0..<138).map { index in
+            var flow = CaptureFlow()
+            flow.url = "https://api.example.com/request/\(index)?populate=parent"
+            flow.method = index.isMultiple(of: 2) ? "GET" : "POST"
+            flow.status = 200; flow.duration = Double(index); flow.responseBytes = index * 1024
+            return flow
+        }
+        model.selectRows([model.flows[0].id])
+        let host = NSHostingView(rootView: CaptureWorkbenchView(model: model))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 830),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        host.layoutSubtreeIfNeeded()
+        func tables(_ view: NSView) -> [NSTableView] {
+            (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
+        }
+        let table = try XCTUnwrap(tables(host).first)
+        XCTAssertEqual(table.numberOfRows, 138)
+        // AppKit's accessibility cell descriptions request views even for offscreen rows.
+        // Reproduce that exact row-materialization path, not just scroll(to:).
+        let start = ProcessInfo.processInfo.systemUptime
+        let accessibleRows = try XCTUnwrap(table.accessibilityAttributeValue(.rows) as? [NSObject])
+        XCTAssertEqual(accessibleRows.count, 138)
+        for row in 0..<table.numberOfRows {
+            let children = try XCTUnwrap(accessibleRows[row].accessibilityAttributeValue(.children) as? [NSObject])
+            XCTAssertEqual(children.count, table.numberOfColumns)
+            for column in 0..<table.numberOfColumns {
+                let cell = children[column]
+                for attribute in cell.accessibilityAttributeNames() {
+                    _ = cell.accessibilityAttributeValue(attribute)
+                }
+                _ = cell.accessibilityAttributeValue(.description)
+                _ = cell.accessibilityAttributeValue(.value)
+            }
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        print("Capture request accessibility materialization: \(elapsed) seconds")
+        XCTAssertNil(table.rowView(atRow: 100, makeIfNecessary: false),
+                     "离屏请求的辅助功能读取不能创建整行 SwiftUI 视图")
+        XCTAssertLessThan(elapsed, 0.4, "读取请求列表的辅助功能内容不能长时间阻塞后续滚轮输入")
+        let statusCell = try XCTUnwrap(table.preparedCell(atColumn: 1, row: 1) as? CaptureRequestTable.RequestCell)
+        let firstIcon = try XCTUnwrap(statusCell.icon)
+        let repeatedCell = try XCTUnwrap(table.preparedCell(atColumn: 1, row: 2) as? CaptureRequestTable.RequestCell)
+        XCTAssertTrue(firstIcon === repeatedCell.icon, "辅助功能准备同状态单元格时必须复用图标，不能重新解析系统矢量图形")
+        if let directory = ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_RENDER"] {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            for dark in [false, true] {
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                try await Task.sleep(for: .milliseconds(200))
+                host.layoutSubtreeIfNeeded()
+                host.displayIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("requests-\(dark).png"))
+            }
+        }
+    }
+
+    @MainActor func testNativeRequestTablePreservesSelectionSortingAndContextActions() throws {
+        _ = NSApplication.shared
+        var first = CaptureFlow(); first.url = "https://a.example.com/a"; first.duration = 10
+        var second = CaptureFlow(); second.url = "https://b.example.com/b"; second.duration = 20
+        var order = [KeyPathComparator(\CaptureFlow.timestamp)]
+        var selection: Set<String> = []
+        var invoked: Set<String> = []
+        func view(_ selected: Set<String>, _ flows: [CaptureFlow]) -> CaptureRequestTable {
+            CaptureRequestTable(flows: flows, selectedIDs: selected, favoriteIDs: [],
+                                sortOrder: Binding(get: { order }, set: { order = $0 }), select: { selection = $0 }) { ids in
+                [.init(title: "操作", action: { invoked = ids })]
+            }
+        }
+        let host = NSHostingView(rootView: view([first.id], [first, second]))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func tables(_ view: NSView) -> [CaptureRequestTable.RequestTable] {
+            (view as? CaptureRequestTable.RequestTable).map { [$0] } ?? view.subviews.flatMap(tables)
+        }
+        let table = try XCTUnwrap(tables(host).first)
+        XCTAssertEqual(table.selectedRowIndexes, IndexSet(integer: 0))
+        XCTAssertTrue(selection.isEmpty, "同步已选行不能再次触发选择回调")
+        table.selectRowIndexes(IndexSet(integersIn: 0..<2), byExtendingSelection: false)
+        XCTAssertEqual(selection, [first.id, second.id])
+        table.sortDescriptors = [NSSortDescriptor(key: "duration", ascending: false)]
+        XCTAssertEqual(order, [KeyPathComparator(\CaptureFlow.duration, order: .reverse)])
+        host.rootView = view([first.id], [second, first]); host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(table.selectedRowIndexes, IndexSet(integer: 1), "排序后按请求身份保留选择")
+        let menu = try XCTUnwrap(table.actions?([second.id]))
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(invoked, [second.id])
+        let accessibleRows = try XCTUnwrap(table.accessibilityAttributeValue(.rows) as? [NSObject])
+        let children = try XCTUnwrap(accessibleRows[1].accessibilityAttributeValue(.children) as? [NSObject])
+        let cell = children[2]
+        XCTAssertEqual(cell.accessibilityAttributeValue(.value) as? String, "/a")
+    }
+
     @MainActor func testLargeBodyHasIndependentScrollableNativeViewport() throws {
         let scroll = CapturePreviewTextView.makeScrollView()
         scroll.frame = NSRect(x: 0, y: 0, width: 640, height: 320)
@@ -59,7 +223,9 @@ final class NetworkCaptureTests: XCTestCase {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             for dark in [false, true] {
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                try await Task.sleep(for: .milliseconds(200))
                 hosting.layoutSubtreeIfNeeded()
+                hosting.displayIfNeeded()
                 let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
                 hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -329,7 +495,7 @@ final class NetworkCaptureTests: XCTestCase {
         XCTAssertLessThan(table.rows(in: table.visibleRect).length, 100)
         table.scrollRowToVisible(12000)
         XCTAssertGreaterThan(table.enclosingScrollView!.contentView.bounds.origin.y, 1000)
-        let last = try XCTUnwrap(table.view(atColumn: 2, row: 12000, makeIfNecessary: true) as? NSTextField)
+        let last = try XCTUnwrap(table.preparedCell(atColumn: 2, row: 12000) as? NSTextFieldCell)
         XCTAssertTrue(last.stringValue.contains("value11999"))
         hosting.rootView = CaptureJSONTable(document: document, documentID: identity, collapsed: [0], contentWidth: 800, toggle: { _ in })
         hosting.layoutSubtreeIfNeeded()
@@ -337,7 +503,7 @@ final class NetworkCaptureTests: XCTestCase {
         let replacement = FoldableJSONDocument(formattedText: text.replacingOccurrences(of: "value", with: "other"))
         hosting.rootView = CaptureJSONTable(document: replacement, documentID: UUID(), collapsed: [], contentWidth: 800, toggle: { _ in })
         hosting.layoutSubtreeIfNeeded()
-        let changed = try XCTUnwrap(table.view(atColumn: 2, row: 1, makeIfNecessary: true) as? NSTextField)
+        let changed = try XCTUnwrap(table.preparedCell(atColumn: 2, row: 1) as? NSTextFieldCell)
         XCTAssertTrue(changed.stringValue.contains("other0"))
     }
 

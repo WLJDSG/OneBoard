@@ -14,6 +14,7 @@ if CommandLine.arguments.contains("--import-cc-switch") {
 
 // 模块隔离架构：NSStatusItem 必须在入口模块创建，确保 macOS 26 兼容性
 // 业务代码全部在 OneBoardKit 独立模块中
+if MainActor.assumeIsolated({ BasicInteractionRuntime.runIfRequested() }) { exit(EXIT_SUCCESS) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 MainActor.assumeIsolated { MenuBarOrganizerHost.prepareForLaunch() }

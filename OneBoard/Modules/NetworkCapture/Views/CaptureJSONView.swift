@@ -56,68 +56,79 @@ struct CaptureJSONTable: NSViewRepresentable {
     let contentWidth: CGFloat
     let toggle: (Int) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true; scroll.drawsBackground = false
-        let table = NSTableView()
+    func makeNSView(context: Context) -> CaptureJSONViewport { CaptureJSONViewport() }
+    func updateNSView(_ view: CaptureJSONViewport, context: Context) {
+        view.toggle = toggle
+        view.update(document: document, id: documentID, collapsed: collapsed, width: contentWidth)
+    }
+}
+
+/// Cell-based drawing exposes values to accessibility without constructing offscreen NSViews.
+final class CaptureJSONViewport: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = JSONTable()
+    private var document: FoldableJSONDocument?
+    private var documentID: UUID?
+    private var collapsed: Set<Int> = []
+    private var lines: [FoldableJSONDocument.Line] = []
+    var toggle: ((Int) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        hasVerticalScroller = true; hasHorizontalScroller = true; autohidesScrollers = true
+        drawsBackground = true; backgroundColor = .textBackgroundColor
         table.headerView = nil; table.rowHeight = 26
         table.intercellSpacing = NSSize(width: 4, height: 0)
-        table.backgroundColor = .clear
+        table.backgroundColor = .textBackgroundColor
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.selectionHighlightStyle = .none
-        for (name, width) in [("number", CGFloat(56)), ("fold", CGFloat(28)), ("body", contentWidth)] {
+        for (name, width) in [("number", CGFloat(56)), ("fold", CGFloat(28)), ("body", CGFloat(640))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
             column.width = width; column.minWidth = width
+            let cell = NSTextFieldCell(textCell: "")
+            cell.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            cell.isEditable = false; cell.isSelectable = name == "body"
+            cell.lineBreakMode = .byClipping
+            cell.textColor = name == "body" ? .labelColor : .secondaryLabelColor
+            cell.alignment = name == "number" ? .right : .left
+            column.dataCell = cell
             table.addTableColumn(column)
         }
-        table.delegate = context.coordinator; table.dataSource = context.coordinator
-        scroll.documentView = table
-        return scroll
-    }
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let table = scroll.documentView as? NSTableView else { return }
-        let coordinator = context.coordinator
-        coordinator.toggle = toggle
-        // The wrapper is recreated only for a changed body or fold state.
-        guard coordinator.documentID != documentID || coordinator.collapsed != collapsed else { return }
-        coordinator.documentID = documentID; coordinator.document = document; coordinator.collapsed = collapsed; coordinator.contentWidth = contentWidth
-        coordinator.lines = document.visibleLines(collapsed: collapsed)
-        table.tableColumns.last?.width = contentWidth
-        table.reloadData()
-    }
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        var document: FoldableJSONDocument?
-        var documentID: UUID?
-        var lines: [FoldableJSONDocument.Line] = []
-        var collapsed: Set<Int> = []
-        var contentWidth: CGFloat = 0
-        var toggle: ((Int) -> Void)?
-        func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard let column = tableColumn, let document, lines.indices.contains(row) else { return nil }
-            let line = lines[row]
-            if column.identifier.rawValue == "fold" {
-                let button = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSButton) ?? NSButton()
-                button.identifier = column.identifier; button.isBordered = false
-                button.image = NSImage(systemSymbolName: collapsed.contains(line.id) ? "chevron.right" : "chevron.down", accessibilityDescription: collapsed.contains(line.id) ? "展开" : "折叠")
-                button.isHidden = line.closingLine == nil
-                button.tag = line.id; button.target = self; button.action = #selector(toggleLine(_:))
-                return button
-            }
-            let field = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSTextField) ?? NSTextField(labelWithString: "")
-            field.identifier = column.identifier
-            field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-            field.maximumNumberOfLines = 1; field.lineBreakMode = .byClipping
-            field.isSelectable = column.identifier.rawValue == "body"
-            field.textColor = field.isSelectable ? .labelColor : .secondaryLabelColor
-            field.alignment = field.isSelectable ? .left : .right
-            field.stringValue = field.isSelectable ? document.displayText(for: line, collapsed: collapsed) : String(line.id + 1)
-            return field
+        table.dataSource = self; table.delegate = self
+        table.fold = { [weak self] row in
+            guard let self, self.lines.indices.contains(row), self.lines[row].closingLine != nil else { return }
+            self.toggle?(self.lines[row].id)
         }
-        @objc private func toggleLine(_ sender: NSButton) { toggle?(sender.tag) }
+        documentView = table
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(document: FoldableJSONDocument, id: UUID, collapsed: Set<Int>, width: CGFloat) {
+        guard documentID != id || self.collapsed != collapsed else { return }
+        let changed = documentID != id
+        self.document = document; documentID = id; self.collapsed = collapsed
+        lines = document.visibleLines(collapsed: collapsed)
+        table.tableColumns.last?.width = width
+        table.reloadData()
+        if changed { contentView.scroll(to: .zero); reflectScrolledClipView(contentView) }
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+    func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
+        guard lines.indices.contains(row), let document else { return nil }
+        let line = lines[row]
+        switch tableColumn?.identifier.rawValue {
+        case "number": return String(line.id + 1)
+        case "fold": return line.closingLine == nil ? "" : collapsed.contains(line.id) ? "▸" : "▾"
+        default: return document.displayText(for: line, collapsed: collapsed)
+        }
+    }
+    private final class JSONTable: NSTableView {
+        var fold: ((Int) -> Void)?
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            if column(at: point) == 1, row(at: point) >= 0 { fold?(row(at: point)) }
+            else { super.mouseDown(with: event) }
+        }
     }
 }
 

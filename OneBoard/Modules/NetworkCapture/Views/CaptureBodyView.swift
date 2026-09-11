@@ -2,69 +2,40 @@ import SwiftUI
 import ImageIO
 import AppKit
 
-struct CaptureBodyView: View, Equatable {
-    let data: Data
-    let style: String
-    @State private var formatted = ""
-    @State private var image: NSImage?
-    @State private var validJSON = false
-    private struct PreviewIdentity: Equatable {
-        let data: Data
-        let style: String
-    }
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.data == rhs.data && lhs.style == rhs.style
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if style == "图片" {
-                if let image {
-                    GeometryReader { geometry in
-                        Image(nsImage: image).resizable().scaledToFit()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    }.padding(12)
-                } else {
-                    Text("图片缺失、已截断或尺寸超过预览上限").foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else if style == "JSON" && validJSON {
-                CaptureJSONView(source: formatted, onEnlarge: {
-                    CaptureJSONWindowController.shared.open(source: formatted)
-                })
-            } else {
-                CapturePreviewTextView(text: formatted)
+struct CaptureBodyPreview {
+    var text = ""
+    var document: FoldableJSONDocument?
+    var width: CGFloat = 640
+    var image: CGImage?
+
+    static func prepare(data: Data, style: String) -> Self {
+        guard !Task.isCancelled else { return Self() }
+        if style == "图片" {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= 8192, height <= 8192, width * height <= 16_000_000 else {
+                return Self(text: "图片缺失、已截断或尺寸超过预览上限")
             }
-        }.task(id: PreviewIdentity(data: data, style: style)) {
-            let bytes = data, mode = style
-            formatted = "正在准备预览…"
-            validJSON = false
-            let result = await Task.detached(priority: .userInitiated) { () -> (String, Bool) in
-                if mode == "十六进制" {
-                    let array = Array(bytes.prefix(32768))
-                    let output = stride(from: 0, to: array.count, by: 16).map { offset in
-                        String(format: "%08X  ", offset) + array[offset..<min(offset+16,array.count)].map { String(format: "%02X", $0) }.joined(separator: " ")
-                    }.joined(separator: "\n") + (bytes.count > 32768 ? "\n[十六进制预览前 32 KB]" : "")
-                    return (output, false)
-                }
-                if mode == "JSON", let source = String(data: bytes, encoding: .utf8),
-                   let output = try? TextToolService.formatJSON(source) {
-                    return (output, true)
-                }
-                return (CaptureFlow.text(bytes), false)
-            }.value
-            guard !Task.isCancelled else { return }; formatted = result.0; validJSON = result.1
-            if mode == "图片" {
-                let thumbnail = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                    guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                          let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                          width > 0, height > 0, width <= 8192, height <= 8192, width * height <= 16_000_000 else { return nil }
-                    return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1024] as CFDictionary)
-                }.value
-                guard !Task.isCancelled else { return }
-                image = thumbnail.map { NSImage(cgImage: $0, size: .zero) }
-            }
+            return Self(text: "图片缺失、已截断或尺寸超过预览上限", image: CGImageSourceCreateThumbnailAtIndex(source, 0,
+                [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1024] as CFDictionary))
         }
+        if style == "十六进制" {
+            let array = Array(data.prefix(32768))
+            let text = stride(from: 0, to: array.count, by: 16).map { offset in
+                String(format: "%08X  ", offset) + array[offset..<min(offset + 16, array.count)]
+                    .map { String(format: "%02X", $0) }.joined(separator: " ")
+            }.joined(separator: "\n") + (data.count > 32768 ? "\n[十六进制预览前 32 KB]" : "")
+            return Self(text: text)
+        }
+        if style == "JSON", let source = String(data: data, encoding: .utf8),
+           let text = try? TextToolService.formatJSON(source), !Task.isCancelled {
+            let document = FoldableJSONDocument(formattedText: text)
+            let width = CGFloat(document.lines.map { $0.text.utf16.count }.max() ?? 0) * 13 + 80
+            return Self(text: text, document: document, width: max(640, width))
+        }
+        return Self(text: CaptureFlow.text(data))
     }
 }
 

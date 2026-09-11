@@ -18,6 +18,7 @@ Core 放基础能力，Shared 放多个功能共同使用的系统协调。只�
 | 目录 | 职责 |
 | --- | --- |
 | Shortcuts | 全局快捷键与绑定面板 |
+| InteractionRuntime | 滚轮、截图独立运行进程，配置快照与生命周期 |
 | Permissions | 权限、目录访问与系统能力状态 |
 | FileIntegration | Finder 请求与桌面文件操作 |
 | WindowManagement | 浮窗与悬停生命周期 |

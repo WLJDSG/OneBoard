@@ -1,0 +1,66 @@
+import AppKit
+import XCTest
+@testable import OneBoardKit
+
+final class BasicInteractionRuntimeTests: XCTestCase {
+    func testConfigurationMessageIsAStandaloneLineAndPreservesSettings() throws {
+        var configuration = MouseScrollConfiguration()
+        configuration.enabled = true; configuration.reverse = true; configuration.duration = 0.7
+        let line = try XCTUnwrap(InteractionRuntimeMessage(command: "mouse", mouse: configuration).line())
+        XCTAssertEqual(line.last, 10)
+        let message = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: line.dropLast())
+        XCTAssertEqual(message.mouse, configuration)
+        XCTAssertEqual(message.command, "mouse")
+    }
+
+    @MainActor func testRuntimeRespondsWhileHostMainThreadIsBlockedAndExitsOnEOF() throws {
+        let executable = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(".build/debug/OneBoard")
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = executable
+        process.arguments = ["--interaction-runtime", "scroll"]
+        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
+        let ready = DispatchSemaphore(value: 0), pong = DispatchSemaphore(value: 0), exited = DispatchSemaphore(value: 0)
+        let probe = RuntimeProbe()
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        defer { try? input.fileHandleForWriting.close(); if process.isRunning { process.terminate() } }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var buffer = Data()
+            while true {
+                let bytes = output.fileHandleForReading.availableData
+                guard !bytes.isEmpty else { break }
+                buffer.append(bytes)
+                while let newline = buffer.firstIndex(of: 10) {
+                    let line = String(decoding: buffer[..<newline], as: UTF8.self)
+                    buffer.removeSubrange(...newline)
+                    guard line.hasPrefix(InteractionRuntimePipe.outputPrefix),
+                          let message = try? JSONDecoder().decode(InteractionRuntimeMessage.self,
+                            from: Data(line.dropFirst(InteractionRuntimePipe.outputPrefix.count).utf8)) else { continue }
+                    if message.command == "ready" { ready.signal() }
+                    if message.command == "pong" { probe.received(); pong.signal() }
+                }
+            }
+        }
+        XCTAssertEqual(ready.wait(timeout: .now() + 5), .success)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
+            probe.sent()
+            try? input.fileHandleForWriting.write(contentsOf: InteractionRuntimeMessage(command: "ping").line()!)
+        }
+        // Deliberately block the host UI loop, rather than asynchronously yielding it.
+        Thread.sleep(forTimeInterval: 0.7)
+        XCTAssertEqual(pong.wait(timeout: .now()), .success, "主应用忙碌时基础功能进程仍须处理输入")
+        XCTAssertLessThan(probe.latency, 0.2)
+        try input.fileHandleForWriting.close()
+        XCTAssertEqual(exited.wait(timeout: .now() + 3), .success, "宿主退出关闭管道后不能遗留基础功能进程")
+    }
+}
+
+private final class RuntimeProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var start = 0.0
+    private var elapsed = Double.infinity
+    func sent() { lock.lock(); defer { lock.unlock() }; start = ProcessInfo.processInfo.systemUptime }
+    func received() { lock.lock(); defer { lock.unlock() }; elapsed = ProcessInfo.processInfo.systemUptime - start }
+    var latency: Double { lock.lock(); defer { lock.unlock() }; return elapsed }
+}
