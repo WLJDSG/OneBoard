@@ -56,6 +56,7 @@ struct FoldableJSONDocument: Sendable {
 
 struct FoldableJSONView: View {
     let source: String
+    var onEnlarge: (() -> Void)? = nil
     @State private var document: FoldableJSONDocument?
     @State private var collapsed: Set<Int> = []
 
@@ -68,6 +69,11 @@ struct FoldableJSONView: View {
                     .disabled(document == nil || collapsed == document?.foldableIDs).help(L10n.tr("全部折叠"))
                 Spacer()
                 Text(document.map { L10n.format("%@ 行", String(describing: $0.lines.count)) } ?? "JSON").foregroundStyle(.secondary)
+                if let onEnlarge {
+                    Button(action: onEnlarge) {
+                        Label("放大阅读", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                }
             }.font(.system(size: 11)).buttonStyle(SettingsActionStyle()).padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
             if let document {

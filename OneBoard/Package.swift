@@ -31,6 +31,7 @@ let hostDocumentation = [
     "Modules/Gateway/README.md",
     "Modules/MenuBarOrganizer/README.md",
     "Modules/MouseScrolling/README.md",
+    "Modules/NetworkCapture/README.md",
     "Modules/README.md",
     "Modules/Screenshot/README.md",
     "Modules/SystemStatus/README.md",
@@ -73,7 +74,7 @@ let package = Package(
             ],
             path: ".",
             // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
-            exclude: ["Tests", "App_minimal", "FinderSync", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime"] + hostDocumentation,
+            exclude: ["Tests", "App_minimal", "FinderSync", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
             sources: ["App", "Core", "Modules", "Shared"],
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),

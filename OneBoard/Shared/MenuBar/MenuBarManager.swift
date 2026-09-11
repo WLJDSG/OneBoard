@@ -119,6 +119,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
         menu.addItem(actionItem(L10n.tr("待办列表…"), icon: "checklist", action: #selector(openTodoPanel)))
         menu.addItem(tools)
+        menu.addItem(actionItem(L10n.tr("网络抓包…"), icon: "network", action: #selector(openNetworkCapture)))
         menu.addItem(desktop)
         menu.addItem(.separator())
         let models = NSMenuItem(title: L10n.tr("AI 模型"), action: nil, keyEquivalent: "")
@@ -169,6 +170,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         Task { @MainActor in TranslationPanelWindowManager.shared.show(sourceText: "") }
     }
 
+    @objc private func openNetworkCapture() { Task { @MainActor in CaptureWindowManager.shared.show() } }
     @objc private func openTextTools() { Task { @MainActor in TextToolsWindowManager.shared.show() } }
     @objc private func openLocalIP() { Task { @MainActor in TextToolsWindowManager.shared.show(tool: .ip) } }
 

@@ -14,6 +14,7 @@ PROXY_MANIFEST="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.toml"
 PROXY_BINARY="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/target/release/oneboard-ai-proxy"
 
 bash "$ROOT_DIR/script/build_crypto_library.sh"
+bash "$ROOT_DIR/script/build_capture_runtime.sh"
 
 echo "Building embedded AI proxy..."
 if [ ! -x "$PROXY_BINARY" ] \
@@ -45,6 +46,11 @@ chmod +x "$MACOS_DIR/OneBoard"
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
+# Preserve the complete upstream signed runtime and its embedded dependency licenses.
+ditto "$ROOT_DIR/.build-work/capture-runtime/runtime-$(uname -m)/mitmproxy.app" "$HELPERS_DIR/mitmproxy.app"
+mkdir -p "$RESOURCES_DIR/Capture"
+cp "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py" "$RESOURCES_DIR/Capture/oneboard_capture.py"
+xcrun swiftc -O -parse-as-library "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift" -o "$HELPERS_DIR/oneboard-capture-guardian"
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
@@ -135,6 +141,7 @@ if [ -d "$EXTENSION_DIR" ]; then
 fi
 /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPER_APP" || true
 /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-ai-proxy" || true
+/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-capture-guardian"
 # 嵌套扩展已经按各自 entitlement 签名；这里不能使用 --deep 重签，
 # 否则会剥掉 Finder 扩展的 app-sandbox entitlement，导致 PlugInKit 拒绝加载。
 /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" --entitlements "$APP_ENTITLEMENTS" "$APP_DIR"

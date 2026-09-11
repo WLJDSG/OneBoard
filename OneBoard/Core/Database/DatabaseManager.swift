@@ -54,6 +54,9 @@ final class DatabaseManager {
         migrator.registerMigration("v8_crypto_keys") { db in
             try CryptoKeyStore.migrate(db)
         }
+        migrator.registerMigration("v9_network_capture") { db in
+            try CaptureRepository.migrate(db)
+        }
         try migrator.migrate(queue)
         try secureDatabaseFiles(at: dbPath)
         self.dbQueue = queue

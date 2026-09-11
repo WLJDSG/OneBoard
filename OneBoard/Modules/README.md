@@ -13,6 +13,7 @@
 | [Gateway · 网关与网络配置](Gateway/README.md) | 保存网络方案、检查网络状态，通过受控 Helper 切换网关与 DNS。 |
 | [MenuBarOrganizer · 菜单栏管理](MenuBarOrganizer/README.md) | 负责菜单栏引擎的宿主接入、启停、状态项连接和设置桥接。 |
 | [MouseScrolling · 鼠标滚动](MouseScrolling/README.md) | 配置普通鼠标滚轮的平滑、方向、速度与缓动，管理事件接管生命周期。 |
+| [NetworkCapture · 网络抓包](NetworkCapture/README.md) | 管理抓包引擎、系统代理恢复、请求检查与重放、收藏会话及 AI 工程交付。 |
 | [Screenshot · 截图、标注与翻译](Screenshot/README.md) | 负责分屏截图、窗口选区、标注、手动长截图、OCR、贴图和翻译窗口。 |
 | [SystemStatus · Mac 状态](SystemStatus/README.md) | 采集并展示网络、CPU、内存、磁盘、电池及进程信息。 |
 | [TextTools · 文本与密码工具箱](TextTools/README.md) | 提供 AI 文本处理、JSON、时间戳、编码、密码运算、JWT、本机 IP 与结果阅读。 |

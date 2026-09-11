@@ -143,6 +143,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let relaunch = shouldRelaunchAfterTermination
         // 代理的请求排空和尾部计数不能阻塞主线程；完成后交还系统退出流程。
         Task { @MainActor in
+            await CaptureWindowManager.shared.shutdown()
             await Task.detached(priority: .userInitiated) { AIProxyCoordinator.shared.stop() }.value
             if relaunch { scheduleRelaunch() }
             sender.reply(toApplicationShouldTerminate: true)
