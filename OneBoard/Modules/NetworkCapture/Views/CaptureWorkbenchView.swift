@@ -149,14 +149,22 @@ struct CaptureWorkbenchView: View {
                     if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("清除搜索") }
                 }.padding(8).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(searchFocused ? SettingsPalette.accent : SettingsPalette.border))
-                Picker("类型", selection: $model.filter) { ForEach(["全部", "JSON", "异常", "慢请求"], id: \.self) { Text($0) } }
-                    .labelsHidden().pickerStyle(.segmented).frame(width: 208)
+                SettingsSegmentedPicker(
+                    selection: $model.filter,
+                    options: ["全部", "JSON", "异常", "慢请求"].map { SettingsPickerOption($0, $0) },
+                    compact: true
+                )
                 FeaturePanelIconButton(icon: "line.3.horizontal.decrease", title: "更多筛选", selected: model.showFilters) { model.showFilters.toggle() }
                 Button("搜索") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0, height: 0)
             }.padding(.horizontal, 16).padding(.bottom, 12)
             if model.showFilters {
                 HStack {
-                    Picker("方法", selection: $model.methodFilter) { ForEach(["全部", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { Text($0) } }.frame(width: 130)
+                    SettingsDropdownPicker(
+                        selection: $model.methodFilter,
+                        options: ["全部", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map { SettingsPickerOption($0, $0) },
+                        width: nil,
+                        compact: true
+                    )
                     TextField("域名", text: $model.hostFilter)
                     if model.scope == "我的收藏" { TextField("收藏标签", text: $model.tagFilter) }
                     Button(model.markedAt == nil ? "标记从现在开始" : "清除时间范围") { model.markedAt = model.markedAt == nil ? Date().timeIntervalSince1970 : nil }
@@ -276,12 +284,24 @@ struct CaptureWorkbenchView: View {
     private var ai: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack { Label("AI 接口助手", systemImage: "sparkles").font(.system(size: 14, weight: .semibold)); Spacer(); FeaturePanelIconButton(icon: "xmark", title: "关闭 AI 助手") { withAnimation(reducedMotion ? nil : CaptureMotion.exit) { aiVisible = false } } }
-            Picker("交付", selection: $model.delivery) { ForEach(["生成代码", "写方案", "帮我实现"], id: \.self) { Text($0) } }.pickerStyle(.segmented).labelsHidden()
+            SettingsSegmentedPicker(
+                selection: $model.delivery,
+                options: ["生成代码", "写方案", "帮我实现"].map { SettingsPickerOption($0, $0) },
+                compact: true
+            )
             AIConfiguredModelPicker(selection: $model.providerID)
             TextField("描述分析目标或代码需求", text: $model.goal, axis: .vertical)
                 .lineLimit(2...4).textFieldStyle(.plain).padding(10).featureCardStyle().accessibilityLabel("想获取什么数据")
             if model.delivery == "生成代码" {
-                Picker("语言", selection: $model.language) { ForEach(["Python", "JavaScript", "Java", "Swift", "cURL"], id: \.self) { Text($0) } }
+                HStack(spacing: 8) {
+                    Text("语言").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    SettingsDropdownPicker(
+                        selection: $model.language,
+                        options: ["Python", "JavaScript", "Java", "Swift", "cURL"].map { SettingsPickerOption($0, $0) },
+                        width: nil,
+                        compact: true
+                    )
+                }
             }
             HStack {
                 Text("已选 \(model.selected.count) 条请求").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -309,7 +329,19 @@ struct CaptureWorkbenchView: View {
                     Spacer()
                 }
                 if model.delivery == "帮我实现" {
-                    Picker("执行器", selection: $model.agentName) { Text("Codex").tag("Codex"); Text("Claude Code").tag("Claude Code") }.disabled(model.agentRunning)
+                    HStack(spacing: 8) {
+                        Text("执行器").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        SettingsDropdownPicker(
+                            selection: $model.agentName,
+                            options: [
+                                SettingsPickerOption("Codex", "Codex"),
+                                SettingsPickerOption("Claude Code", "Claude Code"),
+                            ],
+                            width: nil,
+                            compact: true
+                        )
+                        .disabled(model.agentRunning)
+                    }
                     Button(model.targetProject?.lastPathComponent ?? "选择目标项目…") { model.chooseProject() }.disabled(model.agentRunning)
                     HStack {
                         if model.agentRunning { Button("停止实现") { model.agent.cancel() } }
@@ -345,23 +377,31 @@ struct CaptureWorkbenchView: View {
                         TextField("域名限制（留空抓取全部）", text: $model.configuration.domains).textFieldStyle(.roundedBorder)
                         Text("只在需要缩小范围时填写，例如 api.example.com；多个域名用逗号分隔。")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
-                        Picker("来源", selection: $model.configuration.mode) {
-                            Text("当前设备（默认）").tag("regular")
-                            Text("指定 App / 进程").tag("local")
-                            Text("反向代理").tag("reverse")
-                            Text("上游代理").tag("upstream")
-                            Text("手机 WireGuard（待设备验收）").tag("wireguard")
-                        }
+                        SettingsDropdownPicker(
+                            title: "来源",
+                            selection: $model.configuration.mode,
+                            options: [
+                                SettingsPickerOption("regular", "当前设备（默认）"),
+                                SettingsPickerOption("local", "指定 App / 进程"),
+                                SettingsPickerOption("reverse", "反向代理"),
+                                SettingsPickerOption("upstream", "上游代理"),
+                                SettingsPickerOption("wireguard", "手机 WireGuard（待设备验收）"),
+                            ],
+                            width: 220
+                        )
                         if model.configuration.mode == "regular" && model.configuration.listenHost == "127.0.0.1" {
                             Toggle("自动连接系统代理（停止时恢复）", isOn: $model.configuration.useSystemProxy)
                             if model.configuration.useSystemProxy {
-                                Picker("网络服务", selection: Binding(get: { model.configuration.automaticallySelectNetworkService != false ? "" : model.configuration.networkService }, set: { value in
-                                    model.configuration.automaticallySelectNetworkService = value.isEmpty
-                                    if !value.isEmpty { model.configuration.networkService = value }
-                                })) {
-                                    Text("自动选择当前网络").tag("")
-                                    ForEach(model.networkServices.isEmpty ? [model.configuration.networkService] : model.networkServices, id: \.self) { Text($0) }
-                                }
+                                let services = model.networkServices.isEmpty ? [model.configuration.networkService] : model.networkServices
+                                SettingsDropdownPicker(
+                                    title: "网络服务",
+                                    selection: Binding(get: { model.configuration.automaticallySelectNetworkService != false ? "" : model.configuration.networkService }, set: { value in
+                                        model.configuration.automaticallySelectNetworkService = value.isEmpty
+                                        if !value.isEmpty { model.configuration.networkService = value }
+                                    }),
+                                    options: [SettingsPickerOption("", "自动选择当前网络")] + services.map { SettingsPickerOption($0, $0) },
+                                    width: 220
+                                )
                             }
                         }
                         if model.configuration.mode == "local" {
@@ -455,7 +495,12 @@ struct CaptureWorkbenchView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("编辑并重放请求").font(.system(size: 18, weight: .semibold))
             HStack {
-                Picker("方法", selection: $model.replayDraft.method) { ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { Text($0) } }.frame(width: 130)
+                SettingsDropdownPicker(
+                    selection: $model.replayDraft.method,
+                    options: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map { SettingsPickerOption($0, $0) },
+                    width: nil,
+                    compact: true
+                )
                 TextField("URL", text: $model.replayDraft.url)
             }
             Text("请求头").fontWeight(.medium)
@@ -481,14 +526,43 @@ struct CaptureWorkbenchView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Toggle("启用", isOn: $rule.enabled)
-                            Picker("阶段", selection: $rule.stage) { Text("请求").tag("request"); Text("响应").tag("response") }
-                            Picker("操作", selection: $rule.kind) { Text("Mock").tag("mock"); Text("改写").tag("rewrite"); Text("延迟").tag("delay"); Text("断点").tag("breakpoint"); Text("拦截").tag("block") }
+                            SettingsDropdownPicker(
+                                selection: $rule.stage,
+                                options: [
+                                    SettingsPickerOption("request", "请求"),
+                                    SettingsPickerOption("response", "响应"),
+                                ],
+                                width: nil,
+                                compact: true
+                            )
+                            SettingsDropdownPicker(
+                                selection: $rule.kind,
+                                options: [
+                                    SettingsPickerOption("mock", "Mock"),
+                                    SettingsPickerOption("rewrite", "改写"),
+                                    SettingsPickerOption("delay", "延迟"),
+                                    SettingsPickerOption("breakpoint", "断点"),
+                                    SettingsPickerOption("block", "拦截"),
+                                ],
+                                width: nil,
+                                compact: true
+                            )
                             Button("删除") { model.rules.removeAll { $0.id == rule.id } }
                         }
                         TextField("URL 匹配", text: $rule.pattern)
                         if rule.kind == "rewrite" {
-                            Picker("改写内容", selection: Binding(get: { rule.target ?? "body" }, set: { rule.target = $0 })) {
-                                Text("正文").tag("body"); Text("Header").tag("header"); if rule.stage == "request" { Text("URL").tag("url") }
+                            let targetOptions = [
+                                SettingsPickerOption("body", "正文"),
+                                SettingsPickerOption("header", "Header"),
+                            ] + (rule.stage == "request" ? [SettingsPickerOption("url", "URL")] : [])
+                            HStack(spacing: 8) {
+                                Text("改写内容").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                                SettingsDropdownPicker(
+                                    selection: Binding(get: { rule.target ?? "body" }, set: { rule.target = $0 }),
+                                    options: targetOptions,
+                                    width: nil,
+                                    compact: true
+                                )
                             }
                             if rule.target == "header" { TextField("Header 名称", text: Binding(get: { rule.headerName ?? "" }, set: { rule.headerName = $0 })) }
                         }

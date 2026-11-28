@@ -61,12 +61,17 @@ final class CodexAccountService {
     }
 
     @discardableResult
-    func saveAuthorizedAccount(requestedEmail: String, credential: CodexOAuthCredential) throws -> CodexAccountProfile {
-        let expected = requestedEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard expected.contains("@") else { throw CodexAccountError.invalidEmail }
+    func saveAuthorizedAccount(requestedEmail: String? = nil, credential: CodexOAuthCredential) throws -> CodexAccountProfile {
         let actual = credential.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard expected == actual else {
-            throw CodexAccountError.oauthAccountMismatch(expected: expected, actual: actual)
+        guard actual.contains("@") else { throw CodexAccountError.oauthInvalidResponse }
+
+        if let rawRequested = requestedEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawRequested.isEmpty {
+            let expected = rawRequested.lowercased()
+            guard expected.contains("@") else { throw CodexAccountError.invalidEmail }
+            guard expected == actual else {
+                throw CodexAccountError.oauthAccountMismatch(expected: expected, actual: actual)
+            }
         }
 
         let workspaceID = CodexCredentialIdentity.clean(credential.accountID)

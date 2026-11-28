@@ -5,6 +5,15 @@ import ScreenCaptureKit
 enum ScreenshotWindowOutline {
     // SCStreamConfiguration.backgroundColor 为 assign，必须持有到异步捕获完成。
     static let captureBackgroundColor = CGColor(gray: 0, alpha: 0)
+    /// 过滤窗口/菜单外围淡阴影光晕（alpha < ~19%），保留半透明毛玻璃材质（如 30% alpha）。
+    static let minimumVisibleAlpha: UInt8 = 48
+
+    static func tightSelectionRect(for selection: CGRect, outline: CGPath?) -> CGRect {
+        guard let outline else { return selection }
+        let tight = outline.boundingBoxOfPath.intersection(selection).integral
+        guard !tight.isNull, tight.width > 10, tight.height > 10 else { return selection }
+        return tight
+    }
 
     static func configuration(contentSize: CGSize, pointPixelScale: CGFloat) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
@@ -48,9 +57,9 @@ enum ScreenshotWindowOutline {
         for row in 0..<height {
             if Task.isCancelled { return nil }
             var first = 0, last = width - 1
-            while first < width && bytes[(row * width + first) * 4 + 3] == 0 { first += 1 }
+            while first < width && bytes[(row * width + first) * 4 + 3] < minimumVisibleAlpha { first += 1 }
             guard first < width else { finishRun(); continue }
-            while last > first && bytes[(row * width + last) * 4 + 3] == 0 { last -= 1 }
+            while last > first && bytes[(row * width + last) * 4 + 3] < minimumVisibleAlpha { last -= 1 }
             let y0 = min(visible.maxY, rect.maxY - CGFloat(row) / CGFloat(height) * rect.height)
             let y1 = max(visible.minY, rect.maxY - CGFloat(row + 1) / CGFloat(height) * rect.height)
             let x0 = max(visible.minX, rect.minX + CGFloat(first) / CGFloat(width) * rect.width)

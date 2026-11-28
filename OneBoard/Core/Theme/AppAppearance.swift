@@ -12,6 +12,15 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     var appearance: NSAppearance? {
         switch self { case .system: return nil; case .light: return NSAppearance(named: .aqua); case .dark: return NSAppearance(named: .darkAqua) }
     }
+    var effectiveIsDark: Bool {
+        switch self {
+        case .light: return false
+        case .dark: return true
+        case .system:
+            let style = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String
+            return style?.caseInsensitiveCompare("Dark") == .orderedSame
+        }
+    }
     @MainActor static func applySaved() {
         NSApp.appearance = (Self(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .system).appearance
     }

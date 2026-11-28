@@ -407,6 +407,19 @@ final class CodexAccountServiceTests: XCTestCase {
         XCTAssertTrue(model.refreshingAccountIDs.isEmpty)
     }
 
+    func testAuthorizeWithoutManualEmailUsesCredentialEmailDirectly() async throws {
+        let provider = FakeCodexAccountStatusProvider()
+        let context = try makeContext(initialData: authData("current"), statusProvider: provider)
+        let credential = CodexOAuthCredential(email: "direct@example.com", accountID: "acct-direct",
+            planType: "plus", authCache: authData("direct"))
+        let model = CodexAccountViewModel(service: context.service,
+            oauthAuthorizer: ImmediateAccountAuthorizer(credential: credential),
+            browserOpener: AccountTestBrowser())
+        let saved = await model.authorizeAccount()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(model.profiles.first?.email, "direct@example.com")
+    }
+
     func testAuthorizationRemainsSavedWhenInitialQuotaRequestFails() async throws {
         let provider = FakeCodexAccountStatusProvider()
         provider.refreshError = CodexAccountError.accountStatusUnavailable("HTTP 503")

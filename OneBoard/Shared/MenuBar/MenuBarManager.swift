@@ -16,6 +16,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private var calendarStatusItem: NSStatusItem?
     private var macStatusItem: NSStatusItem?
     private var macStatusTimer: Timer?
+    private var lastCalendarDay: Int?
+    private var calendarDayObserver: NSObjectProtocol?
     private var activeMenu: NSMenu?
     private var clipboardFloatingWindow: NSPanel?
     private var clipboardGlobalMouseMonitor: Any?
@@ -42,11 +44,17 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         button.setAccessibilityIdentifier("OneBoard.Main")
         button.target = self
         button.action = #selector(handleClick)
-        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.sendAction(on: [.leftMouseUp])
         statusItem.isVisible = true
         configureAuxiliaryStatusItems(calendar: calendarItem, macStatus: macItem)
+        calendarDayObserver = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updateCalendarIconIfNeeded(force: true) }
+        }
         macStatusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updateMacStatusLabel() }
+            Task { @MainActor in
+                self?.updateMacStatusLabel()
+                self?.updateCalendarIconIfNeeded()
+            }
         }
     }
 
@@ -55,34 +63,38 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let model = MacStatusModel.shared
         model.start()
         let defaults = UserDefaults.standard
-        let mode = defaults.string(forKey: "macStatus.menuMode") ?? "icon"
-        let symbol = defaults.string(forKey: "macStatus.menuIcon") ?? "gauge.with.dots.needle.50percent"
-        // 先固定占位再更新内容，避免清空旧图像的中间状态挤动相邻菜单栏项。
-        let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let mode = defaults.string(forKey: "macStatus.menuMode") ?? "network"
+        button.title = ""
+        button.imagePosition = .imageOnly
+        let image: NSImage
         switch mode {
-        case "network": item.length = 44
-        case "cpu": item.length = ceil(("CPU 100%" as NSString).size(withAttributes: [.font: labelFont]).width) + 16
-        case "memory": item.length = ceil((L10n.format("内存 %@%", "100") as NSString).size(withAttributes: [.font: labelFont]).width) + 16
-        default: item.length = NSStatusItem.squareLength
+        case "cpu":
+            image = Self.macStatusMetricImage(
+                symbolName: "cpu",
+                text: "\(Int((model.cpu * 100).rounded()))%",
+                reservedTemplate: "100%"
+            )
+            item.length = image.size.width + 4
+        case "memory":
+            image = Self.macStatusMetricImage(
+                symbolName: "memorychip",
+                text: "\(Int((model.memory * 100).rounded()))%",
+                reservedTemplate: "100%"
+            )
+            item.length = image.size.width + 4
+        case "icon":
+            image = Self.macStatusFallbackIcon()
+            item.length = NSStatusItem.squareLength
+        default:
+            image = Self.networkImage(upload: model.upload, download: model.download)
+            item.length = image.size.width + 2
         }
-        button.image = mode == "icon" ? Self.menuSymbol(symbol) : nil
-        button.imagePosition = mode == "cpu" || mode == "memory" ? .noImage : .imageOnly
-        switch mode {
-        case "cpu": button.title = "CPU \(Int(model.cpu * 100))%"
-        case "memory": button.title = L10n.format("内存 %@%", String(describing: Int(model.memory * 100)))
-        case "network":
-            button.title = ""
-            button.image = Self.networkImage(upload: model.upload, download: model.download)
-            button.imagePosition = .imageOnly
-        default: button.title = ""
-        }
-        button.font = .monospacedDigitSystemFont(ofSize: mode == "network" ? 8 : 11, weight: .medium)
+        button.image = image
     }
 
     @MainActor @objc private func handleClick() {
-        if MenuBarOrganizerHost.shared.enabled && NSApp.currentEvent?.type != .rightMouseUp {
-            MenuBarOrganizerHost.shared.togglePanel()
-        } else { showMenu() }
+        guard NSApp.currentEvent?.type != .rightMouseUp else { return }
+        showMenu()
     }
 
     func showMenu(anchor: NSView? = nil) {
@@ -106,7 +118,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         let tools = actionItem(L10n.tr("工具箱"), icon: "curlybraces", action: #selector(openTextTools))
         menu.addItem(actionItem(L10n.tr("剪贴板历史…"), icon: "doc.on.clipboard", action: #selector(openClipboard)))
-        menu.addItem(actionItem(L10n.tr("文件暂存区…"), icon: "tray.full", action: #selector(openFileShelf)))
         let desktop = NSMenuItem(title: L10n.tr("在桌面新建文件"), action: nil, keyEquivalent: "")
         let desktopMenu = NSMenu()
         let enabledTypes = UserDefaults(suiteName: Constants.appGroupIdentifier)?.stringArray(forKey: Constants.UserDefaultsKeys.enabledFileTypes) ?? ["txt", "docx", "xlsx"]
@@ -134,6 +145,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         let accountMenu = NSMenu()
         accountMenu.addItem(accounts)
         accountMenu.addItem(actionItem(L10n.tr("Claude Code 账号…"), icon: "person.crop.rectangle.stack", action: #selector(openClaudeAccountSettings)))
+        let geminiAccounts = NSMenuItem(title: L10n.tr("Gemini 账号"), action: nil, keyEquivalent: "")
+        geminiAccounts.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        geminiAccounts.submenu = makeGeminiAccountMenu()
+        accountMenu.addItem(geminiAccounts)
         accountRoot.submenu = accountMenu
         menu.addItem(accountRoot)
         menu.addItem(actionItem(L10n.tr("网关切换…"), icon: "network", action: #selector(openGatewaySwitcher), key: "g"))
@@ -190,7 +205,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func configureAuxiliaryStatusItems(calendar: NSStatusItem, macStatus: NSStatusItem) {
         calendarStatusItem = calendar
         macStatusItem = macStatus
-        calendar.button?.image = Self.menuSymbol("calendar")
+        updateCalendarIconIfNeeded(force: true)
         calendar.button?.target = self
         calendar.button?.action = #selector(openCalendar)
         calendar.button?.toolTip = L10n.tr("OneBoard 日历")
@@ -203,6 +218,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         macStatus.button?.setAccessibilityIdentifier("OneBoard.MacStatus")
         updateCalendarStatusItemVisibility()
         updateMacStatusItemVisibility()
+    }
+
+    @MainActor private func updateCalendarIconIfNeeded(force: Bool = false) {
+        let now = Date()
+        let day = Calendar.current.component(.day, from: now)
+        guard force || lastCalendarDay != day else { return }
+        lastCalendarDay = day
+        calendarStatusItem?.button?.image = Self.calendarIcon(for: now)
     }
 
     @MainActor func updateMacStatusItemVisibility() {
@@ -254,6 +277,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
     }
 
+    @objc private func openGeminiAccountSettings() {
+        Task { @MainActor in
+            SettingsWindowManager.shared.show(selectedTab: .geminiAccounts)
+        }
+    }
+
     @objc private func openAIModelSettings() {
         Task { @MainActor in
             SettingsWindowManager.shared.show(selectedTab: .aiModels)
@@ -281,6 +310,20 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             let message = await CodexAccountViewModel.shared.requestSwitch(id: accountID)
             let alert = NSAlert()
             alert.messageText = L10n.tr("Codex 账号")
+            alert.informativeText = message
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.tr("好"))
+            alert.runModal()
+        }
+    }
+
+    @objc private func selectGeminiAccount(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String,
+              let accountID = UUID(uuidString: value) else { return }
+        Task { @MainActor in
+            let message = await GeminiAccountViewModel.shared.switchAccount(id: accountID)
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("Gemini 账号")
             alert.informativeText = message
             alert.alertStyle = .informational
             alert.addButton(withTitle: L10n.tr("好"))
@@ -331,6 +374,43 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         )
         manageItem.target = self
         manageItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: L10n.tr("管理 Codex 账号"))
+        submenu.addItem(manageItem)
+        return submenu
+    }
+
+    private func makeGeminiAccountMenu() -> NSMenu {
+        let submenu = NSMenu(title: L10n.tr("Gemini 账号"))
+        let store = GeminiAccountStore.shared
+        let profiles = store.profiles
+        let activeID = store.activeAccountID
+
+        if profiles.isEmpty {
+            let emptyItem = NSMenuItem(title: L10n.tr("暂无已保存账号"), action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            submenu.addItem(emptyItem)
+        } else {
+            for profile in profiles {
+                let item = NSMenuItem(
+                    title: profile.menuBarSummaryTitle,
+                    action: #selector(selectGeminiAccount(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = profile.id.uuidString
+                item.state = activeID == profile.id ? .on : .off
+                item.isEnabled = activeID != profile.id
+                submenu.addItem(item)
+            }
+        }
+
+        submenu.addItem(NSMenuItem.separator())
+        let manageItem = NSMenuItem(
+            title: L10n.tr("管理 Gemini 账号..."),
+            action: #selector(openGeminiAccountSettings),
+            keyEquivalent: ""
+        )
+        manageItem.target = self
+        manageItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: L10n.tr("管理 Gemini 账号"))
         submenu.addItem(manageItem)
         return submenu
     }
@@ -453,7 +533,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             "com.oneboard.mac.dev-LaunchAtLoginHelper"
             "com.oneboard.mac.dev2-LaunchAtLoginHelper"
         )
-        TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent SystemPolicyAllFiles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder AppleEvents UserNotifications)
+        TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent PostEvent SystemPolicyAllFiles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder SystemPolicyRemovableVolumes SystemPolicyNetworkVolumes AppleEvents UserNotifications)
 
         # 每个 Codex 账号对应一个同服务名的通用密码项；限制循环次数避免异常状态下无限重试。
         for ((INDEX=0; INDEX<100; INDEX++)); do
@@ -480,9 +560,17 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         # 辅助功能列表单独重试主 Bundle ID；此时 App 仍存在，tccutil 可解析代码签名。
         /usr/bin/tccutil reset Accessibility "$CURRENT_BUNDLE_ID" >/tmp/oneboard-uninstall-tcc.log 2>&1
 
+        # 注销 Finder 扩展（清掉系统扩展登记里的启用记录；重装后会自动重新登记）。
+        for FSBID in "com.oneboard.mac.Findersync" "com.oneboard.mac.Findersync.dev" "com.oneboard.mac.Findersync.dev2"; do
+            /usr/sbin/pluginkit -r -i "$FSBID" >/dev/null 2>&1
+        done
+
         /bin/rm -rf "$HOME/Library/Group Containers/group.com.oneboard.mac" >/dev/null 2>&1
         /bin/rm -rf "$HOME/Library/Application Scripts/group.com.oneboard.mac" >/dev/null 2>&1
         /bin/rm -rf "$HOME/Library/Application Support/OneBoard" >/dev/null 2>&1
+
+        # 注意：iCloud 中的配置备份（CloudKit 私有库 app/oneboard）刻意保留，
+        # 不删除任何 Mobile Documents / CloudKit / iCloud 容器路径，重装后可用于恢复。
 
         # 当前 Helper 可在 sudoers 允许范围内自卸载，不再弹管理员密码框。
         /usr/bin/sudo -n /usr/local/bin/oneboard-gateway-helper --uninstall >/dev/null 2>&1
@@ -576,7 +664,135 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     // MARK: - 图标
 
     private func createMenuBarIcon() -> NSImage {
-        Self.menuSymbol("square.stack.3d.up") ?? NSImage(size: NSSize(width: 18, height: 18))
+        Self.oneBoardMenuBarIcon()
+    }
+
+    static func oneBoardMenuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+
+            let topDiamond = CGMutablePath()
+            topDiamond.move(to: CGPoint(x: 5.75, y: 14.0))
+            topDiamond.addArc(tangent1End: CGPoint(x: 9.0, y: 15.8), tangent2End: CGPoint(x: 15.5, y: 12.2), radius: 1.0)
+            topDiamond.addArc(tangent1End: CGPoint(x: 15.5, y: 12.2), tangent2End: CGPoint(x: 9.0, y: 8.6), radius: 1.0)
+            topDiamond.addArc(tangent1End: CGPoint(x: 9.0, y: 8.6), tangent2End: CGPoint(x: 2.5, y: 12.2), radius: 1.0)
+            topDiamond.addArc(tangent1End: CGPoint(x: 2.5, y: 12.2), tangent2End: CGPoint(x: 9.0, y: 15.8), radius: 1.0)
+            topDiamond.closeSubpath()
+            ctx.addPath(topDiamond)
+            ctx.fillPath()
+
+            ctx.setLineWidth(1.45)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let midChevron = CGMutablePath()
+            midChevron.move(to: CGPoint(x: 2.8, y: 8.7))
+            midChevron.addLine(to: CGPoint(x: 9.0, y: 5.4))
+            midChevron.addLine(to: CGPoint(x: 15.2, y: 8.7))
+            ctx.addPath(midChevron)
+            ctx.strokePath()
+
+            let bottomChevron = CGMutablePath()
+            bottomChevron.move(to: CGPoint(x: 2.8, y: 5.5))
+            bottomChevron.addLine(to: CGPoint(x: 9.0, y: 2.2))
+            bottomChevron.addLine(to: CGPoint(x: 15.2, y: 5.5))
+            ctx.addPath(bottomChevron)
+            ctx.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    static func calendarIcon(for date: Date = Date()) -> NSImage {
+        let dayText = "\(Calendar.current.component(.day, from: date))"
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let bodyRect = NSRect(x: 1.7, y: 1.4, width: 14.6, height: 14.0)
+            let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 3.0, yRadius: 3.0)
+
+            NSGraphicsContext.saveGraphicsState()
+            bodyPath.addClip()
+            NSColor.black.setFill()
+            NSRect(x: bodyRect.minX, y: bodyRect.maxY - 3.4, width: bodyRect.width, height: 3.4).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.black.setStroke()
+            bodyPath.lineWidth = 1.35
+            bodyPath.stroke()
+
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 4.9, y: 14.2, width: 1.4, height: 2.6), xRadius: 0.7, yRadius: 0.7).fill()
+            NSBezierPath(roundedRect: NSRect(x: 11.7, y: 14.2, width: 1.4, height: 2.6), xRadius: 0.7, yRadius: 0.7).fill()
+
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 8.8, weight: .bold),
+                .foregroundColor: NSColor.black,
+            ]
+            let attr = NSAttributedString(string: dayText, attributes: attributes)
+            let size = attr.size()
+            let lowerHeight: CGFloat = 10.6
+            attr.draw(at: NSPoint(x: (18.0 - size.width) / 2.0, y: bodyRect.minY + (lowerHeight - size.height) / 2.0))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    static func macStatusFallbackIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.setStroke()
+            let bezel = NSBezierPath(roundedRect: NSRect(x: 1.7, y: 1.7, width: 14.6, height: 14.6), xRadius: 3.2, yRadius: 3.2)
+            bezel.lineWidth = 1.35
+            bezel.stroke()
+
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return true }
+            ctx.setLineWidth(1.45)
+            ctx.setLineCap(.round)
+            let bars: [(CGFloat, CGFloat, CGFloat)] = [
+                (5.6, 6.0, 11.2),
+                (9.0, 5.0, 13.0),
+                (12.4, 6.8, 11.8),
+            ]
+            for (x, y0, y1) in bars {
+                ctx.move(to: CGPoint(x: x, y: y0))
+                ctx.addLine(to: CGPoint(x: x, y: y1))
+            }
+            ctx.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    static func macStatusMetricImage(symbolName: String, text: String, reservedTemplate: String) -> NSImage {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.black,
+        ]
+        let reservedWidth = ceil((reservedTemplate as NSString).size(withAttributes: attributes).width)
+        let padding: CGFloat = 2.0
+        let symbolWidth: CGFloat = 13.0
+        let gap: CGFloat = 3.5
+        let width = ceil(padding + symbolWidth + gap + reservedWidth + padding)
+        let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium))
+
+        let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
+            if let symbol {
+                let scale = min(symbolWidth / symbol.size.width, 13.0 / symbol.size.height)
+                let size = NSSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+                symbol.draw(in: NSRect(x: padding + (symbolWidth - size.width) / 2.0, y: (18.0 - size.height) / 2.0, width: size.width, height: size.height))
+            }
+            let textSize = (text as NSString).size(withAttributes: attributes)
+            let x = width - padding - textSize.width
+            let y = (18.0 - textSize.height) / 2.0
+            (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     static func menuSymbol(_ name: String) -> NSImage? {
@@ -594,22 +810,43 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     static func networkImage(upload: Double, download: Double) -> NSImage {
         func speed(_ value: Double) -> String {
-            guard value.isFinite, value > 0 else { return "  0K/s" }
+            guard value.isFinite, value > 0 else { return "0 K/s" }
             var amount = value / 1024
             let units = ["K/s", "M/s", "G/s", "T/s"]
             var index = 0
             while amount >= 1000 && index < units.count - 1 { amount /= 1024; index += 1 }
-            if amount >= 1000 { return "999" + units[index] }
-            return index == 0 || amount >= 10 ? String(format: "%3d%@", Int(amount), units[index]) : String(format: "%3.1f%@", amount, units[index])
+            if amount >= 1000 { return "999 " + units[index] }
+            return index == 0 || amount >= 10
+                ? String(format: "%d %@", Int(amount), units[index])
+                : String(format: "%.1f %@", amount, units[index])
         }
-        let lines = ["↑ " + speed(upload), "↓ " + speed(download)]
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 8, weight: .medium), .foregroundColor: NSColor.black]
-        let width: CGFloat = 40
+        let lines = [speed(upload), speed(download)]
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold),
+            .foregroundColor: NSColor.black,
+        ]
+        let width: CGFloat = 52
+        let rightEdge: CGFloat = 49.5
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
             // 两行固定在与图标相同的 18pt 画布内，避免 NSButton 多行标题基线偏移。
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.85).cgColor)
+                // Up triangle (top row)
+                ctx.move(to: CGPoint(x: 2.5, y: 11.2))
+                ctx.addLine(to: CGPoint(x: 6.5, y: 11.2))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 14.6))
+                ctx.closePath()
+                // Down triangle (bottom row)
+                ctx.move(to: CGPoint(x: 2.5, y: 6.6))
+                ctx.addLine(to: CGPoint(x: 6.5, y: 6.6))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 3.2))
+                ctx.closePath()
+                ctx.fillPath()
+            }
             for (index, line) in lines.enumerated() {
-                let x = (width - (line as NSString).size(withAttributes: attributes).width) / 2
-                (line as NSString).draw(at: NSPoint(x: x, y: index == 0 ? 8 : 0), withAttributes: attributes)
+                let textWidth = (line as NSString).size(withAttributes: attributes).width
+                let x = max(9.0, rightEdge - textWidth)
+                (line as NSString).draw(at: NSPoint(x: x, y: index == 0 ? 8.8 : 0.0), withAttributes: attributes)
             }
             return true
         }

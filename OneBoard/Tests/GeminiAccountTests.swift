@@ -1,0 +1,812 @@
+import Foundation
+import XCTest
+@testable import OneBoardKit
+
+@MainActor
+final class GeminiAccountTests: XCTestCase {
+    override func tearDown() {
+        GeminiMockURLProtocol.handler = nil
+        super.tearDown()
+    }
+
+    func testCLICredentialsEncodeDecodeAndJWTExtraction() throws {
+        let idToken = makeJWT(["email": "user@example.com"])
+        let expiry = Date(timeIntervalSince1970: 1_800_000_000)
+        let original = GeminiOAuthCredential(
+            accessToken: "ya29.test-access",
+            refreshToken: "1//test-refresh",
+            idToken: idToken,
+            tokenType: "Bearer",
+            scope: "openid email",
+            expiresAt: expiry
+        )
+
+        let data = try original.encodedCLICredentialsData()
+        let decoded = try GeminiOAuthCredential.decodeCLICredentials(from: data)
+
+        XCTAssertEqual(decoded.accessToken, original.accessToken)
+        XCTAssertEqual(decoded.refreshToken, original.refreshToken)
+        XCTAssertEqual(decoded.idToken, original.idToken)
+        XCTAssertEqual(decoded.emailFromIDToken, "user@example.com")
+        XCTAssertEqual(decoded.expiresAt.timeIntervalSince1970, expiry.timeIntervalSince1970, accuracy: 1)
+    }
+
+    func testParseCodeAssistMetadataHandlesStringAndObjectProjectAndPrefersPaidTier() throws {
+        let stringProjectPayload = try JSONSerialization.data(withJSONObject: [
+            "cloudaicompanionProject": "proj-alpha-123",
+            "currentTier": ["id": "free-tier", "name": "Gemini Code Assist Free"],
+            "paidTier": ["id": "g1-pro-tier", "name": "Google AI Pro"],
+        ])
+        let meta1 = GeminiAccountStatusService.parseCodeAssistMetadata(stringProjectPayload)
+        XCTAssertEqual(meta1.projectID, "proj-alpha-123")
+        XCTAssertEqual(meta1.tierID, "g1-pro-tier")
+        XCTAssertEqual(meta1.tierName, "Google AI Pro")
+
+        let objectProjectPayload = try JSONSerialization.data(withJSONObject: [
+            "cloudaicompanionProject": ["id": "proj-beta-456"],
+            "currentTier": ["id": "standard-tier", "name": "Standard"],
+        ])
+        let meta2 = GeminiAccountStatusService.parseCodeAssistMetadata(objectProjectPayload)
+        XCTAssertEqual(meta2.projectID, "proj-beta-456")
+        XCTAssertEqual(meta2.tierID, "standard-tier")
+        XCTAssertEqual(meta2.tierName, "Standard")
+    }
+
+    func testParseQuotaBucketsDeduplicatesConservativelyAndSortsProBeforeFlash() throws {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "buckets": [
+                [
+                    "modelId": "gemini-2.5-flash",
+                    "tokenType": "REQUESTS",
+                    "remainingFraction": 0.92,
+                    "resetTime": "2026-11-28T06:00:00Z",
+                ],
+                [
+                    "modelId": "gemini-2.5-pro",
+                    "tokenType": "REQUESTS",
+                    "remainingFraction": 0.80,
+                    "resetTime": "2026-11-28T05:00:00.500Z",
+                ],
+                [
+                    "modelId": "gemini-2.5-pro",
+                    "tokenType": "TOKENS",
+                    "remainingFraction": 0.45,
+                    "resetTime": "2026-11-28T04:00:00Z",
+                ],
+                [
+                    "modelId": "gemini-2.5-flash-lite",
+                    "remainingFraction": 1.2,
+                ],
+            ],
+        ])
+
+        let buckets = try GeminiAccountStatusService.parseQuotaBuckets(payload)
+        XCTAssertEqual(buckets.map(\.modelID), ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"])
+        XCTAssertEqual(buckets[0].remainingPercent, 45)
+        XCTAssertEqual(buckets[0].displayModelName, "Gemini 2.5 Pro")
+        XCTAssertNotNil(buckets[0].resetAt)
+        XCTAssertEqual(buckets[1].remainingPercent, 92)
+        XCTAssertEqual(buckets[2].remainingPercent, 100)
+    }
+
+    func testStatusServiceRefreshesExpiredTokenAndFetchesQuota() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var requestedURLs: [String] = []
+
+        GeminiMockURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            requestedURLs.append(url.absoluteString)
+            switch url.absoluteString {
+            case "https://oauth2.googleapis.com/token":
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "access_token": "ya29.fresh-token",
+                    "expires_in": 3600,
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            case "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer ya29.fresh-token")
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "cloudaicompanionProject": "demo-project",
+                    "paidTier": ["id": "g1-ultra-tier", "name": "Google AI Ultra"],
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            case "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer ya29.fresh-token")
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "buckets": [
+                        [
+                            "modelId": "gemini-2.5-pro",
+                            "remainingFraction": 0.76,
+                            "resetTime": "2026-11-28T05:00:00Z",
+                        ],
+                    ],
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GeminiMockURLProtocol.self]
+        let service = GeminiAccountStatusService(session: URLSession(configuration: config), now: { now })
+        let expired = GeminiOAuthCredential(
+            accessToken: "ya29.expired",
+            refreshToken: "1//keep-this-refresh",
+            idToken: makeJWT(["email": "pro@example.com"]),
+            tokenType: "Bearer",
+            scope: nil,
+            expiresAt: now.addingTimeInterval(-60)
+        )
+
+        let result = try await service.refreshStatus(credential: expired, cachedProjectID: nil)
+        XCTAssertEqual(requestedURLs, [
+            "https://oauth2.googleapis.com/token",
+            "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+            "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+        ])
+        XCTAssertEqual(result.projectID, "demo-project")
+        XCTAssertEqual(result.tierName, "Google AI Ultra")
+        XCTAssertEqual(result.refreshedCredential?.accessToken, "ya29.fresh-token")
+        XCTAssertEqual(result.refreshedCredential?.refreshToken, "1//keep-this-refresh")
+        XCTAssertEqual(result.status.buckets.count, 1)
+        XCTAssertEqual(result.status.buckets.first?.remainingPercent, 76)
+    }
+
+    func testOAuthFlowUsesPKCELoopbackCallbackAndFallsBackToUserInfoForEmail() async throws {
+        GeminiMockURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            switch url.absoluteString {
+            case "https://oauth2.googleapis.com/token":
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "access_token": "ya29.oauth-token",
+                    "refresh_token": "1//oauth-refresh",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            case "https://www.googleapis.com/oauth2/v2/userinfo":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer ya29.oauth-token")
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "email": "gemini.user@example.com",
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GeminiMockURLProtocol.self]
+        let authorizer = SystemGeminiOAuthAuthorizer(session: URLSession(configuration: config))
+        defer { authorizer.cancel() }
+
+        let session = try await authorizer.beginAuthorization(loginHint: "gemini.user@example.com")
+        let authComponents = try XCTUnwrap(URLComponents(url: session.authorizationURL, resolvingAgainstBaseURL: false))
+        let items = Dictionary(uniqueKeysWithValues: (authComponents.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(authComponents.host, "accounts.google.com")
+        XCTAssertEqual(items["client_id"], SystemGeminiOAuthAuthorizer.clientID)
+        XCTAssertEqual(items["code_challenge_method"], "S256")
+        XCTAssertEqual(items["access_type"], "offline")
+        XCTAssertEqual(items["login_hint"], "gemini.user@example.com")
+
+        var callbackComponents = try XCTUnwrap(URLComponents(url: session.callbackURL, resolvingAgainstBaseURL: false))
+        callbackComponents.queryItems = [
+            URLQueryItem(name: "code", value: "google-auth-code"),
+            URLQueryItem(name: "state", value: try XCTUnwrap(items["state"])),
+        ]
+        let (_, callbackResponse) = try await URLSession.shared.data(from: try XCTUnwrap(callbackComponents.url))
+        XCTAssertEqual((callbackResponse as? HTTPURLResponse)?.statusCode, 200)
+
+        let result = try await authorizer.waitForAuthorization(session: session)
+        XCTAssertEqual(result.email, "gemini.user@example.com")
+        XCTAssertEqual(result.credential.accessToken, "ya29.oauth-token")
+        XCTAssertEqual(result.credential.refreshToken, "1//oauth-refresh")
+    }
+
+    func testServicePreservesSnapshotOnErrorIgnoresCancellationAndRejectsSymlinkCLIFile() async throws {
+        let suiteName = "oneboard-gemini-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let vault = InMemoryGeminiVault()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("gemini-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cliFile = GeminiCLICredentialFile(geminiHome: tempDir)
+        let mockStatus = StubGeminiStatusProvider()
+        let service = GeminiAccountService(store: store, vault: vault, cliFile: cliFile, statusProvider: mockStatus)
+
+        let cred = GeminiOAuthCredential(
+            accessToken: "ya29.initial",
+            refreshToken: "1//initial",
+            idToken: makeJWT(["email": "alice@example.com"]),
+            tokenType: "Bearer",
+            scope: nil,
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        let saved = try service.saveAuthorizedAccount(
+            requestedEmail: "alice@example.com",
+            result: GeminiOAuthAuthorizationResult(email: "alice@example.com", credential: cred)
+        )
+
+        // Mismatch rejection
+        XCTAssertThrowsError(try service.saveAuthorizedAccount(
+            requestedEmail: "bob@example.com",
+            result: GeminiOAuthAuthorizationResult(email: "alice@example.com", credential: cred)
+        )) { error in
+            XCTAssertEqual(error as? GeminiAccountError, .oauthAccountMismatch(expected: "bob@example.com", actual: "alice@example.com"))
+        }
+
+        // First refresh succeeds
+        let okSnapshot = GeminiAccountStatusSnapshot(
+            buckets: [GeminiQuotaBucketSnapshot(modelID: "gemini-2.5-pro", tokenType: nil, remainingPercent: 88, resetAt: nil)],
+            tierID: "g1-pro-tier",
+            tierName: "Google AI Pro",
+            projectID: "proj-1",
+            fetchedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        mockStatus.nextResult = .success(GeminiAccountStatusRefreshResult(
+            status: okSnapshot,
+            tierName: "Google AI Pro",
+            projectID: "proj-1",
+            refreshedCredential: nil
+        ))
+        let refreshed = try await service.refreshAccountStatus(id: saved.id)
+        XCTAssertEqual(refreshed.status, okSnapshot)
+        XCTAssertNil(refreshed.statusError)
+        XCTAssertEqual(refreshed.tierBadgeText, "PRO")
+
+        // Cancellation does not overwrite statusError
+        mockStatus.nextResult = .failure(CancellationError())
+        do {
+            _ = try await service.refreshAccountStatus(id: saved.id)
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {}
+        XCTAssertNil(service.profiles.first?.statusError)
+        XCTAssertEqual(service.profiles.first?.status, okSnapshot)
+
+        // Real error preserves previous snapshot and records statusError
+        mockStatus.nextResult = .failure(GeminiAccountError.accountStatusUnavailable("HTTP 503：upstream"))
+        do {
+            _ = try await service.refreshAccountStatus(id: saved.id)
+            XCTFail("Expected error")
+        } catch {}
+        XCTAssertEqual(service.profiles.first?.status, okSnapshot)
+        XCTAssertTrue(service.profiles.first?.statusError?.contains("HTTP 503") == true)
+
+        // Switch writes ~/.gemini/oauth_creds.json
+        try await service.switchAccount(id: saved.id)
+        XCTAssertTrue(cliFile.exists)
+        XCTAssertEqual(service.activeAccountID, saved.id)
+
+        // Reject symlink path
+        let target = tempDir.appendingPathComponent("other.json")
+        try Data("{}".utf8).write(to: target)
+        try FileManager.default.removeItem(at: cliFile.url)
+        try FileManager.default.createSymbolicLink(at: cliFile.url, withDestinationURL: target)
+        do {
+            try await service.switchAccount(id: saved.id)
+            XCTFail("Expected unsafeAuthCachePath")
+        } catch let error as GeminiAccountError {
+            XCTAssertEqual(error, .unsafeAuthCachePath)
+        }
+    }
+
+    func testParseAvailableModelsQuotaHandlesProto3ZeroFractionAndSorts() throws {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "models": [
+                "gemini-2.5-flash": [
+                    "quotaInfo": [
+                        "remainingFraction": 0.9,
+                        "resetTime": "2026-11-28T06:00:00Z",
+                    ],
+                ],
+                "gemini-2.5-pro": [
+                    "quotaInfo": [
+                        "resetTime": "2026-11-28T05:00:00Z",
+                    ],
+                ],
+                "untracked-model": [
+                    "displayName": "No Quota Info",
+                ],
+            ],
+        ])
+
+        let buckets = try GeminiAccountStatusService.parseAvailableModelsQuota(payload)
+        XCTAssertEqual(buckets.map(\.modelID), ["gemini-2.5-pro", "gemini-2.5-flash"])
+        XCTAssertEqual(buckets[0].remainingPercent, 0)
+        XCTAssertNotNil(buckets[0].resetAt)
+        XCTAssertEqual(buckets[1].remainingPercent, 90)
+    }
+
+    func testStatusServicePreservesDetectedTierWithClearWarningOnConsumer403() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        GeminiMockURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            switch url.absoluteString {
+            case "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "cloudaicompanionProject": "aicode-consumers",
+                    "currentTier": ["id": "free-tier", "name": "Antigravity"],
+                    "paidTier": ["id": "g1-pro-tier", "name": "Google AI Pro"],
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            case "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+                 "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels":
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "error": ["code": 403, "message": "The caller does not have permission", "status": "PERMISSION_DENIED"],
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, data)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GeminiMockURLProtocol.self]
+        let service = GeminiAccountStatusService(session: URLSession(configuration: config), now: { now })
+        let cred = GeminiOAuthCredential(
+            accessToken: "ya29.valid",
+            refreshToken: "1//refresh",
+            idToken: makeJWT(["email": "pro@example.com"]),
+            tokenType: "Bearer",
+            scope: nil,
+            expiresAt: now.addingTimeInterval(3600)
+        )
+
+        let result = try await service.refreshStatus(credential: cred, cachedProjectID: nil)
+        XCTAssertEqual(result.tierName, "Google AI Pro")
+        XCTAssertEqual(result.projectID, "aicode-consumers")
+        XCTAssertTrue(result.status.buckets.isEmpty)
+        XCTAssertTrue(result.quotaWarning?.contains("Google AI Pro") == true)
+        XCTAssertTrue(result.quotaWarning?.contains("HTTP 403") == true)
+    }
+
+    func testServiceUpdatesProjectIDAndPreservesTierOnQuotaWarning() async throws {
+        let suiteName = "oneboard-gemini-proj-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let vault = InMemoryGeminiVault()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("gemini-proj-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockStatus = StubGeminiStatusProvider()
+        let service = GeminiAccountService(
+            store: store,
+            vault: vault,
+            cliFile: GeminiCLICredentialFile(geminiHome: tempDir),
+            statusProvider: mockStatus
+        )
+        let cred = GeminiOAuthCredential(
+            accessToken: "ya29.token",
+            refreshToken: "1//refresh",
+            idToken: makeJWT(["email": "pro@example.com"]),
+            tokenType: "Bearer",
+            scope: nil,
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        let saved = try service.saveAuthorizedAccount(
+            requestedEmail: nil,
+            result: GeminiOAuthAuthorizationResult(email: "pro@example.com", credential: cred)
+        )
+
+        try service.updateProfile(id: saved.id, title: "Work Gemini", projectID: "  my-gcp-project  ")
+        XCTAssertEqual(service.profiles.first?.title, "Work Gemini")
+        XCTAssertEqual(service.profiles.first?.projectID, "my-gcp-project")
+
+        let snapshot = GeminiAccountStatusSnapshot(
+            buckets: [],
+            tierID: "g1-pro-tier",
+            tierName: "Google AI Pro",
+            projectID: "my-gcp-project",
+            fetchedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        mockStatus.nextResult = .success(GeminiAccountStatusRefreshResult(
+            status: snapshot,
+            tierName: "Google AI Pro",
+            projectID: "my-gcp-project",
+            refreshedCredential: nil,
+            quotaWarning: "已识别订阅方案（Google AI Pro）；HTTP 403"
+        ))
+        let updated = try await service.refreshAccountStatus(id: saved.id)
+        XCTAssertEqual(updated.tierName, "Google AI Pro")
+        XCTAssertEqual(updated.tierBadgeText, "PRO")
+        XCTAssertEqual(updated.statusError, "已识别订阅方案（Google AI Pro）；HTTP 403")
+    }
+
+    func testStatusServiceReportsClearNoticeWhenConsumerAccountReturnsUnsupportedClient() async throws {
+        let cred = GeminiOAuthCredential(
+            accessToken: "ya29.valid-token",
+            refreshToken: "1//refresh",
+            idToken: makeJWT(["email": "user@gmail.com"]),
+            tokenType: "Bearer",
+            scope: nil,
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        GeminiMockURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            if url.absoluteString.contains("loadCodeAssist") {
+                let payload: [String: Any] = [
+                    "allowedTiers": [
+                        ["id": "standard-tier", "name": "Gemini Code Assist Standard"],
+                    ],
+                    "ineligibleTiers": [
+                        [
+                            "reasonCode": "UNSUPPORTED_CLIENT",
+                            "reasonMessage": "This client is no longer supported for Gemini Code Assist for individuals.",
+                            "tierId": "free-tier",
+                        ],
+                    ],
+                ]
+                let data = try JSONSerialization.data(withJSONObject: payload)
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            }
+            let errorBody = #"{"error":{"code":403,"message":"The caller does not have permission"}}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, errorBody)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GeminiMockURLProtocol.self]
+        let service = GeminiAccountStatusService(session: URLSession(configuration: config))
+        let result = try await service.refreshStatus(credential: cred, cachedProjectID: nil)
+        XCTAssertTrue(result.status.buckets.isEmpty)
+        XCTAssertNil(result.tierName)
+        XCTAssertNotNil(result.quotaWarning)
+        XCTAssertTrue(result.quotaWarning?.contains("UNSUPPORTED_CLIENT") == true)
+        XCTAssertTrue(result.quotaWarning?.contains("HTTP 403") == true)
+    }
+
+    func testAntigravityCLIParseUsageJSONAndSorting() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "status": "SUCCESS",
+            "command": [
+                "name": "usage",
+                "data": [
+                    "groups": [
+                        [
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                [
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.5,
+                                    "reset_time": "2026-12-04T17:48:04Z",
+                                    "description": "Weekly pool",
+                                ],
+                                [
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0,
+                                    "reset_time": "2026-11-27T22:48:04Z",
+                                ],
+                            ],
+                        ],
+                        [
+                            "name": "Gemini Models",
+                            "buckets": [
+                                [
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.7407238483428955,
+                                    "reset_time": "2026-12-04T15:08:39Z",
+                                ],
+                                [
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.0209111999720335,
+                                    "reset_time": "2026-11-27T20:08:39Z",
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ])
+
+        let snapshot = try AntigravityCLIService.parseUsageJSON(payload, now: now)
+        XCTAssertEqual(snapshot.fetchedAt, now)
+        XCTAssertEqual(snapshot.buckets.map(\.id), ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"])
+        XCTAssertEqual(snapshot.buckets.map(\.remainingPercent), [2, 74, 0, 50])
+        XCTAssertNotNil(snapshot.buckets[0].resetAt)
+        XCTAssertEqual(snapshot.buckets[0].displayTitle, "\(L10n.tr("Gemini 模型")) · \(L10n.tr("5 小时"))")
+        XCTAssertEqual(snapshot.buckets[3].displayTitle, "Claude & GPT · \(L10n.tr("每周"))")
+    }
+
+    func testAntigravityCLIExtractAuthorizationURL() {
+        let stderrText = """
+        Authentication required. Please visit the URL to log in:
+          https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test-client&state=abc123
+
+        Waiting for authentication (timeout 60s)...
+        Or, paste the authorization code here and press Enter:
+        """
+        let extracted = AntigravityCLIService.extractAuthorizationURL(from: stderrText)
+        XCTAssertEqual(
+            extracted?.absoluteString,
+            "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test-client&state=abc123"
+        )
+        XCTAssertNil(AntigravityCLIService.extractAuthorizationURL(from: "nothing here"))
+
+        let partialChunk = "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?access_type=offli"
+        XCTAssertNil(AntigravityCLIService.extractAuthorizationURL(from: partialChunk, requireTerminator: true))
+        XCTAssertEqual(
+            AntigravityCLIService.extractAuthorizationURL(from: stderrText, requireTerminator: true)?.absoluteString,
+            "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test-client&state=abc123"
+        )
+    }
+
+    @MainActor
+    func testViewModelAntigravityCLIInstallLoginAndRefreshFlow() async throws {
+        let suiteName = "oneboard-agy-vm-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        store.add(GeminiAccountProfile(title: "Test", email: "test@gmail.com"))
+        let cliFile = GeminiCLICredentialFile(geminiHome: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let service = GeminiAccountService(store: store, vault: InMemoryGeminiVault(), cliFile: cliFile, statusProvider: StubGeminiStatusProvider())
+        let cli = StubAntigravityCLIProvider()
+        let browser = StubGeminiBrowserOpener()
+
+        let vm = GeminiAccountViewModel(
+            service: service,
+            browserOpener: browser,
+            antigravityCLI: cli,
+            store: store
+        )
+
+        XCTAssertFalse(vm.isAntigravityCLIInstalled)
+        await vm.installAntigravityCLI()
+        XCTAssertTrue(vm.isAntigravityCLIInstalled)
+        XCTAssertTrue(vm.antigravityAuthRequired)
+        XCTAssertNil(vm.antigravityQuota)
+
+        let expectedSnapshot = AntigravityQuotaSnapshot(
+            buckets: [
+                AntigravityQuotaBucket(
+                    id: "gemini-5h",
+                    groupName: "Gemini Models",
+                    windowName: "Five Hour Limit Remaining",
+                    window: "5h",
+                    remainingPercent: 68,
+                    resetAt: Date(timeIntervalSince1970: 1_800_003_600),
+                    detail: nil
+                ),
+            ],
+            fetchedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        cli.loginSnapshot = expectedSnapshot
+        cli.fetchResult = .success(expectedSnapshot)
+
+        let loggedIn = await vm.loginAntigravityCLI()
+        XCTAssertTrue(loggedIn)
+        XCTAssertTrue(browser.openedURLs.isEmpty)
+        XCTAssertFalse(vm.antigravityAuthRequired)
+        XCTAssertEqual(vm.antigravityQuota, expectedSnapshot)
+        XCTAssertEqual(store.antigravityQuota, expectedSnapshot)
+    }
+
+    @MainActor
+    func testAddAndDeleteIsolatedAntigravityAccountStoresUnderRootAndCleansDirectory() async throws {
+        let suiteName = "oneboard-agy-isolated-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneboard-agy-root-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let cliFile = GeminiCLICredentialFile(geminiHome: tempRoot.appendingPathComponent("unused-cli"))
+        let service = GeminiAccountService(store: store, vault: InMemoryGeminiVault(), cliFile: cliFile, statusProvider: StubGeminiStatusProvider())
+        let cli = StubAntigravityCLIProvider()
+        cli.binaryPath = "/tmp/agy"
+        let snapshot = AntigravityQuotaSnapshot(
+            buckets: [
+                AntigravityQuotaBucket(
+                    id: "gemini-5h",
+                    groupName: "Gemini Models",
+                    windowName: "Five Hour Limit Remaining",
+                    window: "5h",
+                    remainingPercent: 85,
+                    resetAt: Date(timeIntervalSince1970: 1_800_003_600),
+                    detail: nil
+                ),
+            ],
+            fetchedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        cli.loginSnapshot = snapshot
+        let browser = StubGeminiBrowserOpener()
+
+        let vm = GeminiAccountViewModel(
+            service: service,
+            browserOpener: browser,
+            antigravityCLI: cli,
+            store: store,
+            antigravityAccountsRoot: { tempRoot }
+        )
+
+        let added = await vm.addAccountWithAntigravityCLI()
+        XCTAssertTrue(added)
+        XCTAssertEqual(vm.profiles.count, 1)
+        XCTAssertTrue(browser.openedURLs.isEmpty)
+
+        let saved = try XCTUnwrap(vm.profiles.first)
+        let homePath = try XCTUnwrap(saved.agyHomePath)
+        XCTAssertTrue(homePath.hasPrefix(tempRoot.path))
+        XCTAssertEqual(cli.loginHomeDirectories, [homePath])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: homePath))
+        XCTAssertEqual(saved.status?.antigravityBuckets, snapshot.buckets)
+
+        vm.deleteAccount(id: saved.id)
+        XCTAssertTrue(vm.profiles.isEmpty)
+        XCTAssertNil(vm.antigravityQuota)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: homePath))
+    }
+
+    private func makeJWT(_ payload: [String: Any]) -> String {
+        let header = try! JSONSerialization.data(withJSONObject: ["alg": "none"])
+        let body = try! JSONSerialization.data(withJSONObject: payload)
+        func b64(_ data: Data) -> String {
+            data.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        return "\(b64(header)).\(b64(body)).sig"
+    }
+
+    func testAntigravityTimeoutDetectionAndPTYURLParsing() {
+        let nonTTYError = Data("Error: authentication required. Run 'agy' to log in, then retry.\nerror: authentication failed or timed out\n".utf8)
+        XCTAssertFalse(AntigravityCLIService.isTimedOutOutput(stderr: nonTTYError, stdout: Data()))
+
+        let realTimeout = Data("Error: authentication timed out.\r\nerror: authentication failed or timed out\r\n".utf8)
+        XCTAssertTrue(AntigravityCLIService.isTimedOutOutput(stderr: realTimeout, stdout: Data()))
+
+        let ptyOutput = "Authentication required. Please visit the URL to log in:\r\n  https://accounts.google.com/o/oauth2/auth?client_id=123&state=abc\r\n\r\nWaiting for authentication (timeout 60s)...\r\n"
+        let url = AntigravityCLIService.extractAuthorizationURL(from: ptyOutput, requireTerminator: true)
+        XCTAssertEqual(url?.absoluteString, "https://accounts.google.com/o/oauth2/auth?client_id=123&state=abc")
+    }
+
+    func testAntigravityParseUsageMarksDisabledBuckets() throws {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "command": [
+                "name": "usage",
+                "data": [
+                    "groups": [
+                        [
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                [
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0,
+                                    "reset_time": "2026-12-04T17:48:04Z",
+                                ],
+                                [
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "disabled": true,
+                                    "remaining_fraction": 1,
+                                    "description": "You have hit your weekly limit",
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ])
+
+        let snapshot = try AntigravityCLIService.parseUsageJSON(payload)
+        XCTAssertEqual(snapshot.buckets.count, 2)
+        XCTAssertTrue(snapshot.buckets[0].isDisabled)
+        XCTAssertEqual(snapshot.buckets[0].remainingPercent, 0)
+        XCTAssertFalse(snapshot.buckets[1].isDisabled)
+        XCTAssertEqual(snapshot.buckets[1].remainingPercent, 0)
+    }
+}
+
+private final class InMemoryGeminiVault: GeminiCredentialVaulting {
+    private var storage: [UUID: GeminiOAuthCredential] = [:]
+    func save(_ credential: GeminiOAuthCredential, for accountID: UUID) throws { storage[accountID] = credential }
+    func load(for accountID: UUID) throws -> GeminiOAuthCredential {
+        guard let value = storage[accountID] else { throw GeminiAccountError.authCacheMissing }
+        return value
+    }
+    func delete(for accountID: UUID) throws { storage.removeValue(forKey: accountID) }
+}
+
+private final class StubGeminiStatusProvider: GeminiAccountStatusProviding {
+    var nextResult: Result<GeminiAccountStatusRefreshResult, Error> = .failure(GeminiAccountError.accountStatusUnavailable("unconfigured"))
+    func prepareCredential(_ credential: GeminiOAuthCredential) async throws -> GeminiOAuthCredential { credential }
+    func fetchUserEmail(accessToken: String) async throws -> String? { nil }
+    func refreshStatus(credential: GeminiOAuthCredential, cachedProjectID: String?) async throws -> GeminiAccountStatusRefreshResult {
+        try nextResult.get()
+    }
+}
+
+private final class GeminiMockURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            guard let handler = Self.handler else { throw URLError(.badURL) }
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
+}
+
+private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchecked Sendable {
+    var binaryPath: String?
+    var installedPath = "/tmp/agy"
+    var fetchResult: Result<AntigravityQuotaSnapshot, Error> = .failure(AntigravityCLIError.authenticationRequired)
+    var loginSnapshot: AntigravityQuotaSnapshot?
+    var submittedCodes: [String] = []
+    var loginHomeDirectories: [String?] = []
+    var didCancel = false
+
+    func locateBinary() -> String? {
+        binaryPath
+    }
+
+    func installCLI() async throws -> String {
+        binaryPath = installedPath
+        return installedPath
+    }
+
+    func fetchUsage(homeDirectory: String?) async throws -> AntigravityQuotaSnapshot {
+        try fetchResult.get()
+    }
+
+    func loginWithBrowser(
+        homeDirectory: String?,
+        onAuthorizationURL: @escaping @Sendable (URL) -> Void
+    ) async throws -> AntigravityQuotaSnapshot {
+        loginHomeDirectories.append(homeDirectory)
+        onAuthorizationURL(URL(string: "https://accounts.google.com/o/oauth2/auth?state=stub")!)
+        try? await Task.sleep(for: .milliseconds(50))
+        if let loginSnapshot {
+            return loginSnapshot
+        }
+        throw AntigravityCLIError.loginCancelled
+    }
+
+    func submitAuthorizationCode(_ code: String) {
+        submittedCodes.append(code)
+    }
+
+    func cancelBrowserLogin() {
+        didCancel = true
+    }
+}
+
+@MainActor
+private final class StubGeminiBrowserOpener: GeminiOAuthBrowserOpening {
+    var openedURLs: [URL] = []
+
+    func open(_ url: URL) -> Bool {
+        openedURLs.append(url)
+        return true
+    }
+}

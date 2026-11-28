@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MouseScrollSettingsView: View {
     @ObservedObject private var service = MouseScrollService.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func binding<Value>(_ keyPath: WritableKeyPath<MouseScrollConfiguration, Value>) -> Binding<Value> {
         Binding(get: { service.configuration[keyPath: keyPath] }, set: { value in
@@ -43,7 +44,10 @@ struct MouseScrollSettingsView: View {
                 }
             } header: { Text(L10n.tr("平滑参数")) }
                 .disabled(!service.configuration.smooth)
+                .opacity(service.configuration.smooth ? 1 : 0.45)
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88), value: service.configuration.enabled)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88), value: service.configuration.smooth)
         .onAppear { service.refresh() }
     }
 

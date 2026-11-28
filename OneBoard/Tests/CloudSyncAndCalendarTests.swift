@@ -115,4 +115,15 @@ extension CloudSyncAndCalendarTests {
         XCTAssertFalse(FolderAccessStore(defaults: defaults).hasRecord(.iCloud))
         XCTAssertThrowsError(try FolderAccessStore(defaults: defaults).resolve(.iCloud))
     }
+
+    func testResolvedBackupDirectorySupportsDefaultDriveRootAndCustomFolder() {
+        let driveRoot = ICloudBackupStore.driveRoot
+        XCTAssertEqual(
+            ICloudBackupStore.resolvedBackupDirectory(from: driveRoot),
+            driveRoot.appendingPathComponent("app/oneboard", isDirectory: true)
+        )
+        let custom = driveRoot.appendingPathComponent("Backups/MyOneBoard", isDirectory: true)
+        XCTAssertEqual(ICloudBackupStore.resolvedBackupDirectory(from: custom), custom)
+        XCTAssertEqual(ICloudBackupStore.displayPath(for: custom), "iCloud Drive / Backups / MyOneBoard")
+    }
 }

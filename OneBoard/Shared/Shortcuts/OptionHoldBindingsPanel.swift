@@ -54,7 +54,7 @@ final class OptionHoldBindingsPanel {
 
     private func present() {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main else { return }
-        let size = CGSize(width: min(880, screen.visibleFrame.width - 40), height: min(600, screen.visibleFrame.height - 40))
+        let size = CGSize(width: min(920, screen.visibleFrame.width - 40), height: min(650, screen.visibleFrame.height - 40))
         let panel = BindingsPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true

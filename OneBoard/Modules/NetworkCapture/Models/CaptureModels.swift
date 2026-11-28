@@ -6,6 +6,7 @@ struct CaptureHeader: Codable, Hashable {
 }
 
 struct CaptureFlow: Codable, Identifiable, Hashable {
+    static let unexecutedDraftMarker = "导入草稿，尚未执行"
     var id: String = UUID().uuidString
     var sessionID: String = ""
     var method = "GET"
@@ -35,6 +36,14 @@ struct CaptureFlow: Codable, Identifiable, Hashable {
     var completed: Bool? = true
     var replayOf: String?
     var favorite = false
+    var isUnexecutedDraft: Bool { status == 0 && error == Self.unexecutedDraftMarker }
+    var hasFailure: Bool { !isUnexecutedDraft && (!error.isEmpty || status >= 400 || completed != false && status == 0) }
+    var statusLabel: String {
+        completed == false ? "等待" : status == 0 ? (isUnexecutedDraft ? "未执行" : "失败") : String(status)
+    }
+    var statusSymbol: String {
+        completed == false ? "clock" : isUnexecutedDraft ? "doc.badge.clock" : hasFailure ? "exclamationmark.circle" : "checkmark.circle"
+    }
     var validImportedMetadata: Bool {
         duration.isFinite && (0...1e12).contains(duration) && timestamp.isFinite && (-62135596800...253402300799).contains(timestamp)
             && (timings ?? [:]).values.allSatisfy { $0.isFinite && (0...1e12).contains($0) }
@@ -123,7 +132,7 @@ enum CaptureRedaction {
         return flows.map { f in
             let h = f.requestHeaders.map { "\($0.name): \(sensitive($0.name) ? mask($0.value) : $0.value)" }.joined(separator: "\n")
             let rh = f.responseHeaders.map { "\($0.name): \(sensitive($0.name) ? mask($0.value) : $0.value)" }.joined(separator: "\n")
-            return "[证据 \(f.id)] \(f.method) \(url(f.url, mask: mask))\n\(h)\n请求正文：\(includeBody ? body(f.requestDecoded ?? f.requestBody, headers: f.requestHeaders, mask: mask) : "[未包含]")\n响应 \(f.status) \(f.protocol)\n\(rh)\n响应正文：\(includeBody ? body(f.responseDecoded ?? f.responseBody, headers: f.responseHeaders, mask: mask) : "[未包含]")\n截断：\(f.truncated)；失败：\(f.error.isEmpty ? "无" : "网络错误，见本地详情")"
+            return "[证据 \(f.id)] \(f.method) \(url(f.url, mask: mask))\n\(h)\n请求正文：\(includeBody ? body(f.requestDecoded ?? f.requestBody, headers: f.requestHeaders, mask: mask) : "[未包含]")\n响应 \(f.status) \(f.protocol)\n\(rh)\n响应正文：\(includeBody ? body(f.responseDecoded ?? f.responseBody, headers: f.responseHeaders, mask: mask) : "[未包含]")\n截断：\(f.truncated)；失败：\(f.isUnexecutedDraft ? "无（尚未执行）" : f.error.isEmpty ? "无" : "网络错误，见本地详情")"
         }.joined(separator: "\n\n")
     }
 }

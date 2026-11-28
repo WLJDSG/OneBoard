@@ -273,7 +273,7 @@ final class AIModelConfigurationWriterTests: XCTestCase {
         XCTAssertEqual(
             AIProviderQuotaPresentation.make(profile: profile, activeCodexAccount: account),
             AIProviderQuotaPresentation(
-                text: "额度：PRO · 5 小时 82% · 每周 61% · work@example.com",
+                text: "额度：PRO · 5 小时 82% · 额度窗口 61% · work@example.com",
                 tone: .normal
             )
         )
@@ -294,7 +294,7 @@ final class AIModelConfigurationWriterTests: XCTestCase {
         )
         XCTAssertEqual(
             AIProviderQuotaPresentation.make(profile: profile, activeCodexAccount: account).text,
-            "额度：PRO · 每周 88% · pro@example.com"
+            "额度：PRO · 7 天 88% · pro@example.com"
         )
     }
 

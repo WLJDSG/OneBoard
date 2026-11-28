@@ -15,13 +15,11 @@ struct GatewayProfileEditorView: View {
             SettingsForm(inset: 0) {
                 LabeledContent(L10n.tr("标题")) { TextField(L10n.tr("标题"), text: $viewModel.title).labelsHidden() }
 
-                LabeledContent(L10n.tr("模式")) {
-                    Picker(L10n.tr("模式"), selection: $viewModel.mode) {
-                    ForEach(GatewaySwitchMode.allCases) { mode in
-                        Text(L10n.tr(mode.displayName)).tag(mode)
-                    }
-                }.labelsHidden().frame(width: 230)
-                }
+                SettingsDropdownPicker(
+                    title: L10n.tr("模式"),
+                    selection: $viewModel.mode,
+                    options: GatewaySwitchMode.allCases.map { SettingsPickerOption($0, L10n.tr($0.displayName)) }
+                )
 
                 if viewModel.mode == .gatewayAndDNS {
                     LabeledContent(L10n.tr("网关 IP")) { TextField(L10n.tr("网关 IP"), text: $viewModel.gateway).labelsHidden() }

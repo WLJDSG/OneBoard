@@ -5,6 +5,14 @@ import QuartzCore
 @MainActor
 enum AppearanceReveal {
     private static var overlay: NSWindow?
+    private static var warmedUp = false
+
+    static func warmUp() {
+        guard !warmedUp else { return }
+        warmedUp = true
+        _ = NSAppearance(named: .aqua)
+        _ = NSAppearance(named: .darkAqua)
+    }
 
     private static func dismiss() {
         guard let overlay else { return }
@@ -14,16 +22,32 @@ enum AppearanceReveal {
     }
 
     static func perform(in targetWindow: NSWindow? = nil, origin: NSPoint = NSEvent.mouseLocation, change: () -> Void) {
+        let window = targetWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        let content = window?.contentView
+        let bounds = content?.bounds ?? .zero
+        let width = max(1, Int(bounds.width.rounded()))
+        let height = max(1, Int(bounds.height.rounded()))
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              let window = targetWindow ?? NSApp.keyWindow ?? NSApp.mainWindow, let content = window.contentView,
-              content.bounds.width > 0, content.bounds.height > 0,
-              let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+              let window, let content,
+              bounds.width > 0, bounds.height > 0,
+              let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: width,
+                pixelsHigh: height,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+              ) else {
             dismiss()
             change()
             return
         }
         dismiss()
-        content.cacheDisplay(in: content.bounds, to: bitmap)
+        content.cacheDisplay(in: bounds, to: bitmap)
         guard let image = bitmap.cgImage else { change(); return }
         let cover = NSView(frame: content.bounds)
         cover.layer = CALayer()
@@ -65,15 +89,14 @@ enum AppearanceReveal {
         mask.path = start
         cover.layer?.mask = mask
         change()
-        // SwiftUI 在下一轮更新颜色；旧快照在此期间完整遮住内容。
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(50))
+        // 下一轮主队列提交 SwiftUI 的外观更新，不用固定计时器延迟点击反馈。
+        DispatchQueue.main.async {
             guard overlay === curtain else { return }
             content.layoutSubtreeIfNeeded()
             let animation = CABasicAnimation(keyPath: "path")
             animation.fromValue = start
             animation.toValue = end
-            animation.duration = 0.45
+            animation.duration = 0.28
             animation.beginTime = mask.convertTime(CACurrentMediaTime(), from: nil)
             animation.isRemovedOnCompletion = false
             animation.fillMode = .forwards
@@ -83,8 +106,9 @@ enum AppearanceReveal {
             mask.path = end
             mask.add(animation, forKey: "appearanceReveal")
             CATransaction.commit()
-            try? await Task.sleep(for: .milliseconds(450))
-            if overlay === curtain { dismiss() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) {
+                if overlay === curtain { dismiss() }
+            }
         }
     }
 }

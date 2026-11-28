@@ -3,12 +3,11 @@ import SwiftUI
 struct CaptureStatusBadge: View {
     let flow: CaptureFlow
     var selected = false
-    private var failed: Bool { !flow.error.isEmpty || flow.completed != false && (flow.status == 0 || flow.status >= 400) }
+    private var failed: Bool { flow.hasFailure }
     var body: some View {
-        Label(flow.completed == false ? "等待" : flow.status == 0 ? "失败" : String(flow.status),
-              systemImage: flow.completed == false ? "clock" : failed ? "exclamationmark.circle" : "checkmark.circle")
+        Label(L10n.tr(flow.statusLabel), systemImage: flow.statusSymbol)
             .font(.system(size: 10, weight: .medium)).monospacedDigit()
-            .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(failed ? Color.orange : flow.completed == false ? SettingsPalette.muted : SettingsPalette.accent))
+            .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(failed ? Color.orange : flow.completed == false || flow.isUnexecutedDraft ? SettingsPalette.muted : SettingsPalette.accent))
     }
 }
 
@@ -39,6 +38,10 @@ struct CaptureMessageInspector: NSViewRepresentable, Equatable {
 
 struct CaptureOverview: View {
     let flow: CaptureFlow
+    var sourceLabel: String {
+        if flow.replayOf != nil { return L10n.tr("重放") }
+        return L10n.tr(flow.error == CaptureFlow.unexecutedDraftMarker ? "导入草稿" : "捕获")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 28) {
@@ -50,10 +53,13 @@ struct CaptureOverview: View {
             Divider()
             CaptureHeaderGrid(headers: [
                 .init(name: "时间", value: Date(timeIntervalSince1970: flow.timestamp).formatted()),
-                .init(name: "来源", value: flow.replayOf == nil ? "捕获" : "重放"),
+                .init(name: "来源", value: sourceLabel),
                 .init(name: "Content-Type", value: flow.contentType.isEmpty ? "未提供" : flow.contentType)
             ])
-            if !flow.error.isEmpty { Label(flow.error, systemImage: "exclamationmark.circle").foregroundStyle(.orange).textSelection(.enabled) }
+            if !flow.error.isEmpty {
+                Label(flow.error, systemImage: flow.isUnexecutedDraft ? "doc.text" : "exclamationmark.circle")
+                    .foregroundStyle(flow.isUnexecutedDraft ? Color.secondary : Color.orange).textSelection(.enabled)
+            }
             if let timings = flow.timings, !timings.isEmpty {
                 Divider()
                 Text("连接与传输耗时").fontWeight(.semibold)

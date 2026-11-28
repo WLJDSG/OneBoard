@@ -5,7 +5,7 @@ enum OneBoardFolderAccess: String, CaseIterable, Identifiable {
     case desktop, iCloud
     var id: String { rawValue }
     var title: String { self == .desktop ? "桌面文件夹" : "iCloud Drive" }
-    var purpose: String { self == .desktop ? "截图保存与桌面新建文件" : "配置备份与重装恢复，仅写入 app/oneboard" }
+    var purpose: String { self == .desktop ? "截图与桌面新建" : "iCloud 配置备份" }
     var expectedURL: URL {
         if self == .iCloud { return ICloudBackupStore.driveRoot }
         return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
@@ -24,6 +24,7 @@ final class AuthorizedFolder {
 struct FolderAccessStore {
     var defaults: UserDefaults = .standard
     func hasRecord(_ kind: OneBoardFolderAccess) -> Bool { defaults.data(forKey: kind.bookmarkKey) != nil }
+    func savedURL(_ kind: OneBoardFolderAccess) -> URL? { try? resolve(kind).url }
     func resolve(_ kind: OneBoardFolderAccess) throws -> AuthorizedFolder {
         guard let data = defaults.data(forKey: kind.bookmarkKey) else { throw FolderAccessError.required(kind.title) }
         var stale = false
@@ -60,12 +61,13 @@ enum FolderAuthorization {
         panel.prompt = L10n.tr("允许访问")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = kind.expectedURL
+        panel.directoryURL = FolderAccessStore().savedURL(kind) ?? kind.expectedURL
         panel.begin { response in
             guard response == .OK, let url = panel.url else { completion(.success(false)); return }
             do {
-                guard FolderAccessStore.matchesDirectory(url, expected: kind.expectedURL) else {
+                if kind == .desktop && !FolderAccessStore.matchesDirectory(url, expected: kind.expectedURL) {
                     throw TextToolError(message: "请选择" + kind.title)
                 }
                 try FolderAccessStore().save(url, for: kind)
@@ -87,7 +89,7 @@ struct FolderAuthorizationView: View {
     var body: some View {
         ForEach(kinds) { kind in
             VStack(alignment: .leading, spacing: 4) {
-                AuthorizationRow(title: kind.title, icon: kind == .iCloud ? "icloud" : "folder", detail: kind.purpose,
+                AuthorizationRow(title: kind.title, icon: kind == .iCloud ? "icloud" : "folder", detail: "",
                                  status: saved.contains(kind) ? "已连接" : "未连接", connected: saved.contains(kind)) {
                     Button(L10n.tr(saved.contains(kind) ? "更改" : "连接")) { choose(kind) }
                     if saved.contains(kind) {

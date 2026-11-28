@@ -35,6 +35,9 @@ struct OneBoardGatewayHelper {
 
     func install(allowedIPs: [String]) throws {
         let script = Self.installShellScript(helperBody: Self.helperBody, allowedIPs: allowedIPs)
+        // 提权写入 /usr/local/bin 与 /etc 必须走系统管理员验证。
+        // macOS 没有公开的 Touch ID 提权 API，系统密码框无法用指纹替代；
+        // 应用层身份验证已由调用方通过 deviceOwnerAuthentication（Touch ID 优先）完成。
         try runAdminShell(script)
     }
 

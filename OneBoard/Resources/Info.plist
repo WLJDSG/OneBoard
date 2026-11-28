@@ -72,5 +72,13 @@
     <string>OneBoard 需要此权限以进行屏幕截图。</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>OneBoard 需要此权限以在桌面（包括 iCloud 桌面）新建文件和保存截图。</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>OneBoard 需要访问日历以同步日程和倒数日。</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>OneBoard 需要访问日历以同步日程和倒数日。</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>OneBoard 需要访问提醒事项以同步待办事项。</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>OneBoard 需要访问提醒事项以同步待办事项。</string>
 </dict>
 </plist>

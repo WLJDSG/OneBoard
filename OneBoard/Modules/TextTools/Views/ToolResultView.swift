@@ -258,10 +258,14 @@ struct ToolResultReader: View {
                 }
                 Spacer()
                 if tool.usesAI || tool == .json {
-                    Picker(L10n.tr("展示方式"), selection: $showSource) {
-                        Text(tool == .json ? L10n.tr("结构") : L10n.tr("阅读")).tag(false)
-                        Text(L10n.tr("原文")).tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 124)
+                    SettingsSegmentedPicker(
+                        selection: $showSource,
+                        options: [
+                            SettingsPickerOption(false, tool == .json ? L10n.tr("结构") : L10n.tr("阅读")),
+                            SettingsPickerOption(true, L10n.tr("原文")),
+                        ],
+                        compact: true
+                    )
                 }
                 Button {
                     NSPasteboard.general.clearContents()

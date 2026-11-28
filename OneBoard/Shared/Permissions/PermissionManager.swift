@@ -1,5 +1,7 @@
 import AppKit
+import EventKit
 import FinderSync
+import ScreenCaptureKit
 import SwiftUI
 import UserNotifications
 
@@ -11,8 +13,58 @@ final class PermissionManager {
 
     private var didShowFileAccessGuide = false
 
+    private var systemSettingsObserver: NSObjectProtocol?
+
+    /// 菜单栏应用（accessory）在系统设置退出后不会被自动激活，设置窗口会落到其他窗口之后；
+    /// 监听系统设置退出，把 OneBoard 设置窗口带回前台。
+    @MainActor func returnToSettingsWhenSystemSettingsCloses() {
+        if let systemSettingsObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(systemSettingsObserver)
+        }
+        systemSettingsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.systempreferences" else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                if let observer = self.systemSettingsObserver {
+                    NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                    self.systemSettingsObserver = nil
+                }
+                AppDragHelperPanel.shared.hide()
+                SettingsWindowManager.shared.bringToFront()
+                NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+            }
+        }
+    }
+
     @MainActor func openFullDiskAccessSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+        if let url = OneBoardSystemManagedCapability.fullDiskAccess.settingsURL {
+            NSWorkspace.shared.open(url)
+            returnToSettingsWhenSystemSettingsCloses()
+            AppDragHelperPanel.shared.show(
+                title: L10n.tr("开启完全磁盘访问权限"),
+                guide: L10n.tr("把图标拖入右侧列表，然后打开开关")
+            )
+        }
+    }
+
+    @MainActor func openSystemCapability(_ kind: OneBoardSystemManagedCapability) {
+        switch kind {
+        case .fullDiskAccess:
+            openFullDiskAccessSettings()
+        case .finderExtension:
+            openFinderExtensionSetting()
+            returnToSettingsWhenSystemSettingsCloses()
+        case .folderPreview:
+            if let url = kind.settingsURL {
+                NSWorkspace.shared.open(url)
+                returnToSettingsWhenSystemSettingsCloses()
+            }
+        }
     }
 
     /// 只检查路径形态，不通过读文件探测系统授权状态。
@@ -41,15 +93,60 @@ final class PermissionManager {
         guard Self.isFileAccessDenied(error), !didShowFileAccessGuide else { return }
         didShowFileAccessGuide = true
         let alert = NSAlert()
-        alert.messageText = "文件访问被拒绝"
-        alert.informativeText = "可在系统设置中为 OneBoard 开启完全磁盘访问权限，统一访问下载、桌面和文稿等目录。该权限范围较大，由你选择是否授予；开启后退出并重新打开 OneBoard，再重试操作。文件自身的访问限制仍可能导致失败。"
-        alert.addButton(withTitle: "前往授权")
-        alert.addButton(withTitle: "暂不授权")
-        if alert.runModal() == .alertFirstButtonReturn { openFullDiskAccessSettings() }
+        alert.messageText = L10n.tr("文件访问被拒绝")
+        alert.informativeText = L10n.tr("请在系统设置开启完全磁盘访问权限后重启 OneBoard。")
+        alert.addButton(withTitle: L10n.tr("前往授权"))
+        alert.addButton(withTitle: L10n.tr("暂不授权"))
+        if alert.runModal() == .alertFirstButtonReturn { openSystemCapability(.fullDiskAccess) }
     }
 
     var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
     var hasScreenRecordingPermission: Bool { CGPreflightScreenCaptureAccess() }
+    var hasCalendarPermission: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
+    var hasRemindersPermission: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+    var isCalendarAuthorizationNotDetermined: Bool { EKEventStore.authorizationStatus(for: .event) == .notDetermined }
+    var isRemindersAuthorizationNotDetermined: Bool { EKEventStore.authorizationStatus(for: .reminder) == .notDetermined }
+
+    func requestCalendarAccess() async -> Bool {
+        do {
+            return try await AppleEventKitStore.shared.eventStore.requestFullAccessToEvents()
+        } catch {
+            print("[PermissionManager] 日历权限请求失败: \(error)")
+            return false
+        }
+    }
+
+    func requestRemindersAccess() async -> Bool {
+        do {
+            return try await AppleEventKitStore.shared.eventStore.requestFullAccessToReminders()
+        } catch {
+            print("[PermissionManager] 提醒事项权限请求失败: \(error)")
+            return false
+        }
+    }
+
+    /// 触发辅助功能 TCC 注册，使系统列表中出现当前签名应用。
+    func requestAccessibilityAccess() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// 触发系统屏幕录制 TCC 注册，避免更换签名证书或首次安装后系统列表中缺少当前应用条目。
+    func requestScreenRecordingAccess() {
+        SCShareableContent.getWithCompletionHandler { _, _ in }
+    }
+
+    /// `CGPreflightScreenCaptureAccess()` 在同一进程生命周期内可能持续返回旧的 `false` 缓存；
+    /// 主动触发截图时用 ScreenCaptureKit 做一次实时校验，确保授权后立即生效。
+    func checkScreenRecordingPermissionLive() async -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        do {
+            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            return true
+        } catch {
+            return false
+        }
+    }
 
     func hasNotificationPermission() async -> Bool {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
@@ -81,11 +178,24 @@ final class PermissionManager {
             urlStr = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         case .notifications:
             urlStr = "x-apple.systempreferences:com.apple.preference.notifications"
+        case .calendar:
+            urlStr = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+        case .reminders:
+            urlStr = "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
         }
-        let task = Process()
-        task.launchPath = "/usr/bin/open"
-        task.arguments = [urlStr]
-        task.launch()
+        if let url = URL(string: urlStr) {
+            NSWorkspace.shared.open(url)
+            Task { @MainActor in
+                PermissionManager.shared.returnToSettingsWhenSystemSettingsCloses()
+                if kind == .accessibility || kind == .screenRecording,
+                   !PermissionGuideWindowManager.shared.hasActiveFlow {
+                    AppDragHelperPanel.shared.show(
+                        title: L10n.format("管理 %@", L10n.tr(kind.title)),
+                        guide: L10n.tr("未列出时把图标拖入列表")
+                    )
+                }
+            }
+        }
     }
 
     func openFinderExtensionSetting() {
@@ -107,6 +217,10 @@ final class PermissionManager {
             service = "ScreenCapture"
         case .notifications:
             service = "UserNotifications"
+        case .calendar:
+            service = "Calendar"
+        case .reminders:
+            service = "Reminders"
         }
         var failures: [Error] = []
         for bundleID in privacyBundleIdentifiers {
@@ -173,9 +287,10 @@ final class PermissionManager {
     }
 
     static let privacyServices = [
-        "All", "Accessibility", "ScreenCapture", "ListenEvent",
+        "All", "Accessibility", "ScreenCapture", "ListenEvent", "PostEvent",
         "SystemPolicyAllFiles", "SystemPolicyDesktopFolder", "SystemPolicyDocumentsFolder",
-        "SystemPolicyDownloadsFolder", "AppleEvents", "UserNotifications",
+        "SystemPolicyDownloadsFolder", "SystemPolicyRemovableVolumes", "SystemPolicyNetworkVolumes",
+        "AppleEvents", "UserNotifications", "Calendar", "Reminders",
     ]
 }
 
@@ -203,16 +318,63 @@ extension Notification.Name {
     static let systemCapabilityStatusDidChange = Notification.Name("OneBoardSystemCapabilityStatusDidChange")
 }
 
+enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
+    case fullDiskAccess
+    case finderExtension
+    case folderPreview
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fullDiskAccess: return "完全磁盘访问权限"
+        case .finderExtension: return "Finder 扩展"
+        case .folderPreview: return "文件夹预览"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .fullDiskAccess: return "internaldrive"
+        case .finderExtension: return "doc.badge.plus"
+        case .folderPreview: return "folder"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .fullDiskAccess: return ""
+        case .finderExtension: return "右键新建文件"
+        case .folderPreview: return "空格预览文件夹"
+        }
+    }
+
+    var settingsURL: URL? {
+        switch self {
+        case .fullDiskAccess:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        case .finderExtension:
+            return nil
+        case .folderPreview:
+            return URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+        }
+    }
+}
+
 enum OneBoardPermissionKind: Equatable {
     case accessibility
     case screenRecording
     case notifications
+    case calendar
+    case reminders
 
     var title: String {
         switch self {
         case .accessibility: return "辅助功能"
         case .screenRecording: return "屏幕录制"
         case .notifications: return "通知"
+        case .calendar: return "日历"
+        case .reminders: return "提醒事项"
         }
     }
 
@@ -221,6 +383,8 @@ enum OneBoardPermissionKind: Equatable {
         case .accessibility: return "accessibility"
         case .screenRecording: return "record.circle"
         case .notifications: return "bell.badge"
+        case .calendar: return "calendar"
+        case .reminders: return "checklist"
         }
     }
 
@@ -232,6 +396,10 @@ enum OneBoardPermissionKind: Equatable {
             return "开启 OneBoard，按系统提示重启应用"
         case .notifications:
             return "在系统设置里允许 OneBoard 发送通知"
+        case .calendar:
+            return "在系统设置里允许 OneBoard 访问日历"
+        case .reminders:
+            return "在系统设置里允许 OneBoard 访问提醒事项"
         }
     }
 }
@@ -264,6 +432,18 @@ final class PermissionGuideWindowManager {
         currentKind = kind
         isRevoke = revokeMode
         flowStartTime = Date()  // 重置保护期
+
+        // 非撤销模式下统一先触发当前签名二进制的 TCC 注册，确保系统列表中显示最新签名条目。
+        if !revokeMode {
+            switch kind {
+            case .accessibility:
+                PermissionManager.shared.requestAccessibilityAccess()
+            case .screenRecording:
+                PermissionManager.shared.requestScreenRecordingAccess()
+            case .notifications, .calendar, .reminders:
+                break
+            }
+        }
 
         // 打开系统设置
         PermissionManager.shared.openPrivacySetting(for: kind)
@@ -346,6 +526,8 @@ final class PermissionGuideWindowManager {
         switch kind {
         case .accessibility:    granted = PermissionManager.shared.hasAccessibilityPermission
         case .screenRecording:  granted = PermissionManager.shared.hasScreenRecordingPermission
+        case .calendar:         granted = PermissionManager.shared.hasCalendarPermission
+        case .reminders:        granted = PermissionManager.shared.hasRemindersPermission
         case .notifications:
             let expectedGeneration = generation
             Task { @MainActor in
@@ -380,6 +562,81 @@ final class PermissionGuideWindowManager {
     }
 
 
+}
+
+// MARK: - 拖拽授权小窗
+
+/// 打开系统权限列表时显示的可拖拽 OneBoard 图标，用于拖入“完全磁盘访问”等列表。
+@MainActor
+final class AppDragHelperPanel {
+    static let shared = AppDragHelperPanel()
+    private var panel: NSPanel?
+    private init() {}
+
+    func show(title: String, guide: String) {
+        hide()
+        let size = CGSize(width: 260, height: 92)
+        let view = NSHostingView(rootView: AppDragHelperView(title: title, guide: guide, size: size) { [weak self] in
+            self?.hide()
+        })
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered, defer: false
+        )
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.contentView = view
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let frame = screen.visibleFrame
+            panel.setFrameOrigin(NSPoint(x: frame.maxX - size.width - 28, y: frame.maxY - size.height - 28))
+        }
+        panel.orderFrontRegardless()
+        self.panel = panel
+    }
+
+    func hide() {
+        panel?.close()
+        panel = nil
+    }
+}
+
+private struct AppDragHelperView: View {
+    let title: String
+    let guide: String
+    let size: CGSize
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                    .resizable()
+                    .frame(width: 48, height: 48)
+                    .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+                    .help(L10n.tr("拖动图标到系统设置列表"))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(guide).font(.system(size: 11)).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+        }
+        .frame(width: size.width, height: size.height)
+        .featurePanelStyle()
+    }
 }
 
 // MARK: - 权限引导视图

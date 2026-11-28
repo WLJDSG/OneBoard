@@ -1,22 +1,55 @@
 import SwiftUI
 
+private enum AIServiceScope: String, CaseIterable, Identifiable {
+    case codex
+    case claude
+    case builtIn
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .codex: return "Codex"
+        case .claude: return "Claude Code"
+        case .builtIn: return L10n.tr("内置功能")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .codex: return "terminal.fill"
+        case .claude: return "bubble.left.and.text.bubble.right.fill"
+        case .builtIn: return "wand.and.stars"
+        }
+    }
+}
+
 struct AIModelSettingsView: View {
     @StateObject private var viewModel = AIModelSwitcherViewModel.shared
     @StateObject private var codexAccountViewModel = CodexAccountViewModel.shared
     @StateObject private var usageViewModel = AIUsageViewModel()
-    @State private var selectedClient: AIClient = .codex
+    @State private var selectedScope: AIServiceScope = .codex
     @State private var editingProfile: AIProviderProfile?
     @State private var isAddingProfile = false
 
+    @AppStorage(ConfiguredAITranslationService.selectionKey) private var translationProviderID = ""
+    @AppStorage(Constants.UserDefaultsKeys.translationServiceType) private var translationServiceType = TranslationServiceType.apple.rawValue
+    @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
+    @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
+    @AppStorage("textTools.aiProviderID") private var textToolsProviderID = ""
+
+    private var selectedClient: AIClient {
+        selectedScope == .claude ? .claude : .codex
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack {
                 HStack(spacing: 4) {
-                    ForEach(AIClient.allCases) { client in
-                        Button { selectedClient = client } label: {
-                            Label(client.title, systemImage: client.systemImage)
-
-                        }.buttonStyle(FeatureSelectionStyle(selected: selectedClient == client))
+                    ForEach(AIServiceScope.allCases) { scope in
+                        Button { selectedScope = scope } label: {
+                            Label(scope.title, systemImage: scope.systemImage)
+                        }.buttonStyle(FeatureSelectionStyle(selected: selectedScope == scope))
                     }
                 }
                 .padding(4)
@@ -26,62 +59,67 @@ struct AIModelSettingsView: View {
                     Label(L10n.tr("添加供应商"), systemImage: "plus")
                 }.buttonStyle(SettingsActionStyle(prominent: true))
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, InterfaceMetrics.pageInset)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Text(L10n.tr("供应商")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                        Text("\(viewModel.profiles(for: selectedClient).count)")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.045), in: Capsule())
-                        Spacer()
-                        Button {
-                            Task {
-                                async let official: Void = codexAccountViewModel.refreshAllAccountStatuses()
-                                await usageViewModel.refresh(viewModel.profiles)
-                                await official
+            if selectedScope == .builtIn {
+                builtInCapabilitiesView
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack {
+                            Text(selectedScope == .codex
+                                 ? L10n.tr("切换 Codex CLI 底层使用的模型与供应商")
+                                 : L10n.tr("切换 Claude Code 底层使用的模型与供应商"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Text("\(viewModel.profiles(for: selectedClient).count)")
+                                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Color.primary.opacity(0.045), in: Capsule())
+                            Spacer()
+                            Button {
+                                Task {
+                                    async let official: Void = codexAccountViewModel.refreshAllAccountStatuses()
+                                    await usageViewModel.refresh(viewModel.profiles)
+                                    await official
+                                }
+                            } label: {
+                                Label(usageViewModel.isRefreshing ? L10n.tr("正在刷新…") : L10n.tr("刷新额度与用量"), systemImage: "arrow.clockwise")
                             }
-                        } label: {
-                            Label(usageViewModel.isRefreshing ? L10n.tr("正在刷新…") : L10n.tr("刷新额度与用量"), systemImage: "arrow.clockwise")
+                            .buttonStyle(SettingsActionStyle())
+                            .disabled(usageViewModel.isRefreshing || !codexAccountViewModel.refreshingAccountIDs.isEmpty)
+                        }
+                        .padding(.horizontal, 4)
+                        if viewModel.profiles(for: selectedClient).isEmpty {
+                            SettingsCard {
+                                FeatureEmptyState(
+                                    title: "连接你的第一个供应商",
+                                    subtitle: "添加 API Key，开始管理模型、额度与用量。",
+                                    icon: "square.stack.3d.up"
+                                )
+                            }
+                        }
+                        SettingsReorderList(items: viewModel.profiles(for: selectedClient), title: { $0.title }, onCommit: { ids in
+                            viewModel.reorderProfiles(ids, client: selectedClient)
+                        }) { profile in profileRow(profile) }
+                        .id(selectedClient)
+                        if let message = viewModel.statusMessage {
+                            Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        HStack(spacing: 14) {
+                            Button { viewModel.importFromExternalProvider() } label: {
+                                Label(L10n.tr("从 CC Switch 导入"), systemImage: "square.and.arrow.down")
+                            }
+                            Spacer()
                         }
                         .buttonStyle(SettingsActionStyle())
-                        .disabled(usageViewModel.isRefreshing || !codexAccountViewModel.refreshingAccountIDs.isEmpty)
+                        .padding(.top, 8)
                     }
-                    .padding(.horizontal, 4)
-                    if viewModel.profiles(for: selectedClient).isEmpty {
-                        SettingsCard {
-                            VStack(spacing: 12) {
-                                Image(systemName: "square.stack.3d.up").font(.system(size: 30)).foregroundStyle(SettingsPalette.accent)
-                                Text(L10n.tr("连接你的第一个供应商")).font(.headline)
-                                Text(L10n.tr("添加 API Key，开始管理模型、额度与用量。"))
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                Button(L10n.tr("添加供应商")) { isAddingProfile = true }
-                                    .buttonStyle(SettingsActionStyle(prominent: true))
-                            }.frame(maxWidth: .infinity).padding(36)
-                        }
-                    }
-                    SettingsReorderList(items: viewModel.profiles(for: selectedClient), title: { $0.title }, onCommit: { ids in
-                        viewModel.reorderProfiles(ids, client: selectedClient)
-                    }) { profile in profileRow(profile) }
-                    .id(selectedClient)
-                    if let message = viewModel.statusMessage {
-                        Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    HStack(spacing: 14) {
-                        Button { viewModel.importFromExternalProvider() } label: {
-                            Label(L10n.tr("从 CC Switch 导入"), systemImage: "square.and.arrow.down")
-                        }
-                        Spacer()
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .padding(.top, 8)
-                }
-                .padding(.horizontal, 28)
-                .padding(.top, 4)
-                .padding(.bottom, 28)
-            }.scrollIndicators(.hidden)
+                    .padding(.horizontal, InterfaceMetrics.pageInset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }.scrollIndicators(.hidden)
+            }
         }
         .onAppear { codexAccountViewModel.refreshState() }
         .task { await usageViewModel.refresh(viewModel.profiles) }
@@ -92,9 +130,11 @@ struct AIModelSettingsView: View {
             AIProviderEditorView(client: selectedClient, profile: nil, savedAPIKey: nil) { profile, key in
                 try await viewModel.save(profile, apiKey: key)
                 isAddingProfile = false
+                Task { await DeepSeekAccountViewModel.shared.syncFromAIModelsIfNeeded() }
             } onSaveAndSwitch: { profile, key in
                 try await viewModel.saveAndSwitch(profile, apiKey: key)
                 isAddingProfile = false
+                Task { await DeepSeekAccountViewModel.shared.syncFromAIModelsIfNeeded() }
             } onCancel: {
                 isAddingProfile = false
             }
@@ -107,13 +147,158 @@ struct AIModelSettingsView: View {
             ) { updated, key in
                 try await viewModel.save(updated, apiKey: key)
                 editingProfile = nil
+                Task { await DeepSeekAccountViewModel.shared.syncFromAIModelsIfNeeded() }
             } onSaveAndSwitch: { updated, key in
                 try await viewModel.saveAndSwitch(updated, apiKey: key)
                 editingProfile = nil
+                Task { await DeepSeekAccountViewModel.shared.syncFromAIModelsIfNeeded() }
             } onCancel: {
                 editingProfile = nil
             }
         }
+    }
+
+    private var builtInCapabilitiesView: some View {
+        let toolProfiles = viewModel.configuredToolProfiles
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        let translationUsesAI = translationServiceType == TranslationServiceType.deepSeek.rawValue || translationServiceType == "third_party"
+        let ocrUsesAI = ocrServiceType == "third_party"
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(L10n.tr("为 OneBoard 内置 AI 功能分配默认供应商与模型"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+
+                SettingsCard {
+                    VStack(spacing: 0) {
+                        capabilityBindingRow(
+                            title: L10n.tr("AI 翻译"),
+                            subtitle: L10n.tr("划词翻译与译文润色"),
+                            icon: "character.bubble.fill",
+                            color: .teal,
+                            statusText: translationUsesAI ? L10n.tr("已启用自定义 API") : L10n.tr("当前使用系统/Google 翻译"),
+                            statusActive: translationUsesAI,
+                            selection: $translationProviderID
+                        )
+                        Divider().opacity(0.45).padding(.horizontal, 18)
+                        capabilityBindingRow(
+                            title: L10n.tr("AI 文字识别"),
+                            subtitle: L10n.tr("复杂版面、手写与公式 OCR"),
+                            icon: "text.viewfinder",
+                            color: .blue,
+                            statusText: ocrUsesAI ? L10n.tr("已启用 AI 识别") : L10n.tr("当前使用离线 OCR"),
+                            statusActive: ocrUsesAI,
+                            selection: $ocrProviderID
+                        )
+                        Divider().opacity(0.45).padding(.horizontal, 18)
+                        capabilityBindingRow(
+                            title: L10n.tr("AI 文本助手"),
+                            subtitle: L10n.tr("工具箱内的润色、摘要与报错解释"),
+                            icon: "wand.and.stars",
+                            color: .purple,
+                            statusText: L10n.tr("工具箱直连"),
+                            statusActive: !textToolsProviderID.isEmpty,
+                            selection: $textToolsProviderID
+                        )
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(L10n.tr("可用供应商"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("\(toolProfiles.count)")
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.045), in: Capsule())
+                        Spacer()
+                    }
+                    .padding(.horizontal, 4)
+
+                    if toolProfiles.isEmpty {
+                        SettingsCard {
+                            FeatureEmptyState(
+                                title: "暂无可用于内置功能的供应商",
+                                subtitle: "点击右上角“添加供应商”配置 API Key 后，即可在这里分配给翻译、OCR 和文本助手。",
+                                icon: "sparkles"
+                            )
+                        }
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(toolProfiles) { profile in
+                                Button { editingProfile = profile } label: {
+                                    HStack(spacing: 10) {
+                                        SettingsBadgeIcon(symbol: profile.client.systemImage, color: profile.client == .codex ? .green : .orange, size: 28)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(profile.title)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Text(profile.model)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Text(profile.client.title)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.primary.opacity(0.05), in: Capsule())
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .featureCardStyle()
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, InterfaceMetrics.pageInset)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func capabilityBindingRow(
+        title: String,
+        subtitle: String,
+        icon: String,
+        color: Color,
+        statusText: String,
+        statusActive: Bool,
+        selection: Binding<String>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                SettingsBadgeIcon(symbol: icon, color: color, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(statusText)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(statusActive ? SettingsPalette.teal : .secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background((statusActive ? SettingsPalette.teal : Color.primary).opacity(0.08), in: Capsule())
+            }
+            AIConfiguredModelPicker(selection: selection, showsManageButton: false)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
     }
 
     private func profileRow(_ profile: AIProviderProfile) -> some View {
@@ -248,19 +433,9 @@ struct AIProviderEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: client.systemImage)
-                    .font(.title2)
-                    .foregroundColor(SettingsPalette.accent)
-                    .frame(width: 44, height: 44)
-                    .background(SettingsPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(profile == nil ? L10n.format("新增 %@ 供应商", String(describing: client.title)) : L10n.format("编辑 %@ 供应商", String(describing: client.title)))
-                        .font(.title3.weight(.semibold))
-                    Text(L10n.tr("配置供应商连接、鉴权和模型映射"))
-                        .font(.caption)
-                        .foregroundColor(SettingsPalette.muted)
-                }
+            HStack {
+                Text(profile == nil ? L10n.format("新增 %@ 供应商", String(describing: client.title)) : L10n.format("编辑 %@ 供应商", String(describing: client.title)))
+                    .font(.system(size: 17, weight: .semibold))
                 Spacer()
             }
             .padding(20)
@@ -272,14 +447,14 @@ struct AIProviderEditorView: View {
                     GroupBox {
                         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
                             editorRow(L10n.tr("供应商")) {
-                                Picker(L10n.tr("供应商"), selection: $selectedPresetID) {
-                                    Text(L10n.tr("自定义供应商")).tag("custom")
-                                    Text(L10n.tr("官方账号登录（不使用 API Key）")).tag("official")
-                                    Divider()
-                                    ForEach(AIProviderPreset.all) { preset in Text(preset.title).tag(preset.id) }
-                                }
-                                .labelsHidden()
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                SettingsDropdownPicker(
+                                    selection: $selectedPresetID,
+                                    options: [
+                                        SettingsPickerOption("custom", L10n.tr("自定义供应商")),
+                                        SettingsPickerOption("official", L10n.tr("官方账号登录（不使用 API Key）")),
+                                    ] + AIProviderPreset.all.map { SettingsPickerOption($0.id, $0.title) },
+                                    width: 240
+                                )
                             }
                             editorRow(L10n.tr("供应商名称")) {
                                 TextField(L10n.tr("例如：Sub2API-claude"), text: $title)
@@ -308,10 +483,12 @@ struct AIProviderEditorView: View {
                                 editorRow(L10n.tr("官方账号")) {
                                     VStack(alignment: .leading, spacing: 8) {
                                         if client == .codex {
-                                            Picker(L10n.tr("账号"), selection: $officialAccountID) {
-                                                Text(L10n.tr("使用 Codex 当前账号")).tag(nil as UUID?)
-                                                ForEach(accounts.profiles) { Text($0.title).tag(Optional($0.id)) }
-                                            }.labelsHidden()
+                                            SettingsDropdownPicker(
+                                                selection: $officialAccountID,
+                                                options: [SettingsPickerOption(nil as UUID?, L10n.tr("使用 Codex 当前账号"))]
+                                                    + accounts.profiles.map { SettingsPickerOption(Optional($0.id), $0.title) },
+                                                width: 220
+                                            )
                                         } else {
                                             Text(claudeCredential != nil || profile?.officialAccountID != nil ? L10n.tr("已保存 Claude Code 授权") : L10n.tr("尚未连接 Claude Code 账号"))
                                         }
@@ -358,9 +535,11 @@ struct AIProviderEditorView: View {
                                         TextField("https://provider.example/v1/usage", text: $quotaURL)
                                     }
                                     editorRow(L10n.tr("响应格式")) {
-                                        Picker(L10n.tr("额度响应格式"), selection: $quotaAPI) {
-                                            ForEach(AIQuotaAPI.allCases.filter { $0 != .none }) { Text($0.title).tag($0) }
-                                        }.labelsHidden()
+                                        SettingsDropdownPicker(
+                                            selection: $quotaAPI,
+                                            options: AIQuotaAPI.allCases.filter { $0 != .none }.map { SettingsPickerOption($0, $0.title) },
+                                            width: 220
+                                        )
                                     }
                                     editorRow(L10n.tr("查询说明")) {
                                         Text(L10n.tr("向此地址发送只读 GET 请求，使用当前 API Key 鉴权；自动格式识别支持已接入的额度响应。"))
@@ -423,10 +602,11 @@ struct AIProviderEditorView: View {
                                         }
                                         if client == .claude {
                                             editorRow(L10n.tr("鉴权字段")) {
-                                                Picker("", selection: $keyField) {
-                                                    ForEach(ClaudeAPIKeyField.allCases) { field in Text(field.title).tag(field) }
-                                                }
-                                                .labelsHidden()
+                                                SettingsDropdownPicker(
+                                                    selection: $keyField,
+                                                    options: ClaudeAPIKeyField.allCases.map { SettingsPickerOption($0, $0.title) },
+                                                    width: 220
+                                                )
                                             }
                                         }
                                         editorRow("User-Agent") {
@@ -517,6 +697,8 @@ struct AIProviderEditorView: View {
         }
         .background(SettingsBackdrop())
         .groupBoxStyle(SettingsEditorGroupStyle())
+        .buttonStyle(SettingsActionStyle())
+        .textFieldStyle(.roundedBorder)
         .tint(SettingsPalette.accent)
         .frame(width: client == .claude ? 860 : 780)
         .frame(minHeight: 600, idealHeight: 740, maxHeight: 800)
@@ -760,21 +942,19 @@ struct AIProviderEditorView: View {
     }
 
     private var apiFormatPicker: some View {
-        Picker("", selection: $apiFormat) {
-            ForEach(availableAPIFormats) { format in
-                Text(format.title).tag(format)
-            }
-        }
-        .labelsHidden()
+        SettingsDropdownPicker(
+            selection: $apiFormat,
+            options: availableAPIFormats.map { SettingsPickerOption($0, $0.title) },
+            width: 220
+        )
     }
 
     private var promptCacheRoutingPicker: some View {
-        Picker("", selection: $promptCacheRouting) {
-            ForEach(AIPromptCacheRouting.allCases) { mode in
-                Text(mode.title).tag(mode)
-            }
-        }
-        .labelsHidden()
+        SettingsDropdownPicker(
+            selection: $promptCacheRouting,
+            options: AIPromptCacheRouting.allCases.map { SettingsPickerOption($0, $0.title) },
+            width: 220
+        )
     }
 
     private func testEndpoints() {

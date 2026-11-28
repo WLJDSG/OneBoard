@@ -32,7 +32,7 @@ final class MenuBarOrganizerHostTests: XCTestCase {
         let dividerKey = "NSStatusItem Preferred Position OneBoard.MenuOrganizer.Divider"
         defaults.set(253, forKey: mainKey)
         defaults.set(1, forKey: dividerKey)
-        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults)
+        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults, majorVersion: 26)
         XCTAssertEqual(defaults.double(forKey: mainKey), 0)
         XCTAssertEqual(defaults.double(forKey: dividerKey), 1)
         XCTAssertEqual((defaults.dictionary(forKey: "menuBarOrganizer.preThawControlPositions")?[mainKey] as? NSNumber)?.intValue, 253)
@@ -40,13 +40,52 @@ final class MenuBarOrganizerHostTests: XCTestCase {
         let savedOrder = ["visible": ["com.oneboard.mac:OneBoard.Calendar", "com.oneboard.mac:OneBoard.Main", "com.apple.controlcenter:Bluetooth"]]
         defaults.set(savedOrder, forKey: "MenuBarItemManager.savedSectionOrder")
         defaults.set(600, forKey: dividerKey)
-        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults)
+        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults, majorVersion: 26)
         XCTAssertEqual(defaults.double(forKey: dividerKey), 600)
         XCTAssertEqual(defaults.double(forKey: mainKey), 280)
         XCTAssertEqual(defaults.dictionary(forKey: "MenuBarItemManager.savedSectionOrder") as? [String: [String]], savedOrder)
         defaults.removeObject(forKey: "menuBarOrganizer.thawNativePositionsAdopted")
-        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults)
+        MenuBarOrganizerHost.prepareControlItemPositions(in: defaults, majorVersion: 26)
         XCTAssertEqual(defaults.double(forKey: dividerKey), 600)
+    }
+
+    @MainActor
+    func testUnsupportedSystemsDoNotMigrateOrMarkStatusItemPositions() throws {
+        let domain = "OneBoard.OrganizerUnsupportedTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(253, forKey: "NSStatusItem Preferred Position OneBoard.Main")
+        defaults.set(["visible": ["user-item"]], forKey: "MenuBarItemManager.savedSectionOrder")
+        let original = try XCTUnwrap(defaults.persistentDomain(forName: domain)) as NSDictionary
+        for version in [15, 25, 27, 28] {
+            MenuBarOrganizerHost.prepareControlItemPositions(in: defaults, majorVersion: version)
+            XCTAssertEqual(defaults.persistentDomain(forName: domain) as NSDictionary?, original)
+        }
+    }
+
+    @MainActor
+    func testUnsupportedEnableAndRetryKeepStableDiagnosticAndSavedConfiguration() throws {
+        XCTAssertNil(MenuBarOrganizerHost.compatibilityError(majorVersion: 26))
+        for version in [15, 25, 27, 28] {
+            let domain = "OneBoard.OrganizerUnsupportedStart." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+            defer { defaults.removePersistentDomain(forName: domain) }
+            defaults.set("unchanged", forKey: "unrelated")
+            let organizer = MenuBarOrganizerHost(defaults: defaults, majorVersion: version)
+            organizer.setEnabled(true)
+            let reason = try XCTUnwrap(MenuBarOrganizerHost.compatibilityError(majorVersion: version))
+            for _ in 0..<3 {
+                organizer.start()
+                XCTAssertEqual(organizer.error, reason)
+                XCTAssertFalse(organizer.ready)
+                XCTAssertFalse(organizer.isInteracting)
+            }
+            XCTAssertTrue(MenuBarOrganizerHost.savedEnabled(in: defaults))
+            organizer.setEnabled(false)
+            XCTAssertFalse(organizer.ready)
+            XCTAssertEqual(defaults.string(forKey: "unrelated"), "unchanged")
+            XCTAssertNil(defaults.object(forKey: "menuBarOrganizer.thawNativePositionsAdopted"))
+        }
     }
 
 }

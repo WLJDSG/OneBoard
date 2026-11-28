@@ -57,6 +57,12 @@ final class DatabaseManager {
         migrator.registerMigration("v9_network_capture") { db in
             try CaptureRepository.migrate(db)
         }
+        migrator.registerMigration(V10_AddTodoReminderIdentifier.identifier) { db in
+            try V10_AddTodoReminderIdentifier.migrate(db)
+        }
+        migrator.registerMigration(V11_AddTodoListMetadata.identifier) { db in
+            try V11_AddTodoListMetadata.migrate(db)
+        }
         try migrator.migrate(queue)
         try secureDatabaseFiles(at: dbPath)
         self.dbQueue = queue

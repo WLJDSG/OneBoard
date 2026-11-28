@@ -45,6 +45,8 @@ extension CalendarTodoBadgeTests {
         try queue.write { db in
             try V3_CreateTodoTable.migrate(db)
             try V4_AddTodoSortOrder.migrate(db)
+            try V10_AddTodoReminderIdentifier.migrate(db)
+            try V11_AddTodoListMetadata.migrate(db)
         }
         return TodoRepository(dbManager: DatabaseManager(queue: queue))
     }

@@ -58,7 +58,20 @@ final class MacStatusModel: ObservableObject {
     private var network: (UInt64, UInt64, Date)?
     private var baselines: [String: (UInt64, UInt64)] = [:]
     private var task: Task<Void, Never>?
-    init() { sample() }
+    private var appUsageTask: Task<Void, Never>?
+    private var samplingGeneration: UInt64 = 0
+    private(set) var periodicObservations = 0
+    var isSamplingAppUsage: Bool { appUsageTask != nil }
+    private let appUsageProvider: @Sendable () async -> String
+    private let samplingInterval: UInt64
+    private let appSamplingEvery: Int
+    init(appUsageProvider: @escaping @Sendable () async -> String = { await MacStatusModel.readAppUsage() },
+         samplingInterval: TimeInterval = 1, appSamplingEvery: Int = 5) {
+        self.appUsageProvider = appUsageProvider
+        self.samplingInterval = UInt64(max(0.01, samplingInterval) * 1_000_000_000)
+        self.appSamplingEvery = max(1, appSamplingEvery)
+        sample()
+    }
     static func uptimeText(_ seconds: TimeInterval) -> String {
         let hours = max(0, Int(seconds / 3600))
         return hours >= 24 ? "\(hours / 24) 天 \(hours % 24) 小时" : "\(hours) 小时"
@@ -74,26 +87,44 @@ final class MacStatusModel: ObservableObject {
     }
     func start() {
         guard task == nil else { return }
+        samplingGeneration &+= 1
         task = Task { [weak self] in
             var count = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                self.sample()
-                if count % 5 == 0 {
+                if self.sample() { self.periodicObservations += 1 }
+                if count % self.appSamplingEvery == 0 {
                     await self.sampleDisk()
-                    await self.sampleApps()
+                    guard !Task.isCancelled else { return }
+                    self.startAppUsageSample()
                 }
                 count += 1
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: self.samplingInterval)
             }
         }
     }
-    func stop() { task?.cancel(); task = nil }
-    private func sample() {
+    func stop() {
+        samplingGeneration &+= 1
+        task?.cancel()
+        task = nil
+        // 旧 producer 完成清理前保留槽位，快速重开不能启动重叠查询。
+        appUsageTask?.cancel()
+    }
+    func stopAndDrain() async {
+        let periodicTask = task
+        let usageTask = appUsageTask
+        stop()
+        await periodicTask?.value
+        await usageTask?.value
+    }
+    @discardableResult
+    private func sample() -> Bool {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
         var cpuInfo = host_cpu_load_info()
         var cpuCount = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &cpuInfo) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(cpuCount)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &cpuCount) }
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(cpuCount)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &cpuCount) }
         }
         if result == KERN_SUCCESS {
             let current = [cpuInfo.cpu_ticks.0, cpuInfo.cpu_ticks.1, cpuInfo.cpu_ticks.2, cpuInfo.cpu_ticks.3].map(UInt64.init)
@@ -107,14 +138,15 @@ final class MacStatusModel: ObservableObject {
         var vm = vm_statistics64()
         var vmCount = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let vmResult = withUnsafeMutablePointer(to: &vm) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &vmCount) }
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { host_statistics64(host, HOST_VM_INFO64, $0, &vmCount) }
         }
         if vmResult == KERN_SUCCESS {
             usedMemory = (UInt64(vm.active_count) + UInt64(vm.wire_count) + UInt64(vm.compressor_page_count)) * UInt64(vm_kernel_page_size)
             memory = min(1, Double(usedMemory) / Double(ProcessInfo.processInfo.physicalMemory))
         }
         var addresses: UnsafeMutablePointer<ifaddrs>?
-        if getifaddrs(&addresses) == 0 {
+        let networkResult = getifaddrs(&addresses)
+        if networkResult == 0 {
             var incoming: UInt64 = 0; var outgoing: UInt64 = 0
             var pointer = addresses
             while let item = pointer {
@@ -142,26 +174,34 @@ final class MacStatusModel: ObservableObject {
                 battery = "电池 \(current * 100 / maximum)% · \((value[kIOPSIsChargingKey] as? Bool) == true ? "正在充电" : "未充电")"
             }
         }
+        return result == KERN_SUCCESS && vmResult == KERN_SUCCESS && networkResult == 0
     }
     func sampleDisk() async {
+        let generation = samplingGeneration
         // 容量估算可能涉及系统服务，不阻塞主线程，也不读取受保护的用户文件。
         let disk = await Task.detached(priority: .utility) { DiskCapacity.read() }.value
-        guard !Task.isCancelled, let disk else { return }
+        guard !Task.isCancelled, generation == samplingGeneration, let disk else { return }
         totalDisk = disk.total
         freeDisk = disk.bytes
         diskLabel = disk.label
     }
 
-    private func sampleApps() async {
-        let output = await Task.detached(priority: .utility) {
-            let process = Process(); let pipe = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-            process.arguments = ["-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out"]
-            process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
-            do { try process.run() } catch { return "" }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
-            return String(data: data, encoding: .utf8) ?? ""
-        }.value
+    nonisolated private static func readAppUsage() async -> String {
+        await MacStatusAppUsageSampler().sample().output
+    }
+    private func startAppUsageSample() {
+        guard appUsageTask == nil else { return }
+        let generation = samplingGeneration
+        let provider = appUsageProvider
+        appUsageTask = Task { [weak self] in
+            let output = await provider()
+            guard let self else { return }
+            defer { self.appUsageTask = nil }
+            guard !Task.isCancelled, self.samplingGeneration == generation else { return }
+            self.publishAppUsage(output)
+        }
+    }
+    private func publishAppUsage(_ output: String) {
         var values: [AppNetworkUsage] = []
         for line in output.split(separator: "\n") {
             let fields = line.split(separator: ",", omittingEmptySubsequences: false)

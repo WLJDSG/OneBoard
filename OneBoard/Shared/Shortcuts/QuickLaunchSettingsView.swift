@@ -16,20 +16,79 @@ struct QuickLaunchBinding: Codable {
 
 @MainActor
 enum QuickLaunchBindings {
-    static let rows = [Array("1234567890"), Array("QWERTYUIOP"), Array("ASDFGHJKL"), Array("ZXCVBNM")]
+    static let rows: [[String]] = [
+        (1...12).map { "F\($0)" },
+        Array("1234567890").map(String.init),
+        Array("QWERTYUIOP").map(String.init),
+        Array("ASDFGHJKL").map(String.init),
+        Array("ZXCVBNM").map(String.init),
+    ]
+    static let allKeyIDs: [String] = rows.flatMap { $0 }
     static let storageKey = "quickLaunch.bindings"
     static func load(defaults: UserDefaults = .standard) -> [String: QuickLaunchBinding] {
         guard let data = defaults.data(forKey: storageKey) else { return [:] }
         return (try? JSONDecoder().decode([String: QuickLaunchBinding].self, from: data)) ?? [:]
     }
     static func name(_ key: String) -> KeyboardShortcuts.Name { .init("quickLaunch." + key) }
-    static let keys: [KeyboardShortcuts.Key] = [.one,.two,.three,.four,.five,.six,.seven,.eight,.nine,.zero,.q,.w,.e,.r,.t,.y,.u,.i,.o,.p,.a,.s,.d,.f,.g,.h,.j,.k,.l,.z,.x,.c,.v,.b,.n,.m]
+    static let keys: [KeyboardShortcuts.Key] = [
+        .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12,
+        .one, .two, .three, .four, .five, .six, .seven, .eight, .nine, .zero,
+        .q, .w, .e, .r, .t, .y, .u, .i, .o, .p,
+        .a, .s, .d, .f, .g, .h, .j, .k, .l,
+        .z, .x, .c, .v, .b, .n, .m,
+    ]
     static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
-    static let tools = [("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard"), ("screenshot", L10n.tr("截图"), "camera.viewfinder"), ("translate", L10n.tr("翻译"), "character.bubble"), ("shelf", L10n.tr("暂存区"), "tray.full"), ("gateway", L10n.tr("网关"), "network"), ("todo", L10n.tr("待办"), "checklist"), ("addTodo", L10n.tr("选文到待办"), "text.badge.plus"), ("calendar", L10n.tr("日历"), "calendar"), ("status", L10n.tr("Mac 状态"), "gauge.with.dots.needle.50percent"), ("textTools", L10n.tr("文本与开发工具"), "curlybraces"), ("polish", L10n.tr("选文润色"), "text.alignleft"), ("summarize", L10n.tr("选文摘要"), "text.alignleft"), ("explainError", L10n.tr("解释选中报错"), "exclamationmark.bubble"), ("localIP", L10n.tr("本机 IP"), "network"),
-        ("openPolish", L10n.tr("润色"), "pencil.line"), ("openSummarize", L10n.tr("摘要"), "text.alignleft"),
-        ("openExplainError", L10n.tr("解释报错"), "exclamationmark.bubble"),
-        ("json", L10n.tr("JSON 格式化"), "curlybraces"), ("jwt", "JWT", "checkmark.shield"),
-        ("timestamp", L10n.tr("时间戳转换"), "clock"), ("crypto", L10n.tr("加解密与编码"), "lock")]
+    static let tools: [(String, String, String)] = [
+        ("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard.fill"),
+        ("screenshot", L10n.tr("截图"), "viewfinder"),
+        ("translate", L10n.tr("翻译"), "character.bubble.fill"),
+        ("shelf", L10n.tr("暂存区"), "tray.full.fill"),
+        ("gateway", L10n.tr("网关"), "network"),
+        ("todo", L10n.tr("待办"), "checklist"),
+        ("addTodo", L10n.tr("选文到待办"), "plus.circle.fill"),
+        ("calendar", L10n.tr("日历"), "calendar"),
+        ("status", L10n.tr("Mac 状态"), "cpu.fill"),
+        ("textTools", L10n.tr("文本与开发工具"), "wrench.and.screwdriver.fill"),
+        ("polish", L10n.tr("选文润色"), "wand.and.stars"),
+        ("summarize", L10n.tr("选文摘要"), "text.quote"),
+        ("explainError", L10n.tr("解释选中报错"), "ladybug.fill"),
+        ("localIP", L10n.tr("本机 IP"), "wifi"),
+        ("openPolish", L10n.tr("润色"), "wand.and.stars"),
+        ("openSummarize", L10n.tr("摘要"), "text.quote"),
+        ("openExplainError", L10n.tr("解释报错"), "ladybug.fill"),
+        ("json", L10n.tr("JSON 格式化"), "curlybraces"),
+        ("jwt", "JWT", "key.fill"),
+        ("timestamp", L10n.tr("时间戳转换"), "clock.fill"),
+        ("crypto", L10n.tr("加解密与编码"), "lock.fill"),
+    ]
+
+    static func toolVisual(for target: String) -> (symbol: String, color: Color) {
+        switch target {
+        case "clipboard": return ("doc.on.clipboard.fill", .indigo)
+        case "screenshot": return ("viewfinder", .blue)
+        case "translate": return ("character.bubble.fill", .teal)
+        case "shelf": return ("tray.full.fill", .orange)
+        case "gateway": return ("network", .cyan)
+        case "todo": return ("checklist", .green)
+        case "addTodo": return ("plus.circle.fill", .mint)
+        case "calendar": return ("calendar", .red)
+        case "status": return ("cpu.fill", .purple)
+        case "textTools": return ("wrench.and.screwdriver.fill", .blue)
+        case "polish": return ("wand.and.stars", .pink)
+        case "openPolish": return ("pencil.and.outline", .pink)
+        case "summarize": return ("text.quote", .indigo)
+        case "openSummarize": return ("doc.text.magnifyingglass", .indigo)
+        case "explainError": return ("ladybug.fill", .orange)
+        case "openExplainError": return ("exclamationmark.bubble.fill", .orange)
+        case "localIP": return ("wifi", .teal)
+        case "json": return ("curlybraces", .blue)
+        case "jwt": return ("key.fill", .purple)
+        case "timestamp": return ("clock.fill", .cyan)
+        case "crypto": return ("lock.fill", .gray)
+        default: return ("square.grid.2x2.fill", SettingsPalette.accent)
+        }
+    }
+
     static func textToolTarget(_ target: String) -> TextTool? {
         switch target {
         case "textTools", "json": return .json
@@ -43,6 +102,7 @@ enum QuickLaunchBindings {
         default: return nil
         }
     }
+
     /// 新绑定覆盖目标键位，并释放同一工具（包括旧选文别名）的旧键位。
     static func assign(_ binding: QuickLaunchBinding, to key: String,
                        in existing: [String: QuickLaunchBinding]) -> [String: QuickLaunchBinding] {
@@ -61,11 +121,12 @@ enum QuickLaunchBindings {
         result[key] = binding
         return result
     }
+
     static func migrate(defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: "quickLaunch.optionMigration") else { return }
         var bindings = load(defaults: defaults)
         let preferred = ["V", "A", "T", "D", "G", "N", "B"]
-        let letters = rows.flatMap { $0 }.map(String.init)
+        let letters = rows.dropFirst().flatMap { $0 }
         for symbol in ["-", "="] {
             if let binding = bindings[symbol], let slot = letters.first(where: { bindings[$0] == nil }) {
                 bindings[slot] = binding
@@ -76,7 +137,7 @@ enum QuickLaunchBindings {
             let target = tools[index]
             guard !bindings.values.contains(where: { $0.kind == "tool" && $0.target == target.0 }) else { continue }
             let oldKey = KeyboardShortcuts.getShortcut(for: legacy)?.key
-            let oldLetter = oldKey.flatMap { keys.firstIndex(of: $0) }.map { letters[$0] }
+            let oldLetter = oldKey.flatMap { keys.firstIndex(of: $0) }.map { allKeyIDs[$0] }
             let candidates = [oldLetter, Optional(preferred[index])].compactMap { $0 } + letters
             if let slot = candidates.first(where: { bindings[$0] == nil }) {
                 bindings[slot] = QuickLaunchBinding(kind: "tool", target: target.0, title: target.1)
@@ -85,14 +146,16 @@ enum QuickLaunchBindings {
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: storageKey) }
         defaults.set(true, forKey: "quickLaunch.optionMigration")
     }
+
     private static var localMonitor: Any?
     /// 安全输入会阻止 Carbon 全局热键，应用内事件仍经过此处；只消费已绑定的 Option 键。
     static func localBinding(for event: NSEvent, bindings: [String: QuickLaunchBinding]) -> QuickLaunchBinding? {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option,
               let index = keys.firstIndex(where: { $0.rawValue == Int(event.keyCode) }) else { return nil }
-        return bindings[rows.flatMap { $0 }.map(String.init)[index]]
+        return bindings[allKeyIDs[index]]
     }
+
     static func handleSecureInputEvent(_ event: NSEvent, in targetWindow: NSWindow? = nil, bindings: [String: QuickLaunchBinding],
                                        perform: (QuickLaunchBinding) -> Void) -> NSEvent? {
         guard let window = targetWindow ?? event.window,
@@ -115,19 +178,20 @@ enum QuickLaunchBindings {
         }
         return nil
     }
+
     private static var handlersRegistered = false
     private static var screenshotRuntimeKeys: [String] = []
     private static var screenshotRuntimeHandlers: Set<String> = []
     private static var screenshotRuntimeCapture: (@MainActor () -> Void)?
     private static func screenshotRuntimeName(_ key: String) -> KeyboardShortcuts.Name { .init("basicScreenshot." + key) }
+
     static func registerScreenshotRuntime(keys requested: [String], capture: (@MainActor () -> Void)? = nil) {
         screenshotRuntimeCapture = capture
         KeyboardShortcuts.disable(screenshotRuntimeKeys.map(screenshotRuntimeName))
         for key in screenshotRuntimeKeys { KeyboardShortcuts.setShortcut(nil, for: screenshotRuntimeName(key)) }
-        let letters = rows.flatMap { $0 }.map(String.init)
-        screenshotRuntimeKeys = requested.filter { letters.contains($0) }
+        screenshotRuntimeKeys = requested.filter { allKeyIDs.contains($0) }
         for key in screenshotRuntimeKeys {
-            guard let index = letters.firstIndex(of: key) else { continue }
+            guard let index = allKeyIDs.firstIndex(of: key) else { continue }
             KeyboardShortcuts.setShortcut(.init(keys[index], modifiers: [.option]), for: screenshotRuntimeName(key))
             if screenshotRuntimeHandlers.insert(key).inserted {
                 KeyboardShortcuts.onKeyDown(for: screenshotRuntimeName(key)) {
@@ -142,8 +206,6 @@ enum QuickLaunchBindings {
     }
 
     static func finishScreenshotHandoff() {
-        // Rebinding may have moved the previous screenshot key to another tool.
-        // Retry after the child has released that key, without registering a second handler.
         for (key, binding) in load() where binding.kind != "tool" || binding.target != "screenshot" {
             KeyboardShortcuts.disable(name(key))
             KeyboardShortcuts.enable(name(key))
@@ -162,7 +224,7 @@ enum QuickLaunchBindings {
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
         let bindings = load()
-        for (index, key) in rows.flatMap({ $0 }).map(String.init).enumerated() {
+        for (index, key) in allKeyIDs.enumerated() {
             KeyboardShortcuts.setShortcut(bindings[key] == nil ? nil : .init(keys[index], modifiers: [.option]), for: name(key))
         }
         guard !handlersRegistered else { return }
@@ -172,7 +234,7 @@ enum QuickLaunchBindings {
                 Task { @MainActor in run(binding) }
             }
         }
-        for key in rows.flatMap({ $0 }).map(String.init) {
+        for key in allKeyIDs {
             KeyboardShortcuts.onKeyDown(for: name(key)) {
                 Task { @MainActor in
                     guard let binding = load()[key] else { return }
@@ -181,6 +243,7 @@ enum QuickLaunchBindings {
             }
         }
     }
+
     static func run(_ binding: QuickLaunchBinding) {
         OptionHoldBindingsPanel.shared.shortcutTriggered()
         switch binding.kind {
@@ -218,115 +281,702 @@ enum QuickLaunchBindings {
     }
 }
 
+/// 工具及快捷指令共用的彩色圆角图标徽章
+struct QuickLaunchToolIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 30
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [color.opacity(0.86), color],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .strokeBorder(.white.opacity(0.24), lineWidth: 0.75)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: color.opacity(0.22), radius: 3, x: 0, y: 1.5)
+        .accessibilityHidden(true)
+    }
+}
+
 struct QuickLaunchSettingsView: View {
     var isHoldOverlay = false
     @State private var bindings = QuickLaunchBindings.load()
-    @State private var editing: String?
-    @State private var menuKey: String?
-    @State private var draft = QuickLaunchBinding()
-    @State private var shortcutNames: [String] = []
-    private let tools = QuickLaunchBindings.tools.map { ($0.0, $0.1) }
+    @State private var editingKey: String?
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text(isHoldOverlay ? L10n.tr("按住 Option，点击键位即可绑定") : L10n.tr("点击键位配置动作与快捷键")).font(.headline)
-            Text(isHoldOverlay ? L10n.tr("按下已绑定的字母或数字执行，面板自动关闭。") : L10n.tr("按 Option ＋ 字母或数字即可执行；按住 Option 1.5 秒查看键位。"))
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
-                HStack(spacing: 5) {
-                    ForEach(QuickLaunchBindings.rows[row].map(String.init), id: \.self) { key in
-                        Button {
-                            draft = bindings[key] ?? QuickLaunchBinding()
-                            menuKey = key
-                        } label: {
-                            VStack(spacing: 5) {
-                                if let binding = bindings[key] {
-                                    if binding.kind == "app" {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: binding.target)).resizable().frame(width: 30, height: 30)
-                                    } else if binding.kind == "web" {
-                                        webThumbnail(binding)
-                                    } else {
-                                        Image(systemName: toolIcon(binding.target)).font(.system(size: 23)).foregroundStyle(SettingsPalette.accent).frame(height: 30)
-                                    }
-                                } else { Text(key).font(.system(size: 19, weight: .semibold)).frame(height: 30) }
-                                Text("⌥" + key).font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                                Text(bindings[key]?.displayTitle ?? L10n.tr("绑定"))
-                                    .font(.system(size: 9)).lineLimit(1)
-                            }.frame(maxWidth: .infinity).frame(height: 82)
-                                .background(bindings[key] == nil ? Color.primary.opacity(0.035) : SettingsPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))
-                        }.buttonStyle(.plain)
-                        .popover(isPresented: Binding(get: { menuKey == key }, set: { if !$0 { menuKey = nil } }), arrowEdge: .bottom) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if let binding = bindings[key] {
-                                    Text("⌥\(key) · \(binding.displayTitle)").font(.caption).foregroundStyle(.secondary).padding(8)
-                                    Divider()
-                                }
-                                ForEach([("app",L10n.tr("应用"),"app.dashed"),("file",L10n.tr("文件"),"doc"),("folder",L10n.tr("文件夹"),"folder"),("web",L10n.tr("网页"),"globe"),("shortcut",L10n.tr("快捷指令"),"sparkles"),("tool",L10n.tr("OneBoard 工具"),"square.grid.2x2")], id: \.0) { kind in
-                                    Button {
-                                        draft = QuickLaunchBinding(kind: kind.0)
-                                        menuKey = nil
-                                        if kind.0 == "file" || kind.0 == "folder" {
-                                            DispatchQueue.main.async { chooseFile(for: key, kind: kind.0) }
-                                        } else {
-                                            if kind.0 == "shortcut" { loadShortcuts() }
-                                            DispatchQueue.main.async { editing = key }
-                                        }
-                                    } label: {
-                                        Label(kind.1, systemImage: kind.2).frame(maxWidth: .infinity, alignment: .leading).padding(9)
-                                    }.buttonStyle(.plain)
-                                }
-                                if bindings[key] != nil {
-                                    Divider()
-                                    Button(L10n.tr("解除绑定")) { bindings.removeValue(forKey: key); save(); menuKey = nil }.padding(9)
-                                }
-                            }.padding(8).frame(width: 210)
+        VStack(spacing: 10) {
+            Text(isHoldOverlay ? L10n.tr("按住 Option，点击键位即可绑定") : L10n.tr("点击键位配置快捷键"))
+                .font(.headline)
+            Text(isHoldOverlay ? L10n.tr("按下已绑定的键位执行，面板自动关闭。") : L10n.tr("按 Option ＋ 键位执行，按住 Option 1 秒查看。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            VStack(spacing: 6) {
+                ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
+                    let isFunctionRow = row == 0
+                    HStack(spacing: 5) {
+                        ForEach(QuickLaunchBindings.rows[row], id: \.self) { key in
+                            keycapButton(for: key, compact: isFunctionRow)
                         }
                     }
-                }.padding(.horizontal, CGFloat(row) * 18)
-            }
-        }.padding(.vertical, 12)
-        .onAppear { QuickLaunchBindings.migrate(); bindings = QuickLaunchBindings.load() }
-        .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            if let key = editing {
-                switch draft.kind {
-                case "app": applicationPicker
-                case "tool": toolPicker
-                case "shortcut": shortcutPicker
-                default:
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(L10n.tr("绑定网页 · Option ＋ ") + key).font(.title2)
-                        TextField(L10n.tr("显示名称"), text: $draft.title)
-                        TextField("https://example.com", text: $draft.target)
-                        HStack {
-                            webThumbnail(draft)
-                            Button(draft.imageData == nil ? L10n.tr("选择图片…") : L10n.tr("更换图片…")) { chooseWebImage() }
-                            if draft.imageData != nil { Button(L10n.tr("使用默认缩略图")) { draft.imageData = nil } }
-                        }
-                        HStack {
-                            Spacer()
-                            Button(L10n.tr("取消")) { editing = nil }
-                            Button(L10n.tr("绑定")) { commitDraft() }
-                                .buttonStyle(SettingsActionStyle(prominent: true))
-                                .disabled(!["https", "http"].contains(URL(string: draft.target)?.scheme ?? ""))
-                        }
-                    }.textFieldStyle(.roundedBorder).padding(24).frame(width: 440)
+                    .padding(.horizontal, isFunctionRow ? 0 : CGFloat(row - 1) * 16)
                 }
             }
         }
+        .padding(.vertical, 10)
+        .onAppear {
+            QuickLaunchBindings.migrate()
+            bindings = QuickLaunchBindings.load()
+        }
+        .sheet(isPresented: Binding(get: { editingKey != nil }, set: { if !$0 { editingKey = nil } })) {
+            if let key = editingKey {
+                QuickLaunchBindingSheet(
+                    keyLabel: key,
+                    existing: bindings[key],
+                    isHoldOverlay: isHoldOverlay,
+                    onBind: { newBinding in
+                        bindings = QuickLaunchBindings.assign(newBinding, to: key, in: QuickLaunchBindings.load())
+                        save()
+                        editingKey = nil
+                    },
+                    onUnbind: {
+                        bindings.removeValue(forKey: key)
+                        save()
+                        editingKey = nil
+                    },
+                    onCancel: { editingKey = nil }
+                )
+            }
+        }
     }
+
+    private func keycapButton(for key: String, compact: Bool) -> some View {
+        QuickLaunchKeycapButton(
+            key: key,
+            binding: bindings[key],
+            compact: compact,
+            action: { editingKey = key }
+        )
+    }
+
     private func save() {
-        if let data = try? JSONEncoder().encode(bindings) { UserDefaults.standard.set(data, forKey: QuickLaunchBindings.storageKey) }
+        if let data = try? JSONEncoder().encode(bindings) {
+            UserDefaults.standard.set(data, forKey: QuickLaunchBindings.storageKey)
+        }
         QuickLaunchBindings.register()
     }
-    private func chooseFile(for key: String, kind: String) {
+}
+
+private enum QuickLaunchTargetTab: String, CaseIterable, Identifiable {
+    case all
+    case tool
+    case app
+    case web
+    case shortcut
+    case file
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return L10n.tr("全部")
+        case .tool: return L10n.tr("工具")
+        case .app: return L10n.tr("应用")
+        case .web: return L10n.tr("网页")
+        case .shortcut: return L10n.tr("快捷指令")
+        case .file: return L10n.tr("文件")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .tool: return "wrench.and.screwdriver"
+        case .app: return "app.badge"
+        case .web: return "globe"
+        case .shortcut: return "sparkles"
+        case .file: return "folder"
+        }
+    }
+}
+
+/// 点击任意键位后直接弹出的单步绑定面板，搜索优先 + 轻量自动宽度筛选标签
+private struct QuickLaunchBindingSheet: View {
+    let keyLabel: String
+    let existing: QuickLaunchBinding?
+    let isHoldOverlay: Bool
+    let onBind: (QuickLaunchBinding) -> Void
+    let onUnbind: () -> Void
+    let onCancel: () -> Void
+
+    @State private var selectedTab: QuickLaunchTargetTab
+    @State private var query = ""
+    @State private var webDraft = QuickLaunchBinding(kind: "web")
+    @State private var shortcutNames: [String] = []
+    @State private var applications: [URL] = []
+
+    init(
+        keyLabel: String,
+        existing: QuickLaunchBinding?,
+        isHoldOverlay: Bool,
+        onBind: @escaping (QuickLaunchBinding) -> Void,
+        onUnbind: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.keyLabel = keyLabel
+        self.existing = existing
+        self.isHoldOverlay = isHoldOverlay
+        self.onBind = onBind
+        self.onUnbind = onUnbind
+        self.onCancel = onCancel
+
+        let initialTab: QuickLaunchTargetTab
+        switch existing?.kind {
+        case "tool": initialTab = .tool
+        case "app": initialTab = .app
+        case "web": initialTab = .web
+        case "shortcut": initialTab = .shortcut
+        case "file", "folder": initialTab = .file
+        default: initialTab = .all
+        }
+        _selectedTab = State(initialValue: initialTab)
+        if existing?.kind == "web", let existing {
+            _webDraft = State(initialValue: existing)
+        }
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var normalizedQueryURL: URL? {
+        guard !trimmedQuery.isEmpty,
+              let url = URL(string: trimmedQuery),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host,
+              !host.isEmpty else { return nil }
+        return url
+    }
+
+    private var filteredTools: [(String, String, String)] {
+        QuickLaunchBindings.tools.filter {
+            trimmedQuery.isEmpty
+                || $0.1.localizedCaseInsensitiveContains(trimmedQuery)
+                || Self.toolSubtitle(for: $0.0).localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    private var filteredApps: [URL] {
+        applications.filter {
+            let name = $0.deletingPathExtension().lastPathComponent
+            return trimmedQuery.isEmpty || name.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    private var filteredShortcuts: [String] {
+        shortcutNames.filter {
+            trimmedQuery.isEmpty || $0.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    private var currentResultCountText: String? {
+        switch selectedTab {
+        case .all:
+            let total = filteredTools.count + filteredApps.count + filteredShortcuts.count + (normalizedQueryURL != nil ? 1 : 0)
+            return L10n.format("%@ 项", String(total))
+        case .tool:
+            return L10n.format("%@ 项", String(filteredTools.count))
+        case .app:
+            return L10n.format("%@ 项", String(filteredApps.count))
+        case .shortcut:
+            return L10n.format("%@ 项", String(filteredShortcuts.count))
+        case .web, .file:
+            return nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 顶部标题栏
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
+                    Text("⌥")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(keyLabel)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(FeaturePalette.border, lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.tr("配置快捷键"))
+                        .font(.system(size: 15, weight: .semibold))
+                    if let existing {
+                        Text(L10n.format("当前已绑定：%@", existing.displayTitle))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(L10n.tr("选择一个动作，按下快捷键立即触发"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if existing != nil {
+                    Button(L10n.tr("解除绑定"), role: .destructive, action: onUnbind)
+                        .buttonStyle(SettingsActionStyle())
+                }
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.05), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("取消"))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            // 顶部固定搜索框
+            searchBar
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+
+            // 轻量自动宽度筛选标签栏
+            HStack(spacing: 6) {
+                ForEach(QuickLaunchTargetTab.allCases) { tab in
+                    Button {
+                        selectedTab = tab
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(tab.title)
+                        }
+                    }
+                    .buttonStyle(FeatureSelectionStyle(selected: selectedTab == tab, horizontalPadding: 9))
+                }
+                Spacer(minLength: 0)
+                if let countText = currentResultCountText {
+                    Text(countText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.6)
+
+            Group {
+                switch selectedTab {
+                case .all:
+                    allList
+                case .tool:
+                    toolsList
+                case .app:
+                    appsList
+                case .shortcut:
+                    shortcutsList
+                case .web:
+                    webForm
+                case .file:
+                    filePickerSection
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 600, height: 520)
+        .background(SettingsBackdrop())
+        .onAppear {
+            if applications.isEmpty { applications = loadInstalledApplications() }
+            loadShortcuts()
+        }
+        .onChange(of: query) { _, newValue in
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               selectedTab == .web || selectedTab == .file {
+                selectedTab = .all
+            }
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(L10n.tr("搜索工具、应用、快捷指令，或输入网址…"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(FeaturePalette.border, lineWidth: 1)
+        )
+    }
+
+    private var allList: some View {
+        let primaryIDs: Set<String> = ["clipboard", "screenshot", "translate", "shelf", "gateway", "todo", "addTodo", "calendar", "status"]
+        let primaryTools = filteredTools.filter { primaryIDs.contains($0.0) }
+        let devTools = filteredTools.filter { !primaryIDs.contains($0.0) }
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        let previewApps = trimmedQuery.isEmpty ? Array(filteredApps.prefix(6)) : filteredApps
+        let previewShortcuts = trimmedQuery.isEmpty ? Array(filteredShortcuts.prefix(4)) : filteredShortcuts
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let url = normalizedQueryURL {
+                    let hostTitle = url.host?.replacingOccurrences(of: "www.", with: "") ?? url.absoluteString
+                    let quickBinding = QuickLaunchBinding(kind: "web", target: url.absoluteString, title: hostTitle)
+                    sectionHeader(L10n.tr("网页链接"))
+                    HStack(spacing: 10) {
+                        QuickLaunchOptionRowCard(
+                            title: L10n.format("绑定网页：%@", hostTitle),
+                            subtitle: url.absoluteString,
+                            isSelected: existing?.kind == "web" && existing?.target == url.absoluteString,
+                            icon: { QuickLaunchWebThumbnail(binding: quickBinding, size: 32) },
+                            action: { onBind(quickBinding) }
+                        )
+                        Button(L10n.tr("自定义…")) {
+                            webDraft = quickBinding
+                            selectedTab = .web
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                if !primaryTools.isEmpty {
+                    sectionHeader(L10n.tr("常用效率"))
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(primaryTools, id: \.0) { toolRowCard($0) }
+                    }
+                }
+                if !devTools.isEmpty {
+                    sectionHeader(L10n.tr("AI 文本与开发工具"))
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(devTools, id: \.0) { toolRowCard($0) }
+                    }
+                }
+                if !previewApps.isEmpty {
+                    sectionHeader(
+                        L10n.tr("应用"),
+                        actionTitle: trimmedQuery.isEmpty && filteredApps.count > 6
+                            ? L10n.format("查看全部 %@ 个 ›", String(filteredApps.count))
+                            : nil,
+                        action: { selectedTab = .app }
+                    )
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(previewApps, id: \.path) { appRowCard($0) }
+                    }
+                }
+                if !previewShortcuts.isEmpty {
+                    sectionHeader(
+                        L10n.tr("快捷指令"),
+                        actionTitle: trimmedQuery.isEmpty && filteredShortcuts.count > 4
+                            ? L10n.format("查看全部 %@ 个 ›", String(filteredShortcuts.count))
+                            : nil,
+                        action: { selectedTab = .shortcut }
+                    )
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(previewShortcuts, id: \.self) { shortcutRowCard($0) }
+                    }
+                }
+                if normalizedQueryURL == nil && filteredTools.isEmpty && filteredApps.isEmpty && filteredShortcuts.isEmpty {
+                    emptySearchView
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var toolsList: some View {
+        let primaryIDs: Set<String> = ["clipboard", "screenshot", "translate", "shelf", "gateway", "todo", "addTodo", "calendar", "status"]
+        let primaryTools = filteredTools.filter { primaryIDs.contains($0.0) }
+        let devTools = filteredTools.filter { !primaryIDs.contains($0.0) }
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !primaryTools.isEmpty {
+                    sectionHeader(L10n.tr("常用效率"))
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(primaryTools, id: \.0) { tool in
+                            toolRowCard(tool)
+                        }
+                    }
+                }
+                if !devTools.isEmpty {
+                    sectionHeader(L10n.tr("AI 文本与开发工具"))
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(devTools, id: \.0) { tool in
+                            toolRowCard(tool)
+                        }
+                    }
+                }
+                if filteredTools.isEmpty {
+                    emptySearchView
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func toolRowCard(_ tool: (String, String, String)) -> some View {
+        let visual = QuickLaunchBindings.toolVisual(for: tool.0)
+        let isBound = existing?.kind == "tool" && existing?.target == tool.0
+        return QuickLaunchOptionRowCard(
+            title: tool.1,
+            subtitle: Self.toolSubtitle(for: tool.0),
+            isSelected: isBound,
+            icon: {
+                QuickLaunchToolIcon(symbol: visual.symbol, color: visual.color, size: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "tool", target: tool.0, title: tool.1))
+            }
+        )
+    }
+
+    private func appRowCard(_ appURL: URL) -> some View {
+        let name = appURL.deletingPathExtension().lastPathComponent
+        let isBound = existing?.kind == "app" && existing?.target == appURL.path
+        return QuickLaunchOptionRowCard(
+            title: name,
+            subtitle: appURL.deletingLastPathComponent().lastPathComponent,
+            isSelected: isBound,
+            icon: {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                    .resizable()
+                    .frame(width: 32, height: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "app", target: appURL.path, title: name))
+            }
+        )
+    }
+
+    private func shortcutRowCard(_ name: String) -> some View {
+        let isBound = existing?.kind == "shortcut" && existing?.target == name
+        return QuickLaunchOptionRowCard(
+            title: name,
+            subtitle: L10n.tr("Apple 快捷指令"),
+            isSelected: isBound,
+            icon: {
+                QuickLaunchToolIcon(symbol: "sparkles", color: .pink, size: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "shortcut", target: name, title: name))
+            }
+        )
+    }
+
+    private var appsList: some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return ScrollView {
+            if filteredApps.isEmpty {
+                emptySearchView
+            } else {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(filteredApps, id: \.path) { appURL in
+                        appRowCard(appURL)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var shortcutsList: some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return ScrollView {
+            if filteredShortcuts.isEmpty {
+                emptySearchView
+            } else {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(filteredShortcuts, id: \.self) { name in
+                        shortcutRowCard(name)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var webForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    QuickLaunchWebThumbnail(binding: webDraft, size: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(webDraft.displayTitle.isEmpty ? L10n.tr("打开指定网页") : webDraft.displayTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        Text(webDraft.target.isEmpty ? "https://example.com" : webDraft.target)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(webDraft.imageData == nil ? L10n.tr("选择图片…") : L10n.tr("更换图片…")) {
+                        chooseWebImage()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    if webDraft.imageData != nil {
+                        Button(L10n.tr("重置")) { webDraft.imageData = nil }
+                            .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                Divider().opacity(0.5)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.tr("显示名称")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    TextField(L10n.tr("例如：GitHub"), text: $webDraft.title)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.tr("网页地址")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    TextField("https://example.com", text: $webDraft.target)
+                }
+            }
+            .padding(16)
+            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(FeaturePalette.border))
+
+            Spacer()
+            HStack {
+                Spacer()
+                Button(L10n.tr("绑定")) { onBind(webDraft) }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(!["https", "http"].contains(URL(string: webDraft.target)?.scheme ?? ""))
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private var filePickerSection: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                QuickLaunchOptionRowCard(
+                    title: L10n.tr("选择文件…"),
+                    subtitle: L10n.tr("快速打开文档、脚本或任意文件"),
+                    isSelected: existing?.kind == "file",
+                    icon: { QuickLaunchToolIcon(symbol: "doc.fill", color: .blue, size: 36) },
+                    action: { chooseFile(kind: "file") }
+                )
+                QuickLaunchOptionRowCard(
+                    title: L10n.tr("选择文件夹…"),
+                    subtitle: L10n.tr("在 Finder 中快速打开常用目录"),
+                    isSelected: existing?.kind == "folder",
+                    icon: { QuickLaunchToolIcon(symbol: "folder.fill", color: .cyan, size: 36) },
+                    action: { chooseFile(kind: "folder") }
+                )
+            }
+            Spacer()
+        }
+    }
+
+    private func sectionHeader(_ title: String, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(FeaturePalette.accent)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var emptySearchView: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(.tertiary)
+            Text(L10n.tr("没有匹配的结果"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
+    }
+
+    private static func toolSubtitle(for target: String) -> String {
+        switch target {
+        case "clipboard": return L10n.tr("查看与粘贴剪贴板历史")
+        case "screenshot": return L10n.tr("区域截图与标注")
+        case "translate": return L10n.tr("即时翻译当前选中文字")
+        case "shelf": return L10n.tr("展开或收起文件暂存区")
+        case "gateway": return L10n.tr("快速切换网络网关配置")
+        case "todo": return L10n.tr("展开或收期待办列表")
+        case "addTodo": return L10n.tr("把当前选中文字加入待办")
+        case "calendar": return L10n.tr("打开农历与待办日历面板")
+        case "status": return L10n.tr("查看系统监控与设备电量")
+        case "textTools": return L10n.tr("打开文本与开发工具箱")
+        case "polish": return L10n.tr("AI 润色当前选中文字")
+        case "summarize": return L10n.tr("AI 总结当前选中内容")
+        case "explainError": return L10n.tr("AI 解释选中报错或截图")
+        case "localIP": return L10n.tr("查看本机局域网与公网 IP")
+        case "openPolish": return L10n.tr("打开文本润色工具页")
+        case "openSummarize": return L10n.tr("打开文本摘要工具页")
+        case "openExplainError": return L10n.tr("打开报错解释工具页")
+        case "json": return L10n.tr("格式化与校验 JSON")
+        case "jwt": return L10n.tr("解码与验证 JWT 令牌")
+        case "timestamp": return L10n.tr("日期与 Unix 时间戳互转")
+        case "crypto": return L10n.tr("哈希、编解码与对称/非对称加密")
+        default: return ""
+        }
+    }
+
+    private func chooseFile(kind: String) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = kind == "folder"
         panel.canChooseFiles = kind == "file"
         panel.allowsMultipleSelection = false
         let apply: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            bindings[key] = QuickLaunchBinding(kind: kind, target: url.path, title: url.deletingPathExtension().lastPathComponent)
-            save()
+            onBind(QuickLaunchBinding(kind: kind, target: url.path, title: url.deletingPathExtension().lastPathComponent))
         }
         if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
         else { apply(panel.runModal()) }
@@ -340,48 +990,10 @@ struct QuickLaunchSettingsView: View {
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "heic", "webp"]
         let apply: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            draft.imageData = try? Data(contentsOf: url)
+            webDraft.imageData = try? Data(contentsOf: url)
         }
         if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
         else { apply(panel.runModal()) }
-    }
-
-    @ViewBuilder
-    private func webThumbnail(_ binding: QuickLaunchBinding) -> some View {
-        if let data = binding.imageData, let image = NSImage(data: data) {
-            Image(nsImage: image).resizable().scaledToFill().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
-        } else {
-            let host = URL(string: binding.target)?.host?.replacingOccurrences(of: "www.", with: "") ?? binding.target
-            let name = host.split(separator: ".").first.map(String.init) ?? "WEB"
-            Text(String(name.prefix(2)).uppercased())
-                .font(.system(size: 10, weight: .bold))
-                .frame(width: 30, height: 30)
-                .foregroundStyle(.white)
-                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 7))
-        }
-    }
-
-    private func commitDraft() {
-        guard let key = editing, !draft.target.isEmpty else { return }
-        bindings = QuickLaunchBindings.assign(draft, to: key, in: QuickLaunchBindings.load())
-        save()
-        editing = nil
-    }
-
-    private var applicationPicker: some View {
-        TargetPicker(title: L10n.tr("选择应用"), items: installedApplications.map { ($0.path, $0.deletingPathExtension().lastPathComponent, "app.fill") }) { item in
-            draft.target = item.0; draft.title = item.1; commitDraft()
-        }
-    }
-    private var toolPicker: some View {
-        TargetPicker(title: L10n.tr("选择 OneBoard 工具"), items: tools.map { ($0.0, $0.1, toolIcon($0.0)) }) { item in
-            draft.target = item.0; draft.title = item.1; commitDraft()
-        }
-    }
-    private var shortcutPicker: some View {
-        TargetPicker(title: L10n.tr("选择快捷指令"), items: shortcutNames.map { ($0, $0, "sparkles") }) { item in
-            draft.target = item.0; draft.title = item.1; commitDraft()
-        }
     }
 
     private func loadShortcuts() {
@@ -404,45 +1016,171 @@ struct QuickLaunchSettingsView: View {
             shortcutNames = names
         }
     }
-    private var installedApplications: [URL] {
-        let roots = [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/System/Applications/Utilities"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
-        var applications: [URL] = []
+
+    private func loadInstalledApplications() -> [URL] {
+        let roots = [
+            URL(fileURLWithPath: "/Applications"),
+            URL(fileURLWithPath: "/System/Applications"),
+            URL(fileURLWithPath: "/System/Applications/Utilities"),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+        ]
+        var result: [URL] = []
         for root in roots {
             let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-            applications.append(contentsOf: contents.filter { $0.pathExtension.lowercased() == "app" })
+            result.append(contentsOf: contents.filter { $0.pathExtension.lowercased() == "app" })
         }
-        return applications.sorted { $0.lastPathComponent.localizedCompare($1.lastPathComponent) == .orderedAscending }
-    }
-    private func toolIcon(_ id: String) -> String {
-        QuickLaunchBindings.tools.first { $0.0 == id }?.2 ?? "doc"
+        return result.sorted { $0.lastPathComponent.localizedCompare($1.lastPathComponent) == .orderedAscending }
     }
 }
 
-private struct TargetPicker: View {
+private struct QuickLaunchOptionRowCard<Icon: View>: View {
     let title: String
-    let items: [(String, String, String)]
-    let select: ((String, String, String)) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
+    let subtitle: String
+    let isSelected: Bool
+    @ViewBuilder let icon: () -> Icon
+    let action: () -> Void
+
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack { Text(title).font(.title2.bold()); Spacer(); Button(L10n.tr("取消")) { dismiss() } }
-            TextField(L10n.tr("搜索"), text: $query).textFieldStyle(.roundedBorder)
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
-                    ForEach(Array(filtered.enumerated()), id: \.offset) { _, item in
-                        Button { select(item) } label: {
-                            VStack(spacing: 8) {
-                                if item.0.hasSuffix(".app") {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.0)).resizable().frame(width: 38, height: 38)
-                                } else { Image(systemName: item.2).font(.system(size: 28)).frame(height: 38) }
-                                Text(item.1).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                            }.frame(maxWidth: .infinity).padding(12).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                        }.buttonStyle(.plain)
+        Button(action: action) {
+            HStack(spacing: 11) {
+                icon()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(SettingsPalette.accent)
+                }
             }
-        }.padding(22).frame(width: 520, height: 430)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected
+                    ? SettingsPalette.accent.opacity(hovered ? 0.14 : 0.09)
+                    : (hovered ? FeaturePalette.surface : FeaturePalette.surface.opacity(0.65)),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? SettingsPalette.accent.opacity(0.45)
+                            : (hovered ? SettingsPalette.accent.opacity(0.28) : FeaturePalette.border),
+                        lineWidth: 1
+                    )
+            )
+            .scaleEffect(hovered && !reduceMotion ? 1.01 : 1)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
     }
-    private var filtered: [(String, String, String)] { query.isEmpty ? items : items.filter { $0.1.localizedCaseInsensitiveContains(query) } }
+}
+
+private struct QuickLaunchKeycapButton: View {
+    let key: String
+    let binding: QuickLaunchBinding?
+    let compact: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let binding {
+                    VStack(spacing: compact ? 3 : 5) {
+                        keyBindingIcon(binding, size: compact ? 22 : 30)
+                        if !compact {
+                            Text("⌥" + key)
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(binding.displayTitle)
+                            .font(.system(size: compact ? 8.5 : 9.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(key)
+                        .font(.system(size: compact ? 13 : 18, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: compact ? 60 : 76)
+            .background(
+                binding == nil
+                    ? Color.primary.opacity(hovered ? 0.065 : 0.03)
+                    : SettingsPalette.accent.opacity(hovered ? 0.16 : 0.1),
+                in: RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+                    .stroke(
+                        binding == nil
+                            ? Color.primary.opacity(hovered ? 0.18 : 0.08)
+                            : SettingsPalette.accent.opacity(hovered ? 0.48 : 0.28)
+                    )
+            )
+            .scaleEffect(hovered && !reduceMotion ? 1.02 : 1)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
+    }
+
+    @ViewBuilder
+    private func keyBindingIcon(_ binding: QuickLaunchBinding, size: CGFloat) -> some View {
+        if ["app", "file", "folder"].contains(binding.kind) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: binding.target))
+                .resizable()
+                .frame(width: size, height: size)
+        } else if binding.kind == "web" {
+            QuickLaunchWebThumbnail(binding: binding, size: size)
+        } else if binding.kind == "shortcut" {
+            QuickLaunchToolIcon(symbol: "sparkles", color: .pink, size: size)
+        } else {
+            let visual = QuickLaunchBindings.toolVisual(for: binding.target)
+            QuickLaunchToolIcon(symbol: visual.symbol, color: visual.color, size: size)
+        }
+    }
+}
+
+private struct QuickLaunchWebThumbnail: View {
+    let binding: QuickLaunchBinding
+    var size: CGFloat = 30
+
+    var body: some View {
+        if let data = binding.imageData, let image = NSImage(data: data) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        } else {
+            let host = URL(string: binding.target)?.host?.replacingOccurrences(of: "www.", with: "") ?? binding.target
+            let name = host.split(separator: ".").first.map(String.init) ?? "WEB"
+            Text(String(name.prefix(2)).uppercased())
+                .font(.system(size: max(8, size * 0.34), weight: .bold))
+                .frame(width: size, height: size)
+                .foregroundStyle(.white)
+                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        }
+    }
 }

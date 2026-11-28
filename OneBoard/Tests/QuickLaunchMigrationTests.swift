@@ -15,6 +15,10 @@ final class QuickLaunchMigrationTests: XCTestCase {
         XCTAssertNil(QuickLaunchBindings.localBinding(for: try event([.option, .command]), bindings: ["A": binding]))
         XCTAssertNil(QuickLaunchBindings.localBinding(for: try event([]), bindings: ["A": binding]))
         XCTAssertNil(QuickLaunchBindings.localBinding(for: try event(.option), bindings: [:]))
+
+        XCTAssertEqual(QuickLaunchBindings.keys.count, QuickLaunchBindings.allKeyIDs.count)
+        XCTAssertTrue((1...12).allSatisfy { QuickLaunchBindings.allKeyIDs.contains("F\($0)") })
+        XCTAssertEqual(QuickLaunchBindings.localBinding(for: try event(.option, code: 122), bindings: ["F1": binding])?.target, "screenshot")
     }
 
     func testSecureFieldReleasesFocusAndRoutesScreenshotWithoutTypingOptionCharacter() throws {

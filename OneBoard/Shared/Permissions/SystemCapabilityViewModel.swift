@@ -5,6 +5,8 @@ import LaunchAtLogin
 protocol SystemPermissionProviding {
     var hasAccessibilityPermission: Bool { get }
     var hasScreenRecordingPermission: Bool { get }
+    var hasCalendarPermission: Bool { get }
+    var hasRemindersPermission: Bool { get }
     func hasNotificationPermission() async -> Bool
     func showPermissionGuide(for kind: OneBoardPermissionKind)
     func resetAuthorization(for kind: OneBoardPermissionKind) throws
@@ -48,6 +50,8 @@ final class SystemCapabilityViewModel: ObservableObject {
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var screenRecordingGranted = false
     @Published private(set) var notificationGranted = false
+    @Published private(set) var calendarGranted = false
+    @Published private(set) var remindersGranted = false
     @Published private(set) var gatewayHelperInstalled = false
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var activePermissionOperation: OneBoardPermissionKind?
@@ -81,6 +85,8 @@ final class SystemCapabilityViewModel: ObservableObject {
     func refresh() {
         accessibilityGranted = permissions.hasAccessibilityPermission
         screenRecordingGranted = permissions.hasScreenRecordingPermission
+        calendarGranted = permissions.hasCalendarPermission
+        remindersGranted = permissions.hasRemindersPermission
         launchAtLoginEnabled = launchAtLogin.isEnabled
         PermissionManager.shared.syncStoredPermissionStates()
         // Helper 探测会启动子进程，不能在单例初始化/SwiftUI 布局期间阻塞主线程。
@@ -110,7 +116,9 @@ final class SystemCapabilityViewModel: ObservableObject {
             activePermissionOperation = .notifications
             Task { @MainActor in
                 let granted = await TodoReminderService.shared.requestPermission()
-                if !granted {
+                if granted {
+                    SettingsWindowManager.shared.bringToFront()
+                } else {
                     permissions.showPermissionGuide(for: .notifications)
                 }
                 refresh()
@@ -120,6 +128,62 @@ final class SystemCapabilityViewModel: ObservableObject {
             return
         }
         setPermission(.notifications, enabled: false)
+    }
+
+    func setCalendarEnabled(_ enabled: Bool) {
+        if enabled {
+            activePermissionOperation = .calendar
+            permissionRequestingKind = .calendar
+            let wasNotDetermined = PermissionManager.shared.isCalendarAuthorizationNotDetermined
+            Task { @MainActor in
+                let granted = await PermissionManager.shared.requestCalendarAccess()
+                if granted {
+                    UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
+                    AppleCalendarSyncService.shared.reloadCurrentMonth()
+                    SettingsWindowManager.shared.bringToFront()
+                } else {
+                    UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
+                    if wasNotDetermined {
+                        SettingsWindowManager.shared.bringToFront()
+                    } else {
+                        permissions.showPermissionGuide(for: .calendar)
+                    }
+                }
+                refresh()
+                schedulePermissionRefresh()
+                activePermissionOperation = nil
+            }
+            return
+        }
+        setPermission(.calendar, enabled: false)
+    }
+
+    func setRemindersEnabled(_ enabled: Bool) {
+        if enabled {
+            activePermissionOperation = .reminders
+            permissionRequestingKind = .reminders
+            let wasNotDetermined = PermissionManager.shared.isRemindersAuthorizationNotDetermined
+            Task { @MainActor in
+                let granted = await PermissionManager.shared.requestRemindersAccess()
+                if granted {
+                    UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
+                    await TodoListViewModel.shared.syncWithAppleReminders()
+                    SettingsWindowManager.shared.bringToFront()
+                } else {
+                    UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
+                    if wasNotDetermined {
+                        SettingsWindowManager.shared.bringToFront()
+                    } else {
+                        permissions.showPermissionGuide(for: .reminders)
+                    }
+                }
+                refresh()
+                schedulePermissionRefresh()
+                activePermissionOperation = nil
+            }
+            return
+        }
+        setPermission(.reminders, enabled: false)
     }
 
     func setLaunchAtLoginEnabled(_ enabled: Bool) {
@@ -139,6 +203,9 @@ final class SystemCapabilityViewModel: ObservableObject {
         Task { [gatewayHelper, authorizer] in
             do {
                 if enabled {
+                    // 安装与卸载一致：先用 Touch ID（登录密码回退）验证本机身份，
+                    // 再由 Helper 安装通道按需提权；已有可用 Helper 时全程免密。
+                    try await authorizer.authorize(reason: "确认安装 OneBoard 网关 Helper")
                     try await Task.detached(priority: .userInitiated) {
                         try gatewayHelper.installHelper()
                     }.value
@@ -163,6 +230,8 @@ final class SystemCapabilityViewModel: ObservableObject {
                 self.errorMessage = error.localizedDescription
                 NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
             }
+            // 系统授权弹窗会夺走应用焦点；无论成败都把设置页拉回前台，避免页面看似被关闭。
+            SettingsWindowManager.shared.bringToFront()
         }
     }
 

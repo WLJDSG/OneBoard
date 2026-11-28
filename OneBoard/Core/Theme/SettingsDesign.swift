@@ -100,6 +100,24 @@ struct SettingsForm<Content: View>: View {
     }
 }
 
+struct SettingsBadgeIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 22
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(color)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct SettingsActionStyle: ButtonStyle {
     var prominent = false
     @Environment(\.isEnabled) private var enabled
@@ -125,7 +143,9 @@ struct SettingsActionStyle: ButtonStyle {
                 .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius)
                     .strokeBorder(hovered && enabled ? SettingsPalette.accent.opacity(0.45) : .clear))
                 .contentShape(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
-                .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+                .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
+                .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
                 .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
                 .onHover { hovered = $0 }
         }
@@ -135,36 +155,68 @@ struct SettingsActionStyle: ButtonStyle {
 struct SettingsNavigationItem: View {
     let tab: SettingsTab
     let selected: Bool
+    var namespace: Namespace.ID? = nil
     let action: () -> Void
-    var body: some View { WorkspaceNavigationItem(title: tab.title, icon: tab.systemImage, selected: selected, action: action) }
+    var body: some View {
+        WorkspaceNavigationItem(
+            title: tab.title,
+            icon: tab.systemImage,
+            iconColor: tab.iconColor,
+            selected: selected,
+            namespace: namespace,
+            action: action
+        )
+    }
 }
 
 struct WorkspaceNavigationItem: View {
     let title: String
     let icon: String
+    var iconColor: Color? = nil
     let selected: Bool
+    var namespace: Namespace.ID? = nil
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 22)
+            HStack(spacing: 9) {
+                if let iconColor {
+                    SettingsBadgeIcon(symbol: icon, color: iconColor, size: 22)
+                        .scaleEffect(hovered && !reduceMotion ? 1.06 : 1)
+                } else {
+                    Image(systemName: icon)
+                        .accessibilityHidden(true)
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 22)
+                }
                 Text(L10n.tr(title)).font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.85)
                     .help(L10n.tr(title))
                 Spacer(minLength: 0)
                 // 选中标记始终占位，避免点击后压缩标题并改变行高。
                 Circle().fill(SettingsPalette.accent).frame(width: 5, height: 5)
+                    .scaleEffect(selected ? 1 : 0.4)
                     .opacity(selected ? 1 : 0).accessibilityHidden(true)
             }
-            .foregroundStyle(selected ? SettingsPalette.accent : .secondary)
+            .foregroundStyle(selected ? SettingsPalette.accent : (hovered ? .primary : .secondary))
             .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .background(selected ? SettingsPalette.accent.opacity(0.1) : Color.primary.opacity(hovered ? 0.04 : 0),
-                        in: RoundedRectangle(cornerRadius: 12))
+            .padding(.vertical, 8)
+            .background {
+                if selected {
+                    if let namespace {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(SettingsPalette.accent.opacity(0.11))
+                            .matchedGeometryEffect(id: "settings.sidebar.selection", in: namespace)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(SettingsPalette.accent.opacity(0.11))
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(hovered ? 0.045 : 0))
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -188,7 +240,7 @@ struct SettingsEditorGroupStyle: GroupBoxStyle {
 struct SettingsToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack {
-            configuration.label
+            configuration.label.accessibilityHidden(true)
             Spacer()
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .labelsHidden().toggleStyle(.switch)
@@ -218,5 +270,172 @@ struct WorkspaceSidebarBrand: View {
                 Text("OneBoard").font(.system(size: 18, weight: .bold))
             }
         }.padding(.horizontal, 12).padding(.bottom, 22)
+    }
+}
+
+struct SettingsPickerOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let label: String
+    var id: Value { value }
+    init(_ value: Value, _ label: String) {
+        self.value = value
+        self.label = label
+    }
+}
+
+/// 统一下拉选择框：纯 SwiftUI 触发框（30pt 高、8pt 圆角、中性底色细边框、悬停高亮）+ 原生 NSMenu 精确弹出。
+struct SettingsDropdownPicker<Value: Hashable>: View {
+    var title: String? = nil
+    @Binding var selection: Value
+    let options: [SettingsPickerOption<Value>]
+    var width: CGFloat? = 180
+    var compact: Bool = false
+
+    @State private var hovered = false
+    @State private var anchorView: NSView?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectedLabel: String {
+        options.first(where: { $0.value == selection })?.label ?? options.first?.label ?? ""
+    }
+
+    var body: some View {
+        if let title {
+            LabeledContent(title) { trigger }
+        } else {
+            trigger
+        }
+    }
+
+    private var trigger: some View {
+        Button(action: showMenu) {
+            HStack(spacing: 6) {
+                Text(selectedLabel)
+                    .font(.system(size: compact ? 11.5 : 12, weight: .medium))
+                    .foregroundStyle(enabled ? SettingsPalette.ink : SettingsPalette.muted)
+                    .lineLimit(1)
+                if width != nil {
+                    Spacer(minLength: 4)
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, compact ? 9 : 10)
+            .frame(minWidth: width, minHeight: compact ? 26 : InterfaceMetrics.controlHeight, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: true)
+            .background(
+                hovered && enabled ? SettingsPalette.hover : SettingsPalette.surface,
+                in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
+                    .strokeBorder(hovered && enabled ? SettingsPalette.accent.opacity(0.45) : SettingsPalette.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .background(DropdownMenuAnchor { view in
+            if anchorView !== view {
+                DispatchQueue.main.async { anchorView = view }
+            }
+        })
+        .opacity(enabled ? 1 : 0.45)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
+    }
+
+    private func showMenu() {
+        guard enabled, let anchor = anchorView, !options.isEmpty else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.minimumWidth = max(anchor.bounds.width, 110)
+
+        let target = DropdownMenuTarget { index in
+            guard options.indices.contains(index) else { return }
+            selection = options[index].value
+        }
+
+        for (index, option) in options.enumerated() {
+            let item = NSMenuItem(title: option.label, action: #selector(DropdownMenuTarget.pick(_:)), keyEquivalent: "")
+            item.target = target
+            item.tag = index
+            item.state = option.value == selection ? .on : .off
+            item.isEnabled = true
+            menu.addItem(item)
+        }
+
+        withExtendedLifetime(target) {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
+        }
+    }
+}
+
+private struct DropdownMenuAnchor: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        onResolve(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        onResolve(nsView)
+    }
+}
+
+@MainActor
+private final class DropdownMenuTarget: NSObject {
+    let onSelect: (Int) -> Void
+
+    init(onSelect: @escaping (Int) -> Void) {
+        self.onSelect = onSelect
+    }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        onSelect(sender.tag)
+    }
+}
+
+/// 统一分段选择框：紧凑外框 + 复用 FeatureSelectionStyle 浅强调色选中态。
+struct SettingsSegmentedPicker<Value: Hashable>: View {
+    var title: String? = nil
+    @Binding var selection: Value
+    let options: [SettingsPickerOption<Value>]
+    var compact: Bool = false
+
+    var body: some View {
+        if let title {
+            LabeledContent(title) { control }
+        } else {
+            control
+        }
+    }
+
+    private var control: some View {
+        HStack(spacing: 3) {
+            ForEach(options) { option in
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: compact ? 11.5 : 12, weight: selection == option.value ? .semibold : .medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(FeatureSelectionStyle(selected: selection == option.value, horizontalPadding: compact ? 8 : 11))
+            }
+        }
+        .padding(3)
+        .background(
+            SettingsPalette.hover.opacity(0.65),
+            in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius + 3, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius + 3, style: .continuous)
+                .strokeBorder(SettingsPalette.border, lineWidth: 1)
+        )
+        .fixedSize(horizontal: true, vertical: true)
     }
 }

@@ -582,8 +582,10 @@ final class ScreenshotOverlayContentView: NSView {
             return
         }
 
+        let activeOutline = outline(for: rect)
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
         let crop = ScreenshotCropMapper.cropRect(
-            forOverlayRect: rect,
+            forOverlayRect: effectiveRect,
             screenFrame: screen.frame,
             imagePixelSize: imagePixelSize
         )
@@ -597,10 +599,10 @@ final class ScreenshotOverlayContentView: NSView {
         }
 
         hasFinished = true
-        let image = ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: rect.size), selection: rect, outline: outline(for: rect))
+        let image = ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: effectiveRect.size), selection: effectiveRect, outline: activeOutline)
         onConfirm?(
             image,
-            ScreenshotCropMapper.screenRect(forOverlayRect: rect, screenFrame: screen.frame),
+            ScreenshotCropMapper.screenRect(forOverlayRect: effectiveRect, screenFrame: screen.frame),
             action
         )
     }
@@ -706,15 +708,17 @@ final class ScreenshotOverlayContentView: NSView {
 
     private func croppedImage(for rect: CGRect) -> NSImage? {
         guard let cg = cachedCGImage else { return nil }
+        let activeOutline = outline(for: rect)
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
         let crop = ScreenshotCropMapper.cropRect(
-            forOverlayRect: rect,
+            forOverlayRect: effectiveRect,
             screenFrame: CGRect(origin: .zero, size: bounds.size),
             imagePixelSize: imagePixelSize
         )
         guard crop.width > 10,
               crop.height > 10,
               let cropped = cg.cropping(to: crop) else { return nil }
-        return ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: rect.size), selection: rect, outline: outline(for: rect))
+        return ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: effectiveRect.size), selection: effectiveRect, outline: activeOutline)
     }
 
     private func hideSelectionToolbar() {

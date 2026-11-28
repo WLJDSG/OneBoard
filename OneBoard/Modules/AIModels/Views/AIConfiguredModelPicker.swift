@@ -2,12 +2,18 @@ import SwiftUI
 
 struct AIConfiguredModelPicker: View {
     @Binding var selection: String
+    var showsManageButton = true
     @ObservedObject private var providers = AIModelSwitcherViewModel.shared
     @ObservedObject private var accounts = CodexAccountViewModel.shared
     private var profiles: [AIProviderProfile] { providers.configuredToolProfiles }
 
     var body: some View {
-        AIConfiguredModelPickerContent(selection: $selection, profiles: profiles, accounts: accounts.profiles.filter { $0.accountID != nil }) {
+        AIConfiguredModelPickerContent(
+            selection: $selection,
+            profiles: profiles,
+            accounts: accounts.profiles.filter { $0.accountID != nil },
+            showsManageButton: showsManageButton
+        ) {
             SettingsWindowManager.shared.show(selectedTab: .aiModels)
         }
         .onAppear { normalize() }
@@ -26,6 +32,7 @@ struct AIConfiguredModelPickerContent: View {
     @Binding var selection: String
     let profiles: [AIProviderProfile]
     var accounts: [CodexAccountProfile] = []
+    var showsManageButton = true
     let configure: () -> Void
     @State private var expandedAccount: UUID?
     @State private var models: [UUID: [CodexTextModel]] = [:]
@@ -132,8 +139,10 @@ struct AIConfiguredModelPickerContent: View {
                             catch { if !Task.isCancelled, expandedAccount == id { failures[id] = error.localizedDescription } }
                         }
                 }
-            Button(empty ? L10n.tr("去配置") : L10n.tr("管理")) { configure() }
-                .buttonStyle(.borderless).font(.system(size: 11)).fixedSize()
+            if showsManageButton {
+                Button(empty ? L10n.tr("去配置") : L10n.tr("管理")) { configure() }
+                    .buttonStyle(.borderless).font(.system(size: 11)).fixedSize()
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func quotaDescription(_ status: CodexAccountStatusSnapshot) -> String {

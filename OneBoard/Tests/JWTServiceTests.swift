@@ -114,3 +114,21 @@ extension JWTServiceTests {
         model.close()
     }
 }
+
+
+extension JWTServiceTests {
+    func testWrappedDERBase64KeysGenerateAndVerifyLikePEM() throws {
+        let pair = try OpenSSLCrypto.keypair(sm2: false)
+        func wrappedDER(_ pem: String) -> String {
+            let raw = pem.split(separator: "\n").filter { !$0.hasPrefix("---") }.joined()
+            return raw.enumerated().map { index, character in
+                (index > 0 && index % 64 == 0 ? "\r\n  " : "") + String(character)
+            }.joined()
+        }
+        let payload = #"{"sub":"wrapped-der-test"}"#
+        let token = try JWTService.generate(payload, algorithm: .rs256, key: wrappedDER(pair.privateKey))
+        XCTAssertEqual(token, try JWTService.generate(payload, algorithm: .rs256, key: pair.privateKey))
+        XCTAssertTrue(try JWTService.inspect(token, verify: true, expected: .rs256,
+            key: wrappedDER(pair.publicKey)).contains("\u{7b7e}\u{540d}\u{6709}\u{6548}"))
+    }
+}

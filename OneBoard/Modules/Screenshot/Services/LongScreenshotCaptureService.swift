@@ -104,6 +104,7 @@ final class LongScreenshotCaptureService: ObservableObject {
         let screen = NSScreen.screens[screenIndex]
         let border = NSPanel(contentRect: selectionRect.insetBy(dx: -3, dy: -3), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         border.isOpaque = false
+        border.hidesOnDeactivate = false
         border.hasShadow = false
         border.backgroundColor = .clear
         border.ignoresMouseEvents = true
@@ -111,6 +112,7 @@ final class LongScreenshotCaptureService: ObservableObject {
         border.contentView = NSHostingView(rootView: LongCaptureCornerGuide().stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round)))
         let controls = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 390, height: 76), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         controls.isFloatingPanel = true
+        controls.hidesOnDeactivate = false
         controls.level = .floating
         controls.isOpaque = false
         controls.backgroundColor = .clear
@@ -122,12 +124,14 @@ final class LongScreenshotCaptureService: ObservableObject {
         controls.orderFrontRegardless()
         let previewPanel = NSPanel(contentRect: CGRect(x: min(selectionRect.maxX + 12, screen.visibleFrame.maxX - 150), y: selectionRect.maxY - 240, width: 140, height: 240), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         previewPanel.level = .floating; previewPanel.isOpaque = false; previewPanel.backgroundColor = .clear
+        previewPanel.hidesOnDeactivate = false
         previewPanel.contentView = NSHostingView(rootView: LongCapturePreview(model: self))
         previewPanel.orderFrontRegardless()
         // 每屏一个无边线、无阴影、鼠标透传的暗罩；选区挖空，捕获过滤器排除自身。
         let masks = NSScreen.screens.map { display -> NSPanel in
             let mask = NSPanel(contentRect: display.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             mask.isOpaque = false; mask.backgroundColor = .clear; mask.hasShadow = false
+            mask.hidesOnDeactivate = false
             mask.ignoresMouseEvents = true; mask.level = .floating
             mask.contentView = LongCaptureDimView(frame: CGRect(origin: .zero, size: display.frame.size),
                 selection: selectionRect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
@@ -166,7 +170,14 @@ final class LongScreenshotCaptureService: ObservableObject {
                 message = "未找到重叠，请向上回滚一些，再缓慢向下滚动"
                 continue
             }
-            guard shift > 0 else { continue }
+            guard shift > 0 else {
+                if message == "未找到重叠，请向上回滚一些，再缓慢向下滚动" {
+                    message = count == 1
+                        ? "在框内向下缓慢滚动，完成后点击完成"
+                        : "已拼接 \(count) 帧 · 继续向下滚动或完成"
+                }
+                continue
+            }
             guard output.size.height + shift < 24000 else { message = "已达到长度上限，请点击完成"; continue }
             output = LongScreenshotStitcher.append(output, frame: frame, height: shift)
             previous = frame

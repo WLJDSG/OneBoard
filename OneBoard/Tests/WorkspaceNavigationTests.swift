@@ -6,12 +6,13 @@ final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
     func testDailyToolsAreReachableAndMaintenanceIsSeparate() {
         let menu = MenuBarManager.shared.makeMainMenu()
-        for title in ["剪贴板历史…", "文件暂存区…", "待办列表…", "网关切换…", "设置…"] {
+        for title in ["剪贴板历史…", "待办列表…", "网关切换…", "设置…"] {
             let item = menu.items.first { $0.title == title }
             XCTAssertNotNil(item, title)
             XCTAssertNotNil(item?.action, title)
             XCTAssertTrue(item?.target === MenuBarManager.shared, title)
         }
+        XCTAssertNil(menu.items.first { $0.title == "文件暂存区…" })
         XCTAssertNil(menu.items.first { $0.title == "彻底卸载并清理残留…" })
         let maintenance = menu.items.first { $0.title == "维护" }?.submenu
         XCTAssertEqual(maintenance?.items.count, 2)
@@ -59,5 +60,9 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(SettingsTab(rawValue: "todo"), .todo)
         XCTAssertNotEqual(SettingsTab.translation, .recognition)
         XCTAssertNotEqual(SettingsTab.files, .todo)
+    }
+
+    func testMenuBarOrganizerTabRemoved() {
+        XCTAssertNil(SettingsTab(rawValue: "menuBarOrganizer"))
     }
 }

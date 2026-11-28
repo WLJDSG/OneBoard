@@ -4,6 +4,7 @@ import SwiftUI
 struct AuthorizationRow<Actions: View>: View {
     let title: String
     let icon: String
+    var iconColor: Color? = nil
     let detail: String
     let status: String
     var connected = false
@@ -11,9 +12,13 @@ struct AuthorizationRow<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(SettingsPalette.accent)
-                .frame(width: 36, height: 36)
-                .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            if let iconColor {
+                SettingsBadgeIcon(symbol: icon, color: iconColor, size: 32)
+            } else {
+                Image(systemName: icon).font(.system(size: 18)).foregroundStyle(SettingsPalette.accent)
+                    .frame(width: 32, height: 32)
+                    .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(L10n.tr(title)).fontWeight(.medium)

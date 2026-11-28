@@ -106,4 +106,20 @@ final class AppPreferencesAndOutlineTests: XCTestCase {
         XCTAssertTrue(path.contains(CGPoint(x: 0.5, y: 0.5)))
         XCTAssertTrue(path.contains(CGPoint(x: 39.5, y: 39.5)))
     }
+
+    func testWindowOutlineIgnoresOuterShadowHaloAndTightensSelectionRect() throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // 外围淡阴影光晕（alpha = 0.08，约 20/255）
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.08))
+        ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+        // 内部真实窗口主体（60x60）
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 30, y: 30, width: 60, height: 60))
+
+        let full = CGRect(x: 100, y: 200, width: 120, height: 120)
+        let path = try XCTUnwrap(ScreenshotWindowOutline.path(image: try XCTUnwrap(ctx.makeImage()), in: full))
+        let tight = ScreenshotWindowOutline.tightSelectionRect(for: full, outline: path)
+        XCTAssertEqual(tight, CGRect(x: 130, y: 230, width: 60, height: 60))
+    }
 }

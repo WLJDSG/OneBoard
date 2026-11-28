@@ -61,6 +61,10 @@ enum Constants {
         static let codexAccountProfiles = "codex_account_profiles"
         static let activeCodexAccountID = "active_codex_account_id"
         static let pendingCodexAccountID = "pending_codex_account_id"
+        static let geminiAccountProfiles = "gemini_account_profiles"
+        static let activeGeminiAccountID = "active_gemini_account_id"
+        static let antigravityCLIQuotaSnapshot = "antigravity_cli_quota_snapshot"
+        static let deepseekAccountProfiles = "deepseek_account_profiles"
         static let aiProviderProfiles = "ai_provider_profiles"
         static let activeCodexProviderID = "active_codex_provider_id"
         static let activeClaudeProviderID = "active_claude_provider_id"
@@ -70,6 +74,9 @@ enum Constants {
         static let todoRetentionDays = "todo_retention_days"          // -1 永久, 7/14/30/90
         static let todoAutoRetractDelay = "todo_auto_retract_delay"   // 面板自动收起延迟（秒）
         static let todoShowNotifications = "todo_show_notifications"   // 到期提醒通知
+        static let todoSyncWithAppleReminders = "todo_sync_with_apple_reminders"
+        static let todoSyncedReminderListIDs = "todo.syncedReminderListIDs"
+        static let todoDefaultReminderListID = "todo.defaultReminderListID"
 
         // Finder 新建文件
         static let enabledFileTypes = "enabled_file_types"             // 共享 UserDefaults
@@ -80,7 +87,11 @@ enum Constants {
         static let iCloudLastSync = "icloud_last_sync"
         static let calendarWeekStart = "calendar_week_start"
         static let calendarShowInMenuBar = "calendar_show_in_menu_bar"
+        static let calendarSyncWithAppleCalendar = "calendar_sync_with_apple_calendar"
         static let macStatusShowInMenuBar = "mac_status_show_in_menu_bar"
+        static let deviceBatteryUSBWiFiEnabled = "device_battery_usb_wifi_enabled"
+        static let deviceBatteryLowAlertEnabled = "device_battery_low_alert_enabled"
+        static let deviceBatteryLowAlertThreshold = "device_battery_low_alert_threshold"
         static let ocrAIProviderID = "ocr_ai_provider_id"
     }
 

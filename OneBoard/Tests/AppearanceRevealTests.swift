@@ -47,4 +47,41 @@ final class AppearanceRevealTests: XCTestCase {
         XCTAssertEqual(content.subviews.count, originalCount)
         XCTAssertTrue(window.childWindows?.isEmpty ?? true, "动画结束后不得残留遮挡控件的窗口")
     }
+
+    @MainActor
+    func testRevealStartsOnNextMainQueueTurnAndLatestClickOwnsOverlay() async throws {
+        _ = NSApplication.shared
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            throw XCTSkip("系统减少动态效果时不创建动画遮层")
+        }
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 320, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        var changes = 0
+        AppearanceReveal.perform(in: window) { changes += 1 }
+        let first = try XCTUnwrap(window.childWindows?.first)
+        AppearanceReveal.perform(in: window) { changes += 1 }
+        let latest = try XCTUnwrap(window.childWindows?.first)
+        XCTAssertEqual(changes, 2, "连续点击必须立即应用最新选择")
+        XCTAssertFalse(first === latest)
+        XCTAssertNil(first.parent)
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(window.childWindows?.count, 1)
+
+        // 排在 perform 的主队列刷新之后；旧实现此时仍在等 50ms 计时器。
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                let mask = latest.contentView?.layer?.mask
+                XCTAssertNotNil(mask?.animation(forKey: "appearanceReveal"),
+                                "首个主队列刷新必须启动扩散，不能再等待固定计时器")
+                XCTAssertTrue(latest.parent === window, "旧任务不得移除新遮层")
+                continuation.resume()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(window.childWindows?.isEmpty ?? true)
+    }
+
 }

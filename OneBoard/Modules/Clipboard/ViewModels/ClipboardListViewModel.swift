@@ -6,6 +6,7 @@ import Combine
 /// 剪贴板列表 ViewModel
 @MainActor
 final class ClipboardListViewModel: ObservableObject {
+    typealias PasteCoordinatorFactory = @MainActor (_ write: @escaping (ClipboardEntry) -> Void, _ paste: @escaping (NSRunningApplication?) async -> Void) -> ClipboardPasteCoordinator
     @Published var entries: [ClipboardEntry] = []
     @Published var searchText: String = ""
     @Published var favoritesOnly = false
@@ -15,14 +16,19 @@ final class ClipboardListViewModel: ObservableObject {
     @Published var selectedEntry: ClipboardEntry?
 
     private let repository: ClipboardRepository
+    private let pasteCoordinatorFactory: PasteCoordinatorFactory
     private var maxItems: Int {
         UserDefaults.standard.integer(forKey: Constants.UserDefaultsKeys.maxClipboardItems)
     }
 
     private var pasteboardObserver: NSObjectProtocol?
 
-    init(repository: ClipboardRepository = ClipboardRepository()) {
+    init(repository: ClipboardRepository = ClipboardRepository(),
+         pasteCoordinatorFactory: @escaping PasteCoordinatorFactory = { write, paste in
+             ClipboardPasteCoordinator(pasteboardWriter: write, pasteAction: paste)
+         }) {
         self.repository = repository
+        self.pasteCoordinatorFactory = pasteCoordinatorFactory
 
         // 监听剪贴板变化，自动刷新列表
         pasteboardObserver = NotificationCenter.default.addObserver(
@@ -117,10 +123,11 @@ final class ClipboardListViewModel: ObservableObject {
 
         selectedEntry = entry
 
-        let coordinator = ClipboardPasteCoordinator(
-            pasteboardWriter: { [weak self] entry in self?.writeToPasteboard(entry) },
-            pasteAction: { [weak self] app in
-                await self?.activateAndPasteAsync(into: app)
+        let coordinator = pasteCoordinatorFactory(
+            { [weak self] entry in self?.writeToPasteboard(entry) },
+            { [self] app in
+                // 浮窗关闭会释放视图；保留模型直到延迟激活与粘贴结束。
+                await activateAndPasteAsync(into: app)
             }
         )
         coordinator.paste(entry)

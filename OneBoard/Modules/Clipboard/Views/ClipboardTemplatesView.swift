@@ -17,10 +17,13 @@ struct ClipboardTemplatesView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Picker(L10n.tr("分组"), selection: $group) {
-                    Text(L10n.tr("全部")).tag(L10n.tr("全部"))
-                    ForEach(Array(Set(templates.map(\.groupName))).sorted(), id: \.self) { Text($0).tag($0) }
-                }.frame(width: 200)
+                Text(L10n.tr("分组")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                SettingsDropdownPicker(
+                    selection: $group,
+                    options: [SettingsPickerOption(L10n.tr("全部"), L10n.tr("全部"))]
+                        + Array(Set(templates.map(\.groupName))).sorted().map { SettingsPickerOption($0, $0) },
+                    width: 160
+                )
                 Spacer()
                 Button(L10n.tr("新建模板")) { draft = ClipboardTemplate(title: "", content: "") }
             }

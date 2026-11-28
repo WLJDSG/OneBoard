@@ -17,7 +17,7 @@ hdiutil verify build/OneBoard.dmg
 
 ## 签名与缓存
 
-默认选择可用的开发证书，正式 Bundle ID 保持 `com.oneboard.mac`。安装验收沿用同一证书，不用 ad-hoc 替代。签名不等于公证或商店上架验收。
+默认选择可用的开发证书，正式 Bundle ID 保持 `com.oneboard.mac`。正式构建优先匹配 `/Applications/OneBoard.app` 当前 Team ID，并以 `subject.OU` 固定主应用与扩展的 Designated Requirement，避免更新或证书续期后 TCC 权限与扩展信任失效；正式 Bundle ID 不再静默回退 ad-hoc（仅临时开发可用 `ONEBOARD_ALLOW_ADHOC_SIGN=1`）。日常更新直接退出应用后覆盖 `/Applications/OneBoard.app`，不要先执行彻底卸载（卸载会 `tccutil reset`），并避免与 `.build-work/OneBoard.app` 混用同一 Bundle ID。安装验收沿用同一证书，不用 ad-hoc 替代。签名不等于公证或商店上架验收。
 
 发布临时产物位于 `.build-work/`，成功后清理临时 App、镜像暂存区和外部源码归档。依赖缓存、SwiftPM `.build/` 与代理 `target/` 保留用于增量构建；失败保留诊断产物及上次成功安装包。
 

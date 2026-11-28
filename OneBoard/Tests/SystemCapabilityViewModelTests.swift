@@ -20,7 +20,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
     }
 
     func testRefreshReadsAllCapabilityStates() async {
-        let permissions = StubPermissionProvider(accessibility: true, screenRecording: false)
+        let permissions = StubPermissionProvider(accessibility: true, screenRecording: false, calendar: true, reminders: true)
         let helper = StubGatewayHelperProvider(installed: true)
         let login = StubLaunchAtLoginProvider(enabled: false)
         let viewModel = SystemCapabilityViewModel(
@@ -35,6 +35,8 @@ final class SystemCapabilityViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.accessibilityGranted)
         XCTAssertFalse(viewModel.screenRecordingGranted)
+        XCTAssertTrue(viewModel.calendarGranted)
+        XCTAssertTrue(viewModel.remindersGranted)
         XCTAssertTrue(viewModel.gatewayHelperInstalled)
         XCTAssertFalse(viewModel.launchAtLoginEnabled)
     }
@@ -120,6 +122,42 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         )
     }
 
+    func testEnablingGatewayHelperRequiresAuthentication() async {
+        let helper = StubGatewayHelperProvider(installed: false)
+        let authorizer = StubSensitiveOperationAuthorizer()
+        let viewModel = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper,
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            authorizer: authorizer,
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.setGatewayHelperEnabled(true)
+        await waitUntil { helper.installed }
+
+        XCTAssertEqual(authorizer.reasons, ["确认安装 OneBoard 网关 Helper"])
+        XCTAssertTrue(helper.installed)
+    }
+
+    func testFailedInstallAuthenticationKeepsGatewayHelperUninstalled() async {
+        let helper = StubGatewayHelperProvider(installed: false)
+        let authorizer = StubSensitiveOperationAuthorizer(error: SensitiveOperationAuthorizationError.failed("用户取消"))
+        let viewModel = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper,
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            authorizer: authorizer,
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.setGatewayHelperEnabled(true)
+        await waitUntil { viewModel.errorMessage != nil }
+
+        XCTAssertFalse(helper.installed)
+        XCTAssertEqual(viewModel.errorMessage, "身份验证未通过：用户取消")
+    }
+
     func testDisablingGatewayHelperRequiresAuthentication() async {
         let helper = StubGatewayHelperProvider(installed: true)
         let authorizer = StubSensitiveOperationAuthorizer()
@@ -166,15 +204,21 @@ final class SystemCapabilityViewModelTests: XCTestCase {
 private final class StubPermissionProvider: SystemPermissionProviding {
     var accessibility: Bool
     var screenRecording: Bool
+    var calendar: Bool
+    var reminders: Bool
     var resetServices: [OneBoardPermissionKind] = []
 
-    init(accessibility: Bool, screenRecording: Bool) {
+    init(accessibility: Bool, screenRecording: Bool, calendar: Bool = false, reminders: Bool = false) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
+        self.calendar = calendar
+        self.reminders = reminders
     }
 
     var hasAccessibilityPermission: Bool { accessibility }
     var hasScreenRecordingPermission: Bool { screenRecording }
+    var hasCalendarPermission: Bool { calendar }
+    var hasRemindersPermission: Bool { reminders }
 
     func hasNotificationPermission() async -> Bool { true }
 
@@ -187,6 +231,10 @@ private final class StubPermissionProvider: SystemPermissionProviding {
             accessibility = false
         case .screenRecording:
             screenRecording = false
+        case .calendar:
+            calendar = false
+        case .reminders:
+            reminders = false
         case .notifications:
             break
         }

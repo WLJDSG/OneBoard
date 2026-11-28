@@ -20,10 +20,19 @@ final class TodoListViewModel: ObservableObject {
     @Published var fadingOutIds: Set<Int64> = []
 
     private let repository: TodoRepository
+    private let reminderService: TodoReminderService
+    private let appleRemindersSync: AppleRemindersSyncService
     private var searchTask: Task<Void, Never>?
 
-    init(repository: TodoRepository = TodoRepository(), loadsOnInit: Bool = true) {
+    init(
+        repository: TodoRepository = TodoRepository(),
+        reminderService: TodoReminderService = .shared,
+        appleRemindersSync: AppleRemindersSyncService? = nil,
+        loadsOnInit: Bool = true
+    ) {
         self.repository = repository
+        self.reminderService = reminderService
+        self.appleRemindersSync = appleRemindersSync ?? .shared
         if loadsOnInit { Task { await loadActive() } }
     }
 
@@ -47,6 +56,23 @@ final class TodoListViewModel: ObservableObject {
         }
     }
 
+    func rescheduleActiveReminders() async {
+        guard await reminderService.hasPermission else { return }
+        do {
+            let items = try await repository.fetchActive(limit: nil)
+            for item in items { reminderService.scheduleReminder(for: item) }
+        } catch {
+            print("[TodoListViewModel] 恢复待办提醒失败: \(error)")
+        }
+    }
+
+    func syncWithAppleReminders() async {
+        _ = await appleRemindersSync.sync(repository: repository)
+        await loadActive()
+        await loadRecentlyCompleted()
+        await rescheduleActiveReminders()
+    }
+
     // MARK: - 添加
 
     func addTodo(
@@ -54,6 +80,9 @@ final class TodoListViewModel: ObservableObject {
         sourceAppBundleId: String? = nil,
         priority: Priority = .medium,
         dueDate: Date? = nil,
+        listIdentifier: String? = nil,
+        listName: String? = nil,
+        listColorHex: String? = nil,
         showsFeedback: Bool = false
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,17 +92,21 @@ final class TodoListViewModel: ObservableObject {
             text: trimmed,
             priority: priority,
             sourceAppBundleId: sourceAppBundleId,
-            dueDate: dueDate
+            dueDate: dueDate,
+            listIdentifier: listIdentifier,
+            listName: listName,
+            listColorHex: listColorHex
         )
 
         Task {
             do {
                 let id = try await repository.insert(item)
+                var syncItem = item
+                syncItem.id = id
                 if dueDate != nil {
-                    var reminderItem = item
-                    reminderItem.id = id
-                    TodoReminderService.shared.scheduleReminder(for: reminderItem)
+                    reminderService.scheduleReminder(for: syncItem)
                 }
+                await appleRemindersSync.pushCreated(id: id, item: syncItem, repository: repository)
                 await loadActive()
                 if showsFeedback {
                     showFeedback("已添加到待办")
@@ -97,6 +130,11 @@ final class TodoListViewModel: ObservableObject {
             Task {
                 do {
                     try await repository.markUncompleted(id: id)
+                    var restored = item
+                    restored.isCompleted = false
+                    restored.completedAt = nil
+                    reminderService.scheduleReminder(for: restored)
+                    await appleRemindersSync.pushUpdated(item: restored, repository: repository)
                     await loadActive()
                 } catch {
                     print("[TodoListViewModel] 取消完成失败: \(error)")
@@ -111,6 +149,11 @@ final class TodoListViewModel: ObservableObject {
 
                 do {
                     try await repository.markCompleted(id: id)
+                    reminderService.cancelReminder(for: id)
+                    var completedItem = item
+                    completedItem.isCompleted = true
+                    completedItem.completedAt = Date()
+                    await appleRemindersSync.pushUpdated(item: completedItem, repository: repository)
                     fadingOutIds.remove(id)
                     await loadActive()
                     await loadRecentlyCompleted()
@@ -130,6 +173,8 @@ final class TodoListViewModel: ObservableObject {
         Task {
             do {
                 try await repository.delete(id: id)
+                reminderService.cancelReminder(for: id)
+                await appleRemindersSync.pushDeleted(reminderIdentifier: item.reminderIdentifier)
                 await loadActive()
                 print("[TodoListViewModel] 已删除待办 #\(id)")
             } catch {
@@ -145,6 +190,9 @@ final class TodoListViewModel: ObservableObject {
         Task {
             do {
                 try await repository.updatePriority(id: id, priority: priority)
+                var updated = item
+                updated.priority = priority
+                await appleRemindersSync.pushUpdated(item: updated, repository: repository)
                 await loadActive()
             } catch {
                 print("[TodoListViewModel] 更新优先级失败: \(error)")
@@ -159,14 +207,16 @@ final class TodoListViewModel: ObservableObject {
         Task {
             do {
                 try await repository.updateDueDate(id: id, dueDate: dueDate)
-                await loadActive()
+                reminderService.cancelReminder(for: id)
+                var updated = item
+                updated.dueDate = dueDate
+                updated.id = id
                 // 如果设置了提醒，调度通知
-                if let dueDate {
-                    var updated = item
-                    updated.dueDate = dueDate
-                    updated.id = id
-                    TodoReminderService.shared.scheduleReminder(for: updated)
+                if dueDate != nil {
+                    reminderService.scheduleReminder(for: updated)
                 }
+                await appleRemindersSync.pushUpdated(item: updated, repository: repository)
+                await loadActive()
             } catch {
                 print("[TodoListViewModel] 更新截止日期失败: \(error)")
             }

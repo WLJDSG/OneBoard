@@ -3,7 +3,7 @@ from pathlib import Path
 
 root = Path(defines['root'])
 work = root / '.build-work'
-format = 'UDZO'
+format = 'ULFO'
 filesystem = 'HFS+'
 files = [str(work / 'OneBoard.app'), str(work / 'dmg-support' / '.support')]
 symlinks = {'应用程序': '/Applications'}

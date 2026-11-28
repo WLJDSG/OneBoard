@@ -47,11 +47,16 @@ struct TranslationPanelView: View {
 
     private var serviceBar: some View {
         VStack(spacing: 10) {
-            Picker(L10n.tr("翻译服务"), selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService)) {
-                Text("Apple").tag(TranslationServiceType.apple)
-                Text("Google").tag(TranslationServiceType.google)
-                Text(L10n.tr("AI 模型")).tag(TranslationServiceType.deepSeek)
-            }.pickerStyle(.segmented).labelsHidden().disabled(viewModel.isTranslating)
+            SettingsSegmentedPicker(
+                selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService),
+                options: [
+                    SettingsPickerOption(TranslationServiceType.apple, "Apple"),
+                    SettingsPickerOption(TranslationServiceType.google, "Google"),
+                    SettingsPickerOption(TranslationServiceType.deepSeek, L10n.tr("AI 模型")),
+                ],
+                compact: true
+            )
+            .disabled(viewModel.isTranslating)
             if viewModel.translationServiceType == .deepSeek {
                 AIConfiguredModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
                     Task { await viewModel.selectProvider(value) }
@@ -62,14 +67,22 @@ struct TranslationPanelView: View {
 
     private var languageBar: some View {
         HStack(spacing: 12) {
-            Picker(L10n.tr("源语言"), selection: $viewModel.sourceLanguage) {
-                ForEach(TranslationLanguage.sourceOptions) { Text(L10n.tr($0.displayName)).tag($0) }
-            }.labelsHidden().frame(maxWidth: .infinity)
+            SettingsDropdownPicker(
+                selection: $viewModel.sourceLanguage,
+                options: TranslationLanguage.sourceOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
+                width: nil,
+                compact: true
+            )
+            .frame(maxWidth: .infinity)
             FeaturePanelIconButton(icon: "arrow.left.arrow.right", title: L10n.tr("交换原文与译文")) { viewModel.swapLanguages() }
                 .disabled(viewModel.sourceLanguage == .auto || viewModel.translatedText.isEmpty || viewModel.isTranslating)
-            Picker(L10n.tr("目标语言"), selection: $viewModel.targetLanguage) {
-                ForEach(TranslationLanguage.targetOptions) { Text(L10n.tr($0.displayName)).tag($0) }
-            }.labelsHidden().frame(maxWidth: .infinity)
+            SettingsDropdownPicker(
+                selection: $viewModel.targetLanguage,
+                options: TranslationLanguage.targetOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
+                width: nil,
+                compact: true
+            )
+            .frame(maxWidth: .infinity)
         }.controlSize(.regular).disabled(viewModel.isTranslating)
     }
 

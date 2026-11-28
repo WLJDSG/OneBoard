@@ -20,6 +20,11 @@ public enum BasicInteractionRuntime {
         withExtendedLifetime(session) { app.run() }
         return true
     }
+
+    /// 截图子进程缺少屏幕录制权限时交由宿主主进程弹出权限引导，确保重启接管与权限刷新生效。
+    @MainActor static func requestScreenRecordingFromHost() {
+        InteractionRuntimeSession.sendToHost(.init(command: "requestScreenRecording"))
+    }
 }
 
 struct InteractionRuntimeMessage: Codable {
@@ -147,6 +152,10 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         NSApp.terminate(nil)
     }
 
+    static func sendToHost(_ message: InteractionRuntimeMessage) {
+        reply(message)
+    }
+
     private static func reply(_ message: InteractionRuntimeMessage) {
         guard let line = message.line() else { return }
         var data = Data(InteractionRuntimePipe.outputPrefix.utf8)
@@ -177,6 +186,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     private var stopped = false
     private var failures: [BasicInteractionRuntime.Role: [TimeInterval]] = [:]
     private var appearanceObserver: NSObjectProtocol?
+    private var permissionObservers: [NSObjectProtocol] = []
+    private var lastKnownScreenRecordingPermission = PermissionManager.shared.hasScreenRecordingPermission
     var screenshotReady: Bool { children[.screenshot]?.ready == true }
 
     private init() {
@@ -184,6 +195,22 @@ final class InteractionRuntimePipe: @unchecked Sendable {
             object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.syncAppearance() }
             }
+        for name in [Notification.Name.permissionFlowCompleted, .systemCapabilityStatusDidChange, NSApplication.didBecomeActiveNotification] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshScreenshotRuntimeAfterPermissionChange() }
+            }
+            permissionObservers.append(observer)
+        }
+    }
+
+    private func refreshScreenshotRuntimeAfterPermissionChange() {
+        let granted = PermissionManager.shared.hasScreenRecordingPermission
+        let becameGranted = !lastKnownScreenRecordingPermission && granted
+        lastKnownScreenRecordingPermission = granted
+        guard becameGranted, children[.screenshot] != nil else { return }
+        // 屏幕录制授权变更后重启截图子进程，避免子进程沿用启动时的旧 TCC 缓存。
+        stop(.screenshot)
+        start(.screenshot)
     }
 
     private func syncAppearance() {
@@ -242,6 +269,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         stopped = true
         if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
         appearanceObserver = nil
+        permissionObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        permissionObservers.removeAll()
         stop(.scroll); stop(.screenshot)
     }
 
@@ -286,6 +315,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                     OptionHoldBindingsPanel.shared.shortcutTriggered()
                 } else if message.command == "settings", role == .screenshot {
                     SettingsWindowManager.shared.show()
+                } else if message.command == "requestScreenRecording", role == .screenshot {
+                    PermissionManager.shared.promptScreenRecordingPermission()
                 } else if message.command == "quit", role == .screenshot {
                     AppDelegate.shared?.requestTermination()
                 }

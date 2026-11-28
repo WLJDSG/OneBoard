@@ -5,22 +5,31 @@ struct TodoSlidePanelView: View {
     @ObservedObject var viewModel = TodoListViewModel.shared
     @State private var newTodoText = ""
     @State private var newTodoPriority: Priority = .medium
+    @State private var selectedGroupKey: String? = nil
     @State private var showHistory = false
     @State private var isPinned: Bool = TodoSlidePanelWindowManager.shared.pinned
     @FocusState private var isNewTodoFocused: Bool
 
     var body: some View {
+        let groups = TodoListGroupSummary.extract(from: viewModel.activeItems)
+        let effectiveGroupKey = groups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
+        let visibleItems = filteredItems(viewModel.activeItems, groupKey: effectiveGroupKey)
         VStack(spacing: 0) {
             header
             summary.padding(.horizontal, 20).padding(.bottom, 16)
-            searchBar.padding(.horizontal, 16).padding(.bottom, 12)
+            searchBar.padding(.horizontal, 16).padding(.bottom, groups.count >= 2 ? 10 : 12)
+            if groups.count >= 2 {
+                TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
             HStack {
                 Text(viewModel.isSearching ? L10n.tr("搜索结果") : L10n.tr("待完成")).font(.system(size: 11, weight: .semibold))
                 Spacer()
-                Text(L10n.format("%@ 项", String(describing: viewModel.activeItems.count))).monospacedDigit().font(.system(size: 11))
+                Text(L10n.format("%@ 项", String(describing: visibleItems.count))).monospacedDigit().font(.system(size: 11))
             }.foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 6)
-            todoList
-            composer.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
+            todoList(visibleItems, canMove: effectiveGroupKey == nil)
+            composer(groups: groups, activeGroupKey: effectiveGroupKey).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
             bottomBar
         }
         .frame(width: TodoSlidePanelWindowManager.panelSize.width, height: TodoSlidePanelWindowManager.panelSize.height)
@@ -75,14 +84,17 @@ struct TodoSlidePanelView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
     }
 
-    private var todoList: some View {
-        Group {
-            if viewModel.activeItems.isEmpty {
+    private func todoList(_ items: [TodoItem], canMove: Bool) -> some View {
+        let onMoveHandler: ((IndexSet, Int) -> Void)? = canMove ? { source, destination in
+            viewModel.moveItem(from: source, to: destination)
+        } : nil
+        return Group {
+            if items.isEmpty {
                 FeatureEmptyState(title: viewModel.isSearching ? L10n.tr("没有匹配的待办") : L10n.tr("暂时没有待办"),
                     subtitle: viewModel.isSearching ? L10n.tr("换个关键词试试") : L10n.tr("在下方写下接下来要做的事"), icon: "checkmark.circle")
             } else {
                 List {
-                    ForEach(sortedItems(viewModel.activeItems)) { item in
+                    ForEach(sortedItems(items)) { item in
                         TodoRowView(item: item,
                             isFadingOut: viewModel.fadingOutIds.contains(item.id ?? 0),
                             isCompleting: viewModel.fadingOutIds.contains(item.id ?? 0),
@@ -93,17 +105,19 @@ struct TodoSlidePanelView: View {
                             onEditingChange: { TodoSlidePanelWindowManager.shared.setEditing($0) })
                         .padding(.horizontal, 12).padding(.vertical, 3)
                         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-                    }.onMove(perform: viewModel.moveItem)
+                    }.onMove(perform: onMoveHandler)
                 }.listStyle(.plain).scrollContentBackground(.hidden)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func composer(groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
+        let activeGroup = activeGroupKey.flatMap { key in groups.first(where: { $0.key == key && $0.listIdentifier != nil }) }
+        return VStack(alignment: .leading, spacing: 10) {
             TextField(L10n.tr("添加一件待办…"), text: $newTodoText)
                 .textFieldStyle(.plain).font(.system(size: 13))
-                .focused($isNewTodoFocused).onSubmit(submitNewTodo)
+                .focused($isNewTodoFocused)
+                .onSubmit { submitNewTodo(targetGroup: activeGroup) }
             HStack {
                 Menu {
                     ForEach(Priority.allCases, id: \.self) { priority in
@@ -113,8 +127,17 @@ struct TodoSlidePanelView: View {
                     Label(L10n.format("%@优先级", String(describing: newTodoPriority.displayName)), systemImage: "flag")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }.menuStyle(.borderlessButton).fixedSize()
+                if let activeGroup {
+                    HStack(spacing: 4) {
+                        Circle().fill(activeGroup.color).frame(width: 6, height: 6)
+                        Text(activeGroup.title).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(FeaturePalette.secondary.opacity(0.08), in: Capsule())
+                }
                 Spacer()
-                Button(action: submitNewTodo) { Label(L10n.tr("添加"), systemImage: "plus") }
+                Button { submitNewTodo(targetGroup: activeGroup) } label: { Label(L10n.tr("添加"), systemImage: "plus") }
                     .buttonStyle(SettingsActionStyle(prominent: true))
                     .disabled(newTodoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -135,6 +158,11 @@ struct TodoSlidePanelView: View {
             .sheet(isPresented: $showHistory) { TodoHistoryView() }
     }
 
+    private func filteredItems(_ items: [TodoItem], groupKey: String?) -> [TodoItem] {
+        guard let groupKey else { return items }
+        return items.filter { $0.groupKey == groupKey }
+    }
+
     private func sortedItems(_ items: [TodoItem]) -> [TodoItem] {
         items.sorted { a, b in
             if a.isOverdue != b.isOverdue { return a.isOverdue }
@@ -148,10 +176,17 @@ struct TodoSlidePanelView: View {
         isNewTodoFocused = true
     }
 
-    private func submitNewTodo() {
+    private func submitNewTodo(targetGroup: TodoListGroupSummary? = nil) {
         let trimmed = newTodoText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        viewModel.addTodo(text: trimmed, priority: newTodoPriority, showsFeedback: true)
+        viewModel.addTodo(
+            text: trimmed,
+            priority: newTodoPriority,
+            listIdentifier: targetGroup?.listIdentifier,
+            listName: targetGroup?.listIdentifier != nil ? targetGroup?.title : nil,
+            listColorHex: targetGroup?.colorHex,
+            showsFeedback: true
+        )
         newTodoText = ""
         newTodoPriority = .medium
         TodoSlidePanelWindowManager.shared.suppressRetract(for: 3.0)

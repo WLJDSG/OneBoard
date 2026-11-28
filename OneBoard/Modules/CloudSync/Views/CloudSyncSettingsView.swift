@@ -9,43 +9,89 @@ struct CloudSyncSettingsView: View {
     private func setEnabled(_ value: Bool) {
         connectionError = nil
         guard value && !FolderAccessStore().hasRecord(.iCloud) else { viewModel.setEnabled(value); return }
+        chooseBackupFolder {
+            viewModel.setEnabled(true)
+        }
+    }
+
+    private func chooseBackupFolder(onConnected: @escaping () -> Void = {}) {
+        connectionError = nil
         FolderAuthorization.choose(.iCloud) { result in
             switch result {
-            case .success(let connected): if connected { viewModel.setEnabled(true) }
-            case .failure(let error): connectionError = error.localizedDescription
+            case .success(let connected):
+                if connected {
+                    viewModel.folderAuthorizationDidChange()
+                    onConnected()
+                }
+            case .failure(let error):
+                connectionError = error.localizedDescription
             }
         }
     }
 
     var body: some View {
+        let hasFolder = viewModel.backupFolderDisplayPath != nil
         SettingsForm {
             Section {
-                Toggle(L10n.tr("自动备份 OneBoard 配置到 iCloud"), isOn: Binding(get: { enabled }, set: { setEnabled($0) }))
-                FolderAuthorizationView(kinds: [.iCloud])
-                LabeledContent(L10n.tr("备份位置"), value: "iCloud Drive / app / oneboard")
-                Text(viewModel.statusMessage).font(.callout).foregroundStyle(.secondary)
-                if let date = viewModel.lastSync { Text(L10n.format("最近备份：%@", String(describing: date.formatted()))).font(.caption).foregroundStyle(.secondary) }
-                HStack {
-                    Button(L10n.tr("立即备份")) { viewModel.syncNow() }.disabled(!enabled || viewModel.isSyncing)
-                    Button(L10n.tr("从备份恢复")) { confirmRestore = true }.disabled(viewModel.isSyncing)
-                    Button(L10n.tr("打开备份文件夹")) { viewModel.revealBackup() }
+                Toggle(L10n.tr("自动备份到 iCloud"), isOn: Binding(get: { enabled }, set: { setEnabled($0) }))
+
+                LabeledContent(L10n.tr("备份文件夹")) {
+                    HStack(spacing: 8) {
+                        Text(viewModel.backupFolderDisplayPath ?? L10n.tr("未选择"))
+                            .font(.callout)
+                            .foregroundStyle(hasFolder ? .primary : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button(L10n.tr(hasFolder ? "更改" : "选择")) { chooseBackupFolder() }
+                        if hasFolder {
+                            Button { viewModel.revealBackup() } label: {
+                                Image(systemName: "folder").frame(width: 16, height: 16)
+                            }
+                            .help(L10n.tr("打开备份文件夹"))
+                            Button(L10n.tr("断开")) {
+                                connectionError = nil
+                                viewModel.disconnectBackupFolder()
+                            }
+                        }
+                    }
+                    .buttonStyle(SettingsActionStyle())
                 }
-                if let connectionError { Text(connectionError).font(.caption).foregroundStyle(.red) }
-            } footer: { Text(L10n.tr("配置变更后自动备份，包含 API Key 和账号凭据，以明文保存。")) }
+
+                HStack(spacing: 10) {
+                    Button(L10n.tr("立即备份")) { viewModel.syncNow() }
+                        .disabled(!enabled || viewModel.isSyncing)
+                    Button(L10n.tr("从备份恢复")) { confirmRestore = true }
+                        .disabled(viewModel.isSyncing)
+                    Spacer()
+                    if viewModel.isSyncing {
+                        ProgressView().controlSize(.small)
+                    } else if let date = viewModel.lastSync {
+                        Text(L10n.format("最近备份：%@", String(describing: date.formatted())))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(SettingsActionStyle())
+
+                if let error = connectionError ?? viewModel.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
         }
         .confirmationDialog(L10n.tr("用 iCloud 备份恢复配置？当前对应配置将被替换。"), isPresented: $confirmRestore) {
             Button(L10n.tr("恢复配置")) {
-                if FolderAccessStore().hasRecord(.iCloud) { viewModel.restoreBackup() }
-                else {
-                    FolderAuthorization.choose(.iCloud) { result in
-                        switch result {
-                        case .success(let connected): if connected { viewModel.restoreBackup() }
-                        case .failure(let error): connectionError = error.localizedDescription
-                        }
+                if FolderAccessStore().hasRecord(.iCloud) {
+                    viewModel.restoreBackup()
+                } else {
+                    chooseBackupFolder {
+                        viewModel.restoreBackup()
                     }
                 }
             }
         }
-        .onAppear { viewModel.startIfEnabled() }
+        .onAppear {
+            viewModel.refreshBackupFolderDisplay()
+            viewModel.startIfEnabled()
+        }
     }
 }

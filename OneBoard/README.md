@@ -11,6 +11,7 @@
 | [Shared](Shared/README.md) | 权限、快捷键、浮窗、Finder 请求等跨模块系统协调 |
 | [CryptoBridge](CryptoBridge/README.md) | Swift 调用静态密码库的 C 接口 |
 | [FinderSync](FinderSync/README.md) | Finder 独立扩展及菜单请求 |
+| [FolderPreviewExtension](FolderPreviewExtension/README.md) | 文件夹 Quick Look 预览、目录导航和文件检查 |
 | [Resources](Resources/README.md) | 主应用图标、权限、隐私与系统声明 |
 | [Tests](Tests/README.md) | 宿主回归测试 |
 | [Package.swift](Package.swift) | SwiftPM 目标、编译范围和依赖声明 |
@@ -25,7 +26,7 @@
 - [菜单栏引擎](Modules/MenuBarOrganizer/Engine/ONEBOARD-INTEGRATION.md)：Xcode 构建 Bundle 与 XPC 服务，宿主通过 MenuBarOrganizerHost 接入。
 - [模型代理](Modules/AIModels/ProxyRuntime/README.md)：Cargo 构建 Rust 可执行程序，宿主通过 AIProxyRuntime 管理子进程。
 
-FinderSync 由打包脚本构建为独立扩展。以上独立组件都不会作为 OneBoardKit 源码重复编译。
+FinderSync 和 FolderPreviewExtension 由打包脚本构建为独立扩展。以上独立组件都不会作为 OneBoardKit 源码重复编译。
 
 ## 新代码放在哪里
 

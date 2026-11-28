@@ -7,6 +7,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isTerminating = false
     private var userRequestedTermination = false
     private var configurationSyncObserver: NSObjectProtocol?
+    private var notificationCapabilityObserver: NSObjectProtocol?
+    // 重装监控：拖拽替换 /Applications 里的 OneBoard.app 不会终止旧进程，
+    // 菜单栏图标和功能会一直是旧版本。定期对比磁盘上的 Info.plist，
+    // 发现被替换后提示用户一键重启到新版本。
+    private var launchedBundleVersion: String?
+    private var reinstallWatchdogTimer: Timer?
+    private var didPromptReinstallRestart = false
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         // 尽早设置 activation policy，避免 SwiftUI App 初始化覆盖
@@ -40,16 +47,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = GatewayProfileStore.shared.initializeDefaultsIfNeeded()
         Task { @MainActor in
             _ = CodexAccountViewModel.shared
+            _ = GeminiAccountViewModel.shared
             AIModelSwitcherViewModel.shared.resumeProxyIfNeeded()
+            AppleRemindersSyncService.shared.startObserving {
+                await TodoListViewModel.shared.syncWithAppleReminders()
+            }
+            AppleCalendarSyncService.shared.startObserving()
+            await TodoListViewModel.shared.syncWithAppleReminders()
         }
         setupDefaultSettings()
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 AIModelSwitcherViewModel.shared.reload()
                 CodexAccountViewModel.shared.refreshState()
+                GeminiAccountViewModel.shared.refreshState()
                 MenuBarManager.shared.updateCalendarStatusItemVisibility()
                 MenuBarManager.shared.updateMacStatusItemVisibility()
                 QuickLaunchBindings.register()
+                TodoReminderService.shared.cancelDisabledTodoReminders()
+                await TodoListViewModel.shared.rescheduleActiveReminders()
+            }
+        }
+        notificationCapabilityObserver = NotificationCenter.default.addObserver(forName: .systemCapabilityStatusDidChange, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                TodoReminderService.shared.cancelDisabledTodoReminders()
+                await TodoListViewModel.shared.rescheduleActiveReminders()
             }
         }
         Task { @MainActor in CloudSyncViewModel.shared.startIfEnabled() }
@@ -82,7 +104,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        startReinstallWatchdog()
+
         print("[AppDelegate] OneBoard 启动完成")
+    }
+
+    // MARK: - 重装后版本漂移监控
+
+    private func startReinstallWatchdog() {
+        launchedBundleVersion = Self.onDiskBundleVersion()
+        reinstallWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkReinstallVersionDrift() }
+        }
+    }
+
+    /// 直接读取磁盘上的 Info.plist，绕过 Bundle 的启动期缓存。
+    private static func onDiskBundleVersion() -> String? {
+        let url = URL(fileURLWithPath: Bundle.main.bundlePath)
+            .appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        let short = plist["CFBundleShortVersionString"] as? String ?? ""
+        let build = plist["CFBundleVersion"] as? String ?? ""
+        return "\(short)|\(build)"
+    }
+
+    private func checkReinstallVersionDrift() {
+        guard !isTerminating, !didPromptReinstallRestart, !userRequestedTermination else { return }
+        guard let launched = launchedBundleVersion else { return }
+        guard let current = Self.onDiskBundleVersion() else { return }
+        guard current != launched else { return }
+        didPromptReinstallRestart = true
+        let alert = NSAlert()
+        alert.messageText = L10n.tr("OneBoard 已更新")
+        alert.informativeText = L10n.tr("检测到应用已被替换为新版本。重启 OneBoard 后，菜单栏图标和新功能才会生效。")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: L10n.tr("立即重启"))
+        alert.addButton(withTitle: L10n.tr("稍后"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            scheduleRelaunch()
+            requestTermination()
+        }
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -115,10 +178,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         BasicInteractionHost.shared.stopAll()
-        MenuBarOrganizerHost.shared.stop()
         MouseScrollService.shared.stop()
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
+        if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }
         PasteboardMonitor.shared.stop()
         DragDetector.shared.stop()
         print("[AppDelegate] OneBoard 已退出")
@@ -174,19 +237,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "退出 OneBoard",
+            title: L10n.tr("退出 OneBoard"),
             action: #selector(handleQuitFromMainMenu),
             keyEquivalent: "q"
         )
         quitItem.target = self
         appMenu.addItem(quitItem)
 
-        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
-        let editMenu = NSMenu(title: "编辑")
+        let editItem = NSMenuItem(title: L10n.tr("编辑"), action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: L10n.tr("编辑"))
         for (title, action, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"),
                                      ("复制", "copy:", "c"), ("粘贴", "paste:", "v"),
                                      ("全选", "selectAll:", "a")] {
-            editMenu.addItem(NSMenuItem(title: title, action: NSSelectorFromString(action), keyEquivalent: key))
+            editMenu.addItem(NSMenuItem(title: L10n.tr(title), action: NSSelectorFromString(action), keyEquivalent: key))
         }
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)

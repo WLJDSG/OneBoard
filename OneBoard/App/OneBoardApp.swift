@@ -12,8 +12,11 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case hotkeys
     case gateway
     case aiModels
+    case aiAccounts
     case claudeAccounts
     case codexAccounts
+    case geminiAccounts
+    case deepseekAccounts
     case recognition
     case translation
     case files
@@ -21,7 +24,6 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case calendar
     case mouseScrolling
     case macStatus
-    case menuBarOrganizer
     case iCloud
     case about
 
@@ -34,16 +36,18 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .authorization: return L10n.tr("授权")
         case .hotkeys: return L10n.tr("快捷键")
         case .gateway: return L10n.tr("网关")
-        case .aiModels: return L10n.tr("AI 模型")
+        case .aiModels: return L10n.tr("AI 服务")
+        case .aiAccounts: return L10n.tr("账号与额度")
         case .claudeAccounts: return L10n.tr("Claude Code 账号")
         case .codexAccounts: return L10n.tr("Codex 账号")
+        case .geminiAccounts: return L10n.tr("Gemini 账号")
+        case .deepseekAccounts: return L10n.tr("DeepSeek 账号")
         case .recognition: return L10n.tr("文字识别")
         case .translation: return L10n.tr("翻译")
         case .files: return L10n.tr("文件与 Finder")
         case .todo: return L10n.tr("待办")
         case .mouseScrolling: return L10n.tr("鼠标滚动")
         case .calendar: return L10n.tr("日历")
-        case .menuBarOrganizer: return L10n.tr("菜单栏管理")
         case .macStatus: return L10n.tr("Mac 状态")
         case .iCloud: return L10n.tr("iCloud 同步")
         case .about: return L10n.tr("关于")
@@ -57,16 +61,18 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .authorization: return L10n.tr("管理系统权限与扩展能力。")
         case .hotkeys: return L10n.tr("让常用操作，始终触手可及。")
         case .gateway: return L10n.tr("查看网络状态，快速切换连接配置。")
-        case .aiModels: return L10n.tr("连接你的模型供应商，掌握额度与用量。")
+        case .aiModels: return L10n.tr("管理模型供应商，切换 Codex / Claude Code 底层模型，并为翻译、文字识别和文本助手分配模型。")
+        case .aiAccounts: return L10n.tr("统一管理各平台账号登录态、订阅方案与实时剩余额度。")
         case .claudeAccounts: return L10n.tr("管理官方登录、切换账号与重新授权。")
         case .codexAccounts: return L10n.tr("统一管理账号、订阅和可用额度。")
+        case .geminiAccounts: return L10n.tr("管理 Google 授权、订阅方案和模型额度。")
+        case .deepseekAccounts: return L10n.tr("管理 DeepSeek API Key，实时查看账户余额与可用状态。")
         case .recognition: return L10n.tr("选择文字识别服务和默认识别语言。")
         case .translation: return L10n.tr("设置默认翻译服务、API Key 和语言。")
         case .files: return L10n.tr("暂存常用文件，配置 Finder 右键新建类型。")
         case .todo: return L10n.tr("管理待办提醒、历史保留和面板收起行为。")
         case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
-        case .menuBarOrganizer: return L10n.tr("选择常驻图标和展开栏样式。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
@@ -76,23 +82,50 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .appSettings: return "slider.horizontal.3"
-        case .general: return "doc.on.clipboard"
-        case .authorization: return "lock.shield"
-        case .hotkeys: return "keyboard"
+        case .general: return "doc.on.clipboard.fill"
+        case .authorization: return "lock.shield.fill"
+        case .hotkeys: return "keyboard.fill"
         case .gateway: return "network"
-        case .aiModels: return "point.3.connected.trianglepath.dotted"
-        case .claudeAccounts: return "person.crop.rectangle.stack"
-        case .codexAccounts: return "person.2"
+        case .aiModels: return "cpu"
+        case .aiAccounts: return "person.2.badge.key.fill"
+        case .claudeAccounts: return "bubble.left.and.text.bubble.right.fill"
+        case .codexAccounts: return "terminal.fill"
+        case .geminiAccounts: return "sparkles"
+        case .deepseekAccounts: return "creditcard.fill"
         case .recognition: return "text.viewfinder"
-        case .translation: return "globe"
-        case .files: return "tray.full"
+        case .translation: return "character.bubble.fill"
+        case .files: return "tray.full.fill"
         case .todo: return "checklist"
-        case .mouseScrolling: return "computermouse"
+        case .mouseScrolling: return "computermouse.fill"
         case .calendar: return "calendar"
-        case .menuBarOrganizer: return "menubar.rectangle"
-        case .macStatus: return "gauge.with.dots.needle.50percent"
-        case .iCloud: return "icloud"
-        case .about: return "info.circle"
+        case .macStatus: return "cpu.fill"
+        case .iCloud: return "icloud.fill"
+        case .about: return "info.circle.fill"
+        }
+    }
+
+    var iconColor: Color {
+        switch self {
+        case .general: return .indigo
+        case .recognition: return .blue
+        case .translation: return .teal
+        case .todo: return .green
+        case .calendar: return .red
+        case .files: return .orange
+        case .mouseScrolling: return .blue
+        case .macStatus: return .purple
+        case .gateway: return .cyan
+        case .aiModels: return .indigo
+        case .aiAccounts: return .blue
+        case .codexAccounts: return .green
+        case .claudeAccounts: return .orange
+        case .geminiAccounts: return .blue
+        case .deepseekAccounts: return .cyan
+        case .appSettings: return .gray
+        case .hotkeys: return .purple
+        case .authorization: return .blue
+        case .iCloud: return .cyan
+        case .about: return .gray
         }
     }
 }
@@ -109,7 +142,24 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public func show(selectedTab: SettingsTab = .general) {
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
-        UserDefaults.standard.set(selectedTab.rawValue, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
+        let resolvedTab: SettingsTab
+        switch selectedTab {
+        case .codexAccounts:
+            UserDefaults.standard.set(AIAccountPlatform.codex.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            resolvedTab = .aiAccounts
+        case .claudeAccounts:
+            UserDefaults.standard.set(AIAccountPlatform.claude.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            resolvedTab = .aiAccounts
+        case .geminiAccounts:
+            UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            resolvedTab = .aiAccounts
+        case .deepseekAccounts:
+            UserDefaults.standard.set(AIAccountPlatform.deepseek.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            resolvedTab = .aiAccounts
+        default:
+            resolvedTab = selectedTab
+        }
+        UserDefaults.standard.set(resolvedTab.rawValue, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
 
         if let window {
             window.center()
@@ -142,6 +192,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     }
 
     public func bringToFront() {
+        // 测试等无 AppKit 运行环境时跳过，避免访问未初始化的 NSApp 崩溃。
+        guard NSApp != nil else { return }
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
@@ -160,15 +212,12 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var retentionDays = Constants.defaultRetentionDays
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.general.rawValue
     @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
-    @AppStorage(Constants.UserDefaultsKeys.translationServiceType) private var translationServiceType = "apple"
     @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
-    @AppStorage(ConfiguredAITranslationService.selectionKey) private var translationProviderID = ""
-    @ObservedObject private var aiProviders = AIModelSwitcherViewModel.shared
-    @AppStorage(Constants.UserDefaultsKeys.translationSourceLanguage) private var sourceLanguage = ""
-    @AppStorage(Constants.UserDefaultsKeys.translationTargetLanguage) private var targetLanguage = "en"
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @StateObject private var gatewayViewModel = GatewayViewModel.shared
+    @Namespace private var sidebarNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -178,17 +227,12 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.general, .recognition, .translation, .todo, .calendar, .files])
-                        navigationGroup(L10n.tr("系统增强"), tabs: [.menuBarOrganizer, .mouseScrolling, .macStatus, .gateway])
-                        navigationGroup(L10n.tr("模型与账号"), tabs: [.aiModels, .codexAccounts, .claudeAccounts])
+                        navigationGroup(L10n.tr("系统增强"), tabs: [.mouseScrolling, .macStatus, .gateway])
+                        navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
                     }
                 }.scrollIndicators(.hidden)
                 Spacer(minLength: 12)
-                HStack(spacing: 6) {
-                    Image(systemName: "command").font(.system(size: 11))
-                    Text("OneBoard for macOS").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }.padding(12)
             }
             .padding(14)
             .padding(.top, 14)
@@ -199,30 +243,18 @@ struct SettingsView: View {
             .padding(.bottom, 18)
 
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(selectedSettingsTab.title)
-                            .font(.system(size: 24, weight: .semibold))
-                        if selectedSettingsTab == .menuBarOrganizer {
-                            Text("隐藏不常用的图标，让菜单栏更清爽")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                    }
+                HStack(alignment: .center, spacing: 12) {
+                    SettingsBadgeIcon(symbol: selectedSettingsTab.systemImage, color: selectedSettingsTab.iconColor, size: 28)
+                    Text(selectedSettingsTab.title)
+                        .font(.system(size: 24, weight: .semibold))
                     Spacer()
-                    if selectedSettingsTab == .menuBarOrganizer {
-                        MenuBarOrganizerEnableControl()
-                    } else {
-                    Image(systemName: selectedSettingsTab.systemImage)
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(SettingsPalette.accent)
-                        .frame(width: 40, height: 40)
-                    }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 22)
-                .padding(.bottom, 22)
+                .padding(.bottom, 20)
 
                 selectedSettingsContent
+                    .id(selectedSettingsTab)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .padding(.trailing, 10)
@@ -241,7 +273,7 @@ struct SettingsView: View {
     }
 
     private var selectedSettingsTab: SettingsTab {
-        SettingsTab(rawValue: selectedTabRawValue) ?? .general
+        selectedTabRawValue == "folderPreview" ? .authorization : SettingsTab(rawValue: selectedTabRawValue) ?? .general
     }
 
     private func navigationGroup(_ title: String, tabs: [SettingsTab]) -> some View {
@@ -249,8 +281,10 @@ struct SettingsView: View {
             Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
             ForEach(tabs) { tab in
-                SettingsNavigationItem(tab: tab, selected: tab == selectedSettingsTab) {
-                    selectedTabRawValue = tab.rawValue
+                SettingsNavigationItem(tab: tab, selected: tab == selectedSettingsTab, namespace: sidebarNamespace) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                        selectedTabRawValue = tab.rawValue
+                    }
                 }
             }
         }
@@ -271,10 +305,8 @@ struct SettingsView: View {
             GatewaySettingsView()
         case .aiModels:
             AIModelSettingsView()
-        case .codexAccounts:
-            CodexAccountSettingsView()
-        case .claudeAccounts:
-            ClaudeAccountSettingsView()
+        case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
+            AIAccountsHubView()
         case .recognition:
             ocrSettings
         case .translation:
@@ -287,8 +319,6 @@ struct SettingsView: View {
             MouseScrollSettingsView()
         case .calendar:
             CalendarSettingsView()
-        case .menuBarOrganizer:
-            MenuBarOrganizerHostSettingsView()
         case .macStatus:
             MacStatusSettingsView()
         case .iCloud:
@@ -301,80 +331,72 @@ struct SettingsView: View {
     private var generalSettings: some View {
         SettingsForm {
             Section {
-                HStack {
-                    settingsDescription(L10n.tr("历史记录容量"), subtitle: L10n.tr("设置剪贴板最多保留的记录数量"), icon: "square.stack")
-                    Spacer()
-                    Picker(L10n.tr("最大记录条数"), selection: $maxItems) { Text(L10n.tr("100 条")).tag(100); Text(L10n.tr("200 条（默认）")).tag(200); Text(L10n.tr("500 条")).tag(500); Text(L10n.tr("1000 条")).tag(1000) }
-                        .labelsHidden().frame(width: 170)
-                }
-                HStack {
-                    settingsDescription(L10n.tr("保留时长"), subtitle: L10n.tr("过期记录会自动清理，保持工作空间轻盈"), icon: "clock")
-                    Spacer()
-                    Picker(L10n.tr("保留天数"), selection: $retentionDays) { Text(L10n.tr("7 天")).tag(7); Text(L10n.tr("14 天")).tag(14); Text(L10n.tr("30 天（默认）")).tag(30); Text(L10n.tr("90 天")).tag(90); Text(L10n.tr("永久")).tag(-1) }
-                        .labelsHidden().frame(width: 170)
-                }
-            } header: { Text(L10n.tr("剪贴板设置")) }
+                SettingsDropdownPicker(
+                    title: L10n.tr("历史记录容量"),
+                    selection: $maxItems,
+                    options: [
+                        SettingsPickerOption(100, L10n.tr("100 条")),
+                        SettingsPickerOption(200, L10n.tr("200 条（默认）")),
+                        SettingsPickerOption(500, L10n.tr("500 条")),
+                        SettingsPickerOption(1000, L10n.tr("1000 条")),
+                    ]
+                )
+                SettingsDropdownPicker(
+                    title: L10n.tr("保留时长"),
+                    selection: $retentionDays,
+                    options: [
+                        SettingsPickerOption(7, L10n.tr("7 天")),
+                        SettingsPickerOption(14, L10n.tr("14 天")),
+                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
+                        SettingsPickerOption(90, L10n.tr("90 天")),
+                        SettingsPickerOption(-1, L10n.tr("永久")),
+                    ]
+                )
+            }
         }
     }
 
     private var authorizationSettings: some View {
         SettingsForm {
             Section {
-                permissionRow(title: L10n.tr("辅助功能"), icon: "accessibility", description: L10n.tr("用于自动粘贴、读取选中文字、全局交互"), isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .accessibility) })
-                permissionRow(title: L10n.tr("屏幕录制"), icon: "record.circle", description: L10n.tr("用于截图、OCR 和截图翻译"), isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .screenRecording) })
-                permissionRow(title: L10n.tr("通知"), icon: "bell", description: L10n.tr("用于待办事项到期提醒"), isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
+                permissionRow(title: L10n.tr("辅助功能"), icon: "accessibility", iconColor: .blue, description: "", isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .accessibility) })
+                permissionRow(title: L10n.tr("屏幕录制"), icon: "record.circle", iconColor: .indigo, description: "", isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .screenRecording) })
+                permissionRow(title: L10n.tr("通知"), icon: "bell.fill", iconColor: .red, description: "", isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
+                permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
+                permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
+                systemCapabilityRow(.fullDiskAccess, iconColor: .gray)
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {
-                AuthorizationRow(title: "完全磁盘访问权限", icon: "internaldrive", detail: "可选，用于访问受保护文件；开启后需重启应用。", status: "系统管理") {
-                    Button(L10n.tr("管理")) { PermissionManager.shared.openFullDiskAccessSettings() }
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } label: {
-                        Image(systemName: "folder").frame(width: 16, height: 16)
-                    }.help(L10n.tr("在 Finder 中显示 OneBoard"))
-                }
-                FolderAuthorizationView()
-                DisclosureGroup(L10n.tr("其他系统权限")) {
-                    ForEach([("文件与文件夹", "folder", "Privacy_FilesAndFolders"), ("App 管理", "app.badge", "Privacy_AppBundles"), ("本地网络", "network", "Privacy_LocalNetwork")], id: \.0) { title, icon, pane in
-                        AuthorizationRow(title: title, icon: icon, detail: "按实际操作由系统请求", status: "系统管理") {
-                            Button(L10n.tr("管理")) {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) { NSWorkspace.shared.open(url) }
-                            }
-                        }
-                    }
-                }
-            } header: { Text(L10n.tr("文件访问与其他授权")) }
-
-            Section {
-                Text(L10n.tr("网关与卸载操作会按需验证 Touch ID 或登录密码。"))
-                    .font(.callout).foregroundStyle(.secondary)
-                Button { selectedTabRawValue = SettingsTab.codexAccounts.rawValue } label: { Label(L10n.tr("Codex 账号"), systemImage: "person.2") }
-
-                Button(L10n.tr("管理 Claude Code 账号授权")) { selectedTabRawValue = SettingsTab.claudeAccounts.rawValue }
-                Button(L10n.tr("管理供应商 API Key")) { selectedTabRawValue = SettingsTab.aiModels.rawValue }
-            } header: { Text(L10n.tr("身份验证与服务授权")) }
-
-            Section {
-                capabilityRow(title: L10n.tr("网关安全 Helper"), description: L10n.tr("网关切换所需，安装时由系统验证"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
+                capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: L10n.tr("免密切换网关"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
                 Toggle(L10n.tr("开机自启"), isOn: Binding(get: { systemCapabilities.launchAtLoginEnabled }, set: { systemCapabilities.setLaunchAtLoginEnabled($0) }))
+                systemCapabilityRow(.finderExtension, iconColor: .blue)
+                FolderPreviewAuthorizationRow()
+                if let error = systemCapabilities.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
             } header: { Text(L10n.tr("系统能力")) }
+        }
+    }
 
-            Section {
-                Button(L10n.tr("打开 Finder 扩展设置")) {
-                    PermissionManager.shared.openFinderExtensionSetting()
-                }
-            } header: { Text(L10n.tr("Finder 扩展")) } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let m = systemCapabilities.errorMessage ?? systemCapabilities.statusMessage ?? gatewayViewModel.statusMessage { Text(m) }
-                    Text(L10n.tr("用于本地 Finder 右键新建文件；iCloud 桌面请用主菜单新建。"))
-                        .font(.caption).foregroundColor(SettingsPalette.muted)
-                }
-            }
+    private func systemCapabilityRow(_ capability: OneBoardSystemManagedCapability, iconColor: Color? = nil) -> some View {
+        systemCapabilityRow(capability, iconColor: iconColor) { EmptyView() }
+    }
+
+    private func systemCapabilityRow<Accessories: View>(
+        _ capability: OneBoardSystemManagedCapability,
+        iconColor: Color? = nil,
+        @ViewBuilder accessories: () -> Accessories
+    ) -> some View {
+        AuthorizationRow(title: capability.title, icon: capability.icon, iconColor: iconColor, detail: capability.detail, status: "系统管理") {
+            Button(L10n.tr("管理")) { PermissionManager.shared.openSystemCapability(capability) }
+            accessories()
         }
     }
 
     /// 按钮式权限行：状态 + 操作 分离
-    private func permissionRow(title: String, icon: String, description: String, isGranted: Bool, isRequesting: Bool, onRequest: @escaping () -> Void, onRevoke: @escaping () -> Void) -> some View {
-        AuthorizationRow(title: title, icon: icon, detail: description,
+    private func permissionRow(title: String, icon: String, iconColor: Color? = nil, description: String, isGranted: Bool, isRequesting: Bool, onRequest: @escaping () -> Void, onRevoke: @escaping () -> Void) -> some View {
+        AuthorizationRow(title: title, icon: icon, iconColor: iconColor, detail: description,
                          status: isGranted ? "已授权" : isRequesting ? "等待授权" : "未授权", connected: isGranted) {
             Button(L10n.tr(isGranted ? "管理" : "开启")) { isGranted ? onRevoke() : onRequest() }
                 .buttonStyle(SettingsActionStyle(prominent: !isGranted)).disabled(isRequesting)
@@ -382,8 +404,8 @@ struct SettingsView: View {
     }
 
     /// 系统能力行
-    private func capabilityRow(title: String, description: String, isGranted: Bool, onEnable: @escaping () -> Void, onDisable: @escaping () -> Void) -> some View {
-        AuthorizationRow(title: title, icon: "network", detail: description, status: isGranted ? "已安装" : "未安装", connected: isGranted) {
+    private func capabilityRow(title: String, iconColor: Color? = nil, description: String, isGranted: Bool, onEnable: @escaping () -> Void, onDisable: @escaping () -> Void) -> some View {
+        AuthorizationRow(title: title, icon: "network", iconColor: iconColor, detail: description, status: isGranted ? "已安装" : "未安装", connected: isGranted) {
             Button(L10n.tr(isGranted ? "卸载..." : "安装")) { isGranted ? onDisable() : onEnable() }
         }
     }
@@ -397,59 +419,33 @@ struct SettingsView: View {
     private var ocrSettings: some View {
         SettingsForm {
             Section {
-                LabeledContent(L10n.tr("OCR 服务")) {
-                    Picker(L10n.tr("OCR 服务"), selection: $ocrServiceType) { Text(L10n.tr("Apple Vision（离线免费）")).tag("apple"); Text(L10n.tr("AI 服务")).tag("third_party") }.labelsHidden().frame(width: 230)
-                }
+                SettingsDropdownPicker(
+                    title: L10n.tr("OCR 服务"),
+                    selection: $ocrServiceType,
+                    options: [
+                        SettingsPickerOption("apple", L10n.tr("Apple Vision（离线免费）")),
+                        SettingsPickerOption("third_party", L10n.tr("AI 服务")),
+                    ]
+                )
                 if ocrServiceType == "third_party" {
                     AIConfiguredModelPicker(selection: $ocrProviderID)
 
                 }
-                LabeledContent(L10n.tr("识别语言")) {
-                    Picker(L10n.tr("识别语言"), selection: Binding(get: { UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrLanguage) ?? "zh-Hans" }, set: { UserDefaults.standard.set($0, forKey: Constants.UserDefaultsKeys.ocrLanguage) })) {
-                    Text(L10n.tr("中文（简体）")).tag("zh-Hans"); Text(L10n.tr("中文（繁体）")).tag("zh-Hant"); Text(L10n.tr("英文")).tag("en-US"); Text(L10n.tr("日文")).tag("ja-JP"); Text(L10n.tr("韩文")).tag("ko-KR")
-                }.labelsHidden().frame(width: 230)
-                }
+                SettingsDropdownPicker(
+                    title: L10n.tr("识别语言"),
+                    selection: Binding(
+                        get: { UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrLanguage) ?? "zh-Hans" },
+                        set: { UserDefaults.standard.set($0, forKey: Constants.UserDefaultsKeys.ocrLanguage) }
+                    ),
+                    options: [
+                        SettingsPickerOption("zh-Hans", L10n.tr("中文（简体）")),
+                        SettingsPickerOption("zh-Hant", L10n.tr("中文（繁体）")),
+                        SettingsPickerOption("en-US", L10n.tr("英文")),
+                        SettingsPickerOption("ja-JP", L10n.tr("日文")),
+                        SettingsPickerOption("ko-KR", L10n.tr("韩文")),
+                    ]
+                )
             } header: { Text(L10n.tr("OCR 文字识别")) }
-        }
-    }
-
-    private var translationSettings: some View {
-        SettingsForm {
-            Section {
-                LabeledContent(L10n.tr("翻译服务")) {
-                    Picker(L10n.tr("翻译服务"), selection: translationServiceSelection) { ForEach(TranslationServiceType.allCases) { Text($0.settingsDisplayName).tag($0.rawValue) } }.labelsHidden().frame(width: 230)
-                }
-                if selectedTranslationServiceType.requiresAPIKey {
-                    AIConfiguredModelPicker(selection: $translationProviderID)
-                    Text(L10n.tr("复用 AI 模型页配置的连接、API Key 和默认模型；可在翻译窗口临时切换。"))
-                        .font(.caption).foregroundColor(SettingsPalette.muted)
-                }
-                LabeledContent(L10n.tr("源语言")) {
-                    Picker(L10n.tr("源语言"), selection: $sourceLanguage) { Text(L10n.tr("自动检测")).tag(""); Text(L10n.tr("英文")).tag("en"); Text(L10n.tr("中文（简体）")).tag("zh-Hans"); Text(L10n.tr("中文（繁体）")).tag("zh-Hant"); Text(L10n.tr("日文")).tag("ja"); Text(L10n.tr("韩文")).tag("ko"); Text(L10n.tr("法文")).tag("fr"); Text(L10n.tr("德文")).tag("de") }.labelsHidden().frame(width: 230)
-                }
-                LabeledContent(L10n.tr("目标语言")) {
-                    Picker(L10n.tr("目标语言"), selection: $targetLanguage) { Text(L10n.tr("英文")).tag("en"); Text(L10n.tr("中文（简体）")).tag("zh-Hans"); Text(L10n.tr("中文（繁体）")).tag("zh-Hant"); Text(L10n.tr("日文")).tag("ja"); Text(L10n.tr("韩文")).tag("ko"); Text(L10n.tr("法文")).tag("fr"); Text(L10n.tr("德文")).tag("de") }.labelsHidden().frame(width: 230)
-                }
-            } header: { Text(L10n.tr("翻译")) }
-        }
-    }
-
-    private var translationServiceSelection: Binding<String> { Binding(get: { TranslationServiceType(rawValue: translationServiceType == "third_party" ? TranslationServiceType.deepSeek.rawValue : translationServiceType)?.rawValue ?? "apple" }, set: { translationServiceType = $0 }) }
-    private var selectedTranslationServiceType: TranslationServiceType { TranslationServiceType(rawValue: translationServiceType == "third_party" ? TranslationServiceType.deepSeek.rawValue : translationServiceType) ?? .apple }
-
-    private func secretBinding(_ state: Binding<String>, save: @escaping (String) -> Void) -> Binding<String> {
-        Binding(get: { state.wrappedValue }, set: { value in state.wrappedValue = value; save(value) })
-    }
-
-    private func settingsDescription(_ title: String, subtitle: String, icon: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(SettingsPalette.accent)
-                .frame(width: 40, height: 40)
-                .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -458,26 +454,15 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 SettingsCard {
                     VStack(spacing: 16) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 38)).foregroundStyle(.white)
-                            .frame(width: 88, height: 88)
-                            .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 26))
-                            .shadow(color: SettingsPalette.accent.opacity(0.15), radius: 15, y: 8)
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                            .resizable()
+                            .frame(width: 84, height: 84)
                         Text(Constants.appName).font(.system(size: 30, weight: .bold))
-                        Text(L10n.tr("让桌面上的每一步，更轻松。"))
-                            .font(.system(size: 14)).foregroundStyle(.secondary)
                         Text(L10n.format("版本 %@", String(describing: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")))
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(SettingsPalette.accent)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(SettingsPalette.accent.opacity(0.07), in: Capsule())
                     }.frame(maxWidth: .infinity).padding(.vertical, 40)
-                }
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 24) {
-                        settingsDescription(L10n.tr("捕捉与整理"), subtitle: L10n.tr("截图标注、剪贴板历史、待办和文件暂存"), icon: "square.on.square")
-                        settingsDescription(L10n.tr("连接与协作"), subtitle: L10n.tr("模型供应商、Codex 账号、识别和翻译"), icon: "point.3.connected.trianglepath.dotted")
-                        settingsDescription(L10n.tr("为 macOS 而生"), subtitle: L10n.tr("原生体验，与你的桌面自然融为一体"), icon: "macwindow")
-                    }.padding(24)
                 }
             }.padding(.horizontal, 28).padding(.bottom, 28)
         }.scrollIndicators(.hidden)

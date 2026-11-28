@@ -17,16 +17,18 @@ struct AIProviderSettingsCard: View {
 
     var body: some View {
         SettingsCard {
-            VStack(alignment: .leading, spacing: 17) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: profile.kind == .official ? "building.columns" : "square.stack.3d.up")
                         .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(profile.kind == .official ? SettingsPalette.accent : SettingsPalette.teal)
                         .frame(width: 44, height: 44)
-                        .background((profile.kind == .official ? SettingsPalette.accent : SettingsPalette.teal).opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                        .background((profile.kind == .official ? SettingsPalette.accent : SettingsPalette.teal).opacity(0.08), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 8) {
                             Text(profile.title).font(.system(size: 15, weight: .semibold))
+                                .lineLimit(1).help(profile.title)
                             if active {
                                 Label(L10n.tr("使用中"), systemImage: "checkmark.circle.fill")
                                     .font(.system(size: 10, weight: .medium))
@@ -37,27 +39,32 @@ struct AIProviderSettingsCard: View {
                         }
                         Text(profile.model).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                             .lineLimit(1).help(profile.model)
-                        if let note = profile.note {
+                        if let note = profile.note, !note.isEmpty {
                             Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                         }
-                    }
+                    }.layoutPriority(1)
                     Spacer(minLength: 6)
                     if !active {
                         Button(L10n.tr("切换"), action: onSwitch).buttonStyle(SettingsActionStyle())
                             .disabled(switching)
                     }
-                    Button(action: onEdit) { Image(systemName: "slider.horizontal.3") }
-                        .buttonStyle(SettingsActionStyle()).help(L10n.tr("编辑供应商")).accessibilityLabel("编辑 \(profile.title)")
                     Menu {
+                        Button(L10n.tr("编辑供应商"), action: onEdit)
+                        Divider()
                         Button(L10n.tr("删除供应商"), role: .destructive, action: onDelete)
-                    } label: { Image(systemName: "ellipsis") }
-                        .menuStyle(.borderlessButton).fixedSize().frame(width: 20, height: 30)
-                        .help(L10n.tr("更多操作")).accessibilityLabel("\(profile.title) 更多操作")
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: InterfaceMetrics.controlHeight, height: InterfaceMetrics.controlHeight)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(L10n.tr("更多操作"))
+                    .accessibilityLabel("\(profile.title) \(L10n.tr("更多操作"))")
                 }
                 if profile.kind == .official {
                     Label(officialQuota.text, systemImage: "chart.pie")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(officialQuota.tone == .normal ? SettingsPalette.teal : .secondary)
+                        .help(officialQuota.detail ?? "")
                         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
                         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
                 } else {
@@ -110,7 +117,7 @@ struct AIProviderSettingsCard: View {
                 }
             }.padding(20)
         }
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(active ? SettingsPalette.accent.opacity(0.28) : .clear, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius).strokeBorder(active ? SettingsPalette.accent.opacity(0.28) : .clear, lineWidth: 1))
     }
 
     private var currentServerTokens: Int64? {

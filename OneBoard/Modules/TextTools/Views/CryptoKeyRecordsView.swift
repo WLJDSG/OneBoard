@@ -24,12 +24,15 @@ struct CryptoKeyRecordsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 TextField(L10n.tr("搜索名称或算法"), text: $search).textFieldStyle(.roundedBorder)
-                Picker(L10n.tr("保留上限"), selection: $limit) {
-                    Text(L10n.tr("关闭自动记录")).tag(0)
-                    ForEach(CryptoKeyStore.limits.filter { $0 > 0 }, id: \.self) { value in
-                        Text(L10n.format("%@ 条", String(value))).tag(value)
-                    }
-                }.frame(width: 190).disabled(loading)
+                Text(L10n.tr("保留上限")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                SettingsDropdownPicker(
+                    selection: $limit,
+                    options: [SettingsPickerOption(0, L10n.tr("关闭自动记录"))]
+                        + CryptoKeyStore.limits.filter { $0 > 0 }.map { SettingsPickerOption($0, L10n.format("%@ 条", String($0))) },
+                    width: nil,
+                    compact: true
+                )
+                .disabled(loading)
             }
             Text(L10n.tr("超出上限自动清理最早记录；关闭自动记录会保留已有记录。"))
                 .font(.caption).foregroundStyle(.secondary)

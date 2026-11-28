@@ -74,7 +74,12 @@ final class FileDropTargetTests: XCTestCase {
         XCTAssertEqual(FileDropTarget.Destination.urls(board), [url])
         let host = FileShelfHostingView(rootView: Text("文件").frame(width: 120, height: 40)
             .overlay(FileDragSource(url: url)))
-        host.frame = CGRect(x: 0, y: 0, width: 120, height: 40)
+        // macOS 27 的 HostingView 命中依赖窗口上下文，与实际暂存面板保持一致。
+        let window = NSWindow(contentRect: CGRect(x: 200, y: 100, width: 120, height: 40),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
         host.layoutSubtreeIfNeeded()
         XCTAssertTrue(host.hitTest(CGPoint(x: 60, y: 20)) is FileDragSource.Source)
     }
@@ -83,8 +88,12 @@ final class FileDropTargetTests: XCTestCase {
     func testShelfDropZonesHaveUsableNativeHitTargets() throws {
         let host = FileShelfHostingView(rootView: NotchShelfView(viewModel: .shared))
         let container = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(contentRect: container.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = container
         container.addSubview(host)
-        host.frame = CGRect(x: 0, y: 0, width: 440, height: 250)
+        host.frame = CGRect(x: 30, y: 40, width: 440, height: 250)
         host.layoutSubtreeIfNeeded()
         func destinations(_ view: NSView) -> [FileDropTarget.Destination] {
             (view as? FileDropTarget.Destination).map { [$0] } ?? view.subviews.flatMap(destinations)

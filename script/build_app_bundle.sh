@@ -29,28 +29,144 @@ fi
 cd "$PROJECT_DIR"
 : "${ONEBOARD_BUILD_HOME:=/private/tmp/oneboard-home}"
 : "${ONEBOARD_MODULE_CACHE:=/private/tmp/oneboard-module-cache}"
+extract_team_id() {
+    local target="$1"
+    local info
+    info="$(/usr/bin/codesign -dv "$target" 2>&1 || true)"
+    /usr/bin/awk -F= '/^TeamIdentifier=/ && $2 != "not set" && !done { print $2; done=1 }' <<<"$info"
+}
+
+has_apple_root_ca() {
+    local target="$1"
+    local info
+    info="$(/usr/bin/codesign -dvvv "$target" 2>&1 || true)"
+    /usr/bin/grep -Fxq 'Authority=Apple Root CA' <<<"$info"
+}
+
+codesign_with_stable_dr() {
+    local target="$1"
+    local bundle_id="$2"
+    local entitlements="${3:-}"
+    local args=(--force --sign "$ONEBOARD_CODESIGN_IDENTITY")
+    if [ -n "$entitlements" ]; then
+        args+=(--entitlements "$entitlements")
+    fi
+    if [ -n "${ONEBOARD_SIGNING_TEAM_ID:-}" ] && [ -n "$bundle_id" ]; then
+        args+=("-r=designated => identifier \"${bundle_id}\" and anchor apple generic and certificate leaf[subject.OU] = \"${ONEBOARD_SIGNING_TEAM_ID}\"")
+    fi
+    /usr/bin/codesign "${args[@]}" "$target"
+}
+
+mkdir -p "$BUILD_DIR"
 if [ -z "${ONEBOARD_CODESIGN_IDENTITY:-}" ]; then
-    ONEBOARD_CODESIGN_IDENTITY="$(/usr/bin/security find-identity -v -p codesigning | /usr/bin/awk '/Developer ID Application|Apple Development/ { print $2; exit }')"
+    INSTALLED_TEAM_ID=""
+    if [ -z "${ONEBOARD_BUNDLE_ID_SUFFIX:-}" ] && [ -d "/Applications/OneBoard.app" ]; then
+        INSTALLED_TEAM_ID="$(extract_team_id "/Applications/OneBoard.app")"
+    fi
+
+    ALL_IDENTITIES="$(/usr/bin/security find-identity -v -p codesigning)"
+    CANDIDATE_LINES="$(
+        {
+            printf '%s\n' "$ALL_IDENTITIES" | /usr/bin/awk '/Developer ID Application/ { print $2 }'
+            printf '%s\n' "$ALL_IDENTITIES" | /usr/bin/awk '/Apple Development/ { print $2 }'
+        } | /usr/bin/awk 'NF && !seen[$0]++'
+    )"
+
+    FALLBACK_VALID_ID=""
+    FALLBACK_VALID_TEAM=""
+    while IFS= read -r CANDIDATE_ID; do
+        [ -n "$CANDIDATE_ID" ] || continue
+        CERT_PROBE="$(mktemp "$BUILD_DIR/codesign-probe.XXXXXX")"
+        cp /usr/bin/true "$CERT_PROBE"
+        if /usr/bin/codesign --force --sign "$CANDIDATE_ID" "$CERT_PROBE" >/dev/null 2>&1; then
+            SPCTL_STATUS="$(/usr/sbin/spctl --assess --type execute -vv "$CERT_PROBE" 2>&1 || true)"
+            if printf '%s\n' "$SPCTL_STATUS" | /usr/bin/grep -qE 'CSSMERR_TP_CERT_REVOKED|CSSMERR_TP_CERT_EXPIRED'; then
+                echo "Warning: skipping revoked/expired codesigning identity $CANDIDATE_ID ($SPCTL_STATUS)" >&2
+            else
+                CANDIDATE_TEAM="$(extract_team_id "$CERT_PROBE")"
+                if [ -n "$INSTALLED_TEAM_ID" ] && [ "$CANDIDATE_TEAM" = "$INSTALLED_TEAM_ID" ]; then
+                    ONEBOARD_CODESIGN_IDENTITY="$CANDIDATE_ID"
+                    rm -f "$CERT_PROBE"
+                    break
+                fi
+                if [ -z "$FALLBACK_VALID_ID" ]; then
+                    FALLBACK_VALID_ID="$CANDIDATE_ID"
+                    FALLBACK_VALID_TEAM="$CANDIDATE_TEAM"
+                fi
+            fi
+        fi
+        rm -f "$CERT_PROBE"
+    done <<EOF
+$CANDIDATE_LINES
+EOF
+
+    if [ -z "${ONEBOARD_CODESIGN_IDENTITY:-}" ] && [ -n "$FALLBACK_VALID_ID" ]; then
+        if [ -n "$INSTALLED_TEAM_ID" ] && [ "$FALLBACK_VALID_TEAM" != "$INSTALLED_TEAM_ID" ]; then
+            echo "Warning: installed /Applications/OneBoard.app uses Team ID '$INSTALLED_TEAM_ID', but no matching certificate was found; using Team ID '$FALLBACK_VALID_TEAM' instead (existing macOS permissions may prompt once after update)." >&2
+        fi
+        ONEBOARD_CODESIGN_IDENTITY="$FALLBACK_VALID_ID"
+    fi
+
+    if [ -z "${ONEBOARD_CODESIGN_IDENTITY:-}" ]; then
+        if [ -n "${ONEBOARD_BUNDLE_ID_SUFFIX:-}" ] || [ "${ONEBOARD_ALLOW_ADHOC_SIGN:-0}" = "1" ]; then
+            echo "Warning: no valid Apple signing certificate found; falling back to ad-hoc ('-') signing. Ad-hoc signing changes cdhash on every rebuild and invalidates macOS permissions." >&2
+            ONEBOARD_CODESIGN_IDENTITY="-"
+        else
+            echo "Error: no valid Apple Developer / Developer ID signing certificate found for canonical com.oneboard.mac build. Ad-hoc signing changes cdhash on every build and forces macOS TCC re-authorization on every update. Install/create a valid Apple signing certificate in Keychain, or set ONEBOARD_ALLOW_ADHOC_SIGN=1 only for throwaway local testing." >&2
+            exit 1
+        fi
+    fi
 fi
-: "${ONEBOARD_CODESIGN_IDENTITY:=-}"
+
+export ONEBOARD_SIGNING_TEAM_ID=""
+if [ "$ONEBOARD_CODESIGN_IDENTITY" != "-" ]; then
+    CERT_PROBE="$(mktemp "$BUILD_DIR/codesign-probe.XXXXXX")"
+    cp /usr/bin/true "$CERT_PROBE"
+    if ! /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$CERT_PROBE" >/dev/null 2>&1; then
+        rm -f "$CERT_PROBE"
+        echo "Error: failed to sign probe binary with identity '$ONEBOARD_CODESIGN_IDENTITY'." >&2
+        exit 1
+    fi
+    SPCTL_STATUS="$(/usr/sbin/spctl --assess --type execute -vv "$CERT_PROBE" 2>&1 || true)"
+    if printf '%s\n' "$SPCTL_STATUS" | /usr/bin/grep -qE 'CSSMERR_TP_CERT_REVOKED|CSSMERR_TP_CERT_EXPIRED'; then
+        rm -f "$CERT_PROBE"
+        echo "Error: selected codesigning identity '$ONEBOARD_CODESIGN_IDENTITY' is revoked or expired ($SPCTL_STATUS)." >&2
+        exit 1
+    fi
+    if has_apple_root_ca "$CERT_PROBE"; then
+        RESOLVED_TEAM_ID="$(extract_team_id "$CERT_PROBE")"
+        if [ -n "$RESOLVED_TEAM_ID" ]; then
+            export ONEBOARD_SIGNING_TEAM_ID="$RESOLVED_TEAM_ID"
+        fi
+    fi
+    rm -f "$CERT_PROBE"
+fi
 HOME="$ONEBOARD_BUILD_HOME" \
 CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
 swift build -c release --disable-sandbox
+SWIFTPM_BIN_DIR="$(env HOME="$ONEBOARD_BUILD_HOME" CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
+    swift build -c release --disable-sandbox --show-bin-path)"
+[ -x "$SWIFTPM_BIN_DIR/OneBoard" ] || { echo "Missing SwiftPM executable: $SWIFTPM_BIN_DIR/OneBoard" >&2; exit 1; }
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPERS_DIR"
 
-cp ".build/release/OneBoard" "$MACOS_DIR/OneBoard"
+cp "$SWIFTPM_BIN_DIR/OneBoard" "$MACOS_DIR/OneBoard"
+# Swift Build 的 Bundle.module 只在应用内查找资源，不能依赖开发目录。
+python3 "$ROOT_DIR/script/bundle_resources.py" "$SWIFTPM_BIN_DIR" "$APP_DIR"
 cp "Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 chmod +x "$MACOS_DIR/OneBoard"
+strip -x "$MACOS_DIR/OneBoard"
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
+strip -x "$HELPERS_DIR/oneboard-ai-proxy"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
 # Preserve the complete upstream signed runtime and its embedded dependency licenses.
 ditto "$ROOT_DIR/.build-work/capture-runtime/runtime-$(uname -m)/mitmproxy.app" "$HELPERS_DIR/mitmproxy.app"
 mkdir -p "$RESOURCES_DIR/Capture"
 cp "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py" "$RESOURCES_DIR/Capture/oneboard_capture.py"
 xcrun swiftc -O -parse-as-library "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift" -o "$HELPERS_DIR/oneboard-capture-guardian"
+strip -x "$HELPERS_DIR/oneboard-capture-guardian"
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
@@ -74,6 +190,7 @@ mkdir -p "$EXTENSION_DIR/Contents/MacOS" "$EXTENSION_DIR/Contents/Resources"
 
 cp "$FINDER_SYNC_BINARY" "$EXTENSION_DIR/Contents/MacOS/OneBoardFinderSync"
 chmod +x "$EXTENSION_DIR/Contents/MacOS/OneBoardFinderSync"
+strip -x "$EXTENSION_DIR/Contents/MacOS/OneBoardFinderSync"
 cp "FinderSync/Info.plist" "$EXTENSION_DIR/Contents/Info.plist"
 
 # 处理扩展 Info.plist 中的 Bundle ID（应用开发模式后缀）
@@ -132,23 +249,26 @@ else
     exit 1
 fi
 
-bash "$ROOT_DIR/script/build_thaw_engine.sh" "$APP_DIR" "$ONEBOARD_CODESIGN_IDENTITY"
+bash "$ROOT_DIR/script/build_folder_preview.sh" "$APP_DIR" "$ONEBOARD_CODESIGN_IDENTITY"
 
-echo "Signing with identity: $ONEBOARD_CODESIGN_IDENTITY"
+echo "Signing with identity: $ONEBOARD_CODESIGN_IDENTITY (Team ID: ${ONEBOARD_SIGNING_TEAM_ID:-ad-hoc})"
 # 先签名扩展（必须在主应用之前）
 if [ -d "$EXTENSION_DIR" ]; then
-    /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" --entitlements "FinderSync/OneBoardFinderSync.entitlements" "$EXTENSION_DIR" || true
+    EXTENSION_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$EXTENSION_DIR/Contents/Info.plist")"
+    codesign_with_stable_dr "$EXTENSION_DIR" "$EXTENSION_BUNDLE_ID" "FinderSync/OneBoardFinderSync.entitlements"
 fi
-/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPER_APP" || true
-/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-ai-proxy" || true
+codesign_with_stable_dr "$HELPER_APP" "${APP_BUNDLE_ID}-LaunchAtLoginHelper"
+/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-ai-proxy"
 /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-capture-guardian"
 # 嵌套扩展已经按各自 entitlement 签名；这里不能使用 --deep 重签，
 # 否则会剥掉 Finder 扩展的 app-sandbox entitlement，导致 PlugInKit 拒绝加载。
-/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" --entitlements "$APP_ENTITLEMENTS" "$APP_DIR"
+codesign_with_stable_dr "$APP_DIR" "$APP_BUNDLE_ID" "$APP_ENTITLEMENTS"
 
 echo "Validating app bundle..."
 /usr/bin/codesign --verify --deep --strict "$APP_DIR"
 echo "Main bundle id: $APP_BUNDLE_ID"
 echo "Helper bundle id: $(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$HELPER_APP/Contents/Info.plist")"
+echo "Team ID: ${ONEBOARD_SIGNING_TEAM_ID:-ad-hoc}"
+/usr/bin/codesign -d -r - "$APP_DIR" 2>/dev/null | /usr/bin/grep '^designated =>' || true
 
 echo "Built $APP_DIR"

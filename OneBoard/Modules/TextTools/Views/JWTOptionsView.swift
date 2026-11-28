@@ -7,9 +7,11 @@ struct JWTOptionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 16) {
-                Picker(L10n.tr("处理方式"), selection: $model.jwtMode) {
-                    ForEach(JWTMode.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 300)
+                SettingsSegmentedPicker(
+                    selection: $model.jwtMode,
+                    options: JWTMode.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                    compact: true
+                )
                 Text(model.jwtMode == .generate ? L10n.tr("输入 Payload JSON，在本机签名") : model.jwtMode == .verify ? L10n.tr("使用指定算法和密钥验证") : L10n.tr("查看 Header 与 Payload，不验证签名"))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -17,14 +19,30 @@ struct JWTOptionsView: View {
             if model.jwtMode != .decode {
                 ToolParameterSection(title: model.jwtMode == .generate ? L10n.tr("签名参数") : L10n.tr("验证参数"), detail: model.jwtMode == .generate ? L10n.tr("Header 自动包含 alg 与 typ: JWT") : L10n.tr("算法须与可信配置一致")) {
                     HStack {
-                        Picker(model.jwtMode == .generate ? L10n.tr("签名算法") : L10n.tr("预期算法"), selection: $model.jwtAlgorithm) {
-                            ForEach(JWTAlgorithm.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
-                        }.frame(width: 220)
+                        HStack(spacing: 8) {
+                            Text(model.jwtMode == .generate ? L10n.tr("签名算法") : L10n.tr("预期算法"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            SettingsDropdownPicker(
+                                selection: $model.jwtAlgorithm,
+                                options: JWTAlgorithm.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                                width: nil,
+                                compact: true
+                            )
+                        }
                         Spacer()
                         if model.jwtAlgorithm.hmac {
-                            Picker(L10n.tr("密钥格式"), selection: $model.jwtKeyFormat) {
-                                ForEach(BinaryFormat.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
-                            }.frame(width: 190)
+                            HStack(spacing: 8) {
+                                Text(L10n.tr("密钥格式"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                SettingsDropdownPicker(
+                                    selection: $model.jwtKeyFormat,
+                                    options: BinaryFormat.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                                    width: nil,
+                                    compact: true
+                                )
+                            }
                         }
                     }
                     Divider()

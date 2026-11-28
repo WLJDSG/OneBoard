@@ -9,13 +9,16 @@ public final class MenuBarOrganizerHost: ObservableObject {
     @Published private(set) var ready = false
     @Published private(set) var error = ""
     private let defaults: UserDefaults
+    private let majorVersion: Int
     private var runtime: NSObject?
     private var controls: NSDictionary?
     private var startupTimer: Timer?
     static let preferenceKey = "menuBarOrganizer.preferences"
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
         self.defaults = defaults
+        self.majorVersion = majorVersion
         enabled = Self.savedEnabled(in: defaults)
     }
 
@@ -35,7 +38,10 @@ public final class MenuBarOrganizerHost: ObservableObject {
         prepareControlItemPositions(in: .standard)
     }
 
-    static func prepareControlItemPositions(in defaults: UserDefaults) {
+    static func prepareControlItemPositions(in defaults: UserDefaults,
+                                           majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
+        // 不支持的系统不加载引擎，也不能提前迁移用户的状态项位置。
+        guard compatibilityError(majorVersion: majorVersion) == nil else { return }
         let adoptedKey = "menuBarOrganizer.thawNativePositionsAdopted"
         guard !defaults.bool(forKey: adoptedKey) else { return }
         let mainKey = "NSStatusItem Preferred Position OneBoard.Main"
@@ -66,10 +72,28 @@ public final class MenuBarOrganizerHost: ObservableObject {
         if value { start() } else { stop() }
     }
 
+    /// 上游 Thaw 2.0.1 只支持到 macOS 26。macOS 27 改变了菜单栏渲染结构，
+    /// 状态项不再是独立 CG 窗口（CGSGetProcessMenuBarWindowList 只返回
+    /// Window Server 的整条 Menubar 背景），引擎会永远枚举不到图标并卡在
+    /// "加载菜单栏项目中…"。这里显式拦截，给出可读的原因而不是无限转圈。
+    static let firstUnsupportedMajorVersion = 27
+
+    static func compatibilityError(majorVersion: Int) -> String? {
+        if majorVersion < 26 { return "菜单栏管理需要 macOS 26 或更新版本。" }
+        if majorVersion >= firstUnsupportedMajorVersion {
+            return "此版本 OneBoard 尚未提供兼容 macOS 27 及更新系统的菜单栏整理引擎，其他功能仍可使用。"
+        }
+        return nil
+    }
+
     func start() {
-        guard runtime == nil, let controls else { return }
+        guard runtime == nil else { return }
         error = ""
-        guard #available(macOS 26, *) else { error = "菜单栏管理需要 macOS 26 或更新版本。"; return }
+        if let reason = Self.compatibilityError(majorVersion: majorVersion) {
+            error = reason
+            return
+        }
+        guard let controls else { return }
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
             error = "请开启辅助功能和屏幕录制权限后重试。"
             return
@@ -118,7 +142,7 @@ struct MenuBarOrganizerHostSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             if !model.error.isEmpty {
                 HStack {
-                    Text(model.error).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(L10n.tr(model.error)).font(.system(size: 12)).foregroundStyle(.secondary)
                     Spacer()
                     Button("重试") { model.start() }.buttonStyle(SettingsActionStyle())
                 }.padding(.horizontal, InterfaceMetrics.pageInset)

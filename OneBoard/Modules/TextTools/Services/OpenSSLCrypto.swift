@@ -3,6 +3,11 @@ import CryptoBridge
 
 /// 国密与 RSA 交由静态链接的 OpenSSL EVP 执行，不启动 shell，不落盘密钥。
 enum OpenSSLCrypto {
+    private static func normalizedKey(_ text: String) -> String {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.hasPrefix("-----BEGIN") ? key : key.filter { !$0.isWhitespace }
+    }
+
     private static func result(_ operation: (UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>, UnsafeMutablePointer<Int>) -> Int32) throws -> Data {
         var pointer: UnsafeMutablePointer<UInt8>?
         var count = 0
@@ -31,8 +36,9 @@ enum OpenSSLCrypto {
     }
 
     static func asymmetric(_ data: Data, pem: String, sm2: Bool, decrypt: Bool, pkcs1: Bool = false) throws -> Data {
-        try data.withUnsafeBytes { input in
-            try result { ob_asymmetric(sm2 ? 1 : 0, decrypt ? 1 : 0, pkcs1 ? 1 : 0, pem, input.bindMemory(to: UInt8.self).baseAddress, data.count, $0, $1) }
+        let key = normalizedKey(pem)
+        return try data.withUnsafeBytes { input in
+            try result { ob_asymmetric(sm2 ? 1 : 0, decrypt ? 1 : 0, pkcs1 ? 1 : 0, key, input.bindMemory(to: UInt8.self).baseAddress, data.count, $0, $1) }
         }
     }
 
@@ -44,12 +50,14 @@ enum OpenSSLCrypto {
         return (String(cString: privatePointer), String(cString: publicPointer))
     }
     static func sign(_ data: Data, key: String, algorithm: String, sm2ID: String = "1234567812345678") throws -> Data {
-        try data.withUnsafeBytes { bytes in
+        let key = normalizedKey(key)
+        return try data.withUnsafeBytes { bytes in
             try result { ob_signature(algorithm, 0, key, sm2ID, bytes.bindMemory(to: UInt8.self).baseAddress, data.count, nil, 0, $0, $1) }
         }
     }
 
     static func verify(_ data: Data, signature: Data, key: String, algorithm: String, sm2ID: String = "1234567812345678") throws -> Bool {
+        let key = normalizedKey(key)
         var output: UnsafeMutablePointer<UInt8>?, count = 0
         let status = data.withUnsafeBytes { bytes in
             signature.withUnsafeBytes { sig in

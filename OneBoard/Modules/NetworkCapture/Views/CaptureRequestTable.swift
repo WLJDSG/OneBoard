@@ -92,7 +92,7 @@ struct CaptureRequestTable: NSViewRepresentable {
             defer { updating = false }
             if changed {
                 rows = value.flows.map { flow in
-                    ["method": flow.method, "status": flow.completed == false ? "等待" : flow.status == 0 ? "失败" : String(flow.status),
+                    ["method": flow.method, "status": L10n.tr(flow.statusLabel),
                      "path": flow.path.isEmpty ? "/" : flow.path, "host": flow.host,
                      "duration": flow.completed == false ? "—" : "\(Int(flow.duration)) ms",
                      "responseBytes": ByteCountFormatter.string(fromByteCount: Int64(flow.responseBytes), countStyle: .file)]
@@ -146,14 +146,14 @@ struct CaptureRequestTable: NSViewRepresentable {
             guard let cell = cell as? RequestCell, let parent, parent.flows.indices.contains(row) else { return }
             let flow = parent.flows[row], key = tableColumn?.identifier.rawValue
             let selected = tableView.selectedRowIndexes.contains(row)
-            let failed = !flow.error.isEmpty || flow.completed != false && (flow.status == 0 || flow.status >= 400)
+            let failed = flow.hasFailure
             cell.textColor = selected ? .selectedControlTextColor : ["host", "duration", "responseBytes"].contains(key ?? "") ? .secondaryLabelColor : .labelColor
             cell.icon = nil
             if key == "method", flow.method == "GET", !selected { cell.textColor = NSColor(SettingsPalette.accent) }
             if key == "status" {
-                let color: NSColor = selected ? .selectedControlTextColor : failed ? .systemOrange : flow.completed == false ? .secondaryLabelColor : NSColor(SettingsPalette.accent)
+                let color: NSColor = selected ? .selectedControlTextColor : failed ? .systemOrange : flow.completed == false || flow.isUnexecutedDraft ? .secondaryLabelColor : NSColor(SettingsPalette.accent)
                 cell.textColor = color
-                cell.icon = icon(flow.completed == false ? "clock" : failed ? "exclamationmark.circle" : "checkmark.circle",
+                cell.icon = icon(flow.statusSymbol,
                                  color: color, table: tableView)
             } else if key == "path", parent.favoriteIDs.contains(flow.id) {
                 cell.icon = icon("star.fill", color: .systemOrange, table: tableView)

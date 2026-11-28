@@ -61,9 +61,13 @@ final class ScreenshotViewModel: ObservableObject {
 
     /// 开始截图（快捷键触发）
     func startCapture() async {
-        guard PermissionManager.shared.hasScreenRecordingPermission else {
+        guard await PermissionManager.shared.checkScreenRecordingPermissionLive() else {
             print("[ScreenshotViewModel] 缺少屏幕录制权限，无法截图")
-            PermissionManager.shared.promptScreenRecordingPermission()
+            if BasicInteractionRuntime.role == .screenshot {
+                BasicInteractionRuntime.requestScreenRecordingFromHost()
+            } else {
+                PermissionManager.shared.promptScreenRecordingPermission()
+            }
             return
         }
         NSApp.keyWindow?.makeFirstResponder(nil)

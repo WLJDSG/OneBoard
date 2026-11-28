@@ -235,12 +235,24 @@ struct TextToolsView: View {
         if model.tool.usesAI {
             AIConfiguredModelPicker(selection: $model.providerID)
         } else if model.tool == .timestamp {
-            HStack {
-                Picker(L10n.tr("输入单位"), selection: $model.unit) { ForEach(TimestampUnit.allCases) { Text(L10n.tr($0.rawValue)).tag($0) } }
-                Picker(L10n.tr("日期解析时区"), selection: $model.useUTC) {
-                    Text(L10n.tr("本地")).tag(false)
-                    Text("UTC").tag(true)
-                }.pickerStyle(.segmented).frame(width: 220)
+            HStack(spacing: 12) {
+                Text(L10n.tr("输入单位")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                SettingsDropdownPicker(
+                    selection: $model.unit,
+                    options: TimestampUnit.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                    width: nil,
+                    compact: true
+                )
+                Text(L10n.tr("日期解析时区")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                SettingsSegmentedPicker(
+                    selection: $model.useUTC,
+                    options: [
+                        SettingsPickerOption(false, L10n.tr("本地")),
+                        SettingsPickerOption(true, "UTC"),
+                    ],
+                    compact: true
+                )
+                Spacer(minLength: 0)
                 Button(L10n.tr("当前时间")) { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
             }
             Text(L10n.tr("时区仅用于解析不带时区的日期；结果同时显示本地时间和 UTC。支持 yyyy-MM-dd HH:mm:ss 或 ISO 8601。")).font(.caption).foregroundStyle(.secondary)

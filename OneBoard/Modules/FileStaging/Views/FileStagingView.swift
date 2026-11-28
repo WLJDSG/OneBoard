@@ -120,18 +120,7 @@ struct FileStagingView: View {
     }
 
     private func thumbnail(for file: StagedFile) -> some View {
-        Group {
-            if let data = file.thumbnailData, let image = NSImage(data: data) {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            } else {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: file.fileURL))
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            }
-        }
-        .frame(width: 56, height: 56)
+        FileStagingImage(file: file).frame(width: 56, height: 56)
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) {

@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// 暂存文件模型
-struct StagedFile: Codable, Identifiable {
+struct StagedFile: Codable, Identifiable, Sendable {
     var id: Int64?
     var fileName: String
     var fileURL: String          // 文件绝对路径
@@ -13,15 +13,19 @@ struct StagedFile: Codable, Identifiable {
 
     /// 从 URL 创建
     init(url: URL) throws {
-        let resourceValues = try url.resourceValues(forKeys: [.fileSizeKey])
+        guard url.isFileURL, url.pathExtension.lowercased() != "app" else { throw StagingError.notRegularFile }
+        let resourceValues = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard resourceValues.isRegularFile == true else { throw StagingError.notRegularFile }
         self.fileName = url.lastPathComponent
         self.fileURL = url.path
         self.fileSize = Int64(resourceValues.fileSize ?? 0)
         self.stagedAt = Date()
-        self.thumbnailData = FileIconProvider.thumbnail(
-            for: url,
-            size: NSSize(width: 96, height: 96)
-        )?.pngData
+        self.thumbnailData = nil
+    }
+
+    enum StagingError: LocalizedError {
+        case notRegularFile
+        var errorDescription: String? { "请选择普通文件" }
     }
 }
 

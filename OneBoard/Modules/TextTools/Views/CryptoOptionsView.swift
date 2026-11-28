@@ -57,17 +57,27 @@ struct CryptoOptionsView: View {
                 } else {
                     if op.isHash || model.cryptoOptions.outputFormat == .hex { Divider() }
                     if op != .md5 && model.cryptoOptions.outputFormat == .hex {
-                        Picker(L10n.tr("Hex 字母"), selection: $model.cryptoOptions.uppercaseHex) {
-                            Text(L10n.tr("小写")).tag(false)
-                            Text(L10n.tr("大写")).tag(true)
-                        }.pickerStyle(.segmented).frame(width: 220)
+                        HStack(spacing: 10) {
+                            Text(L10n.tr("Hex 字母")).font(.system(size: 11, weight: .medium))
+                            SettingsSegmentedPicker(
+                                selection: $model.cryptoOptions.uppercaseHex,
+                                options: [
+                                    SettingsPickerOption(false, L10n.tr("小写")),
+                                    SettingsPickerOption(true, L10n.tr("大写")),
+                                ],
+                                compact: true
+                            )
+                        }
                     }
                     if op == .md5 && model.cryptoOptions.outputFormat == .hex {
                         HStack(spacing: 12) {
                             Text(L10n.tr("MD5 输出")).font(.system(size: 11, weight: .medium))
-                            Picker("", selection: $model.cryptoOptions.md5Output) {
-                                ForEach(MD5Output.allCases) { Text(L10n.tr($0.rawValue)).tag($0) }
-                            }.labelsHidden().frame(width: 140)
+                            SettingsDropdownPicker(
+                                selection: $model.cryptoOptions.md5Output,
+                                options: MD5Output.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                                width: nil,
+                                compact: true
+                            )
                             Text(L10n.tr("16 位取 32 位摘要的中间 16 个字符。"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -207,16 +217,28 @@ struct CryptoOptionsView: View {
             HStack {
                 if op.asymmetric {
                     if !op.isSM2 {
-                        Picker(L10n.tr("RSA 位数"), selection: $model.rsaBits) {
-                            ForEach([2048, 3072, 4096], id: \.self) { Text(String($0)).tag($0) }
-                        }.frame(width: 190)
+                        HStack(spacing: 8) {
+                            Text(L10n.tr("RSA 位数")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            SettingsDropdownPicker(
+                                selection: $model.rsaBits,
+                                options: [2048, 3072, 4096].map { SettingsPickerOption($0, String($0)) },
+                                width: nil,
+                                compact: true
+                            )
+                        }
                     }
                     Button(L10n.tr("生成密钥对")) { model.generateKeyPair() }.disabled(model.busy)
                 } else {
                     if op.rawValue.hasPrefix("AES") {
-                        Picker(L10n.tr("长度"), selection: $model.keyBits) {
-                            ForEach([128, 192, 256], id: \.self) { Text(L10n.format("%@ 位", String(describing: $0))).tag($0) }
-                        }.frame(width: 170)
+                        HStack(spacing: 8) {
+                            Text(L10n.tr("长度")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            SettingsDropdownPicker(
+                                selection: $model.keyBits,
+                                options: [128, 192, 256].map { SettingsPickerOption($0, L10n.format("%@ 位", String(describing: $0))) },
+                                width: nil,
+                                compact: true
+                            )
+                        }
                     }
                     Button(L10n.tr("生成密钥")) {
                         let count = op.rawValue.hasPrefix("SM4") ? 16 : op.rawValue.hasPrefix("AES") ? model.keyBits / 8 : 32

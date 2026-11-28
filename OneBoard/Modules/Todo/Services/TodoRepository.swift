@@ -135,6 +135,99 @@ final class TodoRepository {
         }
     }
 
+    /// 更新绑定的系统提醒事项 ID
+    func updateReminderIdentifier(id: Int64, reminderIdentifier: String?) async throws {
+        let queue = try dbManager.queue
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE todos SET reminderIdentifier = ? WHERE id = ?",
+                arguments: [reminderIdentifier, id]
+            )
+        }
+    }
+
+    /// 更新绑定的系统提醒事项 ID 与所属列表（分组）元数据
+    func updateReminderMetadata(
+        id: Int64,
+        reminderIdentifier: String?,
+        listIdentifier: String?,
+        listName: String?,
+        listColorHex: String?
+    ) async throws {
+        let queue = try dbManager.queue
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE todos
+                    SET reminderIdentifier = ?, listIdentifier = ?, listName = ?, listColorHex = ?
+                    WHERE id = ?
+                    """,
+                arguments: [reminderIdentifier, listIdentifier, listName, listColorHex, id]
+            )
+        }
+    }
+
+    /// 按系统提醒事项 ID 查询待办
+    func fetchByReminderIdentifier(_ identifier: String) async throws -> TodoItem? {
+        let queue = try dbManager.queue
+        return try await queue.read { db in
+            try TodoItem
+                .filter(TodoItem.Columns.reminderIdentifier == identifier)
+                .fetchOne(db)
+        }
+    }
+
+    /// 获取所有已关联系统提醒事项的待办
+    func fetchAllLinkedToReminders() async throws -> [TodoItem] {
+        let queue = try dbManager.queue
+        return try await queue.read { db in
+            try TodoItem
+                .filter(TodoItem.Columns.reminderIdentifier != nil)
+                .fetchAll(db)
+        }
+    }
+
+    /// 从系统提醒事项更新本地待办并同步 FTS 索引
+    func updateFromReminder(
+        id: Int64,
+        text: String,
+        priority: Priority,
+        dueDate: Date?,
+        isCompleted: Bool,
+        completedAt: Date?,
+        listIdentifier: String? = nil,
+        listName: String? = nil,
+        listColorHex: String? = nil
+    ) async throws {
+        let queue = try dbManager.queue
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE todos
+                    SET text = ?, priority = ?, dueDate = ?, isCompleted = ?, completedAt = ?,
+                        listIdentifier = ?, listName = ?, listColorHex = ?
+                    WHERE id = ?
+                    """,
+                arguments: [
+                    text,
+                    priority.rawValue,
+                    dueDate,
+                    isCompleted,
+                    completedAt,
+                    listIdentifier,
+                    listName,
+                    listColorHex,
+                    id,
+                ]
+            )
+            try db.execute(sql: "DELETE FROM todos_fts WHERE rowid = ?", arguments: [id])
+            try db.execute(
+                sql: "INSERT INTO todos_fts(rowid, text) VALUES (?, ?)",
+                arguments: [id, text]
+            )
+        }
+    }
+
     /// 批量更新排序顺序（拖拽排序后调用）
     func updateSortOrders(_ items: [TodoItem]) async throws {
         let queue = try dbManager.queue
@@ -162,23 +255,33 @@ final class TodoRepository {
 
     // MARK: - 统计
 
-    /// 每日完成数量（过去 N 天）
-    func dailyCompletionCount(days: Int = 30) async throws -> [(date: String, count: Int)] {
+    /// 每日完成数量（含今天的最近 N 个本地日历日）。
+    func dailyCompletionCount(days: Int = 30, now: Date = Date(), calendar: Calendar = .current) async throws -> [(date: String, count: Int)] {
+        guard days > 0 else { return [] }
+        let today = calendar.startOfDay(for: now)
+        guard let start = calendar.date(byAdding: .day, value: 1 - days, to: today),
+              let end = calendar.date(byAdding: .day, value: 1, to: today) else { return [] }
         let queue = try dbManager.queue
-        return try await queue.read { db in
+        let completions = try await queue.read { db in
             let sql = """
-                SELECT date(completedAt) as day, count(*) as cnt
+                SELECT completedAt
                 FROM todos
-                WHERE isCompleted = 1 AND completedAt >= date('now', '-\(days) days')
-                GROUP BY day
-                ORDER BY day ASC
+                WHERE isCompleted = 1 AND completedAt >= ? AND completedAt < ?
                 """
-            let rows = try Row.fetchAll(db, sql: sql)
-            return rows.compactMap { row in
-                guard let day: String = row["day"],
-                      let cnt: Int = row["cnt"] else { return nil }
-                return (day, cnt)
-            }
+            return try Date.fetchAll(db, sql: sql, arguments: [start, end])
+        }
+        // 存储时间为 UTC；日历日必须按用户时区计算，也不能用固定 24 小时代替夏令时日。
+        var counts: [Date: Int] = [:]
+        for completion in completions {
+            counts[calendar.startOfDay(for: completion), default: 0] += 1
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        return counts.keys.sorted().map { day in
+            (formatter.string(from: day), counts[day] ?? 0)
         }
     }
 

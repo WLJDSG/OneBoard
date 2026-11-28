@@ -41,6 +41,28 @@ final class CalendarAndBackupRegressionTests: XCTestCase {
         XCTAssertEqual(Set(terms).count, 24)
     }
 
+    func testChineseCalendarInfoCachedMatchesDirectInit() throws {
+        let dates = [
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 20))),
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 25))),
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 23))),
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 28)))
+        ]
+        for date in dates {
+            let direct = ChineseCalendarInfo(date: date, calendar: calendar)
+            let first = ChineseCalendarInfo.cached(for: date, calendar: calendar)
+            let second = ChineseCalendarInfo.cached(for: date, calendar: calendar)
+            XCTAssertEqual(first.lunar, direct.lunar)
+            XCTAssertEqual(first.festival, direct.festival)
+            XCTAssertEqual(first.term, direct.term)
+            XCTAssertEqual(first.work, direct.work)
+            XCTAssertEqual(second.lunar, direct.lunar)
+            XCTAssertEqual(second.festival, direct.festival)
+            XCTAssertEqual(second.term, direct.term)
+            XCTAssertEqual(second.work, direct.work)
+        }
+    }
+
     func testPlainBackupRoundTripRetainsPreviousVersion() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -146,7 +146,7 @@ final class CaptureViewModel: ObservableObject {
         (query.isEmpty || $0.url.localizedCaseInsensitiveContains(query) || ($0.title ?? "").localizedCaseInsensitiveContains(query) || ($0.notes ?? "").localizedCaseInsensitiveContains(query)) &&
         (methodFilter == "全部" || $0.method == methodFilter) && (hostFilter.isEmpty || $0.host.localizedCaseInsensitiveContains(hostFilter)) &&
         (tagFilter.isEmpty || ($0.tags ?? "").localizedCaseInsensitiveContains(tagFilter)) && (markedAt == nil || $0.timestamp >= markedAt!) &&
-        (filter == "全部" || filter == "JSON" && $0.isJSON || filter == "异常" && ($0.status >= 400 || !$0.error.isEmpty || $0.completed != false && $0.status == 0) || filter == "慢请求" && $0.duration >= 1000)
+        (filter == "全部" || filter == "JSON" && $0.isJSON || filter == "异常" && $0.hasFailure || filter == "慢请求" && $0.duration >= 1000)
     }
         visibleKey = key
         cachedOrder = nil

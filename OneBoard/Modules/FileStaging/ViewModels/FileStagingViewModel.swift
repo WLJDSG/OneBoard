@@ -68,7 +68,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     @Published var sharingError: String?
     @Published var stagingError: String?
 
-    private let repository = FileStagingRepository()
+    private let repository: FileStagingRepository
+    private let thumbnailQueue: FileThumbnailQueue
     private var floatingWindow: NSPanel?
     private var notchTimer: Timer?
     private var hoverState = NotchShelfHoverState()
@@ -81,8 +82,15 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     static let shelfSize = CGSize(width: 348, height: 434)
     nonisolated static let notchShelfSize = NotchShelfAnimationLayout.expandedSize
 
-    private override init() {
+    private override convenience init() {
+        self.init(repository: FileStagingRepository(), thumbnailQueue: FileThumbnailQueue(), observeInteractions: true)
+    }
+
+    init(repository: FileStagingRepository, thumbnailQueue: FileThumbnailQueue, observeInteractions: Bool = false) {
+        self.repository = repository
+        self.thumbnailQueue = thumbnailQueue
         super.init()
+        guard observeInteractions else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkNotchPointer() }
         }
@@ -156,15 +164,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         let normalizedURL = url.standardizedFileURL
         let path = normalizedURL.path
 
-        do {
-            guard normalizedURL.isFileURL, normalizedURL.pathExtension.lowercased() != "app",
-                  try normalizedURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                stagingError = "无法暂存“\(url.lastPathComponent)”：请选择普通文件"
-                return
-            }
-        } catch {
-            stagingError = "暂存失败：\(error.localizedDescription)"
-            PermissionManager.shared.handleFileAccessError(error)
+        guard normalizedURL.isFileURL, normalizedURL.pathExtension.lowercased() != "app" else {
+            stagingError = "无法暂存“\(url.lastPathComponent)”：请选择普通文件"
             return
         }
 
@@ -177,26 +178,34 @@ final class FileStagingViewModel: NSObject, ObservableObject {
 
         // 标记为正在处理
         pendingFilePaths.insert(path)
-
-        do {
-            let stagedFile = try StagedFile(url: normalizedURL)
-            Task { [weak self] in
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        Task { [weak self] in
+            guard let self else { return }
+            let id: Int64
+            do {
+                // 投放回调不读取磁盘，也不等待 Quick Look。
+                let stagedFile = try await Task.detached(priority: .userInitiated) {
+                    try StagedFile(url: normalizedURL)
+                }.value
+                id = try await self.repository.insert(stagedFile)
+                await self.reloadFiles()
+                self.pendingFilePaths.remove(path)
+            } catch {
+                self.pendingFilePaths.remove(path)
+                PermissionManager.shared.handleFileAccessError(error)
+                self.stagingError = "暂存失败：\(error.localizedDescription)"
+                return
+            }
+            self.thumbnailQueue.enqueue(id: id, url: normalizedURL, scale: scale) { [weak self] data in
                 guard let self else { return }
-                defer { self.pendingFilePaths.remove(path) }
                 do {
-                    _ = try await self.repository.insert(stagedFile)
+                    try await self.repository.updateThumbnail(data, id: id)
                     await self.reloadFiles()
-                    print("[FileStaging] 文件已暂存: \(url.lastPathComponent)")
                 } catch {
-                    self.stagingError = "暂存失败：\(error.localizedDescription)"
-                    print("[FileStaging] 暂存失败: \(error)")
+                    // 文件已成功暂存；预览失败不改变暂存结果。
+                    print("[FileStaging] 缩略图更新失败: \(error)")
                 }
             }
-        } catch {
-            pendingFilePaths.remove(path)
-            PermissionManager.shared.handleFileAccessError(error)
-            stagingError = "暂存失败：\(error.localizedDescription)"
-            print("[FileStaging] 暂存失败: \(error)")
         }
     }
 
@@ -204,6 +213,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         guard let id = file.id else { return }
         do {
             try await repository.delete(id: id)
+            thumbnailQueue.cancel(id: id)
             await reloadFiles()
         } catch {
             print("[FileStaging] 删除失败: \(error)")

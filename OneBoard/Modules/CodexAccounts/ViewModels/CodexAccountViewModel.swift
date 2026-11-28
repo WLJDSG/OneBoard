@@ -49,10 +49,10 @@ final class CodexAccountViewModel: ObservableObject {
     private(set) var lastAuthorizedAccountID: UUID?
 
     @discardableResult
-    func authorizeAccount(email: String) async -> Bool {
+    func authorizeAccount(email: String? = nil) async -> Bool {
         guard !isAuthorizing else { return false }
-        let requestedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard requestedEmail.contains("@") else {
+        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedEmail.isEmpty && !trimmedEmail.contains("@") {
             statusMessage = CodexAccountError.invalidEmail.localizedDescription
             return false
         }
@@ -70,7 +70,7 @@ final class CodexAccountViewModel: ObservableObject {
             }
             let credential = try await oauthAuthorizer.waitForAuthorization(session: oauthSession)
             let profile = try service.saveAuthorizedAccount(
-                requestedEmail: requestedEmail,
+                requestedEmail: trimmedEmail.isEmpty ? nil : trimmedEmail,
                 credential: credential
             )
             lastAuthorizedAccountID = profile.id

@@ -2,91 +2,51 @@ import SwiftUI
 
 struct CodexAccountSettingsView: View {
     @StateObject private var viewModel = CodexAccountViewModel.shared
-    @State private var isAddingAccount = false
     @State private var editingProfile: CodexAccountProfile?
     @State private var deletingProfile: CodexAccountProfile?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(L10n.format("已保存 %@ 个账号 / 工作区", String(describing: viewModel.profiles.count))).font(.system(size: 13)).foregroundStyle(.secondary)
-                Spacer()
-                Button { isAddingAccount = true } label: { Label(L10n.tr("添加账号"), systemImage: "plus") }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-            }.padding(.horizontal, InterfaceMetrics.pageInset)
-            SettingsForm {
-                Section {
-                    LabeledContent(L10n.tr("Codex 状态"), value: viewModel.isCodexRunning ? L10n.tr("正在运行") : L10n.tr("未运行"))
-                    LabeledContent(L10n.tr("当前账号"), value: viewModel.activeProfile?.displayTitle ?? L10n.tr("尚未保存"))
-                    LabeledContent(L10n.tr("登录凭据"), value: viewModel.hasCurrentAuthCache ? L10n.tr("已检测到") : L10n.tr("未检测到"))
-
-                    if viewModel.activeProfile != nil {
-                        Button(L10n.tr("更新当前账号凭据")) {
-                            viewModel.refreshActiveAuthCache()
-                        }
-                        .disabled(!viewModel.hasCurrentAuthCache)
+        AccountSettingsPageTemplate(
+            accountCount: viewModel.profiles.count,
+            addDisabled: viewModel.isAuthorizing,
+            onAdd: { Task { _ = await viewModel.authorizeAccount() } },
+            authBanner: viewModel.isAuthorizing ? AccountAuthBannerState(
+                title: L10n.tr("等待浏览器授权…"),
+                cancelTitle: L10n.tr("取消授权"),
+                authorizationURL: viewModel.authorizationURL,
+                onCancel: { viewModel.cancelAuthorization() }
+            ) : nil,
+            pendingMessage: viewModel.pendingProfile.map {
+                L10n.format("正在切换到 %@", String(describing: $0.title))
+            },
+            statusMessage: viewModel.statusMessage,
+            emptyTitle: "还没有保存 Codex 账号",
+            emptyIcon: "person.crop.circle.badge.plus",
+            extraActions: {
+                if !viewModel.profiles.isEmpty {
+                    Button {
+                        Task { await viewModel.refreshAllAccountStatuses() }
+                    } label: {
+                        Label(L10n.tr("刷新额度"), systemImage: "arrow.clockwise")
                     }
-                } header: {
-                    Text(L10n.tr("账号授权"))
-                } footer: {
-                    Text(L10n.tr("填写账号邮箱后打开 Codex 官方授权页。同一邮箱可添加多个工作区，分别保存凭据与额度。OneBoard 不会读取或保存密码和验证码。"))
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(!viewModel.refreshingAccountIDs.isEmpty)
                 }
-
-                Section {
-                    if profilesAreEmpty {
-                        Text(L10n.tr("还没有保存 Codex 账号"))
-                            .foregroundColor(SettingsPalette.muted)
-                    } else {
-                        SettingsReorderList(items: viewModel.profiles, title: { $0.displayTitle }, onCommit: { viewModel.reorderAccounts($0) }, showsSeparators: true) { profile in
-                            accountRow(profile)
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text(L10n.tr("已保存账号"))
-                        Spacer()
-                        Button {
-                            Task { await viewModel.refreshAllAccountStatuses() }
-                        } label: {
-                            Label(L10n.tr("刷新额度"), systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(SettingsActionStyle())
-                        .disabled(!viewModel.refreshingAccountIDs.isEmpty)
-                    }
-                } footer: {
-                    Text(L10n.tr("点击切换后，OneBoard 会先退出 Codex，确认旧进程完全结束后替换认证缓存，再自动重新打开。"))
-                }
-
-                if let pendingProfile = viewModel.pendingProfile {
-                    Section {
-                        HStack {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(L10n.format("正在切换到 %@", String(describing: pendingProfile.title)))
-                            Spacer()
-                        }
-                    } header: {
-                        Text(L10n.tr("正在切换"))
-                    }
+            },
+            listContent: {
+                SettingsReorderList(
+                    items: viewModel.profiles,
+                    title: { $0.displayTitle },
+                    onCommit: { viewModel.reorderAccounts($0) },
+                    showsSeparators: true
+                ) { profile in
+                    accountRow(profile)
                 }
             }
-
-            if let statusMessage = viewModel.statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundColor(SettingsPalette.muted)
-                    .padding(.horizontal)
-            }
-        }
+        )
         .onAppear {
             viewModel.refreshState()
             viewModel.refreshStatusesInBackground()
-        }
-        .sheet(isPresented: $isAddingAccount) {
-            CodexOAuthAccountView(
-                viewModel: viewModel,
-                onClose: { isAddingAccount = false }
-            )
         }
         .sheet(item: $editingProfile) { profile in
             CodexAccountEditorView(
@@ -126,12 +86,14 @@ struct CodexAccountSettingsView: View {
                 Image(systemName: viewModel.activeAccountID == profile.id ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
                     .font(.system(size: 23))
                     .frame(width: 44, height: 44)
-                    .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+                    .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
                     .foregroundColor(viewModel.activeAccountID == profile.id ? OneBoardColors.success : SettingsPalette.muted)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(profile.title).font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1).help(profile.title)
                         if let planType = profile.planType, !planType.isEmpty {
                             Text(planType.uppercased())
                                 .font(.caption2.weight(.semibold))
@@ -145,6 +107,7 @@ struct CodexAccountSettingsView: View {
                         Text(email)
                             .font(.caption)
                             .foregroundColor(SettingsPalette.muted)
+                            .lineLimit(1).help(email)
                     }
                     Label(profile.workspaceLabel, systemImage: "building.2")
                         .font(.system(size: 11, weight: .medium))
@@ -155,9 +118,9 @@ struct CodexAccountSettingsView: View {
                     Text(L10n.format("凭据更新于 %@", String(describing: profile.updatedAt.formatted(date: .abbreviated, time: .shortened))))
                         .font(.caption)
                         .foregroundColor(SettingsPalette.muted)
-                }
+                }.layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 if viewModel.refreshingAccountIDs.contains(profile.id) {
                     ProgressView().controlSize(.small)
@@ -166,23 +129,29 @@ struct CodexAccountSettingsView: View {
                         .font(.caption)
                         .foregroundColor(SettingsPalette.accent)
                 } else if viewModel.activeAccountID == profile.id {
-                    Text(L10n.tr("当前"))
+                    Label(L10n.tr("当前"), systemImage: "checkmark.circle.fill")
                         .font(.caption)
-                        .foregroundColor(OneBoardColors.success)
-                }
-
-                Button(L10n.tr("切换")) {
-                    Task { await viewModel.requestSwitch(id: profile.id) }
-                }
-                    .disabled(viewModel.activeAccountID == profile.id || viewModel.isSwitching)
-                Button(L10n.tr("编辑")) { editingProfile = profile }
+                        .foregroundStyle(SettingsPalette.teal)
+                } else {
+                    Button(L10n.tr("切换")) {
+                        Task { await viewModel.requestSwitch(id: profile.id) }
+                    }
                     .disabled(viewModel.isSwitching)
-                Button(role: .destructive) {
-                    deletingProfile = profile
-                } label: {
-                    Image(systemName: "trash")
                 }
-                .buttonStyle(.borderless)
+                Menu {
+                    if viewModel.activeAccountID == profile.id && viewModel.hasCurrentAuthCache {
+                        Button(L10n.tr("更新当前账号凭据")) { viewModel.refreshActiveAuthCache() }
+                    }
+                    Button(L10n.tr("编辑")) { editingProfile = profile }
+                    Divider()
+                    Button(L10n.tr("删除账号"), role: .destructive) { deletingProfile = profile }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: InterfaceMetrics.controlHeight, height: InterfaceMetrics.controlHeight)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help(L10n.tr("更多操作"))
+                .accessibilityLabel("\(profile.displayTitle) \(L10n.tr("更多操作"))")
                 .disabled(viewModel.isSwitching)
             }
 
@@ -204,13 +173,17 @@ struct CodexAccountSettingsView: View {
 
             if let status = profile.status {
                 HStack(spacing: 18) {
-                    if let window = status.fiveHour { usageMeter(title: L10n.tr("5 小时"), window: window) }
-                    if let window = status.weekly { usageMeter(title: L10n.tr("每周"), window: window) }
+                    if let window = status.fiveHour { usageMeter(window) }
+                    if let window = status.weekly { usageMeter(window) }
                 }
 
                 HStack(spacing: 18) {
-                    Label(subscriptionText(status.subscriptionActiveUntil), systemImage: "calendar")
-                    Label(resetCreditText(status.resetCreditsAvailable), systemImage: "arrow.counterclockwise.circle")
+                    if let until = status.subscriptionActiveUntil {
+                        Label(subscriptionText(until), systemImage: "calendar")
+                    }
+                    if let credits = status.resetCreditsAvailable, credits > 0 {
+                        Label(resetCreditText(credits), systemImage: "arrow.counterclockwise.circle")
+                    }
                     Spacer()
                     Text("\(profile.statusError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")) \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
                 }
@@ -233,10 +206,10 @@ struct CodexAccountSettingsView: View {
         return L10n.tr("尚未获取额度")
     }
 
-    private func usageMeter(title: String, window: CodexUsageWindowSnapshot) -> some View {
+    private func usageMeter(_ window: CodexUsageWindowSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(title).font(.caption.weight(.semibold))
+                Text(QuotaWindowDuration.label(minutes: window.windowMinutes)).font(.caption.weight(.semibold))
                 Spacer()
                 Text(L10n.format("剩余 %@%", String(describing: window.remainingPercent)))
                     .font(.caption.monospacedDigit())

@@ -71,7 +71,7 @@ enum CaptureCurlParser {
         flow.requestBody = Data(bodies.joined(separator: "&").utf8); flow.requestBytes = flow.requestBody.count
         if !bodies.isEmpty && !explicitMethod { flow.method = "POST" }
         if !bodies.isEmpty && !flow.requestHeaders.contains(where: { $0.name.lowercased() == "content-type" }) { flow.requestHeaders.append(.init(name: "Content-Type", value: "application/x-www-form-urlencoded")) }
-        flow.error = "导入草稿，尚未执行"
+        flow.error = CaptureFlow.unexecutedDraftMarker
         return flow
     }
 }

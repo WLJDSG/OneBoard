@@ -50,7 +50,7 @@ struct NotchShelfView: View {
                         ForEach(viewModel.stagedFiles) { file in
                             HStack(spacing: 8) {
                                 HStack(spacing: 8) {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: file.fileURL)).resizable().frame(width: 30, height: 30)
+                                    FileStagingImage(file: file, usesThumbnail: false).frame(width: 30, height: 30)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
                                         Text(ByteCountFormatter.string(fromByteCount: file.fileSize, countStyle: .file))

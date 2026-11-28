@@ -7,7 +7,9 @@ final class CloudSyncViewModel: ObservableObject {
 
     @Published private(set) var isSyncing = false
     @Published private(set) var statusMessage = "尚未同步"
+    @Published private(set) var errorMessage: String?
     @Published private(set) var lastSync: Date?
+    @Published private(set) var backupFolderDisplayPath: String?
     private var pollingTask: Task<Void, Never>?
 
     private let service: ConfigurationSyncService?
@@ -22,11 +24,15 @@ final class CloudSyncViewModel: ObservableObject {
         self.service = service
         lastSync = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.iCloudLastSync) as? Date
         defaultsFingerprint = Self.makeDefaultsFingerprint()
+        refreshBackupFolderDisplay()
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.preferencesDidChange() }
         })
         observers.append(NotificationCenter.default.addObserver(forName: .oneBoardPrivateConfigurationDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.scheduleSynchronization() }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: .folderAuthorizationChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshBackupFolderDisplay() }
         })
     }
 
@@ -42,10 +48,23 @@ final class CloudSyncViewModel: ObservableObject {
         true
     }
 
+    func refreshBackupFolderDisplay() {
+        backupFolderDisplayPath = FolderAccessStore().savedURL(.iCloud).map(ICloudBackupStore.displayPath(for:))
+    }
+
+    func disconnectBackupFolder() {
+        FolderAccessStore().remove(.iCloud)
+        setEnabled(false)
+        errorMessage = nil
+        refreshBackupFolderDisplay()
+        NotificationCenter.default.post(name: .folderAuthorizationChanged, object: nil)
+    }
+
     private func configuredService() throws -> ConfigurationSyncService {
         if let service { return service }
         let access = try FolderAccessStore().resolve(.iCloud)
-        return ConfigurationSyncService(cloud: ICloudBackupStore(directory: access.url.appendingPathComponent("app/oneboard", isDirectory: true), authorization: access))
+        let directory = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
+        return ConfigurationSyncService(cloud: ICloudBackupStore(directory: directory, authorization: access))
     }
 
     func restoreBackup() {
@@ -59,14 +78,19 @@ final class CloudSyncViewModel: ObservableObject {
     func revealBackup() {
         do {
             let access = try FolderAccessStore().resolve(.iCloud)
-            let directory = access.url.appendingPathComponent("app/oneboard", isDirectory: true)
+            let directory = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            errorMessage = nil
             withExtendedLifetime(access) {
                 if !NSWorkspace.shared.open(directory) {
-                    statusMessage = "Finder 无法打开备份文件夹：" + directory.path
+                    errorMessage = "Finder 无法打开备份文件夹：" + directory.path
+                    statusMessage = errorMessage!
                 }
             }
-        } catch { statusMessage = error.localizedDescription }
+        } catch {
+            errorMessage = error.localizedDescription
+            statusMessage = error.localizedDescription
+        }
     }
 
     private func startPolling() {
@@ -81,6 +105,7 @@ final class CloudSyncViewModel: ObservableObject {
     }
 
     func folderAuthorizationDidChange() {
+        refreshBackupFolderDisplay()
         guard isEnabled else { return }
         startPolling()
         Task { await synchronize(preferRemote: lastSync == nil) }
@@ -142,10 +167,22 @@ final class CloudSyncViewModel: ObservableObject {
         isApplyingRemote = true
         defer { isApplyingRemote = false; synchronizationInProgress = false; if showProgress { isSyncing = false } }
         do {
-            let service = try configuredService()
+            let syncService = try configuredService()
             let restoring = needsRestore
-            let date = try await service.backup(restore: restoring)
+            let date = try await syncService.backup(restore: restoring)
+            if service == nil, let access = try? FolderAccessStore().resolve(.iCloud) {
+                withExtendedLifetime(access) {
+                    let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
+                    let localAntigravity = AntigravityCLIService.accountsRootDirectory()
+                    if restoring {
+                        ICloudBackupStore.restoreAntigravityAccounts(from: backupDir, to: localAntigravity)
+                    } else {
+                        ICloudBackupStore.mirrorAntigravityAccounts(from: localAntigravity, to: backupDir)
+                    }
+                }
+            }
             needsRestore = false
+            errorMessage = nil
             defaultsFingerprint = Self.makeDefaultsFingerprint()
             if lastSync != date {
                 lastSync = date
@@ -154,6 +191,7 @@ final class CloudSyncViewModel: ObservableObject {
             let message = restoring ? "已恢复或创建 iCloud 配置备份" : "备份已完成"
             if statusMessage != message { statusMessage = message }
         } catch {
+            errorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
         }
     }

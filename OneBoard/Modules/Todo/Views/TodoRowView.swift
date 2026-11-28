@@ -45,6 +45,20 @@ struct TodoRowView: View {
                             .foregroundStyle(item.isOverdue ? Color.red : FeaturePalette.secondary)
                             .padding(.vertical, 3).contentShape(Rectangle())
                     }.buttonStyle(.plain).help(L10n.tr("设置截止日期"))
+                    if let listName = item.listName, !listName.isEmpty {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(item.listColor ?? FeaturePalette.accent)
+                                .frame(width: 6, height: 6)
+                            Text(listName)
+                                .font(.system(size: 9, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(FeaturePalette.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(FeaturePalette.secondary.opacity(0.08), in: Capsule())
+                    }
                     Spacer(minLength: 0)
                     if item.priority != .medium {
                         Text(L10n.format("%@优先级", String(describing: item.priority.displayName)))
@@ -96,18 +110,106 @@ struct TodoRowView: View {
             onSave: { setDueDate(draftDueDate) })
     }
 
-    private func formatDueDate(_ date: Date) -> String {
+    private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private static let thisYearFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM/dd HH:mm"
+        return formatter
+    }()
+
+    private static let otherYearFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy/MM/dd"
+        return formatter
+    }()
+
+    private func formatDueDate(_ date: Date) -> String {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) {
-            formatter.dateFormat = "HH:mm"
-            return L10n.format("今天 %@", String(describing: formatter.string(from: date)))
+            return L10n.format("今天 %@", String(describing: Self.timeFormatter.string(from: date)))
         } else if calendar.isDateInTomorrow(date) {
-            formatter.dateFormat = "HH:mm"
-            return L10n.format("明天 %@", String(describing: formatter.string(from: date)))
+            return L10n.format("明天 %@", String(describing: Self.timeFormatter.string(from: date)))
+        } else if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return Self.thisYearFormatter.string(from: date)
         } else {
-            formatter.dateFormat = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "MM/dd HH:mm" : "yyyy/MM/dd"
-            return formatter.string(from: date)
+            return Self.otherYearFormatter.string(from: date)
         }
+    }
+}
+
+/// 从待办集合提取的分组摘要，供日历面板与待办面板复用
+struct TodoListGroupSummary: Identifiable, Equatable {
+    let key: String
+    let listIdentifier: String?
+    let title: String
+    let colorHex: String?
+    let count: Int
+
+    var id: String { key }
+    var color: Color { TodoItem.color(fromHex: colorHex) ?? (listIdentifier == nil && key == "__ungrouped__" ? FeaturePalette.secondary : FeaturePalette.accent) }
+
+    static func extract(from items: [TodoItem]) -> [TodoListGroupSummary] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        var samples: [String: TodoItem] = [:]
+        for item in items where !item.isCompleted {
+            let key = item.groupKey
+            if counts[key] == nil {
+                order.append(key)
+                samples[key] = item
+            }
+            counts[key, default: 0] += 1
+        }
+        let sortedKeys = order.filter { $0 != "__ungrouped__" } + order.filter { $0 == "__ungrouped__" }
+        return sortedKeys.compactMap { key in
+            guard let sample = samples[key], let count = counts[key] else { return nil }
+            let title = (sample.listName?.isEmpty == false) ? sample.listName! : L10n.tr("未分组")
+            return TodoListGroupSummary(
+                key: key,
+                listIdentifier: sample.listIdentifier,
+                title: title,
+                colorHex: sample.listColorHex,
+                count: count
+            )
+        }
+    }
+}
+
+/// 横向分组筛选条
+struct TodoGroupFilterBar: View {
+    let groups: [TodoListGroupSummary]
+    @Binding var selectedGroupKey: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                filterChip(title: L10n.tr("全部"), color: nil, isSelected: selectedGroupKey == nil) {
+                    selectedGroupKey = nil
+                }
+                ForEach(groups) { group in
+                    filterChip(title: "\(group.title) \(group.count)", color: group.color, isSelected: selectedGroupKey == group.key) {
+                        selectedGroupKey = (selectedGroupKey == group.key) ? nil : group.key
+                    }
+                }
+            }
+            .padding(.horizontal, 1)
+        }
+    }
+
+    private func filterChip(title: String, color: Color?, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let color {
+                    Circle().fill(color).frame(width: 6, height: 6)
+                }
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+            }
+        }
+        .buttonStyle(FeatureSelectionStyle(selected: isSelected, horizontalPadding: 8))
     }
 }

@@ -29,6 +29,7 @@ let hostDocumentation = [
     "Modules/CodexAccounts/README.md",
     "Modules/FileStaging/README.md",
     "Modules/Gateway/README.md",
+    "Modules/GeminiAccounts/README.md",
     "Modules/MenuBarOrganizer/README.md",
     "Modules/MouseScrolling/README.md",
     "Modules/NetworkCapture/README.md",
@@ -60,7 +61,7 @@ let package = Package(
             name: "OneBoard",
             dependencies: ["OneBoardKit"],
             path: ".",
-            exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "Resources", "CryptoBridge"],
+            exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "FolderPreviewExtension", "Resources", "CryptoBridge"],
             sources: ["App_minimal"]
         ),
         .target(
@@ -74,12 +75,13 @@ let package = Package(
             ],
             path: ".",
             // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
-            exclude: ["Tests", "App_minimal", "FinderSync", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
             sources: ["App", "Core", "Modules", "Shared"],
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security"),
                 .linkedFramework("CloudKit"),
+                .linkedFramework("EventKit"),
             ]
         ),
         .testTarget(

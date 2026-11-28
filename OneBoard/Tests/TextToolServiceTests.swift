@@ -195,4 +195,24 @@ final class ClipboardTemplateTests: XCTestCase {
         let after = try await repository.fetchFavorites()
         XCTAssertTrue(after.isEmpty)
     }
+
+    func testFetchAllAndSearchSortByRecencyWithoutPinningFavoritesToTop() async throws {
+        let queue = try DatabaseQueue()
+        try await queue.write { try V1_CreateClipboardTable.migrate($0) }
+        let repository = ClipboardRepository(dbManager: DatabaseManager(queue: queue))
+        let earlier = Date(timeIntervalSince1970: 1_800_000_000)
+        let latest = Date(timeIntervalSince1970: 1_800_001_000)
+
+        _ = try await repository.insert(ClipboardEntry(contentType: "text", plainText: "item older pinned", data: Data(), isPinned: true, createdAt: earlier))
+        _ = try await repository.insert(ClipboardEntry(contentType: "text", plainText: "item newest normal", data: Data(), isPinned: false, createdAt: latest))
+
+        let all = try await repository.fetchAll()
+        XCTAssertEqual(all.map(\.plainText), ["item newest normal", "item older pinned"])
+
+        let searched = try await repository.search(query: "item")
+        XCTAssertEqual(searched.map(\.plainText), ["item newest normal", "item older pinned"])
+
+        let favorites = try await repository.fetchFavorites()
+        XCTAssertEqual(favorites.map(\.plainText), ["item older pinned"])
+    }
 }

@@ -58,15 +58,12 @@ final class ClipboardRepository {
 
     // MARK: - 查询
 
-    /// 获取所有记录（置顶优先 + 时间倒序）
+    /// 获取所有记录（按时间倒序）
     func fetchAll(limit: Int = 200) async throws -> [ClipboardEntry] {
         let queue = try dbManager.queue
         return try await queue.read { db in
             try ClipboardEntry
-                .order(
-                    ClipboardEntry.Columns.isPinned.desc,
-                    ClipboardEntry.Columns.createdAt.desc
-                )
+                .order(ClipboardEntry.Columns.createdAt.desc)
                 .limit(limit)
                 .fetchAll(db)
         }
@@ -95,7 +92,7 @@ final class ClipboardRepository {
                 SELECT clipboard_history.*
                 FROM clipboard_history
                 WHERE \(plan.sqlPredicate)
-                ORDER BY clipboard_history.isPinned DESC, clipboard_history.createdAt DESC
+                ORDER BY clipboard_history.createdAt DESC
                 LIMIT ?
                 """
             var arguments = StatementArguments(plan.arguments)

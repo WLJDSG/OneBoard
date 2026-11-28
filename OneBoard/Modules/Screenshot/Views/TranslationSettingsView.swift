@@ -42,11 +42,15 @@ struct TranslationSettingsView: View {
     var body: some View {
         SettingsForm {
             Section {
-                Picker(L10n.tr("翻译引擎"), selection: $serviceType) {
-                    Text(L10n.tr("系统翻译")).tag(TranslationServiceType.apple.rawValue)
-                    Text("Google").tag(TranslationServiceType.google.rawValue)
-                    Text(L10n.tr("自定义 API")).tag(TranslationServiceType.deepSeek.rawValue)
-                }.pickerStyle(.segmented)
+                SettingsSegmentedPicker(
+                    title: L10n.tr("翻译引擎"),
+                    selection: $serviceType,
+                    options: [
+                        SettingsPickerOption(TranslationServiceType.apple.rawValue, L10n.tr("系统翻译")),
+                        SettingsPickerOption(TranslationServiceType.google.rawValue, "Google"),
+                        SettingsPickerOption(TranslationServiceType.deepSeek.rawValue, L10n.tr("自定义 API")),
+                    ]
+                )
             } header: { Text(L10n.tr("翻译引擎")) }
             if serviceType == TranslationServiceType.deepSeek.rawValue || serviceType == "third_party" {
                 Section {
@@ -61,11 +65,17 @@ struct TranslationSettingsView: View {
         .onAppear { providers.reload() }
     }
     private func languagePicker(_ title: String, selection: Binding<String>, auto: Bool) -> some View {
-        Picker(title, selection: selection) {
-            if auto { Text(L10n.tr("自动检测")).tag("") }
-            Text(L10n.tr("简体中文")).tag("zh-Hans"); Text(L10n.tr("繁体中文")).tag("zh-Hant")
-            Text(L10n.tr("英语")).tag("en"); Text(L10n.tr("日语")).tag("ja"); Text(L10n.tr("韩语")).tag("ko")
-            Text(L10n.tr("法语")).tag("fr"); Text(L10n.tr("德语")).tag("de")
-        }
+        var options: [SettingsPickerOption<String>] = []
+        if auto { options.append(SettingsPickerOption("", L10n.tr("自动检测"))) }
+        options.append(contentsOf: [
+            SettingsPickerOption("zh-Hans", L10n.tr("简体中文")),
+            SettingsPickerOption("zh-Hant", L10n.tr("繁体中文")),
+            SettingsPickerOption("en", L10n.tr("英语")),
+            SettingsPickerOption("ja", L10n.tr("日语")),
+            SettingsPickerOption("ko", L10n.tr("韩语")),
+            SettingsPickerOption("fr", L10n.tr("法语")),
+            SettingsPickerOption("de", L10n.tr("德语")),
+        ])
+        return SettingsDropdownPicker(title: title, selection: selection, options: options)
     }
 }

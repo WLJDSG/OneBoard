@@ -39,6 +39,14 @@ final class FileStagingRepository {
         }
     }
 
+    /// 只更新原记录；缩略图完成前被移除的文件不能被重新插入。
+    func updateThumbnail(_ data: Data, id: Int64) async throws {
+        let queue = try dbManager.queue
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE staged_files SET thumbnailData = ? WHERE id = ?", arguments: [data, id])
+        }
+    }
+
     func deleteAll() async throws -> Int {
         let queue = try dbManager.queue
         return try await queue.write { db in
