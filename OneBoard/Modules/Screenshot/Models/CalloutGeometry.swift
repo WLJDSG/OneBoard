@@ -2,10 +2,10 @@ import AppKit
 
 enum CalloutGeometry {
     static func textRect(for target: CGRect, canvas: CGSize, fontSize: CGFloat) -> CGRect {
-        let width = min(max(120, fontSize * 10), max(40, canvas.width))
-        let height = max(30, fontSize * 1.8)
-        let below = target.maxY + 36
-        let y = below + height <= canvas.height ? below : max(0, target.minY - height - 36)
+        let width = min(max(96, fontSize * 6), max(40, canvas.width))
+        let height = max(28, fontSize * 1.7)
+        let below = target.maxY + 18
+        let y = below + height <= canvas.height ? below : max(0, target.minY - height - 18)
         return CGRect(x: min(max(0, target.midX - width / 2), max(0, canvas.width - width)), y: y, width: width, height: height)
     }
 

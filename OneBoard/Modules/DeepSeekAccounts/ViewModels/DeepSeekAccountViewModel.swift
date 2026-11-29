@@ -30,6 +30,10 @@ final class DeepSeekAccountViewModel: ObservableObject {
 
     func refreshState() { profiles = store.profiles }
 
+    func apiKey(for id: UUID) -> String? {
+        try? vault.load(for: id)
+    }
+
     // MARK: - CRUD
 
     @discardableResult

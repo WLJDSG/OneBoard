@@ -6,6 +6,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
 
     @Published private(set) var profiles: [AIProviderProfile] = []
     @Published private(set) var isSwitching = false
+    @Published private(set) var switchingProfileID: UUID?
     @Published var statusMessage: String?
 
     private var officialCredentialRefreshTask: Task<Void, Never>?
@@ -120,6 +121,29 @@ final class AIModelSwitcherViewModel: ObservableObject {
         reload()
     }
 
+    func cloneDraft(from profile: AIProviderProfile) -> AIProviderProfile {
+        var copy = profile
+        copy.id = UUID()
+        copy.title = profile.title + " " + L10n.tr("副本")
+        copy.sourceIdentifier = nil
+        let now = Date()
+        copy.createdAt = now
+        copy.updatedAt = now
+        return copy
+    }
+
+    func quickSwitchModel(_ newModel: String, for profile: AIProviderProfile) async {
+        let trimmed = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != profile.model else { return }
+        var updated = profile
+        updated.model = trimmed
+        do {
+            try await save(updated, apiKey: nil)
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
     @discardableResult
     func switchProfile(id: UUID) async -> String {
         guard !isSwitching else { return "正在切换，请稍后重试" }
@@ -129,7 +153,11 @@ final class AIModelSwitcherViewModel: ObservableObject {
             return message
         }
         isSwitching = true
-        defer { isSwitching = false }
+        switchingProfileID = id
+        defer {
+            isSwitching = false
+            switchingProfileID = nil
+        }
         let previousActiveIDs = Dictionary(uniqueKeysWithValues: AIClient.allCases.compactMap { client in
             store.activeID(for: client).map { (client, $0) }
         })
@@ -276,6 +304,270 @@ final class AIModelSwitcherViewModel: ObservableObject {
                 ? ""
                 : "；跳过缺少必要字段的：\(summary.skippedNames.joined(separator: "、"))"
             statusMessage = "已从 CC Switch 导入 \(summary.importedCount) 个配置\(skipped)。未改动 CC Switch 和当前运行配置"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    struct ReusableAPISupplierGroup: Identifiable {
+        let id: String
+        let title: String
+        let host: String
+        let presetID: String?
+        let profilesByClient: [AIClient: AIProviderProfile]
+        let representative: AIProviderProfile?
+        let deepSeekAccount: DeepSeekAccountProfile?
+
+        var enabledClients: [AIClient] {
+            AIClient.allCases.filter { profilesByClient[$0] != nil }
+        }
+    }
+
+    var customSupplierGroups: [ReusableAPISupplierGroup] {
+        var orderedKeys: [String] = []
+        var grouped: [String: [AIProviderProfile]] = [:]
+        for profile in profiles where profile.kind == .custom {
+            let key = Self.supplierCanonicalKey(for: profile)
+            if grouped[key] == nil { orderedKeys.append(key) }
+            grouped[key, default: []].append(profile)
+        }
+
+        var result: [ReusableAPISupplierGroup] = orderedKeys.compactMap { key in
+            guard let list = grouped[key], let first = list.first else { return nil }
+            var byClient: [AIClient: AIProviderProfile] = [:]
+            for item in list where byClient[item.client] == nil {
+                byClient[item.client] = item
+            }
+            let host = URLComponents(string: first.baseURL)?.host ?? first.baseURL
+            return ReusableAPISupplierGroup(
+                id: key,
+                title: first.title,
+                host: host,
+                presetID: first.presetID,
+                profilesByClient: byClient,
+                representative: first,
+                deepSeekAccount: nil
+            )
+        }
+
+        for ds in DeepSeekAccountViewModel.shared.profiles {
+            let hasDeepSeek = result.contains { group in
+                group.presetID == "deepseek"
+                    || group.host.lowercased().contains("deepseek")
+                    || group.title.localizedCaseInsensitiveCompare(ds.title) == .orderedSame
+            }
+            if !hasDeepSeek {
+                result.append(ReusableAPISupplierGroup(
+                    id: "deepseek::\(ds.id.uuidString)",
+                    title: ds.title,
+                    host: "api.deepseek.com",
+                    presetID: "deepseek",
+                    profilesByClient: [:],
+                    representative: nil,
+                    deepSeekAccount: ds
+                ))
+            }
+        }
+        return result
+    }
+
+    private static func supplierCanonicalKey(for profile: AIProviderProfile) -> String {
+        let host = (URLComponents(string: profile.baseURL)?.host ?? profile.baseURL).lowercased()
+        let preset = (profile.presetID ?? "").lowercased()
+        let title = profile.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(preset)::\(host)::\(title)"
+    }
+
+    static func adaptedEndpointAndFormat(
+        from sourceBaseURL: String,
+        presetID: String?,
+        fallbackFormat: AIUpstreamAPIFormat?,
+        targetClient: AIClient
+    ) -> (baseURL: String, format: AIUpstreamAPIFormat) {
+        if let preset = AIProviderPreset.find(presetID) {
+            return (preset.address(for: targetClient), preset.apiFormat(for: targetClient))
+        }
+        let format = fallbackFormat ?? .recommendedValue(for: targetClient, baseURL: sourceBaseURL)
+        return (sourceBaseURL, format)
+    }
+
+    @discardableResult
+    func linkSupplier(
+        from source: AIProviderProfile,
+        to targetClient: AIClient,
+        modelOverride: String? = nil
+    ) async throws -> AIProviderProfile {
+        let resolvedModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : source.model
+        if let existing = profiles.first(where: {
+            $0.client == targetClient
+                && $0.kind == .custom
+                && Self.supplierCanonicalKey(for: $0) == Self.supplierCanonicalKey(for: source)
+                && $0.model.localizedCaseInsensitiveCompare(resolvedModel) == .orderedSame
+        }) {
+            return existing
+        }
+        let apiKey = try vault.load(for: source.id)
+        let adapted = Self.adaptedEndpointAndFormat(
+            from: source.baseURL,
+            presetID: source.presetID,
+            fallbackFormat: nil,
+            targetClient: targetClient
+        )
+        let now = Date()
+        let linked = AIProviderProfile(
+            id: UUID(),
+            client: targetClient,
+            kind: .custom,
+            title: source.title,
+            note: source.note,
+            websiteURL: source.websiteURL,
+            baseURL: adapted.baseURL,
+            model: resolvedModel,
+            quotaAPI: source.quotaAPI,
+            quotaURL: source.quotaURL,
+            presetID: source.presetID,
+            apiFormat: adapted.format,
+            isFullURL: false,
+            customUserAgent: source.customUserAgent,
+            requestHeaderOverridesJSON: source.requestHeaderOverridesJSON,
+            requestBodyOverridesJSON: source.requestBodyOverridesJSON,
+            promptCacheKey: source.promptCacheKey,
+            promptCacheRouting: source.promptCacheRouting,
+            impersonateClaudeCode: source.impersonateClaudeCode,
+            maxOutputTokens: source.maxOutputTokens,
+            endpointAutoSelect: source.endpointAutoSelect,
+            customEndpoints: source.customEndpoints,
+            claudeAPIKeyField: source.claudeAPIKeyField,
+            createdAt: now,
+            updatedAt: now
+        )
+        try await save(linked, apiKey: apiKey)
+        return linked
+    }
+
+    @discardableResult
+    func linkDeepSeekAccount(
+        _ account: DeepSeekAccountProfile,
+        to targetClient: AIClient,
+        modelOverride: String? = nil
+    ) async throws -> AIProviderProfile {
+        guard let apiKey = DeepSeekAccountViewModel.shared.apiKey(for: account.id), !apiKey.isEmpty else {
+            throw AIModelSwitchError.apiKeyMissing
+        }
+        let adapted = Self.adaptedEndpointAndFormat(
+            from: "https://api.deepseek.com/v1",
+            presetID: "deepseek",
+            fallbackFormat: nil,
+            targetClient: targetClient
+        )
+        let now = Date()
+        let resolvedModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : "deepseek-chat"
+        if let existing = profiles.first(where: {
+            $0.client == targetClient
+                && $0.kind == .custom
+                && ($0.presetID == "deepseek" || $0.baseURL.lowercased().contains("deepseek"))
+                && $0.model.localizedCaseInsensitiveCompare(resolvedModel) == .orderedSame
+        }) {
+            return existing
+        }
+        let profile = AIProviderProfile(
+            id: UUID(),
+            client: targetClient,
+            kind: .custom,
+            title: account.title,
+            note: L10n.tr("来自供应商库"),
+            websiteURL: "https://platform.deepseek.com",
+            baseURL: adapted.baseURL,
+            model: resolvedModel,
+            quotaAPI: .deepseek,
+            presetID: "deepseek",
+            apiFormat: adapted.format,
+            createdAt: now,
+            updatedAt: now
+        )
+        try await save(profile, apiKey: apiKey)
+        return profile
+    }
+
+    func unlinkClient(_ client: AIClient, fromGroup group: ReusableAPISupplierGroup) {
+        guard let target = group.profilesByClient[client] else { return }
+        delete(target)
+    }
+
+    func saveSupplierAcrossClients(
+        baseProfile: AIProviderProfile,
+        apiKey: String?,
+        clients: Set<AIClient>,
+        activateClients: Set<AIClient>
+    ) async throws {
+        let targets = clients.isEmpty ? [baseProfile.client] : clients
+        for client in AIClient.allCases where targets.contains(client) {
+            if client == baseProfile.client {
+                if activateClients.contains(client) {
+                    try await saveAndSwitch(baseProfile, apiKey: apiKey)
+                } else {
+                    try await save(baseProfile, apiKey: apiKey)
+                }
+            } else {
+                let adapted = Self.adaptedEndpointAndFormat(
+                    from: baseProfile.baseURL,
+                    presetID: baseProfile.presetID,
+                    fallbackFormat: nil,
+                    targetClient: client
+                )
+                let now = Date()
+                var copy = baseProfile
+                copy.id = UUID()
+                copy.client = client
+                copy.baseURL = adapted.baseURL
+                copy.apiFormat = adapted.format
+                copy.createdAt = now
+                copy.updatedAt = now
+                let effectiveKey: String?
+                if let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    effectiveKey = apiKey
+                } else {
+                    effectiveKey = try? vault.load(for: baseProfile.id)
+                }
+                if activateClients.contains(client) {
+                    try await saveAndSwitch(copy, apiKey: effectiveKey)
+                } else {
+                    try await save(copy, apiKey: effectiveKey)
+                }
+            }
+        }
+    }
+
+    func activateOfficialAccount(for client: AIClient, accountID: UUID?) async {
+        if let existing = profiles.first(where: {
+            $0.client == client && $0.kind == .official && $0.officialAccountID == accountID
+        }) {
+            _ = await switchProfile(id: existing.id)
+            return
+        }
+        let defaultModel: String
+        let title: String
+        if client == .codex {
+            let codexAccount = CodexAccountViewModel.shared.profiles.first { $0.id == accountID }
+            title = codexAccount.map { "\($0.title) · \($0.workspaceKindLabel)" } ?? "ChatGPT / Codex"
+            defaultModel = profiles.first(where: { $0.client == .codex })?.model ?? "gpt-5.4"
+        } else {
+            title = "Claude Code"
+            defaultModel = "sonnet"
+        }
+        var created = AIProviderProfile(
+            client: client,
+            kind: .official,
+            title: title,
+            model: defaultModel
+        )
+        created.officialAccountID = accountID
+        do {
+            try await saveAndSwitch(created, apiKey: nil)
         } catch {
             statusMessage = error.localizedDescription
         }

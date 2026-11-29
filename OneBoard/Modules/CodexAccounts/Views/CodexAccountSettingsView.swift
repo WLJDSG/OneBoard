@@ -34,13 +34,35 @@ struct CodexAccountSettingsView: View {
                 }
             },
             listContent: {
-                SettingsReorderList(
-                    items: viewModel.profiles,
-                    title: { $0.displayTitle },
-                    onCommit: { viewModel.reorderAccounts($0) },
-                    showsSeparators: true
-                ) { profile in
-                    accountRow(profile)
+                let personal = viewModel.profiles.filter(\.isPersonalWorkspace)
+                let organization = viewModel.profiles.filter { !$0.isPersonalWorkspace }
+
+                VStack(alignment: .leading, spacing: 14) {
+                    if !personal.isEmpty {
+                        sectionHeader(L10n.tr("个人账号"), count: personal.count, symbol: "person.fill", tint: SettingsPalette.accent)
+                        SettingsCard {
+                            VStack(spacing: 0) {
+                                ForEach(Array(personal.enumerated()), id: \.element.id) { index, profile in
+                                    if index > 0 { Divider().opacity(0.45).padding(.horizontal, 16) }
+                                    accountRow(profile)
+                                        .padding(16)
+                                }
+                            }
+                        }
+                    }
+
+                    if !organization.isEmpty {
+                        sectionHeader(L10n.tr("团队与组织账号"), count: organization.count, symbol: "building.2.fill", tint: .indigo)
+                        SettingsCard {
+                            VStack(spacing: 0) {
+                                ForEach(Array(organization.enumerated()), id: \.element.id) { index, profile in
+                                    if index > 0 { Divider().opacity(0.45).padding(.horizontal, 16) }
+                                    accountRow(profile)
+                                        .padding(16)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         )
@@ -83,17 +105,13 @@ struct CodexAccountSettingsView: View {
     private func accountRow(_ profile: CodexAccountProfile) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: viewModel.activeAccountID == profile.id ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
-                    .font(.system(size: 23))
-                    .frame(width: 44, height: 44)
-                    .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-                    .foregroundColor(viewModel.activeAccountID == profile.id ? OneBoardColors.success : SettingsPalette.muted)
-                    .accessibilityHidden(true)
+                AIVendorBadgeView(brand: .codex, size: 42)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(profile.title).font(.system(size: 15, weight: .semibold))
                             .lineLimit(1).help(profile.title)
+                        AIWorkspaceRoleBadge(isPersonal: profile.isPersonalWorkspace, workspaceLabel: profile.workspaceKindLabel)
                         if let planType = profile.planType, !planType.isEmpty {
                             Text(planType.uppercased())
                                 .font(.caption2.weight(.semibold))
@@ -109,12 +127,12 @@ struct CodexAccountSettingsView: View {
                             .foregroundColor(SettingsPalette.muted)
                             .lineLimit(1).help(email)
                     }
-                    Label(profile.workspaceLabel, systemImage: "building.2")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(SettingsPalette.accent)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                        .help(profile.accountID ?? L10n.tr("请在官方授权页面选择工作区"))
+                    if let workspaceID = profile.accountID {
+                        Text(L10n.format("工作区 ID：%@", String(workspaceID.prefix(12))))
+                            .font(.caption2.monospaced())
+                            .foregroundColor(SettingsPalette.muted)
+                            .help(workspaceID)
+                    }
                     Text(L10n.format("凭据更新于 %@", String(describing: profile.updatedAt.formatted(date: .abbreviated, time: .shortened))))
                         .font(.caption)
                         .foregroundColor(SettingsPalette.muted)
@@ -207,22 +225,34 @@ struct CodexAccountSettingsView: View {
     }
 
     private func usageMeter(_ window: CodexUsageWindowSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(QuotaWindowDuration.label(minutes: window.windowMinutes)).font(.caption.weight(.semibold))
-                Spacer()
-                Text(L10n.format("剩余 %@%", String(describing: window.remainingPercent)))
-                    .font(.caption.monospacedDigit())
-            }
-            ProgressView(value: Double(window.remainingPercent), total: 100)
-                .tint(SettingsPalette.accent)
-            Text(window.resetAt.map { L10n.format("重置：%@", String(describing: $0.formatted(date: .abbreviated, time: .shortened))) } ?? "重置时间未知")
-                .font(.caption2)
-                .foregroundColor(SettingsPalette.muted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(15)
+        AIUnifiedQuotaBarRow(
+            label: QuotaWindowDuration.label(minutes: window.windowMinutes),
+            percent: window.remainingPercent,
+            resetAt: window.resetAt,
+            resetPrefix: L10n.tr("重置")
+        )
+        .padding(14)
         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func sectionHeader(_ title: String, count: Int, symbol: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+            Spacer()
+        }
+        .padding(.horizontal, 4)
     }
 
     private func subscriptionText(_ date: Date?) -> String {

@@ -76,8 +76,12 @@ struct CalendarPanelView: View {
     private let blue = FeaturePalette.accent
 
     var body: some View {
-        let groups = TodoListGroupSummary.extract(from: todos.calendarItems)
-        let activeGroupKey = groups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
+        let fullSnapshot = CalendarTodoSnapshot(items: todos.calendarItems, calendar: grid.calendar)
+        let scopedItems: [TodoItem] = showUnscheduled
+            ? fullSnapshot.unscheduled
+            : fullSnapshot.items(on: selected)
+        let scopedGroups = TodoListGroupSummary.extract(from: scopedItems)
+        let activeGroupKey = scopedGroups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
         let visibleItems = activeGroupKey.map { key in todos.calendarItems.filter { $0.groupKey == key } } ?? todos.calendarItems
         let snapshot = CalendarTodoSnapshot(items: visibleItems, calendar: grid.calendar)
         let monthDays = grid.days(containing: month)
@@ -107,7 +111,7 @@ struct CalendarPanelView: View {
                                 Text("\(grid.calendar.component(.weekOfYear, from: monthDays[row * 7].date))")
                                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 22)
                                 ForEach(Array(monthDays[(row * 7)..<(row * 7 + 7)])) { day in
-                                    dayCell(day, count: snapshot.items(on: day.date).count).frame(maxWidth: .infinity)
+                                    dayCell(day, count: fullSnapshot.items(on: day.date).count).frame(maxWidth: .infinity)
                                 }
                             }.frame(height: geometry.size.height / 6)
                         }
@@ -122,7 +126,7 @@ struct CalendarPanelView: View {
             }.padding(20).frame(minWidth: 530, maxWidth: .infinity)
                 .background(CalendarMonthScrollView(onMove: move))
             Divider().padding(.vertical, 16)
-            sidebar(snapshot, groups: groups, activeGroupKey: activeGroupKey).frame(width: 300).padding(20)
+            sidebar(snapshot, fullSnapshot: fullSnapshot, groups: scopedGroups, activeGroupKey: activeGroupKey).frame(width: 300).padding(20)
         }
         .featurePanelStyle()
         .onAppear { appleCalendar.loadMonth(containing: month, calendar: grid.calendar) }
@@ -235,7 +239,7 @@ struct CalendarPanelView: View {
         }.buttonStyle(.plain).help(count > 0 ? L10n.format("%@ 项未完成待办", String(describing: count)) : "")
     }
 
-    private func sidebar(_ snapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
+    private func sidebar(_ snapshot: CalendarTodoSnapshot, fullSnapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
         VStack(spacing: 14) {
             HStack {
                 HStack(spacing: 4) {
@@ -262,16 +266,22 @@ struct CalendarPanelView: View {
             } else {
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
+                        let dayCount = fullSnapshot.items(on: selected).count
+                        let unscheduledCount = fullSnapshot.unscheduled.count
                         Button { showUnscheduled = false } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Text(selected, format: .dateTime.month().day())
-                                CalendarTodoBadge(count: snapshot.items(on: selected).count)
+                                if dayCount > 0 {
+                                    unreadCountBadge(dayCount, selected: !showUnscheduled)
+                                }
                             }.frame(maxWidth: .infinity)
                         }.buttonStyle(FeatureSelectionStyle(selected: !showUnscheduled, horizontalPadding: 6))
                         Button { showUnscheduled = true } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Text(L10n.tr("未安排"))
-                                Text("\(snapshot.unscheduled.count)").monospacedDigit()
+                                if unscheduledCount > 0 {
+                                    unreadCountBadge(unscheduledCount, selected: showUnscheduled)
+                                }
                             }.frame(maxWidth: .infinity)
                         }.buttonStyle(FeatureSelectionStyle(selected: showUnscheduled, horizontalPadding: 6))
                     }.font(.system(size: 11)).frame(height: 30)
@@ -376,6 +386,19 @@ struct CalendarPanelView: View {
             }
         }
     }
+    private func unreadCountBadge(_ count: Int, selected: Bool) -> some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 10, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(selected ? SettingsPalette.onAccent : .primary)
+            .padding(.horizontal, 5.5)
+            .frame(minWidth: 18, minHeight: 17)
+            .background(
+                selected ? SettingsPalette.accent : Color.primary.opacity(0.09),
+                in: Capsule()
+            )
+    }
+
     private func todoSection(title: String, dotColor: Color? = nil, items: [TodoItem], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {

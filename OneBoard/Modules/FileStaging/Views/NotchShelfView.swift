@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NotchShelfView: View {
     @ObservedObject var viewModel: FileStagingViewModel
+    @ObservedObject private var island = DynamicIslandStateStore.shared
     var animatesPresentation = false
     @State private var sharingTarget = false
     @State private var stagingTarget = false
@@ -20,54 +21,19 @@ struct NotchShelfView: View {
     }
 
     private var shelfContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Color.clear.frame(height: 20)
-            HStack(spacing: 8) {
-                Image(systemName: "tray.fill").foregroundStyle(FeaturePalette.accent)
-                Text(L10n.tr("文件暂存")).font(.system(size: 15, weight: .semibold))
-                Text("\(viewModel.stagedFiles.count)").font(.system(size: 10, weight: .medium, design: .rounded))
-                    .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.09), in: Capsule())
-                Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            Color.clear.frame(height: viewModel.notchTopInset)
 
-            }
-            HStack(spacing: 10) {
-                zone(L10n.tr("拖入暂存"), subtitle: L10n.tr("放在这里，随时拖走"), icon: "tray.and.arrow.down", targeted: stagingTarget, accent: true)
-                    .overlay(FileDropTarget(targeted: $stagingTarget) { urls in urls.forEach { viewModel.addFile(url: $0) } })
-                zone(L10n.tr("隔空投送"), subtitle: "AirDrop", icon: "airplayaudio", targeted: sharingTarget, accent: false)
-                    .overlay(FileDropTarget(targeted: $sharingTarget) { viewModel.airDrop($0) })
-            }
-            if viewModel.stagedFiles.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc.on.doc").font(.system(size: 22, weight: .regular)).foregroundStyle(.white.opacity(0.2))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.tr("给文件一个临时落脚点")).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.85))
-                        Text(L10n.tr("拖到这里，再拖入访达或其他应用")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.stagedFiles) { file in
-                            HStack(spacing: 8) {
-                                HStack(spacing: 8) {
-                                    FileStagingImage(file: file, usesThumbnail: false).frame(width: 30, height: 30)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                                        Text(ByteCountFormatter.string(fromByteCount: file.fileSize, countStyle: .file))
-                                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
-                                    }.frame(width: 90, alignment: .leading)
-                                }.padding(.vertical, 10).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
-                                Button { Task { await viewModel.removeFile(file) } } label: {
-                                    Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)).frame(width: 20, height: 30)
-                                }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
-                            }.padding(.leading, 10).padding(.trailing, 4)
-                                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                }.scrollIndicators(.hidden).frame(maxHeight: .infinity)
+            HStack(alignment: .top, spacing: 14) {
+                contextAdaptiveLeftColumn
+                    .frame(width: 280, height: 158)
+
+                fileStagingRightColumn
+                    .frame(maxWidth: .infinity, maxHeight: 158)
             }
         }
-        .padding(.horizontal, 26).padding(.bottom, 16)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
         .frame(width: NotchShelfAnimationLayout.expandedSize.width, height: NotchShelfAnimationLayout.expandedSize.height)
         .foregroundStyle(.white)
         .background(Color(white: 0.045))
@@ -82,21 +48,251 @@ struct NotchShelfView: View {
         } message: { Text(viewModel.sharingError ?? "") }
     }
 
-    private func zone(_ title: String, subtitle: String, icon: String, targeted: Bool, accent: Bool) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 20, weight: .regular))
-                .foregroundStyle(accent ? FeaturePalette.accent : .white.opacity(0.65))
-            VStack(spacing: 3) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+    // MARK: - 左半区：上下文自适应（录屏 > 媒体播放器 > 极简时钟 + 番茄专注钟）
+
+    @ViewBuilder
+    private var contextAdaptiveLeftColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch island.contextMode {
+            case .recording:
+                recordingCard
+            case .media:
+                mediaPlayerCard
+            case .idle:
+                idleClockPomodoroCard
             }
-        }.frame(maxWidth: .infinity).frame(height: 80)
-            .background(targeted ? FeaturePalette.accent.opacity(0.22) : .white.opacity(accent ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius).strokeBorder(targeted ? FeaturePalette.accent.opacity(0.8) : .white.opacity(0.08)))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.8)
+        )
+    }
+
+    private var recordingCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle().fill(Color.red).frame(width: 8, height: 8)
+                Text(L10n.tr("正在录屏"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Text(L10n.tr("实时活动"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+
+            Text(island.recordingElapsed)
+                .font(.system(size: 32, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Text(L10n.tr("保存至桌面与时间线"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer()
+                Button(action: island.stopRecording) {
+                    Label(L10n.tr("停止录屏"), systemImage: "stop.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.red, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var mediaPlayerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 11) {
+                if let artwork = island.media.artworkImage {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [FeaturePalette.accent, Color.purple.opacity(0.85)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 48, height: 48)
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.white)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(island.media.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(island.media.artist.isEmpty ? island.media.appName : island.media.artist)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.14))
+                    Capsule()
+                        .fill(FeaturePalette.accent)
+                        .frame(width: max(6, geo.size.width * island.media.progress))
+                }
+            }
+            .frame(height: 4)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 18) {
+                Spacer()
+                mediaButton(systemName: "backward.fill", action: island.previousTrack)
+                mediaButton(systemName: island.media.isPlaying ? "pause.fill" : "play.fill", isPrimary: true, action: island.togglePlayPause)
+                mediaButton(systemName: "forward.fill", action: island.nextTrack)
+                Spacer()
+            }
+        }
+    }
+
+    private func mediaButton(systemName: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: isPrimary ? 15 : 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: isPrimary ? 36 : 30, height: isPrimary ? 36 : 30)
+                .background(isPrimary ? FeaturePalette.accent : .white.opacity(0.10), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var idleClockPomodoroCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(island.currentTimeText)
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Spacer()
+                Text("🍅 \(island.formattedPomodoro)")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(island.isPomodoroRunning ? FeaturePalette.accent : .white.opacity(0.85))
+            }
+
+            HStack(spacing: 6) {
+                ForEach([5, 15, 25], id: \.self) { mins in
+                    let selected = island.presetMinutes == mins
+                    Button {
+                        island.selectPreset(mins)
+                    } label: {
+                        Text("\(mins)m")
+                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(selected ? FeaturePalette.accent : .white.opacity(0.09), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Button(action: island.resetPomodoro) {
+                    Text(L10n.tr("重置"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(action: island.togglePomodoro) {
+                    Text(island.isPomodoroRunning ? L10n.tr("暂停专注") : L10n.tr("开始专注"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(FeaturePalette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 右半区：文件暂存 + 隔空投送 + 横向暂存文件
+
+    private var fileStagingRightColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                zone(L10n.tr("拖入暂存"), subtitle: L10n.tr("随时拖走"), icon: "tray.and.arrow.down", targeted: stagingTarget, accent: true)
+                    .overlay(FileDropTarget(targeted: $stagingTarget) { urls in urls.forEach { viewModel.addFile(url: $0) } })
+                zone(L10n.tr("隔空投送"), subtitle: "AirDrop", icon: "airplayaudio", targeted: sharingTarget, accent: false)
+                    .overlay(FileDropTarget(targeted: $sharingTarget) { viewModel.airDrop($0) })
+            }
+
+            if viewModel.stagedFiles.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.doc").font(.system(size: 16)).foregroundStyle(.white.opacity(0.32))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(viewModel.stagedFiles) { file in
+                            HStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    FileStagingImage(file: file, usesThumbnail: false).frame(width: 24, height: 24)
+                                    Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                                        .frame(maxWidth: 88, alignment: .leading)
+                                }.padding(.vertical, 6).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
+                                Button { Task { await viewModel.removeFile(file) } } label: {
+                                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).frame(width: 18, height: 24)
+                                }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
+                            }
+                            .padding(.leading, 8).padding(.trailing, 4)
+                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func zone(_ title: String, subtitle: String, icon: String, targeted: Bool, accent: Bool) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 17, weight: .regular))
+                .foregroundStyle(accent ? FeaturePalette.accent : .white.opacity(0.7))
+            VStack(spacing: 2) {
+                Text(title).font(.system(size: 11.5, weight: .semibold))
+                Text(subtitle).font(.system(size: 10)).foregroundStyle(.white.opacity(0.62))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 76)
+        .background(targeted ? FeaturePalette.accent.opacity(0.24) : .white.opacity(accent ? 0.08 : 0.045), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(targeted ? FeaturePalette.accent.opacity(0.85) : .white.opacity(0.10)))
     }
 }
 
-/// 顶部内凹肩线与屏幕边缘相切，避免面板像直角矩形贴在刘海下方。
+/// 刘海顶部内凹肩线与屏幕边缘相切，避免面板像直角矩形贴在刘海下方。
 private struct NotchShelfShape: Shape {
     func path(in rect: CGRect) -> Path {
         let shoulder: CGFloat = 12

@@ -166,6 +166,13 @@ final class CaptureViewModel: ObservableObject {
     var active: Bool { [.preparing, .certificate, .running, .replayReady, .paused, .stopping].contains(state) }
     var canSendReplay: Bool { runtime.isRunning && [.running, .paused, .replayReady].contains(state) }
     var favoriteIDs: Set<String> { Set(favorites.map(\.id)) }
+    var isCertificateTrusted: Bool { certificateStatus == "本机信任验证通过" }
+
+    func saveConfiguration() {
+        if let data = try? JSONEncoder().encode(configuration) {
+            UserDefaults.standard.set(data, forKey: "capture.configuration")
+        }
+    }
     func load() async {
         networkServices = await CaptureSystemProxy.networkServices()
         await refreshCertificate()
@@ -291,7 +298,7 @@ final class CaptureViewModel: ObservableObject {
                 engineConfiguration.port = enginePort; engineConfiguration.listenHost = "127.0.0.1"; engineConfiguration.deviceIP = ""
             }
             try runtime.start(engineConfiguration)
-            if let data = try? JSONEncoder().encode(configuration) { UserDefaults.standard.set(data, forKey: "capture.configuration") }
+            saveConfiguration()
         } catch { if startGeneration == generation { state = .failed; wantsCapture = false; self.error = error.localizedDescription } }
     }
     func stop() {
@@ -491,8 +498,9 @@ final class CaptureViewModel: ObservableObject {
             sessions = try await repository.sessions(); deleteCandidate = nil
         } catch { self.error = error.localizedDescription }
     }
-    func applyRules() {
+    func applyRules(dismissOnSuccess: Bool = false) {
         let snapshot = rules
+        error = ""
         Task {
             do {
                 guard snapshot.count <= 50, snapshot.allSatisfy({ !$0.pattern.isEmpty && $0.value.utf8.count <= 64 * 1024 && (100...599).contains($0.status) }) else { throw CaptureFailure(message: "规则最多 50 条，正文最多 64 KB，匹配地址不能为空") }
@@ -501,6 +509,7 @@ final class CaptureViewModel: ObservableObject {
                     let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot))
                     try runtime.send(["action": "rules", "rules": object])
                 } else { notice = "规则已保存，下次抓包生效" }
+                if dismissOnSuccess { showRules = false }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -582,7 +591,9 @@ final class CaptureViewModel: ObservableObject {
         }
     }
     func saveSessionName(_ name: String) {
-        session.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        guard !trimmed.isEmpty else { return }
+        session.name = trimmed
         Task { do { try await repository.saveSession(session); sessions = try await repository.sessions() } catch { self.error = error.localizedDescription } }
     }
     func saveImportedStreams() async {

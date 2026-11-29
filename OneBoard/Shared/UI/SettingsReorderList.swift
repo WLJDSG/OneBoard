@@ -17,10 +17,41 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     let title: (Item) -> String
     let onCommit: ([UUID]) -> Void
     var showsSeparators = false
-    @ViewBuilder let content: (Item) -> Content
+    private let embedsHandle: Bool
+    private let rowContent: (Item, AnyView) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draggedID: UUID?
     @State private var previewIDs: [UUID] = []
+
+    init(
+        items: [Item],
+        title: @escaping (Item) -> String,
+        onCommit: @escaping ([UUID]) -> Void,
+        showsSeparators: Bool = false,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) {
+        self.items = items
+        self.title = title
+        self.onCommit = onCommit
+        self.showsSeparators = showsSeparators
+        self.embedsHandle = false
+        self.rowContent = { item, _ in content(item) }
+    }
+
+    init(
+        items: [Item],
+        title: @escaping (Item) -> String,
+        onCommit: @escaping ([UUID]) -> Void,
+        showsSeparators: Bool = false,
+        @ViewBuilder content: @escaping (Item, AnyView) -> Content
+    ) {
+        self.items = items
+        self.title = title
+        self.onCommit = onCommit
+        self.showsSeparators = showsSeparators
+        self.embedsHandle = true
+        self.rowContent = content
+    }
 
     private var ordered: [Item] {
         guard draggedID != nil else { return items }
@@ -28,31 +59,19 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: embedsHandle ? 12 : 16) {
             ForEach(ordered) { item in
                 if showsSeparators, item.id != ordered.first?.id {
                     Divider().padding(.vertical, 8)
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    SettingsReorderHandle(title: title(item), id: item.id, onBegin: {
-                        previewIDs = items.map(\.id)
-                        draggedID = item.id
-                    }, onEnd: { draggedID = nil; previewIDs = [] })
-                    .frame(width: 24, height: 38)
-                    .help("拖拽调整顺序，也可右键上移或下移")
-                    .contextMenu {
-                        Button("上移") { step(item.id, direction: -1) }.disabled(items.first?.id == item.id)
-                        Button("下移") { step(item.id, direction: 1) }.disabled(items.last?.id == item.id)
-                    }
-                    content(item)
-                }
+                rowView(for: item)
                 .opacity(draggedID == item.id ? 0.08 : 1)
                 .overlay {
                     if draggedID == item.id {
-                        RoundedRectangle(cornerRadius: 16)
+                        RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius)
                             .strokeBorder(SettingsPalette.accent.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                            .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(Text("放在这里").font(.callout).foregroundStyle(SettingsPalette.accent))
+                            .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
+                            .overlay(Text(L10n.tr("放在这里")).font(.callout).foregroundStyle(SettingsPalette.accent))
                             .allowsHitTesting(false)
                     }
                 }
@@ -64,6 +83,38 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: previewIDs)
         .onChange(of: items.map(\.id)) { _, _ in draggedID = nil; previewIDs = [] }
         .onDisappear { draggedID = nil; previewIDs = [] }
+    }
+
+    @ViewBuilder
+    private func rowView(for item: Item) -> some View {
+        let handle = SettingsReorderHandle(
+            title: title(item),
+            id: item.id,
+            subtle: embedsHandle,
+            onBegin: {
+                previewIDs = items.map(\.id)
+                draggedID = item.id
+            },
+            onEnd: {
+                draggedID = nil
+                previewIDs = []
+            }
+        )
+        .frame(width: embedsHandle ? 18 : 24, height: embedsHandle ? 28 : 38)
+        .help(L10n.tr("拖拽调整顺序，也可右键上移或下移"))
+        .contextMenu {
+            Button(L10n.tr("上移")) { step(item.id, direction: -1) }.disabled(items.first?.id == item.id)
+            Button(L10n.tr("下移")) { step(item.id, direction: 1) }.disabled(items.last?.id == item.id)
+        }
+
+        if embedsHandle {
+            rowContent(item, AnyView(handle))
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                handle
+                rowContent(item, AnyView(EmptyView()))
+            }
+        }
     }
 
     private func step(_ id: UUID, direction: Int) {
@@ -101,27 +152,69 @@ private struct SettingsReorderHandle: NSViewRepresentable {
     static let pasteboardType = NSPasteboard.PasteboardType.string
     let title: String
     let id: UUID
+    let subtle: Bool
     let onBegin: () -> Void
     let onEnd: () -> Void
 
     func makeNSView(context: Context) -> HandleView { HandleView() }
     func updateNSView(_ view: HandleView, context: Context) {
-        view.title = title; view.itemID = id; view.onBegin = onBegin; view.onEnd = onEnd
+        view.title = title; view.itemID = id; view.subtle = subtle; view.onBegin = onBegin; view.onEnd = onEnd
         view.setAccessibilityLabel("拖拽排序：" + title)
+        view.needsDisplay = true
     }
 
     final class HandleView: NSView, NSDraggingSource {
         var title = ""
         var itemID = UUID()
+        var subtle = false
         var onBegin: () -> Void = {}
         var onEnd: () -> Void = {}
         private var dragging = false
+        private var isHovered = false
+        private var trackingArea: NSTrackingArea?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {}
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isHovered = true
+            needsDisplay = true
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isHovered = false
+            needsDisplay = true
+        }
+
         override func draw(_ dirtyRect: NSRect) {
-            NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil)?
-                .draw(in: NSRect(x: 4, y: 12, width: 16, height: 14))
+            let config = NSImage.SymbolConfiguration(pointSize: subtle ? 11 : 13, weight: .medium)
+            guard let symbol = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) else { return }
+            let tintColor: NSColor = isHovered ? .secondaryLabelColor : (subtle ? .tertiaryLabelColor : .secondaryLabelColor)
+            let tinted = NSImage(size: symbol.size, flipped: false) { rect in
+                symbol.draw(in: rect)
+                tintColor.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            let origin = NSPoint(
+                x: (bounds.width - symbol.size.width) * 0.5,
+                y: (bounds.height - symbol.size.height) * 0.5
+            )
+            tinted.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
         }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
         override func mouseDragged(with event: NSEvent) {

@@ -14,27 +14,31 @@ struct TextToolsView: View {
         HStack(spacing: 0) {
                 sidebar
                 VStack(spacing: 16) {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(L10n.tr(model.tool.rawValue)).font(.system(size: 24, weight: .semibold))
-
-                        }
+                    HStack(spacing: 12) {
+                        SettingsBadgeIcon(symbol: icon(model.tool), color: toolColor(model.tool), size: 28)
+                        Text(L10n.tr(model.tool.rawValue)).font(.system(size: 20, weight: .semibold))
                         Spacer()
-                        if model.tool != .crypto {
-                            Image(systemName: icon(model.tool)).font(.system(size: 24, weight: .medium))
-                                .foregroundStyle(SettingsPalette.accent).frame(width: 40, height: 40)
-                            if model.tool != .ip {
-                                if model.busy {
-                                    ProgressView().controlSize(.small)
-                                    Button(L10n.tr("取消")) { model.invalidate() }.buttonStyle(.borderless)
-                                }
-                                Button { model.run() } label: {
-                                    Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
-                                }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
-                                    .keyboardShortcut(.return, modifiers: .command)
+                        if model.tool == .ip {
+                            if model.networkBusy { ProgressView().controlSize(.small) }
+                            Button {
+                                Task { await model.refreshIP() }
+                            } label: {
+                                Label(L10n.tr("刷新"), systemImage: "arrow.clockwise")
                             }
+                            .buttonStyle(SettingsActionStyle())
+                            .disabled(model.networkBusy)
+                            .help(L10n.tr("查询公网出口 IP 与本机网络接口（VPN/代理可能影响出口归属地）"))
+                        } else if model.tool != .crypto {
+                            if model.busy {
+                                ProgressView().controlSize(.small)
+                                Button(L10n.tr("取消")) { model.invalidate() }.buttonStyle(.borderless)
+                            }
+                            Button { model.run() } label: {
+                                Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
+                            }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
+                                .keyboardShortcut(.return, modifiers: .command)
                         }
-                    }.padding(.bottom, 6)
+                    }.padding(.bottom, 2)
                     if model.tool == .ip { ipContent }
                     else {
                         if model.tool == .crypto {
@@ -79,7 +83,7 @@ struct TextToolsView: View {
                                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
                         }
-                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), selected: model.tool == tool) { NSApp.keyWindow?.makeFirstResponder(nil); model.tool = tool }
+                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), iconColor: toolColor(tool), selected: model.tool == tool) { NSApp.keyWindow?.makeFirstResponder(nil); model.tool = tool }
                     }
                 }
             }.scrollIndicators(.hidden)
@@ -255,7 +259,19 @@ struct TextToolsView: View {
                 Spacer(minLength: 0)
                 Button(L10n.tr("当前时间")) { model.input = String(Int64(Date().timeIntervalSince1970 * model.unit.divisor)) }
             }
-            Text(L10n.tr("时区仅用于解析不带时区的日期；结果同时显示本地时间和 UTC。支持 yyyy-MM-dd HH:mm:ss 或 ISO 8601。")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func toolColor(_ tool: TextTool) -> Color {
+        switch tool {
+        case .polish: return .indigo
+        case .summarize: return .teal
+        case .explainError: return .orange
+        case .jwt: return .green
+        case .json: return .cyan
+        case .timestamp: return .orange
+        case .crypto: return .purple
+        case .ip: return .blue
         }
     }
 
@@ -273,55 +289,145 @@ struct TextToolsView: View {
     }
 
     private var ipContent: some View {
-        ScrollView {
+        let primaryAddresses = model.addresses.filter { isPrimaryInterface($0) }
+        let secondaryAddresses = model.addresses.filter { !isPrimaryInterface($0) }
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(L10n.tr("当前网络")).font(.headline)
-                    Spacer()
-                    if model.networkBusy { ProgressView().controlSize(.small) }
-                    Button(L10n.tr("刷新")) { Task { await model.refreshIP() } }.disabled(model.networkBusy)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Label(L10n.tr("公网出口 IP"), systemImage: "globe").font(.system(size: 13, weight: .semibold))
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(L10n.tr("公网出口 IP"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                if let date = model.networkUpdatedAt {
+                                    Text("· " + L10n.format("更新于 %@", String(describing: date.formatted(date: .omitted, time: .standard))))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            if let info = model.publicIP {
+                                Text(info.ip)
+                                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                                    .textSelection(.enabled)
+                            } else {
+                                Text(model.networkBusy ? L10n.tr("正在查询出口地址…") : L10n.tr("公网信息暂不可用"))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if let info = model.publicIP {
+                            Button(L10n.tr("复制 IP")) { copy(info.ip) }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
+                        }
+                    }
+
                     if let info = model.publicIP {
-                        HStack {
-                            Text(info.ip).font(.system(size: 24, weight: .medium, design: .monospaced)).textSelection(.enabled)
-                            Spacer(); Button(L10n.tr("复制")) { copy(info.ip) }
+                        Divider().opacity(0.5)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                            ipMetaCell(L10n.tr("归属地"), info.location)
+                            ipMetaCell(L10n.tr("运营商 / ASN"), [info.connection?.org ?? info.connection?.isp, info.connection?.asn.map { "AS\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                            ipMetaCell(L10n.tr("时区"), info.timezone?.id)
                         }
-                        Divider()
-                        networkRow(L10n.tr("IP 归属地"), info.location)
-                        networkRow(L10n.tr("运营商"), info.connection?.isp)
-                        networkRow(L10n.tr("网络组织"), info.connection?.org)
-                        networkRow("ASN", info.connection?.asn.map { "AS\($0)" })
-                        networkRow(L10n.tr("时区"), info.timezone?.id)
-                        if let date = model.networkUpdatedAt { Text(L10n.format("更新于 %@", String(describing: date.formatted(date: .omitted, time: .standard)))).font(.caption).foregroundStyle(.secondary) }
-                    } else { Text(model.networkBusy ? L10n.tr("正在查询出口地址…") : L10n.tr("公网信息暂不可用")).foregroundStyle(.secondary) }
-                    if let error = model.networkError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-                    Text(L10n.tr("通过 ipwho.is 查询本次请求的出口和 IP 归属地；VPN / 代理可能影响结果，归属地不代表设备的精确位置。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(16).featureCardStyle()
-                Text(L10n.tr("局域网与本机接口")).font(.headline)
-                Text(L10n.tr("包含活动接口的 IPv4 / IPv6；隧道与回环地址单独标识。")).font(.caption).foregroundStyle(.secondary)
-                ForEach(model.addresses) { item in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("\(item.interface) · \(item.isIPv6 ? "IPv6" : "IPv4") · \(item.interface == "lo0" ? L10n.tr("回环") : item.interface.hasPrefix("utun") ? L10n.tr("隧道") : L10n.tr("本机接口"))").font(.caption).foregroundStyle(.secondary)
-                            Text(item.address).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
-                        }
-                        Spacer(); Button(L10n.tr("复制")) { copy(item.address) }
-                    }.padding(12).featureCardStyle()
+                    }
+
+                    if let error = model.networkError {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(OneBoardColors.warning)
+                            .textSelection(.enabled)
+                    }
                 }
-                if model.addresses.isEmpty { Text(L10n.tr("暂无可显示的本机地址")).foregroundStyle(.secondary) }
+                .padding(16)
+                .featureCardStyle()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(primaryAddresses.isEmpty ? L10n.tr("本机网络接口") : L10n.tr("局域网主接口"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    let mainList = primaryAddresses.isEmpty ? secondaryAddresses : primaryAddresses
+                    ForEach(mainList) { item in
+                        interfaceRow(item, highlighted: !primaryAddresses.isEmpty)
+                    }
+
+                    if !primaryAddresses.isEmpty && !secondaryAddresses.isEmpty {
+                        DisclosureGroup {
+                            VStack(spacing: 8) {
+                                ForEach(secondaryAddresses) { item in
+                                    interfaceRow(item, highlighted: false)
+                                }
+                            }
+                            .padding(.top, 8)
+                        } label: {
+                            Text(L10n.format("其他系统接口 (%@)", String(secondaryAddresses.count)))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .featureCardStyle()
+                    }
+
+                    if model.addresses.isEmpty {
+                        Text(L10n.tr("暂无可显示的本机地址"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
+            .padding(.bottom, 12)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func isPrimaryInterface(_ item: LocalIPAddress) -> Bool {
+        if item.interface == "lo0" || item.interface.hasPrefix("awdl") || item.interface.hasPrefix("llw") || item.interface.hasPrefix("utun") {
+            return false
+        }
+        if item.isIPv6 && item.address.lowercased().hasPrefix("fe80:") {
+            return false
+        }
+        return true
+    }
+
+    private func ipMetaCell(_ title: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? "—")
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
         }
     }
 
-    private func networkRow(_ title: String, _ value: String?) -> some View {
-        HStack(alignment: .top) {
-            Text(L10n.tr(title)).foregroundStyle(.secondary).frame(width: 76, alignment: .leading)
-            Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.tr("未提供")).textSelection(.enabled)
+    private func interfaceRow(_ item: LocalIPAddress, highlighted: Bool) -> some View {
+        let kindLabel = item.interface == "lo0"
+            ? L10n.tr("回环")
+            : item.interface.hasPrefix("utun") ? L10n.tr("隧道") : L10n.tr("本机接口")
+        return HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(item.interface) · \(item.isIPv6 ? "IPv6" : "IPv4") · \(kindLabel)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(item.address)
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .textSelection(.enabled)
+            }
             Spacer()
-        }.font(.system(size: 12))
+            Button(L10n.tr("复制")) { copy(item.address) }
+                .buttonStyle(SettingsActionStyle())
+        }
+        .padding(12)
+        .featureCardStyle()
+        .overlay(
+            RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius)
+                .strokeBorder(highlighted ? SettingsPalette.accent.opacity(0.3) : .clear, lineWidth: 1)
+        )
     }
 
     private func copy(_ text: String) {

@@ -8,10 +8,14 @@ private final class NotchShelfPanel: NSPanel {
 }
 
 enum NotchShelfAnimationLayout {
-    static let expandedSize = CGSize(width: 440, height: 230)
+    static let expandedSize = CGSize(width: 640, height: 228)
     static let showDuration = InterfaceMotion.revealDuration
     static let hideDuration = InterfaceMotion.dismissDuration
     static let collapsedScale = CGSize(width: 150 / expandedSize.width, height: 8 / expandedSize.height)
+
+    static func topSafeInset(for screen: NSScreen?) -> CGFloat {
+        max(36, (screen?.safeAreaInsets.top ?? 0) + 4)
+    }
 
     /// 包含刘海下方可抵达的区域，鼠标无需进入物理摄像头遮挡区。
     static func hotspotFrame(on screenFrame: CGRect, notchHeight: CGFloat, notchWidth: CGFloat = 220, notchCenterX: CGFloat? = nil) -> CGRect {
@@ -65,6 +69,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     @Published var stagedFiles: [StagedFile] = []
     @Published var isShelfVisible: Bool = false
     @Published private(set) var isShelfExpanded = false
+    @Published private(set) var notchTopInset: CGFloat = 36
     @Published var sharingError: String?
     @Published var stagingError: String?
 
@@ -235,13 +240,11 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         animationGeneration += 1
         isShelfVisible = true
         isShelfExpanded = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        floatingWindow?.close()
-        floatingWindow = nil
-        createFloatingWindow()
+        NotchPomodoroPillWindowManager.shared.updateVisibility()
+        createOrShowFloatingWindow()
         Task { [weak self] in
             guard let self else { return }
             await self.reloadFiles()
-            guard self.isShelfVisible else { return }
         }
     }
 
@@ -251,7 +254,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         animationGeneration += 1
         let generation = animationGeneration
         guard let panel = floatingWindow else {
-            floatingWindow = nil
+            NotchPomodoroPillWindowManager.shared.updateVisibility()
             return
         }
         let duration = InterfaceMotion.panelDuration(presenting: false, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -260,24 +263,35 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self, weak panel] in
             guard let self, self.animationGeneration == generation else { return }
-            panel?.close()
-            self.floatingWindow = nil
+            panel?.orderOut(nil)
+            NotchPomodoroPillWindowManager.shared.updateVisibility()
         }
     }
 
-    private func createFloatingWindow() {
-        let hostingView = FileShelfHostingView(
-            rootView: NotchShelfView(viewModel: self, animatesPresentation: true)
-        )
-        hostingView.receiveFiles = { [weak self] urls in urls.forEach { self?.addFile(url: $0) } }
-        hostingView.sizingOptions = []
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        hostingView.layer?.masksToBounds = true
+    private func createOrShowFloatingWindow() {
+        let point = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first {
+            point.x >= $0.frame.minX && point.x <= $0.frame.maxX && point.y >= $0.frame.minY && point.y <= $0.frame.maxY
+        } ?? NSScreen.main ?? NSScreen.screens.first
+        notchTopInset = NotchShelfAnimationLayout.topSafeInset(for: screen)
 
-        let size = Self.notchShelfSize
+        if let panel = floatingWindow {
+            if let screen {
+                panel.setFrame(NotchShelfAnimationLayout.expandedFrame(on: screen.frame), display: false)
+            }
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        } else {
+            let hostingView = FileShelfHostingView(
+                rootView: NotchShelfView(viewModel: self, animatesPresentation: true)
+            )
+            hostingView.receiveFiles = { [weak self] urls in urls.forEach { self?.addFile(url: $0) } }
+            hostingView.sizingOptions = []
+            hostingView.wantsLayer = true
+            hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+            hostingView.layer?.masksToBounds = true
 
-        if floatingWindow == nil {
+            let size = Self.notchShelfSize
             let panel = NotchShelfPanel(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.nonactivatingPanel, .borderless],
@@ -288,32 +302,27 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isFloatingPanel = true
-            panel.animationBehavior = .none  // 禁止系统出场缩放叠加，顶边只由内容动画控制。
+            panel.animationBehavior = .none
             panel.titlebarAppearsTransparent = true
             panel.backgroundColor = .clear
             panel.isOpaque = false
-            panel.hasShadow = false  // shadow 由 SwiftUI 层控制
+            panel.hasShadow = false
             panel.contentView = hostingView
             panel.isMovableByWindowBackground = false
-            let point = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first {
-                point.x >= $0.frame.minX && point.x <= $0.frame.maxX && point.y >= $0.frame.minY && point.y <= $0.frame.maxY
-            } ?? NSScreen.main
-            guard let screen else { return }
-            // 原生窗口始终贴住顶边；仅缩放内容，避免窗口逐帧取整产生顶部闪缝。
-            panel.setFrame(NotchShelfAnimationLayout.expandedFrame(on: screen.frame), display: false)
+            if let screen {
+                panel.setFrame(NotchShelfAnimationLayout.expandedFrame(on: screen.frame), display: false)
+            }
             panel.alphaValue = 1
-            hostingView.layoutSubtreeIfNeeded()
-            hostingView.displayIfNeeded()
             panel.orderFrontRegardless()
             floatingWindow = panel
-            let generation = animationGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.animationGeneration == generation, self.isShelfVisible else { return }
-                let duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-                withAnimation(duration == 0 ? nil : .timingCurve(0.05, 0.7, 0.1, 1, duration: duration)) {
-                    self.isShelfExpanded = true
-                }
+        }
+
+        let generation = animationGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.animationGeneration == generation, self.isShelfVisible else { return }
+            let duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            withAnimation(duration == 0 ? nil : .timingCurve(0.05, 0.7, 0.1, 1, duration: duration)) {
+                self.isShelfExpanded = true
             }
         }
     }

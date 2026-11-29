@@ -1,0 +1,5 @@
+interface:
+  display_name: "OneBoard 真实场景回归验收"
+  short_description: "OneBoard 卡顿、滚动、抓包或窗口交互缺陷的复现与修复后真实场景回归。用于验证实际操作是否改善；纯文档、普通构"
+policy:
+  allow_implicit_invocation: true

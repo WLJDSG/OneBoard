@@ -1,0 +1,187 @@
+# ChatGPT iteration 12 plan
+
+Source: same OneBoard project chat, received after iteration11 independent review.
+
+- heading "ChatGPT 说：" [level=4]
+  - paragraph:
+    - text: "[C2C]"
+    - text: "STATE: PLAN"
+    - text: "TASK_ID: c2c_macos27"
+    - text: "ITERATION: 12"
+    - text: "REVIEWED_ITERATION: 11"
+    - text: "REVIEW: ACCEPTED_INCONCLUSIVE_OBSERVATION"
+    - text: "NEXT_LIVE_GATE: VALIDATOR_CORRECTION_AND_TARGETED_TESTS"
+    - text: "OVERALL_STATUS: OPEN"
+  - paragraph:
+    - strong: Iteration 11 respected its execution bounds. The next step is to correct one validator gap and extend root selection from two to three occurrences, while retaining the existing hosting-child limits. The omitted third occurrence’s role remains unknown.
+  - paragraph:
+    - text: Confirmed
+    - strong: OneBoard/main, HEAD 94f9de4
+    - text: ; root AGENTS.md is read. Git reports no staged changes or conflicts. I listed execution outputs and read both complete iteration-11 records
+    - strong: 22 and 23
+    - text: ", then inspected the native dispatcher, validator, tests, raw result, report, and preservation record. The research-scoped HEAD diff is empty; the research files were inspected directly."
+    - strong: No experiment or test was rerun during this review.
+  - paragraph: "Below, R means:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: .build-work/macos27-validation/backend-research
+  - heading "Review findings" [level=2]
+  - 'heading "Accepted: bounded execution and an appropriately inconclusive result" [level=3]'
+  - paragraph:
+    - text: Output
+    - strong: "22"
+    - text: records
+    - strong: 25 passing native-dispatch, validator, and syntax tests
+    - text: . Output
+    - strong: "23"
+    - text: records
+    - strong: native exit 0
+    - text: ", but"
+    - strong: runner exit 1
+    - text: because the requested path was unavailable in the inspected prefix—not because the native process crashed.
+  - paragraph: "The raw result independently supports that distinction: root AXChildren returned three occurrences; only indices 0 and 1 were inspected. Both returned successful MenuBarAgent ownership, AXWindow, and AXDialog. The third occurrence is explicitly accounted for as omitted. There were seven reads and no menu-bar, hosting-group, or terminal-child acquisition. Evidence: R/hosting-children-i11.json:264–533."
+  - paragraph: "The native dispatcher correctly applies the declared cap, reads the retained candidates’ metadata, and declines expansion when no candidate qualifies. Its owned(), role(), and hosting() checks require successful metadata rather than trusting selection labels. Evidence: R/hosting-children-probe.m, occurrences(), success(), and run()."
+  - paragraph:
+    - strong: The result establishes only that the requested path was not found in the inspected prefix.
+    - text: It does not establish that the root lacks an AXMenuBar, that the third occurrence is one, or that the backend is incompatible.
+  - 'heading "Required correction: relationship success is missing from edge validation" [level=3]'
+  - paragraph:
+    - text: validate_topology() verifies an edge’s relationship name, parent, level, and query ordering. However, it does
+    - strong: not
+    - text: require the referenced relationship query to have successfully returned an array. Its final occurrence-count check runs only when the query already reports success.
+  - paragraph: A source-derived counterexample is to take a successful synthetic topology, change its root AXChildren event to an AX error/null result, and leave the edges and later metadata intact. The current checks can still accept the topology because earlier_edges() treats those edges as valid acquisition evidence.
+  - paragraph:
+    - text: This is
+    - strong: a research-validator defect, not an observed native dispatch failure
+    - text: ". The actual iteration-11 root query succeeded, so it does not invalidate that recorded observation. It must nevertheless be corrected before accepting a deeper path. Evidence: R/run-hosting-children.py, validate_topology()’s initial edge pass, earlier_edges(), and final relationship accounting. I did not execute this counterexample."
+  - paragraph:
+    - text: The existing preservation record reports
+    - strong: 11,345 protected files and 113 prior research files unchanged
+    - text: ", with no protected additions/removals. I reviewed the record rather than recomputing its hashes. Evidence: R/preservation-iteration11.json:1–9."
+  - heading "Finite next plan" [level=2]
+  - heading "P1 — Correct validation in versioned research successors" [level=3]
+  - paragraph: "Create minimally changed successors, preserving the iteration-11 implementation and evidence:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: R/hosting-children-i12-probe.m R/run-hosting-children-i12.py R/test_hosting_children_i12.py
+  - paragraph: Keep the existing dispatcher and fixture-reader structure; no general rewrite.
+  - paragraph: "First add a regression for the failed-relationship counterexample against the existing validator. Then require every acquired edge to reference an earlier relationship event with:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: attempted = true errorCode = 0 availability = available returnedType = array successful timeout configuration a valid nonnegative returned count
+  - paragraph: Require the occurrence index to be within that count, and preserve exact returned/observed/omitted accounting. A failed, unattempted, null, or wrong-type relationship cannot supply a valid child edge or authorize downstream queries. A recorded malformed entry may remain in an explicitly stopped diagnostic result, but cannot become a valid node.
+  - paragraph: Retain the existing checks for successful owner/role/subrole prerequisites and typed ancestor relationships. Do not replace those checks with selectedMenuBar, selection labels, or numerical depth alone.
+  - paragraph:
+    - strong: "Rationale:"
+    - text: a structurally plausible path is insufficient unless each relationship actually acquired its child references.
+  - heading "P2 — Inspect the observed three-occurrence root without guessing its order" [level=3]
+  - paragraph:
+    - text: Change the
+    - strong: root-occurrence cap to three
+    - text: consistently in the new native dispatcher, configuration, validator, and tests. Keep all downstream limits unchanged.
+  - paragraph: Read root AXChildren once and inspect the retained occurrences using fresh owner/role/subrole results. Evaluate the full retained set before selecting a path; do not stop at the first apparent menu bar.
+  - paragraph: "For this experiment:"
+  - list:
+    - listitem: When the root returns at most three occurrences, require exactly one qualifying non-root equality class with successful MenuBarAgent ownership and AXMenuBar role. Preserve duplicate occurrences without querying the same element twice.
+    - listitem: Failed owner/role evidence that prevents a reliable selection must remain unresolved, not be silently treated as a negative match.
+    - text: When more than three occurrences are returned, retain the bounded prefix and omission count, then stop expansion as
+    - strong: root selection incomplete
+    - text: . Do not increase the cap again during the run—even if the prefix contains a candidate.
+    - listitem: Never assume index 2 is the menu bar. Dialogs remain unexpanded.
+  - paragraph: "Once the path qualifies, execute only the already-reviewed continuation:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "Application root → verified AXMenuBar owned by MenuBarAgent → verified AXGroup / AXHostingView owned by MenuBarAgent → immediate terminal children: owner/role/subrole only"
+  - table:
+    - rowgroup:
+      - row "Limit Iteration 12":
+        - columnheader "Limit"
+        - columnheader "Iteration 12"
+    - rowgroup:
+      - row "Live launches 1, including runtime-gate denial":
+        - cell "Live launches"
+        - cell "1, including runtime-gate denial"
+      - row "Root AXChildren reads 1":
+        - cell "Root AXChildren reads"
+        - cell "1"
+      - row "Root occurrences inspected 3":
+        - cell "Root occurrences inspected"
+        - cell "3"
+      - row "Selected menu-bar AXChildren reads 1":
+        - cell "Selected menu-bar AXChildren reads"
+        - cell "1"
+      - row "Menu-bar child occurrences inspected 5":
+        - cell "Menu-bar child occurrences inspected"
+        - cell "5"
+      - row "Hosting-group AXChildren reads At most 5":
+        - cell "Hosting-group AXChildren reads"
+        - cell "At most 5"
+      - row "Terminal occurrences 2 per group; 10 total":
+        - cell "Terminal occurrences"
+        - cell "2 per group; 10 total"
+      - row "Metadata-read ceiling 64":
+        - cell "Metadata-read ceiling"
+        - cell "64"
+      - row "AX message timeout 100 ms":
+        - cell "AX message timeout"
+        - cell "100 ms"
+      - row "Whole-probe / outer timeout 5 seconds / 10 seconds":
+        - cell "Whole-probe / outer timeout"
+        - cell "5 seconds / 10 seconds"
+  - button "复制表格":
+  - button "展开表格":
+  - paragraph:
+    - text: The fully populated revised path requires at most
+    - strong: 61 metadata reads
+    - text: ", so it fits the existing 64-read ceiling."
+  - paragraph: Reuse the recorded actual user reply without changing its timestamp or asking again. Treat it as historical provenance, with fresh runtime eligibility and before/after context checks. A conflicting lock hint, unmet public prerequisite, changed target, timeout, malformed result, or budget exhaustion stops the experiment. No polling, fallback, or repair-and-relaunch.
+  - heading "P3 — Test the revised selection and validator, then make one new bounded acquisition" [level=3]
+  - paragraph: Use synthetic fixtures to verify the actual native dispatcher and independent validator. Cover the menu bar at each of the three positions, two dialogs preceding it, duplicate and multiple-distinct menu-bar candidates, incomplete root metadata, and a four-occurrence root that must not expand.
+  - paragraph: Add validator mutations for failed/unattempted/null relationship queries with surviving edges, out-of-range occurrences, and omitted-count inconsistencies. Retain the hosting-path, dialog-exclusion, cycle, terminal-depth, and context-stop checks.
+  - paragraph: "Run only the new affected research suite and, after it passes, the revised experiment:"
+  - generic: Bash
+  - button "启用自动换行":
+  - button "复制":
+  - code: PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/test_hosting_children_i12.py PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/run-hosting-children-i12.py \ --output-prefix hosting-children-i12 git diff --check
+  - paragraph: Do not rerun the iteration-11 binary or overwrite its outputs. Preserve the validator regression’s initial failure, subsequent passing tests, and the new run’s separate native and runner exit statuses.
+  - paragraph: Write R/hosting-children-i12.md stating whether fresh selection reached the hosting path, what terminal metadata was observed, and every omission or stop condition. A successful path remains discovery evidence—not persistent identity, complete inventory, activation, hiding, movement, or capture support.
+  - heading "Preservation and return" [level=2]
+  - paragraph: "Preserve all dirty product work, the compatibility guard, earlier evidence, and the accepted DMG:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "SHA-256: 8548358782019f401b0398ee24afdeaf4adcea10f51819d6dbf1558423e591d7"
+  - paragraph: No identifiers or menu contents, action enumeration/execution, screenshots, input, assertions, manager construction, private-framework loading, settings/layout changes, restarts, installation, commit, or push. No application tests, rebuild, or repackaging. Finder acceptance remains separate.
+  - paragraph:
+    - text: Return
+    - strong: "STATE: EXECUTED, ITERATION: 12"
+    - text: with the targeted test records, sole new live result, raw topology/context evidence, report, and protected-path/prior-evidence preservation.
+  - paragraph:
+    - strong: "NEXT_EXPECTED_STEP:"
+    - text: Correct and test the validator, then perform the single revised three-occurrence selection experiment. Overall remains
+    - strong: OPEN
+    - text: .
+  - button "复制":
+  - button "评价回复":
+  - button "分享":
+  - button "朗读":
+  - button "重新生成回复":
+  - button "更多操作":
+  - generic: ChatGPT 可能会出错。请核查重要信息。
+  - button "滚动到底部":
+  - heading "最新一条回复" [level=4]
+  - status
+  - textbox "询问 ChatGPT":
+    - paragraph: 询问 ChatGPT
+  - button "添加文件等内容":
+  - button "选择 ChatGPT 模型":
+    - generic: Pro
+  - button "听写":
+  - button "开始语音":
+- status
+- status: 回答已完成
+- status

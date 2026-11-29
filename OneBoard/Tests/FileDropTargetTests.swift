@@ -87,13 +87,14 @@ final class FileDropTargetTests: XCTestCase {
     @MainActor
     func testShelfDropZonesHaveUsableNativeHitTargets() throws {
         let host = FileShelfHostingView(rootView: NotchShelfView(viewModel: .shared))
-        let container = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let container = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 400))
         let window = NSWindow(contentRect: container.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = container
         container.addSubview(host)
-        host.frame = CGRect(x: 30, y: 40, width: 440, height: 250)
+        let shelfSize = NotchShelfAnimationLayout.expandedSize
+        host.frame = CGRect(x: 30, y: 40, width: shelfSize.width, height: shelfSize.height)
         host.layoutSubtreeIfNeeded()
         func destinations(_ view: NSView) -> [FileDropTarget.Destination] {
             (view as? FileDropTarget.Destination).map { [$0] } ?? view.subviews.flatMap(destinations)

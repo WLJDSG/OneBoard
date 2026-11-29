@@ -167,6 +167,33 @@ final class AIModelSwitcherViewModelTests: XCTestCase {
         )
         return (viewModel, store, current, target, lifecycle, events)
     }
+
+    func testCloneDraftGeneratesFreshIDAndClearsSourceIdentifier() throws {
+        let context = try makeSwitchContext()
+        var original = context.target
+        original.sourceIdentifier = "cc-switch-123"
+        original.note = "primary"
+
+        let cloned = context.viewModel.cloneDraft(from: original)
+
+        XCTAssertNotEqual(cloned.id, original.id)
+        XCTAssertTrue(cloned.title.hasPrefix(original.title))
+        XCTAssertEqual(cloned.baseURL, original.baseURL)
+        XCTAssertEqual(cloned.model, original.model)
+        XCTAssertEqual(cloned.note, "primary")
+        XCTAssertNil(cloned.sourceIdentifier)
+    }
+
+    func testQuickSwitchModelUpdatesActiveProfileAndClearsSwitchingID() async throws {
+        let context = try makeSwitchContext()
+        context.store.setActiveID(context.target.id, for: .codex)
+
+        await context.viewModel.quickSwitchModel("gpt-5-mini", for: context.target)
+
+        XCTAssertNil(context.viewModel.switchingProfileID)
+        XCTAssertEqual(context.store.profiles.first(where: { $0.id == context.target.id })?.model, "gpt-5-mini")
+        XCTAssertEqual(context.events.values, ["proxy.prepare", "codex.close", "config.write", "codex.launch"])
+    }
 }
 
 private final class AIModelSwitchEventLog: @unchecked Sendable {

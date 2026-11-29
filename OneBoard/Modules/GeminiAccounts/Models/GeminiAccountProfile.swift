@@ -127,7 +127,33 @@ struct GeminiAccountProfile: Codable, Identifiable, Equatable, Sendable {
         return raw.uppercased()
     }
 
+    var quotaGroupsSummary: [(groupTitle: String, fiveHour: Int?, weekly: Int?)] {
+        guard let agy = status?.antigravityBuckets, !agy.isEmpty else { return [] }
+        let orderedGroups: [(raw: String, title: String)] = [
+            ("Gemini Models", L10n.tr("Gemini 模型")),
+            ("Claude and GPT models", "Claude & GPT"),
+        ]
+        var result: [(groupTitle: String, fiveHour: Int?, weekly: Int?)] = []
+        for group in orderedGroups {
+            let matching = agy.filter { $0.groupName == group.raw }
+            guard !matching.isEmpty else { continue }
+            let fiveHour = matching.first(where: { $0.window.lowercased() == "5h" })?.remainingPercent
+            let weekly = matching.first(where: { $0.window.lowercased() == "weekly" })?.remainingPercent
+            result.append((groupTitle: group.title, fiveHour: fiveHour, weekly: weekly))
+        }
+        return result
+    }
+
     var menuBarSummaryTitle: String {
+        let groups = quotaGroupsSummary
+        if groups.count >= 2 {
+            let summary = groups.map { group in
+                let shortName = group.groupTitle.hasPrefix("Gemini") ? "Gemini" : "Claude"
+                let parts = [group.fiveHour.map { "\($0)%" }, group.weekly.map { "\($0)%" }].compactMap { $0 }
+                return "\(shortName) \(parts.joined(separator: "/"))"
+            }.joined(separator: " · ")
+            return "\(displayTitle) (\(summary))"
+        }
         guard let lowest = status?.lowestRemainingPercent else { return displayTitle }
         return "\(displayTitle) (\(L10n.format("剩余 %@%", String(describing: lowest))))"
     }

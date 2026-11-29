@@ -251,6 +251,99 @@ final class AnnotationService: ObservableObject {
         redoSnapshots.removeAll()
     }
 
+    /// 清空全部标注并保留撤销快照，方便用户随时 Cmd+Z 恢复。
+    func clearAllWithUndo() {
+        guard !layers.isEmpty else { return }
+        recordUndo()
+        layers.removeAll()
+    }
+
+    func updateLayerStyle(
+        id: UUID,
+        color: NSColor? = nil,
+        lineWidth: CGFloat? = nil,
+        fontSize: CGFloat? = nil,
+        numberBadgeSize: CGFloat? = nil,
+        mosaicBlockSize: CGFloat? = nil
+    ) {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        let original = layers[index]
+        var updated = original
+
+        if let color, updated.tool != .mosaic {
+            updated.color = color
+        }
+        switch updated.tool {
+        case .cursor:
+            break
+        case .rectangle, .ellipse, .arrow, .line:
+            if let lineWidth { updated.lineWidth = lineWidth }
+        case .text:
+            if let fontSize { updated.fontSize = fontSize }
+        case .callout:
+            if let fontSize { updated.fontSize = fontSize }
+            if let lineWidth { updated.lineWidth = lineWidth }
+        case .number:
+            if let badge = numberBadgeSize {
+                let center = CGPoint(x: updated.rect.midX, y: updated.rect.midY)
+                updated.rect = CGRect(x: center.x - badge / 2, y: center.y - badge / 2, width: badge, height: badge)
+                updated.fontSize = max(12, badge * 0.52)
+            }
+        case .mosaic:
+            if let block = mosaicBlockSize {
+                updated.lineWidth = block
+            }
+        }
+
+        guard updated.color != original.color
+                || updated.lineWidth != original.lineWidth
+                || updated.fontSize != original.fontSize
+                || updated.rect != original.rect else { return }
+        recordUndo()
+        layers[index] = updated
+    }
+
+    func applyCurrentStyleToAllLayers() {
+        guard !layers.isEmpty else { return }
+        recordUndo()
+        for index in layers.indices {
+            var updated = layers[index]
+            if updated.tool != .mosaic {
+                updated.color = selectedColor
+            }
+            switch updated.tool {
+            case .cursor:
+                break
+            case .rectangle, .ellipse, .arrow, .line:
+                updated.lineWidth = lineWidth
+            case .text:
+                updated.fontSize = fontSize
+            case .callout:
+                updated.fontSize = fontSize
+                updated.lineWidth = lineWidth
+            case .number:
+                let badge = numberBadgeSize
+                let center = CGPoint(x: updated.rect.midX, y: updated.rect.midY)
+                updated.rect = CGRect(x: center.x - badge / 2, y: center.y - badge / 2, width: badge, height: badge)
+                updated.fontSize = max(12, badge * 0.52)
+            case .mosaic:
+                updated.lineWidth = mosaicBlockSize
+            }
+            layers[index] = updated
+        }
+    }
+
+    func commitLayerTransform(from original: AnnotationLayer, to changed: AnnotationLayer) {
+        guard original.rect != changed.rect
+                || original.startPoint != changed.startPoint
+                || original.endPoint != changed.endPoint
+                || original.calloutRect != changed.calloutRect,
+              let index = layers.firstIndex(where: { $0.id == original.id }) else { return }
+        layers[index] = original
+        recordUndo()
+        layers[index] = changed
+    }
+
     // MARK: - 样式控制
 
     func cyclePresetColorBackward() {

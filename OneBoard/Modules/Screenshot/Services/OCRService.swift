@@ -47,15 +47,42 @@ final class AppleVisionOCRService: OCRServiceProtocol {
     }
 }
 
-/// 第三方 OCR 服务（扩展点，后续实现）
+/// 第三方 OCR 服务（直连「供应商」库模型与 OpenAI / Codex 账号）
 final class ThirdPartyOCRService: OCRServiceProtocol {
     func recognizeText(in image: NSImage, language: String) async throws -> String {
         guard let raw = UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrAIProviderID),
-              let id = UUID(uuidString: raw),
-              let profile = AIProviderStore.shared.profiles.first(where: { $0.id == id && $0.kind == .custom }) else {
-            throw OCRServiceError.recognitionFailed("请先在设置中选择 AI 服务")
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw OCRServiceError.recognitionFailed("请先选择 AI 模型")
         }
-        let key = try SQLiteAIProviderSecretVault().load(for: profile.id)
+        let prompt = "Recognize all visible text in this image, prioritizing language \(language). Preserve reading order and line breaks. Return only the recognized text."
+        if let codex = CodexModelSelection(raw) {
+            guard let tiff = image.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiff),
+                  let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else {
+                throw OCRServiceError.invalidImage
+            }
+            let attachment = AIImageAttachment(id: UUID(), name: "ocr.jpg", data: jpeg, mimeType: "image/jpeg")
+            do {
+                let text = try await CodexTextBridge.complete(selection: codex, prompt: prompt, images: [attachment])
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw OCRServiceError.recognitionFailed("AI 服务未返回可用文字")
+                }
+                return text
+            } catch let error as OCRServiceError {
+                throw error
+            } catch {
+                throw OCRServiceError.recognitionFailed(error.localizedDescription)
+            }
+        }
+
+        let resolved: (profile: AIProviderProfile, apiKey: String)
+        do {
+            resolved = try ConfiguredAITranslationService.resolveCustomTarget(selection: raw)
+        } catch {
+            throw OCRServiceError.recognitionFailed(error.localizedDescription)
+        }
+        let profile = resolved.profile
+        let key = resolved.apiKey
         let request = try AIImageOCRRequest.make(image: image, language: language, profile: profile, key: key)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

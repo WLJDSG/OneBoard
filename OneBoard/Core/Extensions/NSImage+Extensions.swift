@@ -1,17 +1,26 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 extension NSImage {
-    /// 将 NSImage 转换为 PNG 数据
+    /// 将 NSImage 转换为 PNG 数据（优先保留原图 CGImage 色彩空间，避免 Gamma/透明通道漂移导致发白）
     var pngData: Data? {
-        if let bitmapRep = representations.compactMap({ $0 as? NSBitmapImageRep }).first {
+        if let cgImage = self.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let data = NSMutableData()
+            if let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, cgImage, nil)
+                if CGImageDestinationFinalize(destination) {
+                    return data as Data
+                }
+            }
+            let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
             return bitmapRep.representation(using: .png, properties: [:])
         }
 
-        guard let cgImage = self.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
+        if let bitmapRep = representations.compactMap({ $0 as? NSBitmapImageRep }).first {
+            return bitmapRep.representation(using: .png, properties: [:])
         }
-        let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-        return bitmapRep.representation(using: .png, properties: [:])
+        return nil
     }
 
     /// 将 NSImage 转换为 JPEG 数据

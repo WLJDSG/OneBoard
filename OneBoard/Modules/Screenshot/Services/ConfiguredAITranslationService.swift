@@ -4,18 +4,73 @@ import Foundation
 struct ConfiguredAITranslationService: TranslationServiceProtocol {
     static let selectionKey = "translation_ai_provider_id"
     var providerID: UUID? = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
+    var selection: String? = UserDefaults.standard.string(forKey: Self.selectionKey)
     var session: URLSession = .shared
+
+    init(
+        providerID: UUID? = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:)),
+        selection: String? = nil,
+        session: URLSession = .shared
+    ) {
+        self.providerID = providerID
+        self.selection = selection ?? providerID?.uuidString ?? UserDefaults.standard.string(forKey: Self.selectionKey)
+        self.session = session
+    }
 
     func translate(_ text: String, from sourceLanguage: String?, to targetLanguage: String) async throws -> String {
         try await complete(prompt: Self.translationPrompt(text, source: sourceLanguage, target: targetLanguage))
     }
 
-    func complete(prompt: String, images: [AIImageAttachment] = []) async throws -> String {
-        guard let id = providerID,
-              let profile = AIProviderStore.shared.profiles.first(where: { $0.id == id && $0.kind == .custom }) else {
-            throw TranslationServiceError.translationFailed("请先选择已添加的 API Key")
+    static func resolveCustomTarget(
+        selection rawSelection: String,
+        profiles: [AIProviderProfile] = AIProviderStore.shared.profiles,
+        loadProfileKey: (UUID) throws -> String = { try SQLiteAIProviderSecretVault().load(for: $0) },
+        deepSeekAccounts: [DeepSeekAccountProfile] = DeepSeekAccountStore.shared.profiles,
+        loadDeepSeekKey: (UUID) throws -> String = { try SQLiteDeepSeekCredentialVault().load(for: $0) }
+    ) throws -> (profile: AIProviderProfile, apiKey: String) {
+        guard let target = BuiltInAISelectionTarget(rawValue: rawSelection) else {
+            throw TranslationServiceError.translationFailed("请先选择已添加的供应商模型")
         }
-        let key = try SQLiteAIProviderSecretVault().load(for: profile.id)
+        switch target {
+        case let .providerModel(profileID, model):
+            guard var profile = profiles.first(where: { $0.id == profileID && $0.kind == .custom }) else {
+                throw TranslationServiceError.translationFailed("所选供应商已移除，请重新选择")
+            }
+            profile.model = model
+            let key = try loadProfileKey(profile.id)
+            return (profile, key)
+        case let .deepSeekModel(accountID, model):
+            guard let account = deepSeekAccounts.first(where: { $0.id == accountID }) else {
+                throw TranslationServiceError.translationFailed("所选 DeepSeek 账号已移除，请重新选择")
+            }
+            let key = try loadDeepSeekKey(account.id)
+            let profile = AIProviderProfile(
+                id: account.id,
+                client: .codex,
+                kind: .custom,
+                title: account.title,
+                websiteURL: "https://platform.deepseek.com",
+                baseURL: "https://api.deepseek.com/v1",
+                model: model,
+                quotaAPI: .deepseek,
+                presetID: "deepseek",
+                apiFormat: .openAIChat
+            )
+            return (profile, key)
+        case let .legacyProfile(profileID):
+            guard let profile = profiles.first(where: { $0.id == profileID && $0.kind == .custom }) else {
+                throw TranslationServiceError.translationFailed("请先选择已添加的 API Key")
+            }
+            let key = try loadProfileKey(profile.id)
+            return (profile, key)
+        case .codex:
+            throw TranslationServiceError.translationFailed("Codex 官方账号请通过 Codex 桥接调用")
+        }
+    }
+
+    func complete(prompt: String, images: [AIImageAttachment] = []) async throws -> String {
+        let raw = selection ?? providerID?.uuidString ?? ""
+        let (profile, key) = try Self.resolveCustomTarget(selection: raw)
         let request = try Self.request(profile: profile, key: key, prompt: prompt, images: images)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

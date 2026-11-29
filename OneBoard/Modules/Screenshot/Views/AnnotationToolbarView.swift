@@ -31,29 +31,169 @@ struct AnnotationToolbarView: View {
         .callout: "9",
     ]
 
+    private let quickColors: [NSColor] = [
+        .systemRed, .systemOrange, .systemYellow, .systemGreen, .systemBlue, .systemPurple
+    ]
+
+    private var showsStyleBar: Bool {
+        Self.showsInlineStyleControls(for: annotationService.selectedTool) || viewModel.selectedLayerID != nil
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        VStack(spacing: 6) {
+            primaryBar
+                .fixedSize(horizontal: true, vertical: true)
+            if showsStyleBar {
+                secondaryStyleBar
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .tint(FeaturePalette.accent)
+    }
+
+    private var primaryBar: some View {
+        HStack(spacing: 6) {
             toolGroup
-            Divider().frame(height: 20)
-            styleGroup
-                .disabled(!Self.showsInlineStyleControls(for: annotationService.selectedTool))
-                .opacity(Self.showsInlineStyleControls(for: annotationService.selectedTool) ? 1 : 0.35)
-            iconActionButton(L10n.tr("吸取屏幕颜色"), icon: "eyedropper") {
+            Divider().frame(height: 18)
+            historyGroup
+            Divider().frame(height: 18)
+            outputGroup
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius))
+        .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius).strokeBorder(FeaturePalette.border))
+        .shadow(color: OneBoardShadow.lg.color, radius: OneBoardShadow.lg.radius, x: 0, y: OneBoardShadow.lg.y)
+    }
+
+    private var secondaryStyleBar: some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 5) {
+                ForEach(quickColors, id: \.self) { color in
+                    Button {
+                        annotationService.selectedColor = color
+                    } label: {
+                        Circle()
+                            .fill(Color(nsColor: color))
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                Circle()
+                                    .stroke(annotationService.selectedColor.isEqual(color) ? Color.primary : Color.white.opacity(0.85), lineWidth: annotationService.selectedColor.isEqual(color) ? 2 : 1.2)
+                            )
+                            .frame(width: 20, height: 20)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("快速切换颜色"))
+                }
+            }
+
+            colorPickerButton
+
+            iconActionButton(L10n.tr("吸取屏幕颜色"), icon: .eyedropper) {
                 ScreenshotColorSampler.shared.begin { color in
                     annotationService.selectedColor = color
                 }
             }
-            Divider().frame(height: 20)
-            historyGroup
-            Divider().frame(height: 20)
-            outputGroup
+
+            Divider().frame(height: 16)
+
+            thicknessPresets
+
+            HStack(spacing: 2) {
+                Text(Self.styleLabel(for: activeStyleTool))
+                    .font(.system(size: 10)).foregroundStyle(.secondary).padding(.leading, 4)
+                Button(action: { annotationService.decrementStyleValue() }) {
+                    AnnotationVectorIcon(kind: .minus, size: 11)
+                        .frame(width: 22, height: 28)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(L10n.format("减小%@", String(describing: Self.styleLabel(for: activeStyleTool))))
+                Text(styleValueText).oneBoardFont(.monoCaption).frame(width: 24, height: 28)
+                Button(action: { annotationService.incrementStyleValue() }) {
+                    AnnotationVectorIcon(kind: .plus, size: 11)
+                        .frame(width: 22, height: 28)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(L10n.format("增大%@ · Right Option", String(describing: Self.styleLabel(for: activeStyleTool))))
+            }
+            .padding(.horizontal, 4).frame(height: 30)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+
+            Divider().frame(height: 16)
+
+            iconActionButton(L10n.tr("将当前颜色与粗细应用到全部标注"), icon: .applyAll) {
+                annotationService.applyCurrentStyleToAllLayers()
+            }
+            .disabled(annotationService.layers.isEmpty)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius))
-        .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius).strokeBorder(FeaturePalette.border))
-        .tint(FeaturePalette.accent)
-        .shadow(color: OneBoardShadow.lg.color, radius: OneBoardShadow.lg.radius, x: 0, y: OneBoardShadow.lg.y)
+        .padding(.vertical, 5)
+        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(FeaturePalette.border))
+        .shadow(color: OneBoardShadow.md.color, radius: OneBoardShadow.md.radius, x: 0, y: OneBoardShadow.md.y)
+    }
+
+    private var activeStyleTool: AnnotationTool {
+        if let id = viewModel.selectedLayerID,
+           let layer = annotationService.layers.first(where: { $0.id == id }) {
+            return layer.tool
+        }
+        return annotationService.selectedTool
+    }
+
+    private var thicknessPresets: some View {
+        HStack(spacing: 2) {
+            presetButton(L10n.tr("细"), level: 0)
+            presetButton(L10n.tr("中"), level: 1)
+            presetButton(L10n.tr("粗"), level: 2)
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func presetButton(_ title: String, level: Int) -> some View {
+        let isSelected = isPresetActive(level: level)
+        return Button {
+            applyPreset(level: level)
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? FeaturePalette.accent : .secondary)
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .background(isSelected ? SettingsPalette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func isPresetActive(level: Int) -> Bool {
+        switch activeStyleTool {
+        case .text, .callout:
+            let targets: [CGFloat] = [15, 18, 23]
+            return Int(annotationService.fontSize) == Int(targets[level])
+        case .number:
+            let targets: [CGFloat] = [22, 28, 36]
+            return Int(annotationService.numberBadgeSize) == Int(targets[level])
+        case .mosaic:
+            let targets: [CGFloat] = [4, 8, 14]
+            return Int(annotationService.mosaicBlockSize) == Int(targets[level])
+        default:
+            let targets: [CGFloat] = [2, 4, 7]
+            return Int(annotationService.lineWidth) == Int(targets[level])
+        }
+    }
+
+    private func applyPreset(level: Int) {
+        switch activeStyleTool {
+        case .text, .callout:
+            annotationService.fontSize = [15, 18, 23][level]
+        case .number:
+            annotationService.numberBadgeSize = [22, 28, 36][level]
+        case .mosaic:
+            annotationService.mosaicBlockSize = [4, 8, 14][level]
+        default:
+            annotationService.lineWidth = [2, 4, 7][level]
+        }
     }
 
     static func showsInlineStyleControls(for tool: AnnotationTool) -> Bool {
@@ -63,36 +203,13 @@ struct AnnotationToolbarView: View {
     // MARK: - 工具组
 
     private var toolGroup: some View {
-        HStack(spacing: 4) {
-            ForEach(AnnotationTool.allCases, id: \.self) { tool in
+        HStack(spacing: 3) {
+            ForEach(AnnotationTool.toolbarTools, id: \.self) { tool in
                 toolButton(tool)
             }
         }
-        .padding(4)
-
-    }
-
-    // MARK: - 样式组
-
-    private var styleGroup: some View {
-        HStack(spacing: 7) {
-            colorPickerButton
-            HStack(spacing: 2) {
-                Text(Self.styleLabel(for: annotationService.selectedTool))
-                    .font(.system(size: 10)).foregroundStyle(.secondary).padding(.leading, 4)
-                Button(action: { annotationService.decrementStyleValue() }) {
-                    Image(systemName: "minus").font(.system(size: 10)).frame(width: 22, height: 28)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(L10n.format("减小%@", String(describing: Self.styleLabel(for: annotationService.selectedTool))))
-                Text(styleValueText).oneBoardFont(.monoCaption).frame(width: 24, height: 28)
-                Button(action: { annotationService.incrementStyleValue() }) {
-                    Image(systemName: "plus").font(.system(size: 10)).frame(width: 22, height: 28)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(L10n.format("增大%@ · Right Option", String(describing: Self.styleLabel(for: annotationService.selectedTool))))
-            }
-            .padding(.horizontal, 4).frame(height: 34)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-        }
+        .padding(3)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
     }
 
     static func styleLabel(for tool: AnnotationTool) -> String {
@@ -106,7 +223,7 @@ struct AnnotationToolbarView: View {
     }
 
     private var styleValueText: String {
-        switch annotationService.selectedTool {
+        switch activeStyleTool {
         case .cursor:
             return "-"
         case .rectangle, .ellipse, .arrow, .line:
@@ -123,42 +240,66 @@ struct AnnotationToolbarView: View {
     // MARK: - 历史操作组
 
     private var historyGroup: some View {
-        HStack(spacing: 6) {
-            iconActionButton(L10n.tr("撤销 Cmd+Z"), icon: "arrow.uturn.backward") {
+        HStack(spacing: 4) {
+            iconActionButton(L10n.tr("撤销 Cmd+Z"), icon: .undo) {
                 viewModel.undo()
             }
             .disabled(!annotationService.canUndo)
 
-            iconActionButton(L10n.tr("重做 Cmd+Shift+Z"), icon: "arrow.uturn.forward") {
+            iconActionButton(L10n.tr("重做 Cmd+Shift+Z"), icon: .redo) {
                 viewModel.redo()
             }
             .disabled(!annotationService.canRedo)
-        }
-        .padding(4)
 
+            Button {
+                viewModel.selectedLayerID = nil
+                viewModel.selectedTextLayerID = nil
+                annotationService.clearAllWithUndo()
+            } label: {
+                HStack(spacing: 3) {
+                    AnnotationVectorIcon(kind: .clear, size: 14)
+                    if !annotationService.layers.isEmpty {
+                        Text("\(annotationService.layers.count)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(FeaturePalette.accent)
+                            .padding(.horizontal, 4)
+                            .frame(height: 15)
+                            .background(FeaturePalette.accent.opacity(0.14), in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 5)
+                .frame(height: 28)
+                .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(Color.primary.opacity(annotationService.layers.isEmpty ? 0.35 : 0.85))
+            .disabled(annotationService.layers.isEmpty)
+            .help(L10n.tr("清空全部标注"))
+        }
+        .padding(2)
     }
 
     // MARK: - 输出操作组
 
     private var outputGroup: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if let onLongCapture {
-                iconActionButton(L10n.tr("长截图"), icon: "rectangle.expand.vertical") { onLongCapture() }
+                iconActionButton(L10n.tr("长截图"), icon: .longCapture) { onLongCapture() }
             }
-            iconActionButton(L10n.tr("保存到桌面 Cmd+S"), icon: "square.and.arrow.down") {
+            iconActionButton(L10n.tr("保存到桌面 Cmd+S"), icon: .save) {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onSave(rendered)
             }
 
-            iconActionButton(L10n.tr("贴图"), icon: "pin") {
+            iconActionButton(L10n.tr("贴图"), icon: .pin) {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onPin(rendered)
                 onClose()
             }
 
-            iconActionButton("OCR", icon: "text.viewfinder") {
+            iconActionButton("OCR", icon: .ocr) {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 handleOCROutput(rendered)
@@ -169,26 +310,30 @@ struct AnnotationToolbarView: View {
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 handleTranslationOutput(rendered)
             } label: {
-                Label(L10n.tr("翻译"), systemImage: "character.bubble")
-                    .font(OneBoardFont.callout)
-                    .padding(.horizontal, 6)
-                    .frame(height: 28)
+                HStack(spacing: 4) {
+                    AnnotationVectorIcon(kind: .translate, size: 14)
+                    Text(L10n.tr("翻译"))
+                        .font(OneBoardFont.callout)
+                        .fixedSize(horizontal: true, vertical: true)
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 28)
+                .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
             }
             .buttonStyle(.plain)
             .help(L10n.tr("识别选区文字并翻译"))
 
-            iconActionButton(L10n.tr("完成 Enter"), icon: "checkmark", prominent: true) {
+            iconActionButton(L10n.tr("完成 Enter"), icon: .check, prominent: true) {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onComplete(rendered)
             }
 
-            iconActionButton(L10n.tr("关闭 Esc"), icon: "xmark", muted: true) {
+            iconActionButton(L10n.tr("关闭 Esc"), icon: .close, muted: true) {
                 onClose()
             }
         }
-        .padding(4)
-
+        .padding(2)
     }
 
     func handleTranslationOutput(_ image: NSImage) {
@@ -206,13 +351,7 @@ struct AnnotationToolbarView: View {
             annotationService.selectedTool = tool
             onToolSelected?(tool)
         }) {
-            Group {
-                if tool == .text {
-                    Text("T").font(.system(size: 16, weight: .semibold, design: .serif))
-                } else {
-                    Image(systemName: tool.iconName).font(.system(size: 13, weight: .medium))
-                }
-            }
+            AnnotationVectorIcon(kind: tool.vectorIconKind, size: 15)
                 .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: OneBoardRadius.sm).fill(
@@ -313,14 +452,13 @@ struct AnnotationToolbarView: View {
 
     private func iconActionButton(
         _ label: String,
-        icon: String,
+        icon: AnnotationVectorKind,
         prominent: Bool = false,
         muted: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(prominent ? OneBoardFont.headline : OneBoardFont.callout)
+            AnnotationVectorIcon(kind: icon, size: prominent ? 15 : 14)
                 .frame(width: prominent ? 34 : 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: OneBoardRadius.lg)

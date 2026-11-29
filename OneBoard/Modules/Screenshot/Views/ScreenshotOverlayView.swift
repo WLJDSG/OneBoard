@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - 事件管理器（负责 monitor / timer 生命周期）
 
@@ -97,6 +98,7 @@ final class ScreenshotOverlayContentView: NSView {
     let screenshot: NSImage
     let eventManager: OverlayEventManager
     var onConfirm: ((NSImage, CGRect, ScreenshotSelectionAction) -> Void)?
+    var onConfirmPayload: ((NSImage, CGRect, ScreenshotSelectionAction, NSImage?, [AnnotationLayer]) -> Void)?
     var onCancel: (() -> Void)?
     var onPointerRefresh: (() -> Void)?
     private(set) var isPointerPressed = false
@@ -205,6 +207,7 @@ final class ScreenshotOverlayContentView: NSView {
     private var annotationService: AnnotationService?
     private var annotationViewModel: AnnotationViewModel?
     private var annotationCanvasView: NSView?
+    private var toolbarResizeObserver: AnyCancellable?
 
     private var selectionRect: NSRect? {
         selectionModel.rect
@@ -522,13 +525,15 @@ final class ScreenshotOverlayContentView: NSView {
               let viewModel = annotationViewModel else {
             return
         }
+        let activeOutline = outline(for: rect)
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
         isAnnotationLocked = true
         service.setBaseImage(image)
 
         let canvas = NSHostingView(
             rootView: AnnotationCanvasView(
                 baseImage: image,
-                displaySize: rect.size,
+                displaySize: effectiveRect.size,
                 annotationService: service,
                 viewModel: viewModel,
                 onCopy: { [weak self] image in self?.finishAnnotation(image, action: .copy) },
@@ -539,10 +544,10 @@ final class ScreenshotOverlayContentView: NSView {
                 onClose: { [weak self] in self?.finishCancel() }
             )
         )
-        canvas.frame = rect
+        canvas.frame = effectiveRect
         addSubview(canvas)
 
-        updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: rect)
+        updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: effectiveRect)
         if let toolbar = selectionToolbarView {
             addSubview(toolbar, positioned: .above, relativeTo: canvas)
         }
@@ -563,12 +568,18 @@ final class ScreenshotOverlayContentView: NSView {
     private func finishAnnotation(_ image: NSImage, action: ScreenshotSelectionAction) {
         guard !hasFinished, let rect = selectionRect else { return }
         let screenFrame = window?.screen?.frame ?? window?.frame ?? CGRect(origin: .zero, size: bounds.size)
+        let activeOutline = outline(for: rect)
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
+        let rendered = ScreenshotWindowOutline.mask(image, selection: effectiveRect, outline: activeOutline)
+        let baseRaw = croppedImage(for: rect) ?? rendered
+        let layers = annotationService?.layers ?? []
+        let screenRect = ScreenshotCropMapper.screenRect(forOverlayRect: effectiveRect, screenFrame: screenFrame)
         hasFinished = true
-        onConfirm?(
-            ScreenshotWindowOutline.mask(image, selection: rect, outline: outline(for: rect)),
-            ScreenshotCropMapper.screenRect(forOverlayRect: rect, screenFrame: screenFrame),
-            action
-        )
+        if let onConfirmPayload {
+            onConfirmPayload(rendered, screenRect, action, baseRaw, layers)
+        } else {
+            onConfirm?(rendered, screenRect, action)
+        }
     }
 
     private func finishSelection(_ action: ScreenshotSelectionAction) {
@@ -600,11 +611,12 @@ final class ScreenshotOverlayContentView: NSView {
 
         hasFinished = true
         let image = ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: effectiveRect.size), selection: effectiveRect, outline: activeOutline)
-        onConfirm?(
-            image,
-            ScreenshotCropMapper.screenRect(forOverlayRect: effectiveRect, screenFrame: screen.frame),
-            action
-        )
+        let screenRect = ScreenshotCropMapper.screenRect(forOverlayRect: effectiveRect, screenFrame: screen.frame)
+        if let onConfirmPayload {
+            onConfirmPayload(image, screenRect, action, image, [])
+        } else {
+            onConfirm?(image, screenRect, action)
+        }
     }
 
     private func showSelectionToolbarIfNeeded() {
@@ -630,7 +642,8 @@ final class ScreenshotOverlayContentView: NSView {
             annotationService = service
             annotationViewModel = viewModel
         }
-        updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: rect)
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: outline(for: rect))
+        updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: effectiveRect)
     }
 
     private func updateToolbar(
@@ -670,6 +683,24 @@ final class ScreenshotOverlayContentView: NSView {
         hostingView.frame = inlineToolbarFrame(selectionRect: selectionRect, toolbarSize: fittingSize)
         hostingView.isHidden = false
         longCaptureButton?.isHidden = true
+
+        toolbarResizeObserver = service.objectWillChange
+            .merge(with: viewModel.objectWillChange)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.resizeSelectionToolbarIfNeeded()
+                }
+            }
+    }
+
+    private func resizeSelectionToolbarIfNeeded() {
+        guard let hostingView = selectionToolbarView, !hostingView.isHidden, let rect = selectionRect else { return }
+        let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: outline(for: rect))
+        let fittingSize = hostingView.fittingSize
+        let nextFrame = inlineToolbarFrame(selectionRect: effectiveRect, toolbarSize: fittingSize)
+        if abs(hostingView.frame.width - nextFrame.width) > 1 || abs(hostingView.frame.height - nextFrame.height) > 1 {
+            hostingView.frame = nextFrame
+        }
     }
 
     private func installLongCaptureButton(nextTo toolbar: NSView) {
@@ -693,6 +724,7 @@ final class ScreenshotOverlayContentView: NSView {
 
     func handleAnnotationToolSelection(_ tool: AnnotationTool) {
         annotationService?.selectedTool = tool
+        resizeSelectionToolbarIfNeeded()
         guard tool != .cursor, !isAnnotationLocked else { return }
         beginInlineAnnotation()
     }

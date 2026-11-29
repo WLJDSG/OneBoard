@@ -7,6 +7,7 @@ final class GatewayProfileEditorViewModel: ObservableObject {
     @Published var gateway: String
     @Published var dnsText: String
     @Published var description: String
+    @Published var symbolName: String
 
     private let editingID: UUID?
 
@@ -17,6 +18,7 @@ final class GatewayProfileEditorViewModel: ObservableObject {
         self.gateway = profile?.gateway ?? ""
         self.dnsText = profile?.dnsServers.joined(separator: "\n") ?? ""
         self.description = profile?.description ?? ""
+        self.symbolName = profile?.resolvedSymbolName ?? "wifi.router"
     }
 
     func buildProfile() throws -> GatewayProfile {
@@ -28,7 +30,7 @@ final class GatewayProfileEditorViewModel: ObservableObject {
             gateway: gateway.trimmingCharacters(in: .whitespacesAndNewlines),
             dnsServers: parsedDNS,
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
-            symbolName: "network"
+            symbolName: symbolName
         )
         try profile.validate()
         return profile

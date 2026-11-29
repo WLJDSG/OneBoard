@@ -113,12 +113,7 @@ struct GeminiAccountSettingsView: View {
     private func accountRow(_ profile: GeminiAccountProfile) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: viewModel.activeAccountID == profile.id ? "sparkles" : "person.crop.circle")
-                    .font(.system(size: 21))
-                    .frame(width: 44, height: 44)
-                    .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-                    .foregroundColor(viewModel.activeAccountID == profile.id ? OneBoardColors.success : SettingsPalette.accent)
-                    .accessibilityHidden(true)
+                AIVendorBadgeView(brand: .gemini, size: 42)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
@@ -206,11 +201,7 @@ struct GeminiAccountSettingsView: View {
             if let status = profile.status,
                let agyBuckets = status.antigravityBuckets,
                !agyBuckets.isEmpty {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                    ForEach(agyBuckets) { bucket in
-                        antigravityBucketMeter(bucket)
-                    }
-                }
+                antigravityGroupedMeters(agyBuckets)
 
                 HStack(spacing: 14) {
                     Spacer()
@@ -235,11 +226,7 @@ struct GeminiAccountSettingsView: View {
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)
             } else if usesSharedAntigravityQuota, let agyQuota = viewModel.antigravityQuota {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                    ForEach(agyQuota.buckets) { bucket in
-                        antigravityBucketMeter(bucket)
-                    }
-                }
+                antigravityGroupedMeters(agyQuota.buckets)
 
                 HStack(spacing: 14) {
                     Spacer()
@@ -297,62 +284,80 @@ struct GeminiAccountSettingsView: View {
         return L10n.tr("尚未获取额度")
     }
 
-    private func antigravityBucketMeter(_ bucket: AntigravityQuotaBucket) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(bucket.displayTitle)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .help(bucket.detail ?? bucket.id)
-                Spacer()
-                if bucket.isDisabled {
-                    Text(L10n.tr("受周额度限制"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(L10n.format("剩余 %@%", String(describing: bucket.remainingPercent)))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(bucket.remainingPercent <= 20 ? OneBoardColors.warning : .primary)
+    @ViewBuilder
+    private func antigravityGroupedMeters(_ buckets: [AntigravityQuotaBucket]) -> some View {
+        let columns = [
+            GridItem(.flexible(minimum: 180), spacing: 14),
+            GridItem(.flexible(minimum: 180), spacing: 14),
+        ]
+        let geminiBuckets = buckets.filter { $0.groupName == "Gemini Models" }
+        let codexClaudeBuckets = buckets.filter { $0.groupName == "Claude and GPT models" }
+        let otherBuckets = buckets.filter {
+            $0.groupName != "Gemini Models" && $0.groupName != "Claude and GPT models"
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            if !geminiBuckets.isEmpty {
+                bucketSection(title: L10n.tr("Gemini 模型（5 小时 / 7 天）"), symbol: "sparkles", tint: .blue, buckets: geminiBuckets, columns: columns)
+            }
+            if !codexClaudeBuckets.isEmpty {
+                bucketSection(title: L10n.tr("Codex / Claude 模型（5 小时 / 7 天）"), symbol: "cpu", tint: .purple, buckets: codexClaudeBuckets, columns: columns)
+            }
+            if !otherBuckets.isEmpty {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                    ForEach(otherBuckets) { bucket in
+                        antigravityBucketMeter(bucket)
+                    }
                 }
             }
-            if bucket.isDisabled {
-                ProgressView(value: 0, total: 100)
-                    .tint(.secondary.opacity(0.4))
-                Text(L10n.tr("周额度耗尽，当前暂不可用"))
-                    .font(.caption2)
-                    .foregroundColor(SettingsPalette.muted)
-            } else {
-                ProgressView(value: Double(bucket.remainingPercent), total: 100)
-                    .tint(bucket.remainingPercent <= 20 ? OneBoardColors.warning : SettingsPalette.accent)
-                Text(bucket.resetAt.map { L10n.format("重置：%@", String(describing: $0.formatted(date: .abbreviated, time: .shortened))) } ?? L10n.tr("重置时间未知"))
-                    .font(.caption2)
-                    .foregroundColor(SettingsPalette.muted)
+        }
+    }
+
+    private func bucketSection(
+        title: String,
+        symbol: String,
+        tint: Color,
+        buckets: [AntigravityQuotaBucket],
+        columns: [GridItem]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                ForEach(buckets) { bucket in
+                    antigravityBucketMeter(bucket)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func antigravityBucketMeter(_ bucket: AntigravityQuotaBucket) -> some View {
+        let windowTitle = bucket.window.lowercased() == "5h" ? L10n.tr("5 小时窗口") : (bucket.window.lowercased() == "weekly" ? L10n.tr("7 天额度") : bucket.displayTitle)
+        return AIUnifiedQuotaBarRow(
+            label: windowTitle,
+            percent: bucket.remainingPercent,
+            resetAt: bucket.resetAt,
+            resetPrefix: L10n.tr("重置"),
+            isDisabled: bucket.isDisabled,
+            disabledText: L10n.tr("受周额度限制")
+        )
         .padding(14)
         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func quotaBucketMeter(_ bucket: GeminiQuotaBucketSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(bucket.displayModelName)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .help(bucket.modelID)
-                Spacer()
-                Text(L10n.format("剩余 %@%", String(describing: bucket.remainingPercent)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(bucket.remainingPercent <= 20 ? OneBoardColors.warning : .primary)
-            }
-            ProgressView(value: Double(bucket.remainingPercent), total: 100)
-                .tint(bucket.remainingPercent <= 20 ? OneBoardColors.warning : SettingsPalette.accent)
-            Text(bucket.resetAt.map { L10n.format("重置：%@", String(describing: $0.formatted(date: .abbreviated, time: .shortened))) } ?? L10n.tr("重置时间未知"))
-                .font(.caption2)
-                .foregroundColor(SettingsPalette.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        AIUnifiedQuotaBarRow(
+            label: bucket.displayModelName,
+            percent: bucket.remainingPercent,
+            resetAt: bucket.resetAt,
+            resetPrefix: L10n.tr("重置")
+        )
         .padding(14)
         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
     }

@@ -38,6 +38,23 @@ struct CodexAccountProfile: Codable, Identifiable, Equatable, Sendable {
 
     var displayTitle: String { "\(title) · \(workspaceLabel)" }
 
+    var isPersonalWorkspace: Bool {
+        let ws = CodexCredentialIdentity.clean(workspaceName)?.lowercased() ?? ""
+        let plan = CodexCredentialIdentity.clean(planType)?.lowercased() ?? ""
+        if ["team", "enterprise", "business", "org", "organization"].contains(where: { plan.contains($0) || ws.contains($0) }) {
+            return false
+        }
+        return ws.isEmpty || ws == "personal" || ws == "个人" || plan == "plus" || plan == "pro" || plan == "free"
+    }
+
+    var workspaceKindLabel: String {
+        if isPersonalWorkspace {
+            return L10n.tr("个人账号")
+        }
+        let name = CodexCredentialIdentity.clean(workspaceName) ?? L10n.tr("团队工作区")
+        return L10n.format("组织 · %@", name)
+    }
+
     var workspaceLabel: String {
         let name = CodexCredentialIdentity.clean(workspaceName) ?? "工作区"
         guard let id = CodexCredentialIdentity.clean(accountID) else { return "工作区待识别，请重新授权" }

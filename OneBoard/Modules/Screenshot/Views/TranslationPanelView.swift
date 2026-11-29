@@ -15,16 +15,18 @@ struct TranslationPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("翻译"), subtitle: "", icon: "character.bubble") {
-                FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
-            }.background(TranslationPanelDragHandle())
-            VStack(spacing: 14) {
-                serviceBar
-                languageBar
+            headerBar
+                .background(TranslationPanelDragHandle())
+            Divider().opacity(0.5)
+            VStack(spacing: 12) {
+                controlBar
                 sourceSection
                 translationSection
                 footer
-            }.padding(.horizontal, 20).padding(.bottom, 20)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
         }
         .translationTask(viewModel.appleTranslationConfiguration) { session in
             await viewModel.translateWithAppleSession(session)
@@ -41,12 +43,20 @@ struct TranslationPanelView: View {
             do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
             copied = nil
         }
-        .frame(minWidth: 520, minHeight: 540)
+        .frame(minWidth: 540, minHeight: 540)
         .featurePanelStyle()
     }
 
-    private var serviceBar: some View {
-        VStack(spacing: 10) {
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                SettingsBadgeIcon(symbol: "character.bubble", color: FeaturePalette.accent, size: 26)
+                Text(L10n.tr("翻译"))
+                    .font(.system(size: 14, weight: .semibold))
+            }
+
+            Spacer(minLength: 8)
+
             SettingsSegmentedPicker(
                 selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService),
                 options: [
@@ -57,33 +67,41 @@ struct TranslationPanelView: View {
                 compact: true
             )
             .disabled(viewModel.isTranslating)
-            if viewModel.translationServiceType == .deepSeek {
-                AIConfiguredModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
-                    Task { await viewModel.selectProvider(value) }
-                })).disabled(viewModel.isTranslating)
-            }
+
+            FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
     }
 
-    private var languageBar: some View {
-        HStack(spacing: 12) {
+    private var controlBar: some View {
+        HStack(spacing: 8) {
             SettingsDropdownPicker(
                 selection: $viewModel.sourceLanguage,
                 options: TranslationLanguage.sourceOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
-                width: nil,
+                width: 118,
                 compact: true
             )
-            .frame(maxWidth: .infinity)
             FeaturePanelIconButton(icon: "arrow.left.arrow.right", title: L10n.tr("交换原文与译文")) { viewModel.swapLanguages() }
                 .disabled(viewModel.sourceLanguage == .auto || viewModel.translatedText.isEmpty || viewModel.isTranslating)
             SettingsDropdownPicker(
                 selection: $viewModel.targetLanguage,
                 options: TranslationLanguage.targetOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
-                width: nil,
+                width: 126,
                 compact: true
             )
-            .frame(maxWidth: .infinity)
-        }.controlSize(.regular).disabled(viewModel.isTranslating)
+
+            Spacer(minLength: 6)
+
+            if viewModel.translationServiceType == .deepSeek {
+                AIConfiguredModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
+                    Task { await viewModel.selectProvider(value) }
+                }))
+                .frame(maxWidth: 210)
+            }
+        }
+        .controlSize(.regular)
+        .disabled(viewModel.isTranslating)
     }
 
     private var sourceSection: some View {
@@ -100,9 +118,9 @@ struct TranslationPanelView: View {
             }.padding(.horizontal, 12).frame(height: 38)
             Divider()
             TextEditor(text: $viewModel.sourceText)
-                .font(.system(size: 14)).lineSpacing(4)
+                .font(.system(size: 13.5)).lineSpacing(5)
                 .scrollContentBackground(.hidden).focused($sourceFocused)
-                .padding(10).frame(minHeight: 90, maxHeight: .infinity)
+                .padding(12).frame(minHeight: 112, maxHeight: .infinity)
                 .accessibilityLabel(L10n.tr("翻译原文"))
         }
         .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -130,7 +148,7 @@ struct TranslationPanelView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     }.opacity(viewModel.isTranslating ? 0.45 : 1)
                 }
-            }.frame(minHeight: 120, maxHeight: .infinity)
+            }.frame(minHeight: 140, maxHeight: .infinity)
         }
         .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))

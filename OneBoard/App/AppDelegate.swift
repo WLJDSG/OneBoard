@@ -81,6 +81,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 待办面板仅通过快捷键或菜单触发，不再创建屏幕顶部透明触发区。
         _ = TodoListViewModel.shared
+        Task { @MainActor in
+            TopAcrylicClipboardWindowManager.shared.prewarm()
+            ScreenshotHistoryStore.shared.prewarmThumbnails()
+        }
 
         Task {
             await ClipboardRepository().applyRetentionPolicy()

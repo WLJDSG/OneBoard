@@ -1,0 +1,189 @@
+# ChatGPT iteration 11 plan (DOM record)
+
+- heading "ChatGPT 说：" [level=4]
+  - paragraph:
+    - text: "[C2C]"
+    - text: "STATE: PLAN"
+    - text: "TASK_ID: c2c_macos27"
+    - text: "ITERATION: 11"
+    - text: "REVIEWED_ITERATION: 10"
+    - text: "REVIEW: ACCEPTED_FOR_OBSERVED_RESEARCH_SCOPE"
+    - text: "NEXT_SCOPE: HOSTING_GROUP_CHILDREN_ON_VERIFIED_MENU_BAR_PATH"
+    - text: "OVERALL_STATUS: OPEN"
+  - paragraph:
+    - strong: Iteration 10 is accepted within its observed scope. The next justified experiment is one further child level beneath freshly verified AXGroup / AXHostingView nodes on the AXMenuBar path. Do not expand the dialog branch again for this hypothesis.
+  - paragraph:
+    - text: Workspace remains
+    - strong: OneBoard/main, HEAD 94f9de4
+    - text: ", with no staged changes or conflicts. I independently read all three complete iteration-10 outputs"
+    - strong: 19, 20, and 21
+    - text: ", then inspected the native dispatcher, runner, tests, relevant raw topology/context records, report, and preservation record. The research-scoped HEAD diff is empty; those files were reviewed directly."
+  - paragraph: "Below, R means:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: .build-work/macos27-validation/backend-research
+  - heading "Review findings" [level=2]
+  - paragraph:
+    - strong: The initial failure was a preparation failure, not a failed live experiment.
+    - text: Output 19 records an Objective-C indexing syntax error during fixture compilation, with zero tests run. Output 20 records the corrected
+    - strong: 17-test pass
+    - text: ; the tests exercise the actual native Topology dispatcher through injected synthetic readers and equality functions. Output 21 records the sole live process. No repeat of those checks is needed.
+  - paragraph:
+    - strong: The observed structure supports the proposed branch selection.
+    - text: "The raw records distinguish AXWindow / AXDialog from AXMenuBar. Beneath the latter, five references successfully report both AXGroup and AXHostingView. The dispatcher queries only owner, role, and subrole at that terminal depth; it does not inspect those groups’ children. Evidence: R/immediate-topology-i10.json:1235–1338,1792–2031; R/immediate-topology-probe.m:102–145."
+  - paragraph:
+    - strong: The counts have the correct interpretation.
+    - text: There are 17 non-root occurrences and 18 same-process equality classes including the application root. That supports mutual inequality in this sample, not persistent identities or 17 physical status items. The 54 operations are consistent with three relationship queries plus three metadata queries on each non-root reference.
+  - paragraph:
+    - strong: No cap omissions does not mean complete metadata.
+    - text: "Ten dialog-child role queries return no value; their subrole queries are unsupported. Those failures are preserved rather than counted as successful identification. Excluding that branch next is a scope decision—not evidence that it can never contain useful information. Evidence: R/immediate-topology.md:11–20."
+  - paragraph:
+    - strong: The context and preservation claims remain appropriately limited.
+    - text: "The before/after records agree on public prerequisites and target generation, while the optional lock hint remains missing/unknown. The preservation record reports 11,345 protected files and 99 prior research files unchanged, with no protected-path additions/removals. I reviewed that record rather than independently recomputing its hashes. Evidence: R/immediate-topology-i10.json:41–261; R/preservation-iteration10.json:1–9."
+  - paragraph: No blocking correction to the witnessed iteration-10 execution is required.
+  - heading "Finite next plan" [level=2]
+  - heading "P1 — Prepare a path-specific probe, not a deeper generic walker" [level=3]
+  - paragraph:
+    - strong: "New research files:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: R/hosting-children-probe.m R/run-hosting-children.py R/test_hosting_children.py
+  - paragraph: Reuse the accepted context gate, typed query records, local equality tokens, and fixture-injected native dispatch pattern. Leave iteration-10 source, tests, runner, and evidence unchanged. Do not refactor the production engine or existing identity classifiers.
+  - paragraph: "The only expandable path is:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "Application root → AXMenuBar, responding owner = current MenuBarAgent → AXGroup / AXHostingView, responding owner = current MenuBarAgent → immediate children: metadata only, terminal"
+  - paragraph: Use fresh references and freshly successful metadata at every selection step. Saved tokens, array indices, previously observed roles, and prior PIDs are not selection evidence.
+  - paragraph: Retain the existing actual user-confirmation provenance without changing its receipt timestamp or asking the same question again. Fresh runtime eligibility remains mandatory. A typed true lock hint or failed public prerequisite stops the run; an unavailable optional hint remains unknown under the previously accepted user-report basis.
+  - paragraph:
+    - strong: "Rationale:"
+    - text: the observed menu-bar path now supplies a specific structural lead. Increasing the general container-depth limit would also reopen unrelated branches.
+  - heading "P2 — One gated acquisition with fixed stage limits" [level=3]
+  - paragraph:
+    - strong: Stage A — Locate the menu-bar-role node.
+    - text: Read application-root AXChildren once. Preserve the array count and inspect at most the first two occurrences for owner, role, and subrole.
+  - paragraph: Within that inspected prefix, require exactly one distinct, non-root-equal node with successful AXMenuBar role and responding-owner PID equal to the current MenuBarAgent. Duplicate occurrences of the same equality token count as one candidate, but every occurrence remains recorded. If no candidate or multiple distinct candidates qualify, stop path expansion with an explicit reason. Root-prefix omissions remain sampling limitations.
+  - paragraph:
+    - text: AXWindow, AXDialog, ordinary groups, menu items, and failed/unknown roles are
+    - strong: not expandable at this stage
+    - text: .
+  - paragraph:
+    - strong: Stage B — Locate hosting groups.
+    - text: Read the selected menu-bar node’s AXChildren once. Preserve the count and inspect at most five occurrences for owner, role, and subrole.
+  - paragraph:
+    - text: Only nodes with successful owner, role
+    - strong: and subrole
+    - text: results matching MenuBarAgent / AXGroup / AXHostingView may proceed. A missing subrole must not be treated as a hosting group. Preserve excluded and unresolved occurrences without trying another relationship.
+  - paragraph:
+    - strong: Stage C — Inspect hosting-group children.
+    - text: "Query AXChildren at most once for each qualifying equality class. Inspect at most two returned occurrences per group and ten terminal occurrences total. For each unique terminal reference, request only:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: AXUIElementGetPid AXRole AXSubrole
+  - paragraph: Terminal children remain terminal even if they themselves report AXGroup, AXHostingView, or AXMenuBar. Record self/cycle/repeated edges without following them. Different responding owners may be recorded; they do not authorize expansion or establish creator attribution.
+  - table:
+    - rowgroup:
+      - row "Execution limit Maximum":
+        - columnheader "Execution limit"
+        - columnheader "Maximum"
+    - rowgroup:
+      - row "Live process launches 1, including gate denial":
+        - cell "Live process launches"
+        - cell "1, including gate denial"
+      - row "Root AXChildren queries 1":
+        - cell "Root AXChildren queries"
+        - cell "1"
+      - row "Selected menu-bar AXChildren queries 1":
+        - cell "Selected menu-bar AXChildren queries"
+        - cell "1"
+      - row "Hosting-group AXChildren queries 5":
+        - cell "Hosting-group AXChildren queries"
+        - cell "5"
+      - row "Root occurrences inspected 2":
+        - cell "Root occurrences inspected"
+        - cell "2"
+      - row "Menu-bar child occurrences inspected 5":
+        - cell "Menu-bar child occurrences inspected"
+        - cell "5"
+      - row "Terminal occurrences inspected 2 per group; 10 total":
+        - cell "Terminal occurrences inspected"
+        - cell "2 per group; 10 total"
+      - row "Metadata read operations 64":
+        - cell "Metadata read operations"
+        - cell "64"
+      - row "AX message timeout 100 ms":
+        - cell "AX message timeout"
+        - cell "100 ms"
+      - row "Whole-probe / outer-process limit 5 seconds / 10 seconds":
+        - cell "Whole-probe / outer-process limit"
+        - cell "5 seconds / 10 seconds"
+  - button "复制表格":
+  - button "展开表格":
+  - paragraph:
+    - text: The fully populated permitted path needs at most
+    - strong: 58 metadata reads
+    - text: ; retain 64 as a hard ceiling, not permission to add queries.
+  - paragraph: Preserve each typed edge with parent/child tokens, relationship, query ID, stage, and occurrence index. Query repeated elements only once. Check the budget and target generation before remote reads; failed timeout setup, malformed values, target changes, or exhaustion stop further reads.
+  - paragraph: Collect fresh context before the phase and immediately afterward. Changed or incomplete context makes correlation inconclusive. Do not retry an empty or failed branch, widen a prefix, or switch acquisition APIs.
+  - heading "P3 — Validate actual dispatch and report the terminal observations" [level=3]
+  - paragraph: "Before the sole live launch, exercise the same native dispatcher with synthetic fixtures covering:"
+  - list:
+    - listitem: A reordered root array, duplicate menu-bar occurrences, multiple distinct menu-bar candidates, and a dialog branch that must never receive AXChildren.
+    - listitem: Exact hosting-group eligibility, missing subroles, foreign/failed owners, duplicate groups, self/cycle edges, and terminal containers that must not expand.
+    - listitem: Per-stage omissions, exhausted budgets, gate denial, target/context changes, malformed values, and partial-output preservation.
+  - paragraph:
+    - text: The runner’s validator should derive expansion eligibility from the
+    - strong: typed parent path and successful metadata events
+    - text: ", not accept a node merely because its recorded depth or expansionDecision claims eligibility."
+  - paragraph: "Run only the new research checks:"
+  - generic: Bash
+  - button "启用自动换行":
+  - button "复制":
+  - code: PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/test_hosting_children.py PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/run-hosting-children.py \ --output-prefix hosting-children-i11 git diff --check
+  - paragraph: "Use immutable output paths and record exact commands, source/runner/test/configuration/binary hashes, reused confirmation provenance, per-query results, omissions, and context snapshots. A live harness defect consumes the launch: preserve it and return without repair-and-relaunch."
+  - paragraph: Write R/hosting-children.md answering whether this bounded path exposes terminal button/item-role representations, additional containers, or unresolved metadata. Separate occurrence counts, equality classes, responding owners, and excluded branches.
+  - paragraph:
+    - strong: Stop after that report.
+    - text: Even a terminal AXMenuBarItem or AXButton role would not establish persistent identity, correct targeting, hideability, movement, capture, or activation behavior.
+  - heading "Preservation and return" [level=2]
+  - paragraph: No identifiers, titles, descriptions, values, menu contents, action enumeration/execution, geometry capture, screenshots, input, assertions, manager construction, private-framework loading, layout/settings writes, restarts, installation, commit, or push. No fallback through AXWindows, AXMenuBar, AXExtrasMenuBar, or navigation-order relationships.
+  - paragraph: "Preserve the accepted product work, compatibility guard, prior evidence, and DMG:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code:
+    - generic: "SHA-256: 8548358782019f401b0398ee24afdeaf4adcea10f51819d6dbf1558423e591d7"
+  - paragraph: Record protected-path and prior-evidence preservation, including additions/removals. No application tests, rebuild, or repackaging. Finder manual acceptance remains separate.
+  - paragraph:
+    - text: Return
+    - strong: "STATE: EXECUTED, ITERATION: 11"
+    - text: with the test output, sole-live-run output, raw path/context evidence, report, and preservation result.
+  - paragraph:
+    - strong: "NEXT_EXPECTED_STEP:"
+    - text: Execute P1–P3 only. Overall remains
+    - strong: OPEN
+    - text: ; this advances the specific discovery path without authorizing backend activation.
+  - button "复制":
+  - button "评价回复":
+  - button "分享":
+  - button "朗读":
+  - button "重新生成回复":
+  - button "更多操作":
+  - generic: ChatGPT 可能会出错。请核查重要信息。
+  - button:
+  - heading "最新一条回复" [level=4]
+  - status
+  - textbox "询问 ChatGPT" [active]:
+    - paragraph: 询问 ChatGPT
+  - button "添加文件等内容":
+  - button "选择 ChatGPT 模型":
+    - generic: Pro
+  - button "听写":
+  - button "开始语音":
+- status
+- status
+- status

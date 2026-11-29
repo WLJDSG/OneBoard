@@ -14,6 +14,10 @@ enum Constants {
     /// 默认保留天数
     static let defaultRetentionDays = 30
 
+    /// 默认截图/录屏历史保留天数与最大条数
+    static let defaultScreenshotHistoryRetentionDays = 30
+    static let defaultScreenshotHistoryMaxCount = 100
+
     /// 弹出窗口默认宽度
     static let popoverWidth: CGFloat = 350
     /// 弹出窗口默认高度
@@ -45,6 +49,8 @@ enum Constants {
     struct UserDefaultsKeys {
         static let maxClipboardItems = "max_clipboard_items"
         static let retentionDays = "retention_days"
+        static let screenshotHistoryRetentionDays = "screenshot_history_retention_days" // -1 永久, 7/30/90
+        static let screenshotHistoryMaxCount = "screenshot_history_max_count"           // 50/100/200/500
         static let launchAtLogin = "launch_at_login"
         static let ocrServiceType = "ocr_service_type"          // "apple" | "third_party"
         static let thirdPartyOCRAPIKey = "third_party_ocr_api_key"

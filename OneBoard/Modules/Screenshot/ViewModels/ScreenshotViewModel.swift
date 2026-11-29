@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ApplicationServices
+import Combine
 
 /// 截图标注面板需要真正成为 key window，否则 SwiftUI TextField 会出现“看起来聚焦但无法输入”的问题。
 private final class AnnotationPanel: NSPanel {
@@ -54,6 +55,12 @@ final class ScreenshotViewModel: ObservableObject {
     private var toolbarPanel: NSPanel?
     /// 工具栏跟随用的 frame 观察
     private var windowFrameObserver: NSKeyValueObservation?
+    /// 工具栏内容尺寸变化观察（用于双层工具栏高度动态自适应）
+    private var toolbarResizeObserver: AnyCancellable?
+    /// 当前会话是否正在编辑某条历史截图
+    private var editingHistoryRecordID: UUID?
+    private var activeBaseImage: NSImage?
+    private var activeIsLongScreenshot: Bool = false
 
     private init() {}
 
@@ -87,13 +94,37 @@ final class ScreenshotViewModel: ObservableObject {
             showAnnotationWindow(result: result, initialTool: tool)
         case .copy:
             copyToClipboard(result.image)
+            recordHistory(
+                baseImage: result.baseImage ?? result.image,
+                renderedImage: result.image,
+                displaySize: result.displaySize ?? result.selectionRect.size,
+                layers: result.layers,
+                isLongScreenshot: result.isLongScreenshot,
+                sourceAction: "复制"
+            )
         case .save:
             saveRenderedImageToDesktop(result.image)
+            recordHistory(
+                baseImage: result.baseImage ?? result.image,
+                renderedImage: result.image,
+                displaySize: result.displaySize ?? result.selectionRect.size,
+                layers: result.layers,
+                isLongScreenshot: result.isLongScreenshot,
+                sourceAction: "保存"
+            )
         case .pin:
             pinToScreen(result.image, preferredFrame: result.selectionRect)
+            recordHistory(
+                baseImage: result.baseImage ?? result.image,
+                renderedImage: result.image,
+                displaySize: result.displaySize ?? result.selectionRect.size,
+                layers: result.layers,
+                isLongScreenshot: result.isLongScreenshot,
+                sourceAction: "贴图"
+            )
         case .ocr:
             await performOCR(on: result.image)
-            OCRBubbleWindowManager.shared.show(text: ocrResult, relativeTo: result.selectionRect)
+            LiveTextOCRWindowManager.shared.show(image: result.image, relativeTo: result.selectionRect, fallbackText: ocrResult)
         case .translate:
             await performTranslation(on: result.image)
         case .longCapture:
@@ -106,18 +137,58 @@ final class ScreenshotViewModel: ObservableObject {
         defer { isProcessing = false }
         guard let image = await LongScreenshotCaptureService().capture(initial: result.image, selectionRect: result.selectionRect) else { return }
         capturedImage = image
-        showAnnotationWindow(result: ScreenshotResult(image: image, selectionRect: result.selectionRect), initialTool: .cursor)
+        showAnnotationWindow(
+            result: ScreenshotResult(image: image, selectionRect: result.selectionRect, baseImage: image, isLongScreenshot: true),
+            initialTool: .cursor
+        )
+    }
+
+    @MainActor
+    func openHistoryRecordForEditing(_ record: ScreenshotHistoryRecord) {
+        guard let baseImage = ScreenshotHistoryStore.shared.baseImage(for: record) else { return }
+        resetRecognitionState()
+        closeActiveScreenshotSession()
+        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetSize = record.displaySize
+        let origin = CGPoint(
+            x: screenFrame.midX - targetSize.width / 2,
+            y: screenFrame.midY - targetSize.height / 2 + 40
+        )
+        let selectionRect = CGRect(origin: origin, size: targetSize)
+        let result = ScreenshotResult(
+            image: baseImage,
+            selectionRect: selectionRect,
+            baseImage: baseImage,
+            layers: record.layers.map { $0.toAnnotationLayer() },
+            displaySize: targetSize,
+            isLongScreenshot: record.isLongScreenshot
+        )
+        showAnnotationWindow(
+            result: result,
+            initialTool: .cursor,
+            editingHistoryID: record.id
+        )
     }
 
     /// 显示标注窗口（图片窗口 + 独立工具栏）
-    private func showAnnotationWindow(result: ScreenshotResult, initialTool: AnnotationTool) {
-        let image = result.image
+    private func showAnnotationWindow(
+        result: ScreenshotResult,
+        initialTool: AnnotationTool,
+        editingHistoryID: UUID? = nil
+    ) {
+        let image = result.baseImage ?? result.image
         let selectionRect = result.selectionRect
+        self.editingHistoryRecordID = editingHistoryID
+        self.activeBaseImage = image
+        self.activeIsLongScreenshot = result.isLongScreenshot
 
         let annotationService = AnnotationService(baseImage: image)
         // 默认选中红色
         annotationService.selectedColor = .systemRed
         annotationService.selectedTool = initialTool
+        if !result.layers.isEmpty {
+            annotationService.layers = result.layers
+        }
         let viewModel = AnnotationViewModel(annotationService: annotationService)
 
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(selectionRect) })
@@ -137,20 +208,48 @@ final class ScreenshotViewModel: ObservableObject {
 
         // 工具栏作为独立悬浮窗，0.5cm 间距
         let toolbarGap: CGFloat = 19 // ~0.5cm
-        let toolbarHeight: CGFloat = 44
+        let displaySize = CGSize(width: imageWinWidth, height: imageWinHeight)
+
+        let completeAndRecord: (NSImage, String) -> Void = { [weak self] rendered, actionName in
+            guard let self else { return }
+            self.recordHistory(
+                existingID: self.editingHistoryRecordID,
+                baseImage: image,
+                renderedImage: rendered,
+                displaySize: displaySize,
+                layers: annotationService.layers,
+                isLongScreenshot: result.isLongScreenshot,
+                sourceAction: actionName
+            )
+        }
 
         // 图片窗口
         let hostingView = NSHostingView(
             rootView: AnnotationCanvasView(
                 baseImage: image,
-                displaySize: CGSize(width: imageWinWidth, height: imageWinHeight),
+                displaySize: displaySize,
                 annotationService: annotationService,
                 viewModel: viewModel,
-                onCopy: { [weak self] img in self?.copyToClipboard(img) },
-                onSave: { [weak self] img in self?.saveRenderedImageToDesktop(img) },
-                onPin: { [weak self] img in self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame) },
+                onCopy: { [weak self] img in
+                    self?.copyToClipboard(img)
+                    completeAndRecord(img, "复制")
+                },
+                onSave: { [weak self] img in
+                    self?.saveRenderedImageToDesktop(img)
+                    completeAndRecord(img, "保存")
+                },
+                onPin: { [weak self] img in
+                    self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame)
+                    completeAndRecord(img, "贴图")
+                },
                 onOCR: { [weak self] img in
-                    Task { await self?.performOCR(on: img) }
+                    guard let self else { return }
+                    let frame = self.annotationWindow?.frame
+                    self.closeActiveScreenshotSession()
+                    Task {
+                        await self.performOCR(on: img)
+                        LiveTextOCRWindowManager.shared.show(image: img, relativeTo: frame, fallbackText: self.ocrResult)
+                    }
                 },
                 onTranslate: { [weak self] img in
                     Task { await self?.performTranslation(on: img) }
@@ -202,12 +301,25 @@ final class ScreenshotViewModel: ObservableObject {
                 viewModel: viewModel,
                 onComplete: { [weak self] img in
                     self?.copyToClipboard(img)
+                    completeAndRecord(img, "复制")
                     self?.closeActiveScreenshotSession()
                 },
-                onSave: { [weak self] img in self?.saveRenderedImageToDesktop(img) },
-                onPin: { [weak self] img in self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame) },
+                onSave: { [weak self] img in
+                    self?.saveRenderedImageToDesktop(img)
+                    completeAndRecord(img, "保存")
+                },
+                onPin: { [weak self] img in
+                    self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame)
+                    completeAndRecord(img, "贴图")
+                },
                 onOCR: { [weak self] img in
-                    Task { await self?.performOCR(on: img) }
+                    guard let self else { return }
+                    let frame = self.annotationWindow?.frame
+                    self.closeActiveScreenshotSession()
+                    Task {
+                        await self.performOCR(on: img)
+                        LiveTextOCRWindowManager.shared.show(image: img, relativeTo: frame, fallbackText: self.ocrResult)
+                    }
                 },
                 onTranslate: { [weak self] img in
                     Task { await self?.performTranslation(on: img) }
@@ -216,13 +328,14 @@ final class ScreenshotViewModel: ObservableObject {
                     self?.closeActiveScreenshotSession()
                 },
                 baseImage: image,
-                displaySize: CGSize(width: imageWinWidth, height: imageWinHeight)
+                displaySize: displaySize
             )
         )
 
-        // 工具栏自适应宽度
-        let toolbarNaturalWidth = toolbarHosting.fittingSize.width
-        let toolbarWidth = max(toolbarNaturalWidth, imageWinWidth)
+        // 工具栏自适应宽高（支持双层样式条动态展开/收起）
+        let fittingSize = toolbarHosting.fittingSize
+        let toolbarWidth = max(fittingSize.width, imageWinWidth)
+        let toolbarHeight = max(44, fittingSize.height)
 
         let toolbarPanel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: toolbarWidth, height: toolbarHeight),
@@ -248,6 +361,24 @@ final class ScreenshotViewModel: ObservableObject {
         toolbarPanel.orderFrontRegardless()
         self.toolbarPanel = toolbarPanel
 
+        let updateToolbarSize: () -> Void = { [weak self, weak toolbarHosting, weak toolbarPanel, weak imageWindow] in
+            guard let self, let toolbarHosting, let toolbarPanel, let imageWindow else { return }
+            let newFitting = toolbarHosting.fittingSize
+            let targetSize = CGSize(width: max(newFitting.width, imageWinWidth), height: max(44, newFitting.height))
+            if abs(toolbarPanel.frame.width - targetSize.width) > 1 || abs(toolbarPanel.frame.height - targetSize.height) > 1 {
+                toolbarPanel.setContentSize(targetSize)
+                let sf = imageWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+                self.positionToolbar(toolbarPanel, below: imageWindow, gap: toolbarGap, screenFrame: sf)
+            }
+        }
+        toolbarResizeObserver = annotationService.objectWillChange
+            .merge(with: viewModel.objectWillChange)
+            .sink { _ in
+                DispatchQueue.main.async {
+                    updateToolbarSize()
+                }
+            }
+
         // 监听图片窗口移动 → 工具栏跟随
         windowFrameObserver = imageWindow.observe(\.frame, options: [.new]) { [weak self] window, _ in
             Task { @MainActor [weak self] in
@@ -256,6 +387,26 @@ final class ScreenshotViewModel: ObservableObject {
                 self.positionToolbar(toolbar, below: window, gap: toolbarGap, screenFrame: sf)
             }
         }
+    }
+
+    private func recordHistory(
+        existingID: UUID? = nil,
+        baseImage: NSImage,
+        renderedImage: NSImage,
+        displaySize: CGSize,
+        layers: [AnnotationLayer],
+        isLongScreenshot: Bool,
+        sourceAction: String
+    ) {
+        ScreenshotHistoryStore.shared.save(
+            existingID: existingID,
+            baseImage: baseImage,
+            renderedImage: renderedImage,
+            displaySize: displaySize,
+            layers: layers,
+            isLongScreenshot: isLongScreenshot,
+            sourceAction: sourceAction
+        )
     }
 
     /// 将工具栏定位在图片窗口下方，超出屏幕时自动偏移
@@ -285,8 +436,12 @@ final class ScreenshotViewModel: ObservableObject {
     }
 
     private func closeAnnotationWindows() {
+        toolbarResizeObserver = nil
         windowFrameObserver?.invalidate()
         windowFrameObserver = nil
+        editingHistoryRecordID = nil
+        activeBaseImage = nil
+        activeIsLongScreenshot = false
         annotationWindow?.makeFirstResponder(nil)
         annotationWindow?.close()
         annotationWindow = nil
@@ -298,6 +453,7 @@ final class ScreenshotViewModel: ObservableObject {
         captureService.closeOverlay()
         closeAnnotationWindows()
         OCRBubbleWindowManager.shared.close()
+        LiveTextOCRWindowManager.shared.close()
         AnnotationResultWindowManager.shared.close()
         // 翻译为独立工具窗口，新截图只清理截图会话，不关闭或取消翻译。
     }

@@ -61,12 +61,7 @@ struct ClaudeAccountSettingsView: View {
 
     private func accountRow(_ account: AIProviderProfile) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: model.activeID(for: .claude) == account.id ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
-                .font(.system(size: 23))
-                .foregroundStyle(model.activeID(for: .claude) == account.id ? OneBoardColors.success : SettingsPalette.accent)
-                .frame(width: 44, height: 44)
-                .background(SettingsPalette.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-                .accessibilityHidden(true)
+            AIVendorBadgeView(brand: .claude, size: 42)
             VStack(alignment: .leading, spacing: 4) {
                 Text(account.title).font(.system(size: 15, weight: .semibold))
                     .lineLimit(1).help(account.title)

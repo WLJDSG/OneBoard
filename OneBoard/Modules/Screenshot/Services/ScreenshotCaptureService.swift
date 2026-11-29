@@ -72,8 +72,15 @@ final class ScreenshotCaptureService: NSObject {
                     overlayView.outlineProvider = { target in
                         await outlineSource?.outline(for: target, screenFrame: capture.plan.screenFrame)
                     }
-                    overlayView.onConfirm = { img, rect, action in
-                        finish(ScreenshotResult(image: img, selectionRect: rect, action: action))
+                    overlayView.onConfirmPayload = { img, rect, action, baseImg, layers in
+                        finish(ScreenshotResult(
+                            image: img,
+                            selectionRect: rect,
+                            action: action,
+                            baseImage: baseImg,
+                            layers: layers,
+                            displaySize: rect.size
+                        ))
                     }
                     overlayView.onCancel = { finish(nil) }
 

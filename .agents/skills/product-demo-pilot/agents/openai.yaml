@@ -1,0 +1,5 @@
+interface:
+  display_name: "产品演示小样验收"
+  short_description: "为 OneBoard 宣传视频或功能演示制作真实产品界面小样，先确认素材和操作方向再扩展成片。用于新演示或方向性重做"
+policy:
+  allow_implicit_invocation: true

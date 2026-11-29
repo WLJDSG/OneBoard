@@ -82,6 +82,10 @@ let package = Package(
                 .linkedFramework("Security"),
                 .linkedFramework("CloudKit"),
                 .linkedFramework("EventKit"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("AVKit"),
+                .linkedFramework("CoreMedia"),
             ]
         ),
         .testTarget(

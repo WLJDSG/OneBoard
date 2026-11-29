@@ -25,7 +25,7 @@ struct CaptureWorkbenchView: View {
             header
             Divider()
             HStack(spacing: 0) {
-                sidebar.frame(width: 174)
+                sidebar.frame(width: 186)
                 Divider()
                 HSplitView {
                     traffic.frame(minWidth: 550)
@@ -75,15 +75,24 @@ struct CaptureWorkbenchView: View {
     }
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "network").font(.system(size: 18)).foregroundStyle(SettingsPalette.accent)
+            SettingsBadgeIcon(symbol: "network", color: .cyan, size: 28)
             Text("网络抓包").font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.state == .running ? SettingsPalette.teal : Color.secondary.opacity(0.45))
+                    .frame(width: 6, height: 6)
+                Text(model.state.rawValue)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(model.state == .running ? SettingsPalette.teal : SettingsPalette.muted)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background((model.state == .running ? SettingsPalette.teal : Color.primary).opacity(0.07), in: Capsule())
             Spacer()
-            Label(model.state.rawValue, systemImage: model.state == .running ? "record.circle" : "circle")
-                .foregroundStyle(model.state == .running ? Color.green : SettingsPalette.muted)
             if model.active {
                 if model.state != .replayReady {
-                Button(model.state == .paused ? "继续记录" : "暂停记录") { model.pause() }
-                    .disabled(model.state != .paused && model.state != .running)
+                    Button(model.state == .paused ? "继续记录" : "暂停记录") { model.pause() }
+                        .disabled(model.state != .paused && model.state != .running)
                 }
                 Button("停止") { model.stop() }.disabled(model.state == .stopping)
             } else {
@@ -94,103 +103,200 @@ struct CaptureWorkbenchView: View {
                 withAnimation(reducedMotion ? nil : (aiVisible ? CaptureMotion.exit : CaptureMotion.enter)) { aiVisible.toggle() }
             }
             FeaturePanelIconButton(icon: "slider.horizontal.3", title: "抓包设置") { model.showSetup = true }.disabled(model.active)
-        }.padding(.horizontal, 20).padding(.vertical, 12)
+        }.padding(.horizontal, 20).padding(.vertical, 11)
     }
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("工作区").font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("工作区").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 6)
             navigation("本次抓包", "tray.full", model.flows.count)
             navigation("我的收藏", "star", model.favorites.count)
             navigation("重放记录", "arrow.clockwise", model.flows.filter { $0.replayOf != nil }.count)
-            Button { model.showHistory = true; Task { await model.load() } } label: { Label("历史会话", systemImage: "clock.arrow.circlepath") }
-                .buttonStyle(FeatureSelectionStyle(selected: false))
+            Button { model.showHistory = true; Task { await model.load() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath").frame(width: 16)
+                    Text("历史会话")
+                    Spacer()
+                }
+            }
+            .buttonStyle(FeatureSelectionStyle(selected: false))
             Divider().padding(.vertical, 8)
-            Text("工具").font(.system(size: 11)).foregroundStyle(.secondary).padding(8)
-            Button { model.showRules = true } label: { Label("规则与断点", systemImage: "point.topleft.down.curvedto.point.bottomright.up") }
-                .buttonStyle(FeatureSelectionStyle(selected: false))
-            Button { model.showSetup = true } label: { Label("设备与证书", systemImage: "lock.shield") }
-                .buttonStyle(FeatureSelectionStyle(selected: false)).disabled(model.active)
+            Text("工具").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
+            Button { model.showRules = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up").frame(width: 16)
+                    Text("规则与断点")
+                    Spacer()
+                    if !model.rules.isEmpty {
+                        Text("\(model.rules.count)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
+                }
+            }
+            .buttonStyle(FeatureSelectionStyle(selected: false))
+            Button { model.showSetup = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield").frame(width: 16)
+                    Text("设备与证书")
+                    Spacer()
+                    Circle()
+                        .fill(model.isCertificateTrusted ? SettingsPalette.teal : OneBoardColors.warning)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .buttonStyle(FeatureSelectionStyle(selected: false))
+            .disabled(model.active)
+            .help(model.certificateStatus)
             navigation("连接与消息", "point.3.connected.trianglepath.dotted", model.flows.filter { ["TCP", "UDP", "DNS"].contains($0.method) }.count)
             Spacer()
-            Button("新建会话") { Task { await model.newSession() } }.disabled(model.active)
+            Button { Task { await model.newSession() } } label: {
+                Label("新建会话", systemImage: "plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(model.active)
         }.padding(10)
     }
     private func navigation(_ title: String, _ icon: String, _ count: Int) -> some View {
         Button { model.changeScope(title) } label: {
-            HStack { Image(systemName: icon).frame(width: 16); Text(title); Spacer(); Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 16)
+                Text(title)
+                Spacer()
+                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+            }
         }.buttonStyle(FeatureSelectionStyle(selected: model.scope == title))
     }
     private var traffic: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(model.scope == "本次抓包" ? model.session.name : model.scope).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text("\(model.visible.count) / \(model.source.count)").monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    Button("重命名会话…") {
-                        let alert = NSAlert(); alert.messageText = "会话名称"
-                        let field = NSTextField(string: model.session.name); field.frame = NSRect(x: 0, y: 0, width: 360, height: 28)
-                        alert.accessoryView = field; alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
-                        if alert.runModal() == .alertFirstButtonReturn { model.saveSessionName(field.stringValue) }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(model.scope == "本次抓包" ? model.session.name : model.scope)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text("\(model.visible.count) / \(model.source.count)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                    Menu {
+                        Button("重命名会话…") {
+                            let alert = NSAlert(); alert.messageText = "会话名称"
+                            let field = NSTextField(string: model.session.name); field.frame = NSRect(x: 0, y: 0, width: 360, height: 28)
+                            alert.accessoryView = field; alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
+                            if alert.runModal() == .alertFirstButtonReturn { model.saveSessionName(field.stringValue) }
+                        }
+                        Button("导出选中请求 JSON…") { exportFlows(har: false) }.disabled(model.selected.isEmpty)
+                        Button("导出选中请求 HAR…") { exportFlows(har: true) }.disabled(model.selected.isEmpty)
+                        Button("导入 JSON / HAR…") { importFlows() }.disabled(model.active)
+                        Button("导入 cURL…") { importCurl() }
+                        Button("导出完整会话包…") { exportPackage() }
+                        Divider()
+                        Button("清空当前会话", role: .destructive) { model.showClear = true }.disabled(model.active)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(SettingsPalette.hover.opacity(0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    Button("导出选中请求 JSON…") { exportFlows(har: false) }.disabled(model.selected.isEmpty)
-                    Button("导出选中请求 HAR…") { exportFlows(har: true) }.disabled(model.selected.isEmpty)
-                    Button("导入 JSON / HAR…") { importFlows() }.disabled(model.active)
-                    Button("导入 cURL…") { importCurl() }
-                    Button("导出完整会话包…") { exportPackage() }
-                    Divider()
-                    Button("清空当前会话", role: .destructive) { model.showClear = true }.disabled(model.active)
-                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
-            }.padding(.horizontal, 14).padding(.vertical, 10)
-            HStack {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索域名、路径…", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
-                    if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("清除搜索") }
-                }.padding(8).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(searchFocused ? SettingsPalette.accent : SettingsPalette.border))
-                SettingsSegmentedPicker(
-                    selection: $model.filter,
-                    options: ["全部", "JSON", "异常", "慢请求"].map { SettingsPickerOption($0, $0) },
-                    compact: true
-                )
-                FeaturePanelIconButton(icon: "line.3.horizontal.decrease", title: "更多筛选", selected: model.showFilters) { model.showFilters.toggle() }
-                Button("搜索") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0, height: 0)
-            }.padding(.horizontal, 16).padding(.bottom, 12)
-            if model.showFilters {
-                HStack {
-                    SettingsDropdownPicker(
-                        selection: $model.methodFilter,
-                        options: ["全部", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map { SettingsPickerOption($0, $0) },
-                        width: nil,
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("会话操作")
+
+                    Spacer(minLength: 4)
+
+                    Button("对比") { model.compareSelection() }
+                        .disabled(model.selected.count != 2)
+                    Menu {
+                        Button("收藏") { model.favoriteSelection() }
+                        Button("批量重放…") { model.prepareBatch() }
+                        Button("导出 JSON…") { exportFlows(har: false) }
+                        Button("导出 HAR…") { exportFlows(har: true) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("批量操作")
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .frame(height: InterfaceMetrics.controlHeight)
+                        .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(model.selected.isEmpty)
+
+                    Button { withAnimation(reducedMotion ? nil : CaptureMotion.enter) { aiVisible = true } } label: {
+                        Label("AI 助手", systemImage: "sparkles")
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
+                        TextField("搜索域名、路径…", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
+                        if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).accessibilityLabel("清除搜索") }
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: InterfaceMetrics.controlHeight)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
+                    .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius).stroke(searchFocused ? SettingsPalette.accent : SettingsPalette.border))
+
+                    SettingsSegmentedPicker(
+                        selection: $model.filter,
+                        options: ["全部", "JSON", "异常", "慢请求"].map { SettingsPickerOption($0, $0) },
                         compact: true
                     )
-                    TextField("域名", text: $model.hostFilter)
-                    if model.scope == "我的收藏" { TextField("收藏标签", text: $model.tagFilter) }
-                    Button(model.markedAt == nil ? "标记从现在开始" : "清除时间范围") { model.markedAt = model.markedAt == nil ? Date().timeIntervalSince1970 : nil }
-                }.font(.system(size: 11)).padding(.horizontal, 16).padding(.bottom, 10)
+
+                    FeaturePanelIconButton(icon: "line.3.horizontal.decrease", title: "更多筛选", selected: model.showFilters) { model.showFilters.toggle() }
+
+                    Menu {
+                        Button("全选筛选结果") { model.selectVisible() }
+                        Button("取消选择") { model.selectRows([]) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(model.selected.isEmpty ? "选择请求" : "已选 \(model.selected.count) 条")
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .frame(height: InterfaceMetrics.controlHeight)
+                        .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+
+                    if model.hasFilters {
+                        Button("重置") { model.resetFilters() }.buttonStyle(.borderless).foregroundStyle(SettingsPalette.accent)
+                    }
+                    Button("搜索") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0, height: 0)
+                }
+
+                if model.showFilters {
+                    HStack {
+                        SettingsDropdownPicker(
+                            selection: $model.methodFilter,
+                            options: ["全部", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map { SettingsPickerOption($0, $0) },
+                            width: nil,
+                            compact: true
+                        )
+                        TextField("域名", text: $model.hostFilter)
+                        if model.scope == "我的收藏" { TextField("收藏标签", text: $model.tagFilter) }
+                        Button(model.markedAt == nil ? "标记从现在开始" : "清除时间范围") { model.markedAt = model.markedAt == nil ? Date().timeIntervalSince1970 : nil }
+                    }.font(.system(size: 11))
+                }
             }
-            HStack(spacing: 8) {
-                Menu {
-                    Button("全选筛选结果") { model.selectVisible() }
-                    Button("取消选择") { model.selectRows([]) }
-                } label: { Text(model.selected.isEmpty ? "选择请求" : "已选 \(model.selected.count) 条") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                if model.hasFilters {
-                    Button("重置筛选") { model.resetFilters() }.buttonStyle(.borderless)
-                }
-                Spacer(minLength: 4)
-                Button("对比") { model.compareSelection() }.disabled(model.selected.count != 2)
-                Menu {
-                    Button("收藏") { model.favoriteSelection() }
-                    Button("批量重放…") { model.prepareBatch() }
-                    Button("导出 JSON…") { exportFlows(har: false) }
-                    Button("导出 HAR…") { exportFlows(har: true) }
-                } label: { Text("批量操作") }.disabled(model.selected.isEmpty)
-                Button { withAnimation(reducedMotion ? nil : CaptureMotion.enter) { aiVisible = true } } label: {
-                    Label("AI 助手", systemImage: "sparkles")
-                }
-            }.padding(.horizontal, 16).padding(.bottom, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             Divider()
             if !model.breakpoints.isEmpty { breakpointBar }
             if !model.batchStatus.isEmpty {
@@ -202,34 +308,76 @@ struct CaptureWorkbenchView: View {
             }
         }
     }
+    @ViewBuilder
     private var requestList: some View {
-        CaptureRequestTable(flows: model.sortedVisible(using: sortOrder), selectedIDs: Set(model.selected.map(\.id)),
-                            favoriteIDs: model.favoriteIDs, sortOrder: $sortOrder, select: model.selectRows) { ids in
-            var actions: [CaptureRequestTable.MenuEntry] = []
-            if ids.count == 1, let flow = model.source.first(where: { ids.contains($0.id) }) {
-                actions.append(.init(title: "编辑重放…", enabled: flow.canReplay, action: { model.prepareReplay(flow) }))
-                actions.append(.init(title: "复制 URL", action: { copy(flow.url) }))
-                actions.append(.init(title: "复制脱敏 cURL", action: { copy(CaptureTransfer.curl(flow)) }))
-                actions.append(.init(title: model.favoriteIDs.contains(flow.id) ? "取消收藏" : "收藏", action: { model.toggleFavorite(flow) }))
-                actions.append(.separator)
-                actions.append(.init(title: "仅看此域名", action: { model.hostFilter = flow.host; model.showFilters = true }))
-            }
-            if ids.count == 2 {
-                actions.append(.init(title: "对比请求", action: { model.selectRows(ids); model.compareSelection() }))
-            }
-            return actions
-        }
-        .overlay {
-            if model.visible.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: model.hasFilters ? "line.3.horizontal.decrease.circle" : "network")
-                        .font(.system(size: 28, weight: .light)).foregroundStyle(.tertiary)
-                    Text(model.hasFilters ? "没有匹配的请求" : model.active ? "等待请求" : "暂无请求").foregroundStyle(.secondary)
-                    if model.hasFilters { Button("重置筛选") { model.resetFilters() } }
-                    else if !model.active { Button("开始抓包") { model.start() }.buttonStyle(SettingsActionStyle(prominent: true)) }
-                }.padding(24)
+        if model.visible.isEmpty {
+            emptyRequestView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(SettingsPalette.surface)
+        } else {
+            CaptureRequestTable(flows: model.sortedVisible(using: sortOrder), selectedIDs: Set(model.selected.map(\.id)),
+                                favoriteIDs: model.favoriteIDs, sortOrder: $sortOrder, select: model.selectRows) { ids in
+                var actions: [CaptureRequestTable.MenuEntry] = []
+                if ids.count == 1, let flow = model.source.first(where: { ids.contains($0.id) }) {
+                    actions.append(.init(title: "编辑重放…", enabled: flow.canReplay, action: { model.prepareReplay(flow) }))
+                    actions.append(.init(title: "复制 URL", action: { copy(flow.url) }))
+                    actions.append(.init(title: "复制脱敏 cURL", action: { copy(CaptureTransfer.curl(flow)) }))
+                    actions.append(.init(title: model.favoriteIDs.contains(flow.id) ? "取消收藏" : "收藏", action: { model.toggleFavorite(flow) }))
+                    actions.append(.separator)
+                    actions.append(.init(title: "仅看此域名", action: { model.hostFilter = flow.host; model.showFilters = true }))
+                }
+                if ids.count == 2 {
+                    actions.append(.init(title: "对比请求", action: { model.selectRows(ids); model.compareSelection() }))
+                }
+                return actions
             }
         }
+    }
+
+    @ViewBuilder
+    private var emptyRequestView: some View {
+        let copyInfo: (icon: String, title: String, subtitle: String, showsStart: Bool) = {
+            if model.hasFilters {
+                return ("line.3.horizontal.decrease.circle", "没有匹配的请求", "尝试清空搜索词或重置筛选条件。", false)
+            }
+            switch model.scope {
+            case "我的收藏":
+                return ("star", "暂无收藏的请求", "在抓包列表中点击星标或右键收藏，清空会话也会独立保留。", false)
+            case "重放记录":
+                return ("arrow.clockwise", "暂无重放记录", "选中任意请求点击「编辑重放」后，结果会归档在这里。", false)
+            case "连接与消息":
+                return ("point.3.connected.trianglepath.dotted", "暂无连接或流式消息", "捕获到 WebSocket、TCP/UDP 或 DNS 请求后会在这里展示。", false)
+            default:
+                if model.active {
+                    return ("dot.radiowaves.left.and.right", "等待请求", "引擎运行中，请操作目标网页或应用。", false)
+                }
+                return ("network", "准备就绪，等待开始抓包", "点击「开始抓包」后，将自动接管本机 HTTP/HTTPS 流量并实时解析。", true)
+            }
+        }()
+
+        VStack(spacing: 10) {
+            Image(systemName: copyInfo.icon)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.tertiary)
+                .frame(width: 48, height: 48)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Text(copyInfo.title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text(copyInfo.subtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if model.hasFilters {
+                Button("重置筛选") { model.resetFilters() }
+                    .padding(.top, 2)
+            } else if copyInfo.showsStart {
+                Button { model.start() } label: { Label("开始抓包", systemImage: "play.fill") }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .padding(.top, 2)
+            }
+        }
+        .padding(24)
     }
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -326,6 +474,9 @@ struct CaptureWorkbenchView: View {
                     Button(copied ? "已复制" : "复制结果") { copy(model.output) }
                     Button("导出任务包") { exportHandoff() }
                     Menu { Button("用结果创建重放草稿") { model.draftFromResult() } } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                     Spacer()
                 }
                 if model.delivery == "帮我实现" {
@@ -440,7 +591,7 @@ struct CaptureWorkbenchView: View {
                 }.frame(height: 410)
             }
             if !model.error.isEmpty { Text(model.error).foregroundStyle(.orange).font(.system(size: 11)) }
-            HStack { Spacer(); Button("完成") { model.showSetup = false }.buttonStyle(SettingsActionStyle(prominent: true)) }
+            HStack { Spacer(); Button("完成") { model.saveConfiguration(); model.showSetup = false }.buttonStyle(SettingsActionStyle(prominent: true)) }
         }.padding(24).frame(width: 560)
     }
     private var certificateSheet: some View {
@@ -573,15 +724,21 @@ struct CaptureWorkbenchView: View {
                 }
             }.frame(height: 390)
             if !model.error.isEmpty { Text(model.error).foregroundStyle(.orange).font(.system(size: 11)) }
-            HStack { Spacer(); Button("关闭") { model.showRules = false }; Button("保存并应用") { model.applyRules() }.buttonStyle(SettingsActionStyle(prominent: true)) }
+            HStack { Spacer(); Button("关闭") { model.showRules = false }; Button("保存并应用") { model.applyRules(dismissOnSuccess: true) }.buttonStyle(SettingsActionStyle(prominent: true)) }
         }.padding(24).frame(width: 780)
     }
     private var historySheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("历史会话").font(.system(size: 18, weight: .semibold))
-            List(model.sessions) { saved in
-                HStack { VStack(alignment: .leading) { Text(saved.name); Text(Date(timeIntervalSince1970: saved.createdAt).formatted()).font(.system(size: 10)).foregroundStyle(.secondary) }; Spacer(); Button("打开") { Task { await model.openSession(saved) } }.disabled(model.active); Button("对比") { Task { await model.compareSession(saved) } }.disabled(model.active || saved.id == model.session.id); Button("删除") { model.deleteCandidate = saved; model.showDeleteHistory = true }.disabled(model.active) }
-            }.frame(height: 340)
+            if model.sessions.isEmpty {
+                FeatureEmptyState(title: "暂无历史会话", subtitle: "每次抓包或导入的会话会自动归档在这里。", icon: "clock.arrow.circlepath")
+                    .frame(height: 340)
+                    .featureCardStyle()
+            } else {
+                List(model.sessions) { saved in
+                    HStack { VStack(alignment: .leading) { Text(saved.name); Text(Date(timeIntervalSince1970: saved.createdAt).formatted()).font(.system(size: 10)).foregroundStyle(.secondary) }; Spacer(); Button("打开") { Task { await model.openSession(saved) } }.disabled(model.active); Button("对比") { Task { await model.compareSession(saved) } }.disabled(model.active || saved.id == model.session.id); Button("删除") { model.deleteCandidate = saved; model.showDeleteHistory = true }.disabled(model.active) }
+                }.frame(height: 340)
+            }
             HStack { Spacer(); Button("关闭") { model.showHistory = false } }
         }.padding(24).frame(width: 580)
     }

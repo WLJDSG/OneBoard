@@ -7,6 +7,7 @@ import KeyboardShortcuts
 
 public enum SettingsTab: String, CaseIterable, Identifiable {
     case general
+    case screenshotHistory
     case appSettings
     case authorization
     case hotkeys
@@ -33,11 +34,12 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return L10n.tr("App 设置")
         case .general: return L10n.tr("剪贴板")
+        case .screenshotHistory: return L10n.tr("截图历史")
         case .authorization: return L10n.tr("授权")
         case .hotkeys: return L10n.tr("快捷键")
         case .gateway: return L10n.tr("网关")
-        case .aiModels: return L10n.tr("AI 服务")
-        case .aiAccounts: return L10n.tr("账号与额度")
+        case .aiModels: return L10n.tr("Agent 客户端")
+        case .aiAccounts: return L10n.tr("供应商")
         case .claudeAccounts: return L10n.tr("Claude Code 账号")
         case .codexAccounts: return L10n.tr("Codex 账号")
         case .geminiAccounts: return L10n.tr("Gemini 账号")
@@ -58,11 +60,12 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return L10n.tr("调整外观与界面语言。")
         case .general: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
+        case .screenshotHistory: return L10n.tr("管理截图与录屏历史的保留天数与容量。")
         case .authorization: return L10n.tr("管理系统权限与扩展能力。")
         case .hotkeys: return L10n.tr("让常用操作，始终触手可及。")
         case .gateway: return L10n.tr("查看网络状态，快速切换连接配置。")
-        case .aiModels: return L10n.tr("管理模型供应商，切换 Codex / Claude Code 底层模型，并为翻译、文字识别和文本助手分配模型。")
-        case .aiAccounts: return L10n.tr("统一管理各平台账号登录态、订阅方案与实时剩余额度。")
+        case .aiModels: return L10n.tr("为 ChatGPT、Claude Code、Antigravity 与内置功能选择供应商和模型。")
+        case .aiAccounts: return L10n.tr("统一添加并管理各厂商官方账号与 API 供应商，查看实时额度与余额。")
         case .claudeAccounts: return L10n.tr("管理官方登录、切换账号与重新授权。")
         case .codexAccounts: return L10n.tr("统一管理账号、订阅和可用额度。")
         case .geminiAccounts: return L10n.tr("管理 Google 授权、订阅方案和模型额度。")
@@ -83,11 +86,12 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return "slider.horizontal.3"
         case .general: return "doc.on.clipboard.fill"
+        case .screenshotHistory: return "clock.arrow.circlepath"
         case .authorization: return "lock.shield.fill"
         case .hotkeys: return "keyboard.fill"
         case .gateway: return "network"
-        case .aiModels: return "cpu"
-        case .aiAccounts: return "person.2.badge.key.fill"
+        case .aiModels: return "sparkles.rectangle.stack.fill"
+        case .aiAccounts: return "square.stack.3d.up.fill"
         case .claudeAccounts: return "bubble.left.and.text.bubble.right.fill"
         case .codexAccounts: return "terminal.fill"
         case .geminiAccounts: return "sparkles"
@@ -107,6 +111,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var iconColor: Color {
         switch self {
         case .general: return .indigo
+        case .screenshotHistory: return .blue
         case .recognition: return .blue
         case .translation: return .teal
         case .todo: return .green
@@ -210,6 +215,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.maxClipboardItems) private var maxItems = Constants.defaultMaxClipboardItems
     @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var retentionDays = Constants.defaultRetentionDays
+    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryMaxCount) private var screenshotHistoryMaxCount = Constants.defaultScreenshotHistoryMaxCount
+    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryRetentionDays) private var screenshotHistoryRetentionDays = Constants.defaultScreenshotHistoryRetentionDays
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.general.rawValue
     @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
     @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
@@ -226,7 +233,7 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        navigationGroup(L10n.tr("日常工具"), tabs: [.general, .recognition, .translation, .todo, .calendar, .files])
+                        navigationGroup(L10n.tr("日常工具"), tabs: [.general, .screenshotHistory, .recognition, .translation, .todo, .calendar, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.mouseScrolling, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
@@ -297,6 +304,8 @@ struct SettingsView: View {
             AppPreferencesView()
         case .general:
             generalSettings
+        case .screenshotHistory:
+            screenshotHistorySettings
         case .authorization:
             authorizationSettings
         case .hotkeys:
@@ -325,6 +334,39 @@ struct SettingsView: View {
             CloudSyncSettingsView()
         case .about:
             aboutView
+        }
+    }
+
+    private var screenshotHistorySettings: some View {
+        SettingsForm {
+            Section {
+                SettingsDropdownPicker(
+                    title: L10n.tr("保留时长"),
+                    selection: $screenshotHistoryRetentionDays,
+                    options: [
+                        SettingsPickerOption(7, L10n.tr("7 天")),
+                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
+                        SettingsPickerOption(90, L10n.tr("90 天")),
+                        SettingsPickerOption(-1, L10n.tr("永久保留")),
+                    ]
+                )
+                SettingsDropdownPicker(
+                    title: L10n.tr("最多保留条数"),
+                    selection: $screenshotHistoryMaxCount,
+                    options: [
+                        SettingsPickerOption(50, L10n.tr("50 条")),
+                        SettingsPickerOption(100, L10n.tr("100 条（默认）")),
+                        SettingsPickerOption(200, L10n.tr("200 条")),
+                        SettingsPickerOption(500, L10n.tr("500 条")),
+                    ]
+                )
+            }
+        }
+        .onChange(of: screenshotHistoryRetentionDays) { _, _ in
+            ScreenshotHistoryStore.shared.applyRetentionPolicy()
+        }
+        .onChange(of: screenshotHistoryMaxCount) { _, _ in
+            ScreenshotHistoryStore.shared.applyRetentionPolicy()
         }
     }
 

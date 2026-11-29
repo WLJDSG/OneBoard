@@ -192,7 +192,7 @@ struct TodoGroupFilterBar: View {
                     selectedGroupKey = nil
                 }
                 ForEach(groups) { group in
-                    filterChip(title: "\(group.title) \(group.count)", color: group.color, isSelected: selectedGroupKey == group.key) {
+                    filterChip(title: group.title, count: group.count, color: group.color, isSelected: selectedGroupKey == group.key) {
                         selectedGroupKey = (selectedGroupKey == group.key) ? nil : group.key
                     }
                 }
@@ -201,13 +201,25 @@ struct TodoGroupFilterBar: View {
         }
     }
 
-    private func filterChip(title: String, color: Color?, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func filterChip(title: String, count: Int? = nil, color: Color?, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let color {
                     Circle().fill(color).frame(width: 6, height: 6)
                 }
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                if let count, count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? SettingsPalette.onAccent : .primary)
+                        .padding(.horizontal, 4.5)
+                        .frame(minWidth: 16, minHeight: 15)
+                        .background(
+                            isSelected ? SettingsPalette.accent : Color.primary.opacity(0.09),
+                            in: Capsule()
+                        )
+                }
             }
         }
         .buttonStyle(FeatureSelectionStyle(selected: isSelected, horizontalPadding: 8))

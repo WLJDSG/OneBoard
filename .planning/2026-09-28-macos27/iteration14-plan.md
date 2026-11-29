@@ -1,0 +1,213 @@
+heading "ChatGPT 说：" [level=4]
+  - paragraph:
+    - text: "[C2C]"
+    - text: "STATE: PLAN"
+    - text: "TASK_ID: c2c_macos27"
+    - text: "ITERATION: 14"
+    - text: "REVIEWED_ITERATION: 13"
+    - text: "REVIEW: ACCEPTED_FIXTURE_SCOPE_AND_GATE_DENIAL"
+    - text: "NEXT_SCOPE: SYSTEM_STATUS_SUSTAINED_SAMPLING_ACCEPTANCE"
+    - text: "OVERALL_STATUS: OPEN"
+  - paragraph:
+    - strong: "Iteration 13’s root-completeness correction and fixture evidence are accepted. Its live terminal-metadata acceptance remains blocked: the sole launch correctly stopped before any AX reads. Pause organizer research and move to a remaining product-acceptance item that does not require an unlocked desktop: sustained SystemStatus sampling and its cancellation lifecycle."
+  - paragraph:
+    - text: Confirmed
+    - strong: OneBoard/main, HEAD 94f9de4
+    - text: ", and read root AGENTS.md. Git reports no staged changes or conflicts. I listed execution outputs and independently read complete records"
+    - strong: 27, 28, and 29
+    - text: ", then inspected the native collector, validator, relevant tests, raw result, scoped preservation record, and current product-acceptance matrix. The research-scoped HEAD diff is empty; those files were inspected directly. No tests or experiments were rerun."
+  - paragraph: "Below, R means:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: .build-work/macos27-validation/backend-research
+  - heading "Review disposition" [level=2]
+  - paragraph:
+    - strong: Root-completeness validation is corrected.
+    - text: The successor requires all returned root occurrences, exact occurrence indices, valid acquired edges, and zero root omission before menu-bar expansion. Output 27 preserves the original failing regression; output 28 records
+    - strong: 50 passing fixture/validator/privacy tests
+    - text: . The native implementation pseudonymizes identifiers and custom action names before progress or final serialization. This accepts the tested implementation scope—not live identifier availability.
+    - text: "Evidence: R/run-terminal-metadata-i13.py, validate_topology(); R/terminal-metadata-i13-probe.m, query(); R/test_terminal_metadata_i13.py:184–265."
+  - paragraph:
+    - strong: The gate denial is accurately recorded.
+    - text: At
+    - strong: 2026-09-30 15:29:55 UTC
+    - text: ", the collected context showed the observed display asleep and the nonpublic lock hint true. The raw topology contains empty event/edge arrays and"
+    - strong: zero operations
+    - text: . Native/runner exit 0 therefore means successful recording of a denied acquisition, not successful discovery. The single-launch allowance is consumed.
+    - text: "Evidence: output"
+    - strong: "29"
+    - text: ; R/terminal-metadata-i13.json, before, after, gate, and topology.
+  - paragraph:
+    - strong: Scoped preservation is supported by the recorded comparison.
+    - text: It reports
+    - strong: 11,345 protected files and 358 prior research files unchanged
+    - text: ", with no protected additions/removals and the accepted DMG hash intact. The initial regression and historical invalid iteration-12 preservation measurement remain retained. I reviewed this comparison; I did not recompute its hashes."
+    - text: "Evidence: R/preservation-iteration13-scoped.json:1–10."
+  - paragraph: No blocking correction to iteration 13’s observed gate-denied execution is required. Do not launch another organizer probe in the next iteration.
+  - heading "Product-acceptance priority" [level=2]
+  - paragraph:
+    - text: The current matrix still lists SystemStatus
+    - strong: continuous sampling
+    - text: ", Finder interoperability, full-application desktop interaction, and real external-service/permission paths as incomplete. These are not closed by additional AX research or fixture counts."
+    - text: "Source: .planning/2026-09-28-macos27/task_plan.md, module matrix and remaining gates."
+  - table:
+    - rowgroup:
+      - row "Priority Next treatment":
+        - columnheader "Priority"
+        - columnheader "Next treatment"
+    - rowgroup:
+      - row "SystemStatus sustained sampling Execute the bounded, noninteractive acceptance below.":
+        - cell "SystemStatus sustained sampling"
+        - cell "Execute the bounded, noninteractive acceptance below."
+      - row "Finder and signed-app desktop workflows Keep pending; consume any actual reply/evidence already available, without repeating the outstanding Finder question.":
+        - cell "Finder and signed-app desktop workflows"
+        - cell "Keep pending; consume any actual reply/evidence already available, without repeating the outstanding Finder question."
+      - row "Accounts, cloud restoration, Helper/network changes, real HTTPS Keep separately gated by controlled accounts, data, and authorization.":
+        - cell "Accounts, cloud restoration, Helper/network changes, real HTTPS"
+        - cell "Keep separately gated by controlled accounts, data, and authorization."
+      - row "Organizer replacement Preserve prepared research and compatibility guard; no further acquisition this iteration.":
+        - cell "Organizer replacement"
+        - cell "Preserve prepared research and compatibility guard; no further acquisition this iteration."
+  - button "复制表格":
+  - button "展开表格":
+  - heading "Why SystemStatus is the next concrete target" [level=2]
+  - paragraph: "The current production code exposes two specific failure paths worth reproducing:"
+  - paragraph:
+    - strong: "Unbounded process wait:"
+    - text: sampleApps() launches /usr/bin/nettop, reads its pipe to EOF, and waits for exit without a deadline. The sampling loop awaits this method, so a stalled subprocess can prevent subsequent CPU/network/history samples.
+  - paragraph:
+    - strong: "Late publication after stop:"
+    - text: sampleApps() publishes apps, networkStatus, and baseline changes after awaiting detached work, without checking cancellation or a sampling generation. stop() cancels the outer task and immediately clears its handle, allowing a restart while the previous operation may still return.
+  - paragraph:
+    - text: These are
+    - strong: code-derived failure paths, not newly observed runtime failures
+    - text: . Existing live coverage runs for only 1.2 seconds and does not exercise sustained sampling, a stalled subprocess, or late completion after stop/restart.
+    - text: "Sources: OneBoard/Modules/SystemStatus/MacStatusModel.swift:74–92,147–175; OneBoard/Tests/MacStatusTests.swift:25–38."
+  - heading "Finite execution plan" [level=2]
+  - heading "P1 — Reproduce the product lifecycle risks with controlled fixtures" [level=3]
+  - paragraph:
+    - strong: "Files:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "OneBoard/Modules/SystemStatus/MacStatusModel.swift OneBoard/Tests/MacStatusSamplingLifecycleTests.swift # new OneBoard/Modules/SystemStatus/MacStatusAppUsageSampler.swift # only if extraction is needed OneBoard/Tests/MacStatusAppUsageSamplerTests.swift # if helper is introduced"
+  - paragraph: Refresh status and preserve the current diff before editing. Add only the injection seams needed to control the app-usage sampler and scheduling in tests. Retain production defaults and the existing no-argument model initialization.
+  - paragraph: "Exercise the actual model, not a replacement model implemented inside tests. Establish these regressions before changing behavior:"
+  - table:
+    - rowgroup:
+      - row "Scenario Required assertion":
+        - columnheader "Scenario"
+        - columnheader "Required assertion"
+    - rowgroup:
+      - row "App-usage producer remains suspended Periodic status sampling cannot remain indefinitely dependent on that producer.":
+        - cell "App-usage producer remains suspended"
+        - cell "Periodic status sampling cannot remain indefinitely dependent on that producer."
+      - row "Stop while a result is pending Releasing the old result does not publish app usage or mutate sampling baselines after stop.":
+        - cell "Stop while a result is pending"
+        - cell "Releasing the old result does not publish app usage or mutate sampling baselines after stop."
+      - row "Stop, restart, then release the old result The old generation cannot overwrite the restarted generation.":
+        - cell "Stop, restart, then release the old result"
+        - cell "The old generation cannot overwrite the restarted generation."
+      - row "Repeated start() calls No duplicate sampling loop or overlapping app-usage subprocess is created.":
+        - cell "Repeated start() calls"
+        - cell "No duplicate sampling loop or overlapping app-usage subprocess is created."
+      - row "Subprocess timeout or launch failure The model remains usable, reports unavailable app usage, and cleans up only its own process/resources.":
+        - cell "Subprocess timeout or launch failure"
+        - cell "The model remains usable, reports unavailable app usage, and cleans up only its own process/resources."
+  - button "复制表格":
+  - button "展开表格":
+  - paragraph: Use a temporary synthetic executable for subprocess failure/timeout tests, not a hung real nettop process. Preserve the initial failing output. Do not rerun the completed application baseline.
+  - heading "P2 — Apply only the fixes demonstrated by P1" [level=3]
+  - paragraph: Keep the changes local to SystemStatus sampling.
+  - paragraph: Make the app-usage operation bounded and cancellation-aware. A small module-local sampler may own its Process, pipe, deadline, and result completion. Use direct executable arguments, not a shell. Permit only one in-flight app-usage operation per model; cancelling and restarting must not release that slot before the old operation has actually finished cleanup.
+  - paragraph: Decouple a pending app-usage query from the fast CPU/memory/interface-history loop. Preserve the existing approximate one-second fast cadence and five-second app-usage cadence; skip starting another app-usage operation while one remains outstanding.
+  - paragraph:
+    - text: Check cancellation and the current generation
+    - strong: before every post-await publication or baseline mutation
+    - text: . Terminate and reap only the child created by this sampler; never use broad process-name termination. Bound captured output and preserve a clear unavailable/error outcome rather than hanging or inventing values.
+  - paragraph:
+    - strong: "Preserve existing semantics:"
+    - text: cumulative per-application usage since its baseline, decimal disk capacity, the 60-entry history bound, displayed labels, and model API. Do not change status-item ownership, panel layout, hover rules, permissions, or when the production UI chooses to start sampling. In particular, do not stop the shared model merely because a panel disappears; the status indicator also consumes it.
+  - paragraph:
+    - strong: "Principal risks:"
+    - text: stale-generation publication, orphaned subprocesses, duplicate work after restart, and changing cumulative usage into interval usage. The new regressions must cover these—not defer them.
+  - heading "P3 — One sustained real-provider acceptance run" [level=3]
+  - paragraph: "Add a separate opt-in test:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: OneBoard/Tests/MacStatusSustainedSamplingTests.swift
+  - paragraph: Use an independently constructed model with the real read-only providers. Do not initialize the whole application, create status items, access user databases, generate network traffic, or invoke AX.
+  - paragraph:
+    - text: Collect at least
+    - strong: 65 successful periodic observations
+    - text: ", with a"
+    - strong: 90-second hard test deadline
+    - text: . This exercises the 60-entry history boundary and multiple real app-usage cycles. Record actual observations rather than fabricating ticks or asserting success from elapsed time alone.
+  - paragraph: Require finite CPU/memory fractions within their expected ranges, finite nonnegative interface rates, bounded history, valid disk-capacity relationships, and clean stop/drain behavior. Record actual cadence and gaps; do not claim a performance improvement without comparable measurements.
+  - paragraph:
+    - text: Treat real app-usage availability separately. If nettop is unavailable or denied in this environment, verify the fallback and cleanup, but leave
+    - strong: real per-application sampling acceptance blocked
+    - text: . That must not erase successful CPU/memory/history observations or become a blanket pass.
+  - paragraph: Log aggregate measurements, counts, timings, and child-process outcomes—not application names, process inventories, or raw nettop output.
+  - paragraph: "Run only the new affected suites:"
+  - generic: Bash
+  - button "启用自动换行":
+  - button "复制":
+  - code: swift test --package-path OneBoard --disable-sandbox \ --filter 'MacStatusSamplingLifecycleTests|MacStatusAppUsageSamplerTests' ONEBOARD_RUN_LIVE_STATUS_ACCEPTANCE=1 \ swift test --package-path OneBoard --disable-sandbox \ --filter MacStatusSustainedSamplingTests git diff --check
+  - paragraph: Omit the helper-test filter if no helper was needed. Execute the sustained run once after the focused tests pass. A timeout or environmental failure is recorded and returned, not followed by repeated attempts.
+  - heading "P4 — Update acceptance records and stop for review" [level=3]
+  - paragraph: "Update the existing planning records and write one focused report under:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: .build-work/macos27-validation/product-acceptance-i14/
+  - paragraph: Record exact commands, initial regressions, final results, runtime observations, changed-file attribution, and unresolved gates.
+  - paragraph:
+    - text: Mark only the demonstrated
+    - strong: model/provider sampling scope
+    - text: accepted. Status-item interaction and the complete signed application remain separate live gates. Check existing Finder-response records once; absent new evidence, retain the pending state and do not ask again.
+  - paragraph:
+    - strong: Do not rebuild or repackage the application in this iteration.
+    - text: Any corrected SystemStatus source is a worktree candidate awaiting independent review; the accepted DMG remains the earlier artifact and must not be described as containing these new fixes. A replacement package follows separately after code acceptance.
+  - heading "Preservation and return" [level=2]
+  - paragraph: Preserve all unrelated dirty work, prior research—including the initial failure and invalid unscoped record—and the organizer guard.
+  - paragraph:
+    - text: The preservation report must distinguish
+    - strong: intended SystemStatus source/test changes
+    - text: "from unrelated changes. Do not falsely report “all protected files unchanged” after an authorized product edit. Keep the accepted DMG unchanged:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "SHA-256: 8548358782019f401b0398ee24afdeaf4adcea10f51819d6dbf1558423e591d7"
+  - paragraph: No installed-app replacement, permission changes, settings/data cleanup, user-session manipulation, organizer activation, commit, or push.
+  - paragraph:
+    - text: Return
+    - strong: "STATE: EXECUTED, ITERATION: 14"
+    - text: with readable regression/test/runtime outputs, the focused report, scoped preservation, and any precise blocker.
+  - paragraph:
+    - strong: "NEXT_EXPECTED_STEP:"
+    - text: Execute P1–P4, prioritizing a real product sampling acceptance gap rather than another organizer probe. Overall remains
+    - strong: OPEN
+    - text: .
+  - button "复制":
+  - button "评价回复":
+  - button "分享":
+  - button "朗读":
+  - button "重新生成回复":
+  - button "更多操作":
+  - generic: ChatGPT 可能会出错。请核查重要信息。
+  - button "滚动到底部":
+  - heading "最新一条回复" [level=4]
+  - status
+  - textbox "询问 ChatGPT":
+    - paragraph: 询问 ChatGPT
+  - button "添加文件等内容":
+  - button "选择 ChatGPT 模型":
+    - generic: Pro
+  - button "听写":
+  - button "开始语音":
+- status
+- status: 回答已完成
+- status

@@ -23,6 +23,25 @@ struct GatewayProfile: Codable, Identifiable, Equatable, Sendable {
     var description: String
     var symbolName: String
 
+    static let selectableSymbols: [String] = [
+        "wifi.router",
+        "network",
+        "shield.lefthalf.filled",
+        "arrow.triangle.branch",
+        "globe",
+        "bolt.horizontal.circle",
+        "house",
+        "building.2"
+    ]
+
+    var resolvedSymbolName: String {
+        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "router" {
+            return "wifi.router"
+        }
+        return trimmed
+    }
+
     init(
         id: UUID = UUID(),
         title: String,
@@ -30,7 +49,7 @@ struct GatewayProfile: Codable, Identifiable, Equatable, Sendable {
         gateway: String,
         dnsServers: [String]? = nil,
         description: String,
-        symbolName: String = "router"
+        symbolName: String = "wifi.router"
     ) {
         self.id = id
         self.title = title
@@ -47,7 +66,7 @@ struct GatewayProfile: Codable, Identifiable, Equatable, Sendable {
             title: "国内网关",
             gateway: "192.168.31.1",
             description: "适合直连国内网络、低延迟访问本地服务。",
-            symbolName: "router"
+            symbolName: "wifi.router"
         ),
         GatewayProfile(
             id: UUID(uuidString: "A1B2C3D4-E5F6-7890-ABCD-EF1234567891")!,

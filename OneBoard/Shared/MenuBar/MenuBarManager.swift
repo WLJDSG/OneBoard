@@ -27,6 +27,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private var gatewayPanel: NSPanel?
     private var gatewayGlobalMouseMonitor: Any?
     private var gatewayAppDeactivateObserver: NSObjectProtocol?
+    private var mainMenuPanel: NSPanel?
+    private var mainMenuGlobalMouseMonitor: Any?
+    private var mainMenuAppDeactivateObserver: NSObjectProtocol?
 
     private override init() { super.init() }
 
@@ -97,20 +100,193 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         showMenu()
     }
 
-    func showMenu(anchor: NSView? = nil) {
-        let menu = makeMainMenu()
-        menu.delegate = self
+    @MainActor func showMenu(anchor: NSView? = nil) {
+        if let mainMenuPanel, mainMenuPanel.isVisible {
+            closeMainMenuPanel()
+            return
+        }
+        showMainMenuPanel(anchor: anchor ?? statusItem?.button)
+    }
 
-        let anchorView = anchor ?? statusItem?.button
-        if let anchorView {
-            activeMenu = menu
-            let previousAppearance = anchorView.appearance
-            anchorView.appearance = NSApp.effectiveAppearance
-            defer { anchorView.appearance = previousAppearance }
-            NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.minY - 4), in: anchorView)
+    @MainActor
+    func showMainMenuPanel(anchor: NSView? = nil) {
+        if let mainMenuPanel, mainMenuPanel.isVisible {
+            mainMenuPanel.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let hostingView = NSHostingView(rootView: MainMenuPopoverView())
+        hostingView.wantsLayer = true
+        hostingView.layer?.cornerRadius = InterfaceMetrics.panelRadius
+        hostingView.layer?.masksToBounds = true
+        let fittingSize = hostingView.fittingSize
+        let panelSize = CGSize(width: MainMenuPopoverLayout.size.width, height: max(280, fittingSize.height))
+
+        let panel = ClipboardPanel(
+            contentRect: NSRect(origin: .zero, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.contentView = hostingView
+
+        if let anchor, let anchorWindow = anchor.window {
+            let anchorRect = anchor.convert(anchor.bounds, to: nil)
+            let screenRect = anchorWindow.convertToScreen(anchorRect)
+            let screenFrame = anchorWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+            let x = min(max(screenFrame.minX + 8, screenRect.midX - panelSize.width / 2), screenFrame.maxX - panelSize.width - 8)
+            let y = screenRect.minY - panelSize.height - 6
+            panel.setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            FloatingWindowManager.positionAtTopRight(panel)
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        mainMenuPanel = panel
+
+        mainMenuAppDeactivateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard self?.activeMenu == nil else { return }
+                self?.closeMainMenuPanel()
             }
         }
+
+        mainMenuGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.mainMenuPanel, panel.isVisible, self.activeMenu == nil else { return }
+                let mouse = NSEvent.mouseLocation
+                if !NSPointInRect(mouse, panel.frame),
+                   !MenuBarSubmenuCoordinator.shared.isMouseInsideAnyPanel(point: mouse) {
+                    self.closeMainMenuPanel()
+                }
+            }
+        }
+    }
+
+    @MainActor func closeMainMenuPanel() {
+        MenuBarSubmenuCoordinator.shared.closeAll()
+        mainMenuPanel?.close()
+        mainMenuPanel = nil
+        if let monitor = mainMenuGlobalMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mainMenuGlobalMouseMonitor = nil
+        }
+        if let observer = mainMenuAppDeactivateObserver {
+            NotificationCenter.default.removeObserver(observer)
+            mainMenuAppDeactivateObserver = nil
+        }
+    }
+
+    @MainActor func openClipboardFromPopover() { closeMainMenuPanel(); openClipboard() }
+    @MainActor func openTodoFromPopover() { closeMainMenuPanel(); openTodoPanel() }
+    @MainActor func openTextToolsFromPopover() { closeMainMenuPanel(); openTextTools() }
+    @MainActor func openNetworkCaptureFromPopover() { closeMainMenuPanel(); openNetworkCapture() }
+    @MainActor func openGatewayFromPopover() { closeMainMenuPanel(); openGatewaySwitcher() }
+    @MainActor func openScreenshotHistoryFromPopover() { closeMainMenuPanel(); ScreenshotHistoryTimelineWindowManager.shared.show() }
+    @MainActor func openScreenRecordingFromPopover() { closeMainMenuPanel(); ScreenRecordingOverlayController.shared.toggleOrStart() }
+    @MainActor func openSettingsFromPopover() { closeMainMenuPanel(); openSettings() }
+    @MainActor func quitFromPopover() { closeMainMenuPanel(); quitApp() }
+
+    @MainActor func popupDesktopNewFileMenu(from anchor: NSView) {
+        MenuBarSubmenuCoordinator.shared.openLevel2(.desktopNewFile, anchor: anchor)
+    }
+
+    @MainActor func popupAIModelMenu(from anchor: NSView) {
+        MenuBarSubmenuCoordinator.shared.openLevel2(.aiModels, anchor: anchor)
+    }
+
+    @MainActor func popupAccountMenu(from anchor: NSView) {
+        MenuBarSubmenuCoordinator.shared.openLevel2(.accounts, anchor: anchor)
+    }
+
+    @MainActor func popupMaintenanceMenu(from anchor: NSView) {
+        MenuBarSubmenuCoordinator.shared.openLevel2(.maintenance, anchor: anchor)
+    }
+
+    @MainActor func createDesktopFileFromPopover(kind: FinderFileKind) {
+        closeMainMenuPanel()
+        DesktopFileCreation.create(kind: kind)
+    }
+
+    @MainActor func openCodexSettingsFromPopover() {
+        closeMainMenuPanel()
+        SettingsWindowManager.shared.show(selectedTab: .codexAccounts)
+    }
+
+    @MainActor func openClaudeSettingsFromPopover() {
+        closeMainMenuPanel()
+        SettingsWindowManager.shared.show(selectedTab: .claudeAccounts)
+    }
+
+    @MainActor func openGeminiSettingsFromPopover() {
+        closeMainMenuPanel()
+        SettingsWindowManager.shared.show(selectedTab: .geminiAccounts)
+    }
+
+    @MainActor func openAIModelSettingsFromPopover() {
+        closeMainMenuPanel()
+        SettingsWindowManager.shared.show(selectedTab: .aiModels)
+    }
+
+    @MainActor func switchAIModelFromPopover(profileID: UUID) {
+        closeMainMenuPanel()
+        Task { @MainActor in
+            let message = await AIModelSwitcherViewModel.shared.switchProfile(id: profileID)
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("AI 模型")
+            alert.informativeText = message
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.tr("好"))
+            alert.runModal()
+        }
+    }
+
+    @MainActor func switchCodexAccountFromPopover(id: UUID) {
+        closeMainMenuPanel()
+        Task { @MainActor in
+            let message = await CodexAccountViewModel.shared.requestSwitch(id: id)
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("Codex 账号")
+            alert.informativeText = message
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.tr("好"))
+            alert.runModal()
+        }
+    }
+
+    @MainActor func switchGeminiAccountFromPopover(id: UUID) {
+        closeMainMenuPanel()
+        Task { @MainActor in
+            let message = await GeminiAccountViewModel.shared.switchAccount(id: id)
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("Gemini 账号")
+            alert.informativeText = message
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.tr("好"))
+            alert.runModal()
+        }
+    }
+
+    @MainActor func clearPrivacyAuthorizationsFromPopover() {
+        closeMainMenuPanel()
+        clearPrivacyAuthorizations()
+    }
+
+    @MainActor func runUninstallerFromPopover() {
+        closeMainMenuPanel()
+        runUninstaller()
     }
 
     /// 原生菜单负责快捷操作，配置和维护集中放在末尾。
@@ -872,13 +1048,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             return
         }
 
+        let size = GatewaySwitcherPanelLayout.size(for: GatewayViewModel.shared.profiles.count)
         let hostingView = NSHostingView(rootView: GatewaySwitcherPanelView())
         hostingView.wantsLayer = true
         hostingView.layer?.cornerRadius = 20
         hostingView.layer?.masksToBounds = true
 
         let panel = ClipboardPanel(
-            contentRect: NSRect(origin: .zero, size: GatewaySwitcherPanelLayout.size),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -934,38 +1111,18 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @MainActor
     func showClipboardAsFloatingWindow() {
-        if let existing = clipboardFloatingWindow, existing.isVisible {
-            closeClipboardFloatingWindow(); return
+        if TopAcrylicClipboardWindowManager.shared.isVisible {
+            closeClipboardFloatingWindow()
+            return
         }
         let frontmostApplication = NSWorkspace.shared.frontmostApplication
         let isOwnApplication = frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
         clipboardLocalPasteTarget = isOwnApplication ? ClipboardLocalPasteTarget(window: NSApp.keyWindow) : nil
         clipboardTargetApplication = isOwnApplication ? nil : frontmostApplication
 
-        let hostingView = ClipboardTrackingHostingView(
-            rootView: ClipboardPopoverView(),
-            onMouseExit: { }
-        )
-        hostingView.wantsLayer = true
-
-        let panel = ClipboardPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.contentView = hostingView
-
-        FloatingWindowManager.positionAtTopRight(panel)
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        clipboardFloatingWindow = panel
+        TopAcrylicClipboardWindowManager.shared.show { [weak self] in
+            self?.closeClipboardFloatingWindow()
+        }
 
         clipboardAppDeactivateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -976,9 +1133,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
 
         clipboardGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            guard let self, let panel = self.clipboardFloatingWindow, panel.isVisible else { return }
+            guard let self, TopAcrylicClipboardWindowManager.shared.isVisible else { return }
             let clickLocation = NSEvent.mouseLocation
-            if !NSPointInRect(clickLocation, panel.frame) {
+            if !TopAcrylicClipboardWindowManager.shared.panelContains(clickLocation) {
                 self.closeClipboardFloatingWindow()
             }
         }
@@ -986,6 +1143,15 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     func closeClipboardFloatingWindow() {
         clipboardLocalPasteTarget = nil
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                TopAcrylicClipboardWindowManager.shared.close(notify: false)
+            }
+        } else {
+            Task { @MainActor in
+                TopAcrylicClipboardWindowManager.shared.close(notify: false)
+            }
+        }
         clipboardFloatingWindow?.close()
         clipboardFloatingWindow = nil
         if let monitor = clipboardGlobalMouseMonitor {

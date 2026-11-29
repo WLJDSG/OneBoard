@@ -1,0 +1,402 @@
+import AppKit
+import Foundation
+
+enum HistoryMediaType: String, Codable, Equatable {
+    case screenshot
+    case recording
+}
+
+struct ScreenshotHistoryRecord: Codable, Identifiable, Equatable {
+    let id: UUID
+    let createdAt: Date
+    var updatedAt: Date
+    var pixelWidth: Int
+    var pixelHeight: Int
+    var displayWidth: CGFloat
+    var displayHeight: CGFloat
+    var isLongScreenshot: Bool
+    var sourceAction: String
+    var layers: [PersistedAnnotationLayer]
+    var mediaType: HistoryMediaType
+    var durationSeconds: Double?
+    var videoPath: String?
+
+    var hasAnnotations: Bool { !layers.isEmpty }
+    var isRecording: Bool { mediaType == .recording }
+    var displaySize: CGSize { CGSize(width: displayWidth, height: displayHeight) }
+    var pixelSizeDescription: String { "\(pixelWidth) × \(pixelHeight)" }
+
+    var formattedDuration: String {
+        let total = max(0, Int((durationSeconds ?? 0).rounded()))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    init(
+        id: UUID,
+        createdAt: Date,
+        updatedAt: Date,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        displayWidth: CGFloat,
+        displayHeight: CGFloat,
+        isLongScreenshot: Bool,
+        sourceAction: String,
+        layers: [PersistedAnnotationLayer],
+        mediaType: HistoryMediaType = .screenshot,
+        durationSeconds: Double? = nil,
+        videoPath: String? = nil
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.displayWidth = displayWidth
+        self.displayHeight = displayHeight
+        self.isLongScreenshot = isLongScreenshot
+        self.sourceAction = sourceAction
+        self.layers = layers
+        self.mediaType = mediaType
+        self.durationSeconds = durationSeconds
+        self.videoPath = videoPath
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, createdAt, updatedAt, pixelWidth, pixelHeight, displayWidth, displayHeight
+        case isLongScreenshot, sourceAction, layers, mediaType, durationSeconds, videoPath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        pixelWidth = try c.decode(Int.self, forKey: .pixelWidth)
+        pixelHeight = try c.decode(Int.self, forKey: .pixelHeight)
+        displayWidth = try c.decode(CGFloat.self, forKey: .displayWidth)
+        displayHeight = try c.decode(CGFloat.self, forKey: .displayHeight)
+        isLongScreenshot = try c.decode(Bool.self, forKey: .isLongScreenshot)
+        sourceAction = try c.decode(String.self, forKey: .sourceAction)
+        layers = try c.decode([PersistedAnnotationLayer].self, forKey: .layers)
+        mediaType = try c.decodeIfPresent(HistoryMediaType.self, forKey: .mediaType) ?? .screenshot
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        videoPath = try c.decodeIfPresent(String.self, forKey: .videoPath)
+    }
+}
+
+/// 跨进程截图历史存储：保存原图、成品图与可编辑标注图层 JSON，自动保留最近 50 条。
+@MainActor
+final class ScreenshotHistoryStore: ObservableObject {
+    static let shared = ScreenshotHistoryStore()
+    static let didChangeNotificationName = Notification.Name("com.oneboard.screenshotHistoryDidChange")
+    static let maxRecords = 50
+
+    @Published private(set) var records: [ScreenshotHistoryRecord] = []
+
+    private let rootDirectory: URL
+    private let fileManager: FileManager
+    private let userDefaults: UserDefaults
+    private let customMaxCount: Int?
+    private let thumbnailCache = NSCache<NSUUID, NSImage>()
+    private var distributedObserver: NSObjectProtocol?
+
+    init(
+        rootDirectory: URL? = nil,
+        fileManager: FileManager = .default,
+        maxCount: Int? = nil,
+        userDefaults: UserDefaults = .standard,
+        observeDistributedChanges: Bool = true
+    ) {
+        self.fileManager = fileManager
+        self.userDefaults = userDefaults
+        self.customMaxCount = maxCount.map { max(1, $0) }
+        if let rootDirectory {
+            self.rootDirectory = rootDirectory
+        } else {
+            let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.rootDirectory = appSupport.appendingPathComponent("OneBoard/screenshot_history", isDirectory: true)
+        }
+        try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
+        reload()
+        pruneExcessRecordsIfNeeded()
+
+        if observeDistributedChanges {
+            distributedObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Self.didChangeNotificationName,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.reload()
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let distributedObserver {
+            DistributedNotificationCenter.default().removeObserver(distributedObserver)
+        }
+    }
+
+    func reload() {
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: rootDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            records = []
+            return
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let loaded: [ScreenshotHistoryRecord] = entries.compactMap { folder in
+            let metaURL = folder.appendingPathComponent("meta.json")
+            guard let data = try? Data(contentsOf: metaURL),
+                  let record = try? decoder.decode(ScreenshotHistoryRecord.self, from: data) else {
+                return nil
+            }
+            return record
+        }
+        records = loaded.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    @discardableResult
+    func save(
+        existingID: UUID? = nil,
+        baseImage: NSImage,
+        renderedImage: NSImage,
+        displaySize: CGSize,
+        layers: [AnnotationLayer],
+        isLongScreenshot: Bool,
+        sourceAction: String,
+        now: Date = Date()
+    ) -> ScreenshotHistoryRecord? {
+        guard let basePNG = baseImage.pngData,
+              let renderedPNG = renderedImage.pngData else {
+            return nil
+        }
+
+        let id = existingID ?? UUID()
+        let folder = recordFolder(for: id)
+        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let existing = records.first(where: { $0.id == id })
+        let pixelSize = AnnotationService.pixelSize(for: baseImage)
+        let record = ScreenshotHistoryRecord(
+            id: id,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+            pixelWidth: max(1, Int(pixelSize.width)),
+            pixelHeight: max(1, Int(pixelSize.height)),
+            displayWidth: max(1, displaySize.width),
+            displayHeight: max(1, displaySize.height),
+            isLongScreenshot: existing?.isLongScreenshot ?? isLongScreenshot,
+            sourceAction: sourceAction,
+            layers: layers.map { $0.persisted() }
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        do {
+            try basePNG.write(to: folder.appendingPathComponent("base.png"), options: .atomic)
+            try renderedPNG.write(to: folder.appendingPathComponent("rendered.png"), options: .atomic)
+            let metaData = try encoder.encode(record)
+            try metaData.write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
+        } catch {
+            print("[ScreenshotHistoryStore] 保存失败: \(error)")
+            return nil
+        }
+
+        reload()
+        pruneExcessRecordsIfNeeded()
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+        return record
+    }
+
+    func delete(id: UUID) {
+        try? fileManager.removeItem(at: recordFolder(for: id))
+        reload()
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    func clearAll() {
+        for record in records {
+            try? fileManager.removeItem(at: recordFolder(for: record.id))
+        }
+        reload()
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    @discardableResult
+    func appendRecording(
+        videoURL: URL,
+        thumbnailImage: NSImage,
+        durationSeconds: Double,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        now: Date = Date()
+    ) -> ScreenshotHistoryRecord? {
+        guard let png = thumbnailImage.pngData else { return nil }
+        let id = UUID()
+        let folder = recordFolder(for: id)
+        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let localCopyURL = folder.appendingPathComponent("recording.mp4")
+        if fileManager.fileExists(atPath: videoURL.path) {
+            try? fileManager.removeItem(at: localCopyURL)
+            try? fileManager.copyItem(at: videoURL, to: localCopyURL)
+        }
+
+        let record = ScreenshotHistoryRecord(
+            id: id,
+            createdAt: now,
+            updatedAt: now,
+            pixelWidth: max(1, pixelWidth),
+            pixelHeight: max(1, pixelHeight),
+            displayWidth: max(1, CGFloat(pixelWidth)),
+            displayHeight: max(1, CGFloat(pixelHeight)),
+            isLongScreenshot: false,
+            sourceAction: "录屏",
+            layers: [],
+            mediaType: .recording,
+            durationSeconds: max(0, durationSeconds),
+            videoPath: videoURL.path
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        do {
+            try png.write(to: folder.appendingPathComponent("base.png"), options: .atomic)
+            try png.write(to: folder.appendingPathComponent("rendered.png"), options: .atomic)
+            let metaData = try encoder.encode(record)
+            try metaData.write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
+        } catch {
+            print("[ScreenshotHistoryStore] 保存录屏记录失败: \(error)")
+            return nil
+        }
+
+        reload()
+        pruneExcessRecordsIfNeeded()
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+        return record
+    }
+
+    func videoURL(for record: ScreenshotHistoryRecord) -> URL? {
+        if let path = record.videoPath, !path.isEmpty, fileManager.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        let localCopy = recordFolder(for: record.id).appendingPathComponent("recording.mp4")
+        if fileManager.fileExists(atPath: localCopy.path) {
+            return localCopy
+        }
+        return nil
+    }
+
+    @discardableResult
+    func exportRecordingToDesktop(for record: ScreenshotHistoryRecord) -> URL? {
+        guard let sourceURL = videoURL(for: record) else { return nil }
+        let desktop = fileManager.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let destURL = desktop.appendingPathComponent("OneBoard 录屏 \(formatter.string(from: Date())).mp4")
+        do {
+            if fileManager.fileExists(atPath: destURL.path) {
+                try fileManager.removeItem(at: destURL)
+            }
+            try fileManager.copyItem(at: sourceURL, to: destURL)
+            return destURL
+        } catch {
+            return nil
+        }
+    }
+
+    func baseImage(for record: ScreenshotHistoryRecord) -> NSImage? {
+        NSImage(contentsOf: recordFolder(for: record.id).appendingPathComponent("base.png"))
+    }
+
+    func renderedImage(for record: ScreenshotHistoryRecord) -> NSImage? {
+        if let cached = thumbnailCache.object(forKey: record.id as NSUUID) {
+            return cached
+        }
+        let renderedURL = recordFolder(for: record.id).appendingPathComponent("rendered.png")
+        let img = NSImage(contentsOf: renderedURL) ?? baseImage(for: record)
+        if let img {
+            thumbnailCache.setObject(img, forKey: record.id as NSUUID)
+        }
+        return img
+    }
+
+    func prewarmThumbnails(limit: Int = 16) {
+        for record in records.prefix(limit) {
+            _ = renderedImage(for: record)
+        }
+    }
+
+    func renderedPNGData(for record: ScreenshotHistoryRecord) -> Data? {
+        let renderedURL = recordFolder(for: record.id).appendingPathComponent("rendered.png")
+        if let data = try? Data(contentsOf: renderedURL), !data.isEmpty {
+            return data
+        }
+        let baseURL = recordFolder(for: record.id).appendingPathComponent("base.png")
+        if let data = try? Data(contentsOf: baseURL), !data.isEmpty {
+            return data
+        }
+        return renderedImage(for: record)?.pngData
+    }
+
+    private func recordFolder(for id: UUID) -> URL {
+        rootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private var effectiveMaxCount: Int {
+        if let customMaxCount { return customMaxCount }
+        let stored = userDefaults.integer(forKey: Constants.UserDefaultsKeys.screenshotHistoryMaxCount)
+        return stored > 0 ? stored : Constants.defaultScreenshotHistoryMaxCount
+    }
+
+    private var effectiveRetentionDays: Int {
+        if userDefaults.object(forKey: Constants.UserDefaultsKeys.screenshotHistoryRetentionDays) == nil {
+            return Constants.defaultScreenshotHistoryRetentionDays
+        }
+        return userDefaults.integer(forKey: Constants.UserDefaultsKeys.screenshotHistoryRetentionDays)
+    }
+
+    func applyRetentionPolicy(now: Date = Date()) {
+        pruneExcessRecordsIfNeeded(now: now)
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    private func pruneExcessRecordsIfNeeded(now: Date = Date()) {
+        var removedAny = false
+        let days = effectiveRetentionDays
+        if days > 0, let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) {
+            for item in records where item.updatedAt < cutoff {
+                try? fileManager.removeItem(at: recordFolder(for: item.id))
+                removedAny = true
+            }
+        }
+        if removedAny {
+            reload()
+        }
+
+        let limit = effectiveMaxCount
+        if records.count > limit {
+            let stale = records.dropFirst(limit)
+            for item in stale {
+                try? fileManager.removeItem(at: recordFolder(for: item.id))
+            }
+            reload()
+        }
+    }
+}

@@ -49,4 +49,83 @@ final class LongScreenshotOverlayRegressionTests: XCTestCase {
             }
         }
     }
+
+    func testFastScrollLargeShiftStillMatches() throws {
+        let shift = try XCTUnwrap(LongScreenshotStitcher.verticalShift(frame(offset: 0, footer: false), frame(offset: 170, footer: false)))
+        XCTAssertEqual(shift, 170, accuracy: 1.0)
+    }
+
+    func testNoisyPatchDoesNotBreakScrollMatching() throws {
+        let base = frame(offset: 0, footer: false)
+        let moved = frame(offset: 60, footer: false)
+        // 在 moved 上模拟一个窄滚动条或光标噪点区域
+        if let cg = moved.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let rep = NSBitmapImageRep(cgImage: cg)
+            for y in 60..<90 {
+                for x in 110..<118 {
+                    rep.setColor(.systemBlue, atX: x, y: y)
+                }
+            }
+            let noisy = NSImage(size: moved.size)
+            noisy.addRepresentation(rep)
+            let shift = try XCTUnwrap(LongScreenshotStitcher.verticalShift(base, noisy))
+            XCTAssertEqual(shift, 60, accuracy: 1.0)
+        }
+    }
+
+    func testDarkSparseScreenMultiStepScrollPreservesExactLength() throws {
+        func darkSparseFrame(offset: Int) -> NSImage {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 160, pixelsHigh: 240,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 640, bitsPerPixel: 32)!
+            for y in 0..<240 {
+                let virtualY = y + offset
+                let isTextBand = (virtualY % 28) >= 6 && (virtualY % 28) <= 13
+                for x in 0..<160 {
+                    let isGlyph = isTextBand && x >= 20 && x <= 120 && ((virtualY * 131 + x * 17) % 13 < 7)
+                    let v: CGFloat = isGlyph ? 0.92 : 0.08
+                    rep.setColor(NSColor(deviceRed: v, green: v, blue: v, alpha: 1), atX: x, y: y)
+                }
+            }
+            let image = NSImage(size: CGSize(width: 160, height: 240))
+            image.addRepresentation(rep)
+            return image
+        }
+
+        var output = darkSparseFrame(offset: 0)
+        var prior = output
+        for stepOffset in [45, 90, 135] {
+            let next = darkSparseFrame(offset: stepOffset)
+            let shift = try XCTUnwrap(LongScreenshotStitcher.verticalShift(prior, next))
+            XCTAssertEqual(shift, 45, accuracy: 1.0)
+            output = LongScreenshotStitcher.append(output, frame: next, height: shift)
+            prior = next
+        }
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(output.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        XCTAssertEqual(bitmap.pixelsHigh, 240 + 135, accuracy: 2)
+    }
+
+    func testRetinaSmoothTextScrollDoesNotFalseRejectWithNarrowPeakTolerance() throws {
+        func retinaFrame(offset: Int) -> NSImage {
+            let w = 240, h = 600
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32)!
+            for y in 0..<h {
+                let vy = y + offset
+                let band = (vy % 40) >= 8 && (vy % 40) <= 22
+                for x in 0..<w {
+                    let glyph = band && x >= 30 && x <= 200 && ((vy / 3 * 131 + x * 17) % 13 < 7)
+                    let v: CGFloat = glyph ? 0.88 : 0.10
+                    rep.setColor(NSColor(deviceRed: v, green: v, blue: v, alpha: 1), atX: x, y: y)
+                }
+            }
+            let image = NSImage(size: CGSize(width: 120, height: 300))
+            image.addRepresentation(rep)
+            return image
+        }
+
+        let shift = try XCTUnwrap(LongScreenshotStitcher.verticalShift(retinaFrame(offset: 0), retinaFrame(offset: 90)))
+        XCTAssertEqual(shift, 45, accuracy: 1.5)
+    }
 }

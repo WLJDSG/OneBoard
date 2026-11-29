@@ -73,10 +73,36 @@ enum CodexTextBridge {
         targets.forEach { $0.cancel() }
     }
 
+    static var executableCandidates: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex",
+            "/Applications/Codex.app/Contents/Resources/codex",
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            "\(home)/.npm-global/bin/codex",
+            "\(home)/.bun/bin/codex",
+            "\(home)/.local/bin/codex"
+        ]
+    }
+
+    static func resolveExecutable(
+        from candidates: [String] = executableCandidates,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> URL? {
+        candidates.first(where: isExecutable).map { URL(fileURLWithPath: $0) }
+    }
+
     static var executable: URL? {
-        ["/Applications/ChatGPT.app/Contents/Resources/codex", "/Applications/Codex.app/Contents/Resources/codex",
-         "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
-            .first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
+        resolveExecutable()
+    }
+
+    static func isSupportedUserAgent(_ userAgent: String?) -> Bool {
+        guard let userAgent else { return false }
+        let normalized = userAgent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.contains("oneboard_text") || normalized.contains("codex")
     }
 
     static func credential(for id: UUID) throws -> CodexTextCredential {
@@ -243,8 +269,8 @@ final class CodexBridgeProcess: @unchecked Sendable {
         }
         try child.run()
         let initialized = try call("initialize", ["clientInfo": ["name": "oneboard_text", "version": "1"], "capabilities": ["experimentalApi": true]])
-        guard (initialized["userAgent"] as? String)?.contains("/0.153.4 ") == true else {
-            throw CodexBridgeError.message("此 Codex 版本尚未通过工具隔离验证，当前实验接入支持 0.153.4")
+        guard CodexTextBridge.isSupportedUserAgent(initialized["userAgent"] as? String) else {
+            throw CodexBridgeError.message("此 Codex 客户端版本不支持 App Server 工具隔离协议")
         }
         try send(["method": "initialized"])
         let emptyAccount = try call("account/read", ["refreshToken": false])

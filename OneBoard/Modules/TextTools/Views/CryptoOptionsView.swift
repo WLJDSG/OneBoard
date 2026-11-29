@@ -11,7 +11,7 @@ struct CryptoOptionsView: View {
 
     private var op: CryptoOperation { model.cryptoOperation }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HStack(spacing: 4) {
                     ForEach(CryptoCategory.allCases) { category in
@@ -34,7 +34,7 @@ struct CryptoOptionsView: View {
                 }.frame(width: 70, height: 24)
                     .opacity(showBusy ? 1 : 0).allowsHitTesting(showBusy).accessibilityHidden(!showBusy)
             }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .bottom, spacing: 16) {
                         algorithmSelector
@@ -42,7 +42,7 @@ struct CryptoOptionsView: View {
                         Spacer(minLength: 8)
                         actions
                     }
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack { algorithmSelector; Spacer(); actions }
                         if !op.isEncoding { formats }
                     }
@@ -78,11 +78,8 @@ struct CryptoOptionsView: View {
                                 width: nil,
                                 compact: true
                             )
-                            Text(L10n.tr("16 位取 32 位摘要的中间 16 个字符。"))
-                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if op.isHash { Text(L10n.tr(op.help)).font(.caption).foregroundStyle(.secondary) }
                 }
             }.padding(12).background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(FeaturePalette.border))

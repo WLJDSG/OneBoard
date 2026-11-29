@@ -25,6 +25,8 @@ final class AnnotationViewModel: ObservableObject {
 
     /// 当前选中的文字标注 id（用于移动/编辑/删除）
     @Published var selectedTextLayerID: UUID?
+    /// 当前选中的任意标注图层 id（通用选中，支持一键改样式与移动/删除）
+    @Published var selectedLayerID: UUID?
     /// 正在编辑的文字标注 id
     @Published var editingTextLayerID: UUID?
     @Published var editingNumberLayerID: UUID?
@@ -36,6 +38,9 @@ final class AnnotationViewModel: ObservableObject {
     private var pendingCalloutRect: CGRect?
     private var textTransformOriginal: AnnotationLayer?
     private var textDragStartRect: CGRect = .zero
+    private var isDraggingGenericLayer: Bool = false
+    private var genericLayerOriginal: AnnotationLayer?
+    private var isPendingSmartText: Bool = false
     private var startPoint: CGPoint = .zero
     private var lastDragPoint: CGPoint = .zero
     private var dragStartScreenPoint: CGPoint = .zero
@@ -152,6 +157,14 @@ final class AnnotationViewModel: ObservableObject {
             }
             if annotationService.selectedTool == .cursor {
                 selectedTextLayerID = nil
+                if let hitLayer = hitTestGenericLayer(at: point) {
+                    selectGenericLayer(hitLayer)
+                    genericLayerOriginal = hitLayer
+                    startPoint = point
+                    isDraggingGenericLayer = true
+                    return
+                }
+                selectedLayerID = nil
             }
         }
 
@@ -171,22 +184,21 @@ final class AnnotationViewModel: ObservableObject {
                 dragStartWindowOrigin = window.frame.origin
             }
         } else if annotationService.selectedTool == .text {
-            textInputPoint = point
-            let fs = annotationService.fontSize
-            // 初始输入框大小随字体缩放
-            let initialWidth: CGFloat = max(fs * 8, 120)
-            let initialHeight: CGFloat = max(fs * 1.8, 30)
-            textInputRect = CGRect(x: point.x, y: point.y, width: initialWidth, height: initialHeight)
-            isTextInput = true
+            selectedLayerID = nil
+            isPendingSmartText = true
             isDrawing = false
         } else if annotationService.selectedTool == .number {
             if let layer = annotationService.layers.reversed().first(where: { $0.tool == .number && $0.rect.contains(point) }) {
+                selectGenericLayer(layer)
                 editingNumberLayerID = layer.id
             } else {
+                selectedLayerID = nil
                 annotationService.addNumber(at: point)
             }
             isDrawing = false
             return
+        } else {
+            selectedLayerID = nil
         }
     }
 
@@ -212,6 +224,36 @@ final class AnnotationViewModel: ObservableObject {
             return
         }
 
+        // 拖拽通用标注图层（矩形/椭圆/箭头/直线/序号/马赛克）
+        if isDraggingGenericLayer, let original = genericLayerOriginal,
+           let index = annotationService.layers.firstIndex(where: { $0.id == original.id }) {
+            let dx = point.x - startPoint.x
+            let dy = point.y - startPoint.y
+            var moved = original
+            moved.rect.origin = CGPoint(x: original.rect.origin.x + dx, y: original.rect.origin.y + dy)
+            if let s = original.startPoint { moved.startPoint = CGPoint(x: s.x + dx, y: s.y + dy) }
+            if let e = original.endPoint { moved.endPoint = CGPoint(x: e.x + dx, y: e.y + dy) }
+            if let c = original.calloutRect { moved.calloutRect = CGRect(x: c.origin.x + dx, y: c.origin.y + dy, width: c.width, height: c.height) }
+            annotationService.layers[index] = moved
+            return
+        }
+
+        // 智能文字工具：拖拽超过 6pt 时显示框选目标预览
+        if isPendingSmartText {
+            currentPoint = point
+            let distance = hypot(point.x - startPoint.x, point.y - startPoint.y)
+            if distance > 6 {
+                let rect = createRect(from: startPoint, to: point)
+                annotationService.currentDrawingLayer = AnnotationLayer(
+                    tool: .rectangle, rect: rect,
+                    color: annotationService.selectedColor, lineWidth: annotationService.lineWidth
+                )
+            } else {
+                annotationService.currentDrawingLayer = nil
+            }
+            return
+        }
+
         if isDraggingWindow {
             if let window {
                 let currentScreenPoint = screenPoint(for: event, in: window)
@@ -229,7 +271,7 @@ final class AnnotationViewModel: ObservableObject {
         }
 
         guard isDrawing else { return }
-        currentPoint = point
+        currentPoint = snappedPoint(from: startPoint, to: point, tool: annotationService.selectedTool, shiftHeld: event.modifierFlags.contains(.shift))
         updateCurrentDrawing()
     }
 
@@ -253,22 +295,69 @@ final class AnnotationViewModel: ObservableObject {
             return
         }
 
+        if isDraggingGenericLayer {
+            if let original = genericLayerOriginal,
+               let changed = annotationService.layers.first(where: { $0.id == original.id }) {
+                annotationService.commitLayerTransform(from: original, to: changed)
+            }
+            genericLayerOriginal = nil
+            isDraggingGenericLayer = false
+            return
+        }
+
+        if isPendingSmartText {
+            isPendingSmartText = false
+            annotationService.currentDrawingLayer = nil
+            let rect = createRect(from: startPoint, to: point)
+            if hypot(point.x - startPoint.x, point.y - startPoint.y) > 6, rect.width > 8, rect.height > 8 {
+                let canvas = coordinateView?.bounds.size ?? window?.contentView?.bounds.size ?? CGSize(width: rect.maxX + 200, height: rect.maxY + 100)
+                beginCallout(target: rect, canvas: canvas)
+            } else {
+                textInputPoint = startPoint
+                let fs = annotationService.fontSize
+                let initialWidth: CGFloat = max(fs * 8, 120)
+                let initialHeight: CGFloat = max(fs * 1.8, 30)
+                textInputRect = CGRect(x: startPoint.x, y: startPoint.y, width: initialWidth, height: initialHeight)
+                isTextInput = true
+            }
+            return
+        }
+
         isDraggingWindow = false
         lastDragPoint = .zero
         dragStartScreenPoint = .zero
         dragStartWindowOrigin = .zero
 
         guard isDrawing else { return }
-        currentPoint = point
+        currentPoint = snappedPoint(from: startPoint, to: point, tool: annotationService.selectedTool, shiftHeld: event.modifierFlags.contains(.shift))
         isDrawing = false
         commitDrawing()
     }
 
     private func selectTextLayer(_ layer: AnnotationLayer) {
         selectedTextLayerID = layer.id
+        selectedLayerID = layer.id
         annotationService.selectedTool = layer.tool
         annotationService.fontSize = layer.fontSize
         annotationService.selectedColor = layer.color
+    }
+
+    private func selectGenericLayer(_ layer: AnnotationLayer) {
+        selectedLayerID = layer.id
+        selectedTextLayerID = nil
+        if layer.tool != .mosaic {
+            annotationService.selectedColor = layer.color
+        }
+        switch layer.tool {
+        case .rectangle, .ellipse, .arrow, .line, .callout:
+            annotationService.lineWidth = layer.lineWidth
+        case .number:
+            annotationService.numberBadgeSize = layer.rect.width
+        case .mosaic:
+            annotationService.mosaicBlockSize = layer.lineWidth
+        case .text, .cursor:
+            break
+        }
     }
 
     private func finishTextTransform() {
@@ -321,12 +410,17 @@ final class AnnotationViewModel: ObservableObject {
            let original = annotationService.layers.first(where: { $0.id == id }) {
             var changed = original
             changed.text = trimmedText
-            changed.rect = textInputRect
+            if original.tool == .callout, let target = original.calloutRect {
+                changed.rect = tightenedCalloutRect(text: trimmedText, current: textInputRect, target: target, fontSize: annotationService.fontSize)
+            } else {
+                changed.rect = textInputRect
+            }
             changed.fontSize = annotationService.fontSize
             changed.color = annotationService.selectedColor
             annotationService.commitTextChange(from: original, to: changed)
         } else if let target = pendingCalloutRect {
-            annotationService.addCallout(target: target, label: textInputRect, text: trimmedText)
+            let tightRect = tightenedCalloutRect(text: trimmedText, current: textInputRect, target: target, fontSize: annotationService.fontSize)
+            annotationService.addCallout(target: target, label: tightRect, text: trimmedText)
         } else { annotationService.addText(in: textInputRect, text: trimmedText) }
         pendingCalloutRect = nil
         editingTextLayerID = nil
@@ -360,10 +454,95 @@ final class AnnotationViewModel: ObservableObject {
 
     func cancelEditText() { cancelTextInput() }
 
+    private func tightenedCalloutRect(text: String, current: CGRect, target: CGRect, fontSize: CGFloat) -> CGRect {
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let measured = (text as NSString).boundingRect(
+            with: CGSize(width: max(44, current.width), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        let tightWidth = min(current.width, max(44, ceil(measured.width) + 16))
+        let tightHeight = max(28, ceil(measured.height) + 10)
+        var x = current.origin.x
+        if current.minX >= target.maxX {
+            x = current.minX
+        } else if current.maxX <= target.minX {
+            x = current.maxX - tightWidth
+        } else {
+            x = current.midX - tightWidth / 2
+        }
+        return CGRect(x: max(0, x), y: current.origin.y, width: tightWidth, height: tightHeight)
+    }
+
     func deleteSelectedTextLayer() {
-        guard let id = selectedTextLayerID else { return }
+        guard let id = selectedTextLayerID ?? selectedLayerID else { return }
         annotationService.removeLayer(id: id)
         selectedTextLayerID = nil
+        selectedLayerID = nil
+    }
+
+    func applySelectedLayerStyle() {
+        guard !isTextInput, let id = selectedLayerID ?? selectedTextLayerID else { return }
+        annotationService.updateLayerStyle(
+            id: id,
+            color: annotationService.selectedColor,
+            lineWidth: annotationService.lineWidth,
+            fontSize: annotationService.fontSize,
+            numberBadgeSize: annotationService.numberBadgeSize,
+            mosaicBlockSize: annotationService.mosaicBlockSize
+        )
+    }
+
+    private func hitTestGenericLayer(at point: CGPoint) -> AnnotationLayer? {
+        for layer in annotationService.layers.reversed() {
+            switch layer.tool {
+            case .rectangle:
+                let outer = layer.rect.insetBy(dx: -6, dy: -6)
+                let inner = layer.rect.insetBy(dx: 8, dy: 8)
+                if outer.contains(point) && (inner.isEmpty || !inner.contains(point)) { return layer }
+            case .ellipse:
+                let outer = layer.rect.insetBy(dx: -6, dy: -6)
+                if outer.contains(point) { return layer }
+            case .line, .arrow:
+                let s = layer.startPoint ?? CGPoint(x: layer.rect.minX, y: layer.rect.minY)
+                let e = layer.endPoint ?? CGPoint(x: layer.rect.maxX, y: layer.rect.maxY)
+                if distanceFromPoint(point, toSegmentFrom: s, to: e) <= max(8, layer.lineWidth + 5) { return layer }
+            case .number, .mosaic:
+                if layer.rect.insetBy(dx: -4, dy: -4).contains(point) { return layer }
+            case .cursor, .text, .callout:
+                break
+            }
+        }
+        return nil
+    }
+
+    private func distanceFromPoint(_ p: CGPoint, toSegmentFrom a: CGPoint, to b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lengthSq = dx * dx + dy * dy
+        guard lengthSq > 0 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq))
+        let proj = CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+        return hypot(p.x - proj.x, p.y - proj.y)
+    }
+
+    private func snappedPoint(from start: CGPoint, to end: CGPoint, tool: AnnotationTool, shiftHeld: Bool) -> CGPoint {
+        guard shiftHeld else { return end }
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        switch tool {
+        case .rectangle, .ellipse:
+            let side = max(abs(dx), abs(dy))
+            return CGPoint(x: start.x + (dx >= 0 ? side : -side), y: start.y + (dy >= 0 ? side : -side))
+        case .arrow, .line:
+            let length = hypot(dx, dy)
+            guard length > 0 else { return end }
+            let angle = atan2(dy, dx)
+            let snapped = (angle / (.pi / 4)).rounded() * (.pi / 4)
+            return CGPoint(x: start.x + length * cos(snapped), y: start.y + length * sin(snapped))
+        default:
+            return end
+        }
     }
 
     // MARK: - 绘制

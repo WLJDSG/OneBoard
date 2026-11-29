@@ -25,6 +25,7 @@ final class OptionHoldBindingsPanel {
     private var state = OptionHoldState()
     private(set) var panel: NSPanel?
     private var filePanel: NSOpenPanel?
+    var isEditingBinding = false
 
     func start() {
         guard timer == nil else { return }
@@ -46,6 +47,9 @@ final class OptionHoldBindingsPanel {
     }
 
     func update(modifiers: NSEvent.ModifierFlags, now: TimeInterval) {
+        if let panel, (!panel.sheets.isEmpty || isEditingBinding) {
+            return
+        }
         let modifiers = modifiers.intersection([.option, .command, .control, .shift])
         let show = state.update(optionOnly: modifiers == .option, optionDown: modifiers.contains(.option), now: now)
         if show && panel == nil { present() }
@@ -79,6 +83,7 @@ final class OptionHoldBindingsPanel {
     }
 
     private func dismiss() {
+        isEditingBinding = false
         filePanel?.cancel(nil)
         filePanel = nil
         if let panel {

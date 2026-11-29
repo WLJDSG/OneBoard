@@ -41,6 +41,8 @@ enum QuickLaunchBindings {
     static let tools: [(String, String, String)] = [
         ("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard.fill"),
         ("screenshot", L10n.tr("截图"), "viewfinder"),
+        ("screenshotHistory", L10n.tr("截图历史"), "clock.arrow.circlepath"),
+        ("screenRecording", L10n.tr("录屏"), "record.circle.fill"),
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
         ("shelf", L10n.tr("暂存区"), "tray.full.fill"),
         ("gateway", L10n.tr("网关"), "network"),
@@ -62,10 +64,42 @@ enum QuickLaunchBindings {
         ("crypto", L10n.tr("加解密与编码"), "lock.fill"),
     ]
 
+    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "shelf"]
+    static let efficiencyAndSystemIDs: [String] = ["translate", "todo", "addTodo", "calendar", "status", "gateway"]
+    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "localIP"]
+    static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError"]
+
+    static let toolCategories: [(title: String, ids: [String])] = [
+        ("采集与历史", captureAndHistoryIDs),
+        ("效率与系统", efficiencyAndSystemIDs),
+        ("AI 文本与开发", aiAndDevIDs),
+    ]
+
+    static func pinyinInitials(for text: String) -> String {
+        let camelSpaced = text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+        let mutable = NSMutableString(string: camelSpaced) as CFMutableString
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+        let latin = (mutable as String).lowercased()
+        let words = latin.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        return words.compactMap { $0.first.map(String.init) }.joined()
+    }
+
+    static func matchesSearchQuery(_ text: String, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if text.localizedCaseInsensitiveContains(trimmed) { return true }
+        let normalizedQuery = trimmed.lowercased().replacingOccurrences(of: " ", with: "")
+        guard !normalizedQuery.isEmpty else { return true }
+        return pinyinInitials(for: text).contains(normalizedQuery)
+    }
+
     static func toolVisual(for target: String) -> (symbol: String, color: Color) {
         switch target {
         case "clipboard": return ("doc.on.clipboard.fill", .indigo)
         case "screenshot": return ("viewfinder", .blue)
+        case "screenshotHistory": return ("clock.arrow.circlepath", .indigo)
+        case "screenRecording": return ("record.circle.fill", .red)
         case "translate": return ("character.bubble.fill", .teal)
         case "shelf": return ("tray.full.fill", .orange)
         case "gateway": return ("network", .cyan)
@@ -125,7 +159,7 @@ enum QuickLaunchBindings {
     static func migrate(defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: "quickLaunch.optionMigration") else { return }
         var bindings = load(defaults: defaults)
-        let preferred = ["V", "A", "T", "D", "G", "N", "B"]
+        let preferred = ["V", "A", "T", "D", "G"]
         let letters = rows.dropFirst().flatMap { $0 }
         for symbol in ["-", "="] {
             if let binding = bindings[symbol], let slot = letters.first(where: { bindings[$0] == nil }) {
@@ -138,13 +172,102 @@ enum QuickLaunchBindings {
             guard !bindings.values.contains(where: { $0.kind == "tool" && $0.target == target.0 }) else { continue }
             let oldKey = KeyboardShortcuts.getShortcut(for: legacy)?.key
             let oldLetter = oldKey.flatMap { keys.firstIndex(of: $0) }.map { allKeyIDs[$0] }
-            let candidates = [oldLetter, Optional(preferred[index])].compactMap { $0 } + letters
+            let preferredKey = index < preferred.count ? preferred[index] : nil
+            let candidates = [oldLetter, preferredKey].compactMap { $0 } + (preferredKey == nil ? [] : letters)
             if let slot = candidates.first(where: { bindings[$0] == nil }) {
                 bindings[slot] = QuickLaunchBinding(kind: "tool", target: target.0, title: target.1)
             }
         }
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: storageKey) }
         defaults.set(true, forKey: "quickLaunch.optionMigration")
+    }
+
+    static func migrateUnbindBNDefaults(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.unbindBNDefaultsV1") else { return }
+        var bindings = load(defaults: defaults)
+        var changed = false
+        if let b = bindings["B"], b.kind == "tool", b.target == "addTodo" {
+            bindings.removeValue(forKey: "B")
+            changed = true
+        }
+        if let n = bindings["N"], n.kind == "tool", n.target == "todo" {
+            bindings.removeValue(forKey: "N")
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(bindings) {
+            defaults.set(data, forKey: storageKey)
+        }
+        defaults.set(true, forKey: "quickLaunch.unbindBNDefaultsV1")
+    }
+
+    static func appDisplayInfo(for appURL: URL) -> (title: String, subtitle: String) {
+        let displayName = FileManager.default.displayName(atPath: appURL.path)
+        let cleanedDisplay = displayName.hasSuffix(".app")
+            ? String(displayName.dropLast(4))
+            : displayName
+        let fileBaseName = appURL.deletingPathExtension().lastPathComponent
+        let bundle = Bundle(url: appURL)
+        let localizedInfo = bundle?.localizedInfoDictionary ?? [:]
+        let info = bundle?.infoDictionary ?? [:]
+        let bundleDisplayName = (localizedInfo["CFBundleDisplayName"] as? String)
+            ?? (info["CFBundleDisplayName"] as? String)
+            ?? (localizedInfo["CFBundleName"] as? String)
+            ?? (info["CFBundleName"] as? String)
+        let resolvedTitle = [cleanedDisplay, bundleDisplayName, fileBaseName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? fileBaseName
+
+        let rawDescription = ((localizedInfo["NSHumanReadableDescription"] as? String)
+            ?? (info["NSHumanReadableDescription"] as? String)
+            ?? (localizedInfo["CFBundleGetInfoString"] as? String)
+            ?? (info["CFBundleGetInfoString"] as? String)
+            ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let redundantNames = Set(
+            [resolvedTitle, fileBaseName, bundleDisplayName]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let subtitle: String
+        if rawDescription.isEmpty || redundantNames.contains(rawDescription.lowercased()) {
+            subtitle = ""
+        } else {
+            subtitle = rawDescription
+        }
+        return (resolvedTitle, subtitle)
+    }
+
+    static func migrateScreenshotHistoryDefault(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.screenshotHistoryDefaultH") else { return }
+        var bindings = load(defaults: defaults)
+        if !bindings.values.contains(where: { $0.kind == "tool" && $0.target == "screenshotHistory" }),
+           bindings["H"] == nil {
+            bindings["H"] = QuickLaunchBinding(kind: "tool", target: "screenshotHistory", title: L10n.tr("截图历史"))
+            if let data = try? JSONEncoder().encode(bindings) {
+                defaults.set(data, forKey: storageKey)
+            }
+        }
+        defaults.set(true, forKey: "quickLaunch.screenshotHistoryDefaultH")
+    }
+
+    static func migrateScreenRecordingDefault(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.screenRecordingDefaultR") else { return }
+        var bindings = load(defaults: defaults)
+        if !bindings.values.contains(where: { $0.kind == "tool" && $0.target == "screenRecording" }),
+           bindings["R"] == nil {
+            bindings["R"] = QuickLaunchBinding(kind: "tool", target: "screenRecording", title: L10n.tr("录屏"))
+            if let data = try? JSONEncoder().encode(bindings) {
+                defaults.set(data, forKey: storageKey)
+            }
+        }
+        defaults.set(true, forKey: "quickLaunch.screenRecordingDefaultR")
+    }
+
+    static func shortcutLabel(forTool target: String, defaults: UserDefaults = .standard) -> String? {
+        guard let match = load(defaults: defaults).first(where: { $0.value.kind == "tool" && $0.value.target == target }) else {
+            return nil
+        }
+        return "⌥\(match.key)"
     }
 
     private static var localMonitor: Any?
@@ -221,6 +344,9 @@ enum QuickLaunchBindings {
         }
         OptionHoldBindingsPanel.shared.start()
         migrate()
+        migrateUnbindBNDefaults()
+        migrateScreenshotHistoryDefault()
+        migrateScreenRecordingDefault()
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
         let bindings = load()
@@ -270,6 +396,8 @@ enum QuickLaunchBindings {
             case "shelf": FileStagingViewModel.shared.toggleFloatingShelf()
             case "todo": TodoSlidePanelWindowManager.shared.toggle()
             case "screenshot": BasicInteractionHost.shared.capture()
+            case "screenshotHistory": ScreenshotHistoryTimelineWindowManager.shared.toggle()
+            case "screenRecording": ScreenRecordingOverlayController.shared.toggleOrStart()
             case "polish": Task { await TextToolsWindowManager.shared.showSelected(tool: .polish) }
             case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
             case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }
@@ -338,6 +466,11 @@ struct QuickLaunchSettingsView: View {
         .onAppear {
             QuickLaunchBindings.migrate()
             bindings = QuickLaunchBindings.load()
+        }
+        .onChange(of: editingKey) { _, next in
+            if isHoldOverlay {
+                OptionHoldBindingsPanel.shared.isEditingBinding = (next != nil)
+            }
         }
         .sheet(isPresented: Binding(get: { editingKey != nil }, set: { if !$0 { editingKey = nil } })) {
             if let key = editingKey {
@@ -473,22 +606,29 @@ private struct QuickLaunchBindingSheet: View {
     private var filteredTools: [(String, String, String)] {
         QuickLaunchBindings.tools.filter {
             trimmedQuery.isEmpty
-                || $0.1.localizedCaseInsensitiveContains(trimmedQuery)
-                || Self.toolSubtitle(for: $0.0).localizedCaseInsensitiveContains(trimmedQuery)
+                || Self.matchesSearchQuery($0.1, query: trimmedQuery)
+                || Self.matchesSearchQuery(Self.toolSubtitle(for: $0.0), query: trimmedQuery)
         }
     }
 
     private var filteredApps: [URL] {
         applications.filter {
-            let name = $0.deletingPathExtension().lastPathComponent
-            return trimmedQuery.isEmpty || name.localizedCaseInsensitiveContains(trimmedQuery)
+            let rawName = $0.deletingPathExtension().lastPathComponent
+            let localizedName = FileManager.default.displayName(atPath: $0.path)
+            return trimmedQuery.isEmpty
+                || Self.matchesSearchQuery(rawName, query: trimmedQuery)
+                || Self.matchesSearchQuery(localizedName, query: trimmedQuery)
         }
     }
 
     private var filteredShortcuts: [String] {
         shortcutNames.filter {
-            trimmedQuery.isEmpty || $0.localizedCaseInsensitiveContains(trimmedQuery)
+            trimmedQuery.isEmpty || Self.matchesSearchQuery($0, query: trimmedQuery)
         }
+    }
+
+    static func matchesSearchQuery(_ text: String, query: String) -> Bool {
+        QuickLaunchBindings.matchesSearchQuery(text, query: query)
     }
 
     private var currentResultCountText: String? {
@@ -653,9 +793,7 @@ private struct QuickLaunchBindingSheet: View {
     }
 
     private var allList: some View {
-        let primaryIDs: Set<String> = ["clipboard", "screenshot", "translate", "shelf", "gateway", "todo", "addTodo", "calendar", "status"]
-        let primaryTools = filteredTools.filter { primaryIDs.contains($0.0) }
-        let devTools = filteredTools.filter { !primaryIDs.contains($0.0) }
+        let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         let previewApps = trimmedQuery.isEmpty ? Array(filteredApps.prefix(6)) : filteredApps
         let previewShortcuts = trimmedQuery.isEmpty ? Array(filteredShortcuts.prefix(4)) : filteredShortcuts
@@ -681,16 +819,13 @@ private struct QuickLaunchBindingSheet: View {
                         .buttonStyle(SettingsActionStyle())
                     }
                 }
-                if !primaryTools.isEmpty {
-                    sectionHeader(L10n.tr("常用效率"))
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(primaryTools, id: \.0) { toolRowCard($0) }
-                    }
-                }
-                if !devTools.isEmpty {
-                    sectionHeader(L10n.tr("AI 文本与开发工具"))
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(devTools, id: \.0) { toolRowCard($0) }
+                ForEach(QuickLaunchBindings.toolCategories, id: \.title) { category in
+                    let groupTools = category.ids.compactMap { id in visibleTools.first(where: { $0.0 == id }) }
+                    if !groupTools.isEmpty {
+                        sectionHeader(L10n.tr(category.title))
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(groupTools, id: \.0) { toolRowCard($0) }
+                        }
                     }
                 }
                 if !previewApps.isEmpty {
@@ -717,7 +852,7 @@ private struct QuickLaunchBindingSheet: View {
                         ForEach(previewShortcuts, id: \.self) { shortcutRowCard($0) }
                     }
                 }
-                if normalizedQueryURL == nil && filteredTools.isEmpty && filteredApps.isEmpty && filteredShortcuts.isEmpty {
+                if normalizedQueryURL == nil && visibleTools.isEmpty && filteredApps.isEmpty && filteredShortcuts.isEmpty {
                     emptySearchView
                 }
             }
@@ -727,30 +862,23 @@ private struct QuickLaunchBindingSheet: View {
     }
 
     private var toolsList: some View {
-        let primaryIDs: Set<String> = ["clipboard", "screenshot", "translate", "shelf", "gateway", "todo", "addTodo", "calendar", "status"]
-        let primaryTools = filteredTools.filter { primaryIDs.contains($0.0) }
-        let devTools = filteredTools.filter { !primaryIDs.contains($0.0) }
+        let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !primaryTools.isEmpty {
-                    sectionHeader(L10n.tr("常用效率"))
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(primaryTools, id: \.0) { tool in
-                            toolRowCard(tool)
+                ForEach(QuickLaunchBindings.toolCategories, id: \.title) { category in
+                    let groupTools = category.ids.compactMap { id in visibleTools.first(where: { $0.0 == id }) }
+                    if !groupTools.isEmpty {
+                        sectionHeader(L10n.tr(category.title))
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(groupTools, id: \.0) { tool in
+                                toolRowCard(tool)
+                            }
                         }
                     }
                 }
-                if !devTools.isEmpty {
-                    sectionHeader(L10n.tr("AI 文本与开发工具"))
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(devTools, id: \.0) { tool in
-                            toolRowCard(tool)
-                        }
-                    }
-                }
-                if filteredTools.isEmpty {
+                if visibleTools.isEmpty {
                     emptySearchView
                 }
             }
@@ -776,11 +904,11 @@ private struct QuickLaunchBindingSheet: View {
     }
 
     private func appRowCard(_ appURL: URL) -> some View {
-        let name = appURL.deletingPathExtension().lastPathComponent
+        let display = QuickLaunchBindings.appDisplayInfo(for: appURL)
         let isBound = existing?.kind == "app" && existing?.target == appURL.path
         return QuickLaunchOptionRowCard(
-            title: name,
-            subtitle: appURL.deletingLastPathComponent().lastPathComponent,
+            title: display.title,
+            subtitle: display.subtitle,
             isSelected: isBound,
             icon: {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
@@ -788,7 +916,7 @@ private struct QuickLaunchBindingSheet: View {
                     .frame(width: 32, height: 32)
             },
             action: {
-                onBind(QuickLaunchBinding(kind: "app", target: appURL.path, title: name))
+                onBind(QuickLaunchBinding(kind: "app", target: appURL.path, title: display.title))
             }
         )
     }
@@ -946,6 +1074,8 @@ private struct QuickLaunchBindingSheet: View {
         switch target {
         case "clipboard": return L10n.tr("查看与粘贴剪贴板历史")
         case "screenshot": return L10n.tr("区域截图与标注")
+        case "screenshotHistory": return L10n.tr("浏览与回看历史截图和录屏")
+        case "screenRecording": return L10n.tr("框选屏幕区域并录制视频")
         case "translate": return L10n.tr("即时翻译当前选中文字")
         case "shelf": return L10n.tr("展开或收起文件暂存区")
         case "gateway": return L10n.tr("快速切换网络网关配置")

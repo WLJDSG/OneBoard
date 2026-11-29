@@ -84,8 +84,17 @@ struct AnnotationCanvasView: View {
                 self.keyMonitor = nil
             }
         }
-        .onChange(of: annotationService.fontSize) { _, _ in viewModel.applySelectedTextStyle() }
-        .onChange(of: annotationService.selectedColor) { _, _ in viewModel.applySelectedTextStyle() }
+        .onChange(of: annotationService.fontSize) { _, _ in
+            viewModel.applySelectedTextStyle()
+            viewModel.applySelectedLayerStyle()
+        }
+        .onChange(of: annotationService.selectedColor) { _, _ in
+            viewModel.applySelectedTextStyle()
+            viewModel.applySelectedLayerStyle()
+        }
+        .onChange(of: annotationService.lineWidth) { _, _ in viewModel.applySelectedLayerStyle() }
+        .onChange(of: annotationService.numberBadgeSize) { _, _ in viewModel.applySelectedLayerStyle() }
+        .onChange(of: annotationService.mosaicBlockSize) { _, _ in viewModel.applySelectedLayerStyle() }
         .onChange(of: annotationService.selectedTool) { _, tool in
             guard viewModel.isTextInput, tool != .text, tool != .callout else { return }
             viewModel.commitText(textFieldValue)
@@ -111,7 +120,7 @@ struct AnnotationCanvasView: View {
                     ForEach(annotationService.layers) { layer in
                         AnnotationLayerView(
                             layer: layer,
-                            isSelected: viewModel.selectedTextLayerID == layer.id && viewModel.editingTextLayerID != layer.id,
+                            isSelected: (viewModel.selectedTextLayerID == layer.id || viewModel.selectedLayerID == layer.id) && viewModel.editingTextLayerID != layer.id,
                             mosaicImage: baseImage,
                             hidesText: viewModel.editingTextLayerID == layer.id,
                             onDoubleTap: {
@@ -149,54 +158,13 @@ struct AnnotationCanvasView: View {
         let color = Color(nsColor: annotationService.selectedColor)
 
         return ZStack {
-            // 透明背景 TextField，直接显示在图片上
-            TextField(L10n.tr("输入文字…"), text: $textFieldValue)
-                .textFieldStyle(.plain)
-                .multilineTextAlignment(viewModel.isCalloutTextInput ? .center : .leading)
-                .font(.system(size: fontSize))
-                .foregroundColor(color)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .frame(width: rect.width, height: rect.height, alignment: viewModel.isCalloutTextInput ? .top : .topLeading)
-                .focused($isTextFieldFocused)
-                .onSubmit {
-                    viewModel.commitText(textFieldValue)
-                    textFieldValue = ""
-                }
-                .onAppear {
-                    textFieldValue = viewModel.initialTextValue
-                    DispatchQueue.main.async {
-                        isTextFieldFocused = true
-                    }
-                }
-                .onChange(of: annotationService.fontSize) { _, newSize in
-                    // 字体变化时调整输入框大小
-                    if !isResizingTextInput {
-                        viewModel.textInputRect.size.height = max(newSize * 1.8, 30)
-                    }
-                }
-                .onChange(of: isTextFieldFocused) { _, focused in
-                    if !focused, !isResizingTextInput {
-                        viewModel.commitText(textFieldValue)
-                        textFieldValue = ""
-                    }
-                }
-
-            // 输入仅显示细定位线，避免整圈边框被误认为最终标注。
-            if isTextFieldFocused {
-                Rectangle().fill(color.opacity(0.35))
-                    .frame(width: rect.width, height: 1)
-                    .position(x: rect.width / 2, y: rect.height)
-                    .allowsHitTesting(false)
-            }
-
-            // 固定画布坐标系内拖动边框手柄，不覆盖 TextField 的光标和选字操作。
-            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.system(size: 10)).foregroundStyle(color)
-                .frame(width: 30, height: 16)
-                .background(.regularMaterial, in: Capsule())
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.clear)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                )
                 .contentShape(Rectangle())
-                .position(x: rect.width / 2, y: -8)
                 .gesture(
                     DragGesture(minimumDistance: 3, coordinateSpace: .named("annotationCanvas"))
                         .onChanged { value in
@@ -219,11 +187,44 @@ struct AnnotationCanvasView: View {
                         }
                 )
 
+            TextField(L10n.tr("输入文字…"), text: $textFieldValue)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(viewModel.isCalloutTextInput ? .center : .leading)
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundColor(color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(width: rect.width, height: rect.height, alignment: viewModel.isCalloutTextInput ? .center : .topLeading)
+                .focused($isTextFieldFocused)
+                .onSubmit {
+                    viewModel.commitText(textFieldValue)
+                    textFieldValue = ""
+                }
+                .onAppear {
+                    textFieldValue = viewModel.initialTextValue
+                    DispatchQueue.main.async {
+                        isTextFieldFocused = true
+                    }
+                }
+                .onChange(of: annotationService.fontSize) { _, newSize in
+                    if !isResizingTextInput {
+                        viewModel.textInputRect.size.height = max(newSize * 1.8, 30)
+                    }
+                }
+                .onChange(of: isTextFieldFocused) { _, focused in
+                    if !focused, !isResizingTextInput {
+                        viewModel.commitText(textFieldValue)
+                        textFieldValue = ""
+                    }
+                }
+
             // 缩放手柄
             ForEach([CanvasResizeHandle.bottomRight], id: \.self) { handle in
                 Circle()
-                    .fill(color)
-                    .frame(width: 6, height: 6)
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(color, lineWidth: 1.8))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: .black.opacity(0.18), radius: 2)
                     .position(handle.position(in: CGRect(origin: .zero, size: rect.size)))
                     .contentShape(Rectangle().size(width: 20, height: 20))
                     .gesture(
@@ -325,7 +326,7 @@ struct AnnotationCanvasView: View {
             onClose()
             return nil
         case 51, 117:
-            guard viewModel.selectedTextLayerID != nil else { return event }
+            guard viewModel.selectedTextLayerID != nil || viewModel.selectedLayerID != nil else { return event }
             viewModel.deleteSelectedTextLayer()
             return nil
         default:
@@ -389,6 +390,13 @@ struct AnnotationLayerView: View {
     var body: some View {
         ZStack {
             layerContent
+            if isSelected && layer.tool != .text && layer.tool != .callout {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(FeaturePalette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+                    .frame(width: max(18, layer.rect.width + 10), height: max(18, layer.rect.height + 10))
+                    .position(x: layer.rect.midX, y: layer.rect.midY)
+                    .allowsHitTesting(false)
+            }
         }
         .onTapGesture(count: 2) {
             onDoubleTap()
@@ -457,14 +465,15 @@ struct AnnotationLayerView: View {
     }
 
     private var textLayerView: some View {
-        ZStack {
+        let color = Color(nsColor: layer.color)
+        return ZStack {
             Text(layer.text ?? "")
                 .multilineTextAlignment(layer.tool == .callout ? .center : .leading)
-                .font(.system(size: layer.fontSize))
-                .foregroundColor(Color(nsColor: layer.color))
+                .font(.system(size: layer.fontSize, weight: layer.tool == .callout ? .medium : .regular))
+                .foregroundColor(color)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .frame(width: layer.rect.width, height: layer.rect.height, alignment: layer.tool == .callout ? .top : .topLeading)
+                .frame(width: layer.rect.width, height: layer.rect.height, alignment: layer.tool == .callout ? .center : .topLeading)
                 .fixedSize(horizontal: false, vertical: false)
                 .opacity(hidesText ? 0 : 1)
 

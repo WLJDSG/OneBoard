@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DeepSeekAccountSettingsView: View {
     @StateObject private var viewModel = DeepSeekAccountViewModel.shared
+    @ObservedObject private var aiModels = AIModelSwitcherViewModel.shared
+    @StateObject private var usageViewModel = AIUsageViewModel()
     @State private var isAdding = false
     @State private var editingProfile: DeepSeekAccountProfile?
     @State private var deletingProfile: DeepSeekAccountProfile?
@@ -14,7 +16,7 @@ struct DeepSeekAccountSettingsView: View {
             errorMessage: viewModel.errorMessage,
             statusMessage: viewModel.statusMessage,
             emptyTitle: "还没有保存 DeepSeek 账号",
-            emptySubtitle: "在「AI 服务」配置 DeepSeek 后会自动同步，也可点击右上角添加独立 API Key",
+            emptySubtitle: "DeepSeek 官方仅支持 API Key 鉴权（暂不提供 OAuth 订阅登录）；添加后可在 Codex / Claude Code / 内置功能中复用",
             emptyIcon: "creditcard",
             extraActions: {
                 if !viewModel.profiles.isEmpty {
@@ -41,6 +43,7 @@ struct DeepSeekAccountSettingsView: View {
         .onAppear {
             viewModel.refreshState()
             viewModel.refreshStatusesInBackground()
+            usageViewModel.loadLocal(aiModels.profiles)
             Task { await viewModel.syncFromAIModelsIfNeeded() }
         }
         .sheet(isPresented: $isAdding) {
@@ -72,11 +75,7 @@ struct DeepSeekAccountSettingsView: View {
     private func accountRow(_ profile: DeepSeekAccountProfile) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "creditcard.fill")
-                    .font(.system(size: 19))
-                    .frame(width: 44, height: 44)
-                    .background(Color.cyan.opacity(0.1), in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-                    .foregroundStyle(Color.cyan)
+                AIVendorBadgeView(brand: .deepseek, size: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(profile.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
@@ -106,27 +105,40 @@ struct DeepSeekAccountSettingsView: View {
                 .menuStyle(.borderlessButton).fixedSize()
             }
 
-            if let status = profile.status, !status.balanceInfos.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible(minimum: 180), spacing: 14), GridItem(.flexible(minimum: 180), spacing: 14)],
-                          alignment: .leading, spacing: 12) {
-                    ForEach(status.balanceInfos) { info in balanceCard(info) }
-                }
-                HStack {
+            let matchedProfiles = linkedAIProfiles(for: profile)
+            let totalToday: Int64 = matchedProfiles.reduce(0) { $0 + (usageViewModel.localToday[$1.id]?.total ?? 0) }
+            let totalAll: Int64 = matchedProfiles.reduce(0) { $0 + (usageViewModel.localTotal[$1.id]?.total ?? 0) }
+            let totalCache: Int64 = matchedProfiles.reduce(0) { $0 + (usageViewModel.localTotal[$1.id]?.cacheRead ?? 0) }
+
+            if let status = profile.status, let primary = status.balanceInfos.first {
+                AIUnifiedBalanceMetricsStrip(
+                    balanceText: "\(primary.formatted(primary.totalBalance)) \(primary.currency)",
+                    balanceAccent: status.isAvailable,
+                    todayTokens: matchedProfiles.isEmpty ? nil : totalToday,
+                    totalTokens: matchedProfiles.isEmpty ? nil : totalAll,
+                    cacheHitTokens: matchedProfiles.isEmpty ? nil : totalCache
+                )
+
+                HStack(spacing: 12) {
+                    Text(L10n.format("充值 %@ · 赠送 %@", primary.formatted(primary.toppedUpBalance), primary.formatted(primary.grantedBalance)))
+                        .monospacedDigit()
+                    if !matchedProfiles.isEmpty {
+                        Text("·")
+                        Text(L10n.format("已接入：%@", matchedProfiles.map(\.client.title).joined(separator: "、")))
+                    }
                     Spacer()
                     Text("\(profile.statusError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")) \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
                 }
-                .font(.caption).foregroundColor(SettingsPalette.muted)
+                .font(.caption)
+                .foregroundColor(SettingsPalette.muted)
             } else {
-                HStack {
-                    Label(viewModel.refreshingAccountIDs.contains(profile.id) ? L10n.tr("正在读取额度…") : L10n.tr("尚未获取额度"), systemImage: "chart.bar")
-                        .font(.system(size: 12)).foregroundStyle(SettingsPalette.muted)
-                    Spacer()
-                    Button(L10n.tr("刷新")) { Task { await viewModel.refreshAccountStatus(id: profile.id) } }
-                        .buttonStyle(SettingsActionStyle())
-                        .disabled(viewModel.refreshingAccountIDs.contains(profile.id))
-                }
-                .padding(12)
-                .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+                AIUnifiedBalanceMetricsStrip(
+                    balanceText: viewModel.refreshingAccountIDs.contains(profile.id) ? L10n.tr("读取中…") : L10n.tr("待刷新"),
+                    balanceAccent: false,
+                    todayTokens: matchedProfiles.isEmpty ? nil : totalToday,
+                    totalTokens: matchedProfiles.isEmpty ? nil : totalAll,
+                    cacheHitTokens: matchedProfiles.isEmpty ? nil : totalCache
+                )
             }
             if let error = profile.statusError {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -135,20 +147,18 @@ struct DeepSeekAccountSettingsView: View {
         }
     }
 
-    private func balanceCard(_ info: DeepSeekBalanceInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.format("总余额（%@）", info.currency)).font(.caption.weight(.semibold)).foregroundColor(SettingsPalette.muted)
-            Text(info.formatted(info.totalBalance))
-                .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
-            HStack(spacing: 12) {
-                Text(L10n.format("充值 %@", info.formatted(info.toppedUpBalance)))
-                Text(L10n.format("赠送 %@", info.formatted(info.grantedBalance)))
+    private func linkedAIProfiles(for account: DeepSeekAccountProfile) -> [AIProviderProfile] {
+        let key = viewModel.apiKey(for: account.id)
+        return aiModels.profiles.filter { profile in
+            guard profile.kind == .custom else { return false }
+            let host = URLComponents(string: profile.baseURL)?.host?.lowercased() ?? ""
+            let isDeepSeek = host.contains("deepseek") || profile.presetID == "deepseek"
+            guard isDeepSeek else { return false }
+            if let key, let profileKey = aiModels.savedAPIKey(for: profile), profileKey == key {
+                return true
             }
-            .font(.caption2.monospacedDigit()).foregroundColor(SettingsPalette.muted)
+            return profile.title.localizedCaseInsensitiveCompare(account.title) == .orderedSame
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

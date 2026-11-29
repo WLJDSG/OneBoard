@@ -1,0 +1,215 @@
+# ChatGPT iteration 13 plan
+
+Source: same OneBoard project chat; actual iteration12 review and finite plan. Existing user goal authorizes continuing until full validation, without an extra default-loop-limit approval.
+
+- heading "ChatGPT 说：" [level=4]
+  - paragraph:
+    - text: "[C2C]"
+    - text: "STATE: PLAN"
+    - text: "TASK_ID: c2c_macos27"
+    - text: "ITERATION: 13"
+    - text: "REVIEWED_ITERATION: 12"
+    - text: "REVIEW: ACCEPTED_FOR_OBSERVED_SCOPE"
+    - text: "NEXT_SCOPE: ROOT_COMPLETENESS_VALIDATION_AND_TERMINAL_METADATA"
+    - text: "OVERALL_STATUS: OPEN"
+  - paragraph:
+    - strong: Iteration 12’s live result is accepted as discovery evidence. The next step is to close a remaining root-completeness validation gap, then inspect identifier and advertised-action metadata on a bounded sample of freshly acquired terminal nodes. No backend activation is authorized.
+  - paragraph:
+    - text: Confirmed
+    - strong: OneBoard/main, HEAD 94f9de4
+    - text: ; root AGENTS.md has been read. Git reports no staged changes or conflicts. I listed execution outputs and independently read all three complete iteration-12 records
+    - strong: 24, 25, and 26
+    - text: ", followed by the source, runner, tests, configuration, relevant raw records, and preservation evidence. The research-scoped HEAD diff is empty; the research files were inspected directly. No tests or experiments were rerun during this review."
+  - paragraph: "Below, R means:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: .build-work/macos27-validation/backend-research
+  - heading "Review findings" [level=2]
+  - 'heading "Accepted: the acquired-edge correction and observed terminal path" [level=3]'
+  - paragraph:
+    - text: Output
+    - strong: "24"
+    - text: preserves the initial regression failure against the older validator. The successor’s acquired() check now requires attempted/successful array acquisition, successful timeout configuration, and a valid count before an edge can support a path. Output
+    - strong: "25"
+    - text: records
+    - strong: 35 passing fixture/validator/syntax tests
+    - text: . This closes the previously identified failed-relationship-with-surviving-edges defect.
+    - text: "Evidence: R/run-hosting-children-i12.py, acquired() and the initial edge-validation pass; R/test_hosting_children_i12.py, the relationship-mutation tests."
+  - paragraph:
+    - text: Output
+    - strong: "26"
+    - text: "agrees with the raw acquisition:"
+    - strong: one native launch, native and runner exit 0, 46 metadata reads, three root occurrences, five hosting-group occurrences, five terminal occurrences, and zero omissions
+    - text: . The five terminal nodes successfully report AXMenuBarItem / AXMenuExtra; their responding owner is MenuBarAgent. The raw typed edges connect them through the freshly selected menu-bar and hosting-group path.
+    - text: "Evidence: R/hosting-children-i12.json:263–422,826–1145."
+  - paragraph: "The selected menu bar’s missing subrole does not invalidate its selection: that stage requires successful owner and role, whereas hosting-group selection additionally requires AXHostingView. The source enforces that distinction."
+  - paragraph:
+    - strong: These results establish terminal AX representations on this path—not five independently controllable status items, creator attribution, persistent identity, or organizer functionality.
+    - text: The report correctly avoids retroactively identifying iteration 11’s omitted third occurrence.
+  - 'heading "Required follow-up: accounting for an omission is not complete root selection" [level=3]'
+  - paragraph:
+    - text: One validator gap remains. Before allowing the menu-bar relationship query, validate_topology() checks that the root returned at most three occurrences and that the
+    - strong: recorded
+    - text: candidates are resolved. It does not require every returned root occurrence to have a valid recorded edge.
+  - paragraph: "A source-level counterexample is:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "Start with a valid two-occurrence synthetic root. Change its successful root-query count from 2 to 3. Add a consistent omission record: returnedCount=3, observedOccurrences=2, omitted=1. Leave the existing menu-bar expansion intact."
+  - paragraph:
+    - text: The current accounting can balance, and the selection check can still accept expansion, even though the omitted occurrence might be another candidate. This counterexample was derived from the source,
+    - strong: not executed during review
+    - text: .
+    - text: "Evidence: R/run-hosting-children-i12.py, the level == 1 selection branch and final omission-accounting pass."
+  - paragraph:
+    - text: This does
+    - strong: not
+    - text: "invalidate the observed iteration-12 result: its three root occurrences were all recorded, resolved, and unomitted. It is a research-validator prerequisite before further metadata acquisition."
+  - heading "Accepted preservation scope; invalid measurement remains historical" [level=3]
+  - paragraph:
+    - text: Use
+    - strong: preservation-iteration12-scoped.json
+    - text: "as the preservation result. Its scope matches the recorded baseline: OneBoard/** excluding top-level OneBoard/.build/**, the two named bundle scripts, and the accepted DMG. It reports"
+    - strong: 11,345 protected paths and 343 pre-edit research files unchanged
+    - text: ", with no protected additions/removals."
+  - paragraph:
+    - text: The invalid preservation-iteration12.json visibly includes excluded build-cache paths in its “added” list. Those entries cannot establish when the files appeared. Preserve that record, the initial regression failure, and the report’s explanation; do not overwrite or relabel them as successful checks.
+    - text: "Evidence: R/preservation-iteration12-scoped.json:1–17; R/preservation-iteration12-before.json:11344–11346; R/preservation-iteration12.json:1–12."
+  - paragraph: I reviewed the preservation records and scope correspondence; I did not recompute the hashes.
+  - heading "Finite next plan" [level=2]
+  - heading "P1 — Correct root completeness in a versioned successor" [level=3]
+  - paragraph:
+    - strong: "New research files:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: R/terminal-metadata-i13-probe.m R/run-terminal-metadata-i13.py R/test_terminal_metadata_i13.py
+  - paragraph: Use minimal successors of the iteration-12 implementation. Preserve its source, runner, tests, configuration, and outputs unchanged.
+  - paragraph: "First reproduce the root-omission counterexample against the existing validator and preserve the failing regression. In the successor, menu-bar expansion must require:"
+  - list:
+    - listitem: Successful root-array acquisition with count no greater than three.
+    - text: A valid acquired edge for
+    - strong: every
+    - text: root occurrence, with exact indices 0..<count.
+    - strong: Zero omitted root occurrences
+    - text: ", and sufficient earlier owner/role evidence to resolve selection."
+    - listitem: Exactly one qualifying menu-bar equality class after evaluating that complete retained set.
+  - paragraph: A stopped malformed-reference record may remain diagnostic evidence, but cannot count as an acquired node or complete selection. Keep all existing acquired-edge, typed-ancestor, ambiguity, and hosting-subrole checks.
+  - paragraph:
+    - strong: "Rationale:"
+    - text: returned/observed/omitted accounting proves that records balance; it does not prove that the selection considered every possible root candidate.
+  - heading "P2 — One new terminal-metadata experiment, without deeper traversal" [level=3]
+  - paragraph: "After the corrected tests pass, use the existing context-gated path to acquire fresh terminal references:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: Application root → verified MenuBarAgent-owned AXMenuBar → verified MenuBarAgent-owned AXGroup / AXHostingView → terminal reference
+  - paragraph: Do not reuse saved tokens, positions, identifiers, or assumed node counts. Do not query dialog children.
+  - paragraph:
+    - text: For at most
+    - strong: five distinct terminal equality classes
+    - text: "with successful owner, role, and subrole results matching the observed AXMenuBarItem / AXMenuExtra representation, add only:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: AXIdentifier value query AXUIElementCopyActionNames
+  - paragraph: These are metadata reads only. Do not perform any listed action.
+  - paragraph: Preserve absent, empty, unsupported, failed, and invalid-type results separately. An advertised action is not evidence that it works, and an identifier is not automatically stable or equivalent to a private manager’s item ID.
+  - paragraph:
+    - strong: "Identifier handling:"
+    - text: pseudonymize valid nonempty identifiers inside the collector, before progress or final-output serialization. Use one fresh per-run salt; do not write the salt or raw identifier. Report duplicate pseudonyms without merging distinct AX equality classes.
+  - paragraph:
+    - strong: "Action handling:"
+    - text: retain only a small explicit allow-list of standard action names, such as AXPress and AXShowMenu. Pseudonymize custom names and cap the inspected list. Do not log localized custom descriptions or follow action-related objects.
+  - paragraph: All terminals remain terminal. No parent, child, geometry, image, title, description, value-content, or additional relationship queries are added.
+  - table:
+    - rowgroup:
+      - row "Execution limit Iteration 13":
+        - columnheader "Execution limit"
+        - columnheader "Iteration 13"
+    - rowgroup:
+      - row "Live launches 1, including runtime-gate denial":
+        - cell "Live launches"
+        - cell "1, including runtime-gate denial"
+      - 'row "Existing relationship queries Unchanged: 1 root, 1 menu bar, at most 5 hosting groups"':
+        - cell "Existing relationship queries"
+        - 'cell "Unchanged: 1 root, 1 menu bar, at most 5 hosting groups"'
+      - 'row "Existing occurrence caps Unchanged: 3 root, 5 menu-bar children, 2 terminal occurrences per group/10 total"':
+        - cell "Existing occurrence caps"
+        - 'cell "Unchanged: 3 root, 5 menu-bar children, 2 terminal occurrences per group/10 total"'
+      - row "Terminals receiving the two new reads At most 5 unique qualifying references":
+        - cell "Terminals receiving the two new reads"
+        - cell "At most 5 unique qualifying references"
+      - row "New metadata reads At most 10":
+        - cell "New metadata reads"
+        - cell "At most 10"
+      - row "Total metadata-read ceiling 80":
+        - cell "Total metadata-read ceiling"
+        - cell "80"
+      - row "AX message timeout 100 ms":
+        - cell "AX message timeout"
+        - cell "100 ms"
+      - row "Whole-probe / outer timeout 5 seconds / 10 seconds":
+        - cell "Whole-probe / outer timeout"
+        - cell "5 seconds / 10 seconds"
+  - button "复制表格":
+  - button "展开表格":
+  - paragraph: The maximum existing path needs 61 reads; the ten added reads fit within the new 80-read ceiling. This is a bounded metadata extension, not permission to widen discovery.
+  - paragraph: Retain the actual user-confirmation provenance and its original timestamp without asking again. Apply fresh eligibility and before/after context checks. A contradictory lock hint, failed prerequisite, target change, timeout, malformed result, or exhausted budget stops further acquisition. No retry, fallback, or repair-and-relaunch.
+  - heading "P3 — Test the new dispatcher and evidence interpretation before the sole launch" [level=3]
+  - paragraph: Exercise the actual native dispatch and serialization paths with synthetic readers. In addition to the root-completeness regression, cover terminal eligibility, duplicate references, missing and duplicate identifiers, malformed action arrays, custom-name redaction, target/context changes, and the five-target/ten-read limit.
+  - paragraph:
+    - text: Verify that raw synthetic identifiers and custom action descriptions appear in
+    - strong: neither stdout nor progress output
+    - text: . Ensure the validator rejects new metadata reads on containers, unacquired nodes, or terminals without the required successful role-path evidence.
+  - paragraph: "Run only the affected research checks:"
+  - generic: Bash
+  - button "启用自动换行":
+  - button "复制":
+  - code: PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/test_terminal_metadata_i13.py PYTHONDONTWRITEBYTECODE=1 python3 \ .build-work/macos27-validation/backend-research/run-terminal-metadata-i13.py \ --output-prefix terminal-metadata-i13 git diff --check
+  - paragraph: Do not rerun the iteration-12 binary. Use immutable output paths and record source/runner/test/configuration/binary hashes, exact commands, confirmation provenance, per-query results, omissions, and context snapshots.
+  - paragraph:
+    - text: Write R/terminal-metadata-i13.md answering whether the sampled terminal representations expose usable identifier metadata and advertised actions. Distinguish unique AX references, identifier availability/duplication, and action-name availability.
+    - strong: Do not classify these as persistent identities or operational targets.
+  - paragraph: Stop after that report. No automatic identity migration, cross-path matching, or activation test follows.
+  - heading "Preservation and return" [level=2]
+  - paragraph:
+    - text: Carry forward the
+    - strong: corrected scoped preservation comparison
+    - text: ", including before/after path inventories and prior-evidence hashes. Retain both the initial regression failure and invalid unscoped measurement."
+  - paragraph: "Preserve dirty product work, the compatibility guard, and the accepted DMG:"
+  - generic: 纯文本
+  - button "启用自动换行":
+  - button "复制":
+  - code: "SHA-256: 8548358782019f401b0398ee24afdeaf4adcea10f51819d6dbf1558423e591d7"
+  - paragraph: No action execution, input, screenshots, assertions, manager construction, private-framework loading, settings/layout changes, application restart, installation, commit, or push. No application tests, rebuild, or repackaging. Finder acceptance remains separate.
+  - paragraph:
+    - text: Return
+    - strong: "STATE: EXECUTED, ITERATION: 13"
+    - text: with the regression/test records, sole new metadata-run output, raw evidence, report, and scoped preservation result.
+  - paragraph:
+    - strong: "NEXT_EXPECTED_STEP:"
+    - text: Close root-completeness validation, then perform the single bounded terminal-metadata experiment. Overall remains
+    - strong: OPEN
+    - text: .
+  - button "复制":
+  - button "评价回复":
+  - button "分享":
+  - button "朗读":
+  - button "重新生成回复":
+  - button "更多操作":
+  - generic: ChatGPT 可能会出错。请核查重要信息。
+  - button "滚动到底部":
+  - heading "最新一条回复" [level=4]
+  - status
+  - textbox "询问 ChatGPT":
+    - paragraph: 询问 ChatGPT
+  - button "添加文件等内容":
+  - button "选择 ChatGPT 模型":
+    - generic: Pro
+  - button "听写":
+  - button "开始语音":
+- status
+- status: 回答已完成
+- status
