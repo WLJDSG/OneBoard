@@ -4,6 +4,7 @@ import Foundation
 enum TranslationServiceType: String, CaseIterable, Identifiable {
     case apple = "apple"
     case google = "google"
+    case deepL = "deepl"
     case deepSeek = "deepseek"
 
     var id: String { rawValue }
@@ -14,6 +15,8 @@ enum TranslationServiceType: String, CaseIterable, Identifiable {
             return "Apple"
         case .google:
             return "Google"
+        case .deepL:
+            return "DeepL"
         case .deepSeek:
             return "自定义 API"
         }
@@ -25,6 +28,8 @@ enum TranslationServiceType: String, CaseIterable, Identifiable {
             return "Apple Translation"
         case .google:
             return "Google 翻译"
+        case .deepL:
+            return "DeepL 翻译"
         case .deepSeek:
             return "自定义 API"
         }

@@ -45,7 +45,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .geminiAccounts: return L10n.tr("Gemini 账号")
         case .deepseekAccounts: return L10n.tr("DeepSeek 账号")
         case .recognition: return L10n.tr("文字识别")
-        case .translation: return L10n.tr("翻译")
+        case .translation: return L10n.tr("翻译与识图")
         case .files: return L10n.tr("文件与 Finder")
         case .todo: return L10n.tr("待办")
         case .mouseScrolling: return L10n.tr("鼠标滚动")
@@ -71,7 +71,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .geminiAccounts: return L10n.tr("管理 Google 授权、订阅方案和模型额度。")
         case .deepseekAccounts: return L10n.tr("管理 DeepSeek API Key，实时查看账户余额与可用状态。")
         case .recognition: return L10n.tr("选择文字识别服务和默认识别语言。")
-        case .translation: return L10n.tr("设置默认翻译服务、API Key 和语言。")
+        case .translation: return L10n.tr("设置翻译与文字识别的默认语言。")
         case .files: return L10n.tr("暂存常用文件，配置 Finder 右键新建类型。")
         case .todo: return L10n.tr("管理待办提醒、历史保留和面板收起行为。")
         case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
@@ -233,7 +233,7 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        navigationGroup(L10n.tr("日常工具"), tabs: [.general, .screenshotHistory, .recognition, .translation, .todo, .calendar, .files])
+                        navigationGroup(L10n.tr("日常工具"), tabs: [.general, .screenshotHistory, .translation, .todo, .calendar, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.mouseScrolling, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
@@ -316,9 +316,7 @@ struct SettingsView: View {
             AIModelSettingsView()
         case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
             AIAccountsHubView()
-        case .recognition:
-            ocrSettings
-        case .translation:
+        case .recognition, .translation:
             TranslationSettingsView()
         case .files:
             FileSettingsView()

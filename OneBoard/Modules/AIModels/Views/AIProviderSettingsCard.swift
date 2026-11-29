@@ -112,12 +112,12 @@ struct AIProviderSettingsCard: View {
     }
 
     private var headerRow: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 12) {
             if let dragHandle {
                 dragHandle
             }
 
-            AIVendorBadgeView(brand: AIVendorBrand.from(profile: profile), size: 36)
+            AIVendorBadgeView(brand: AIVendorBrand.from(profile: profile), size: 38)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -146,22 +146,18 @@ struct AIProviderSettingsCard: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.primary.opacity(0.05), in: Capsule())
-                }
 
-                HStack(spacing: 6) {
-                    quickModelButton
-                    if let hostName {
-                        Text("·")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        Text(hostName)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(profile.baseURL)
+                    if profile.client == .antigravity {
+                        Text(L10n.tr("仅 CLI"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SettingsPalette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
                     }
                 }
+
+                quickModelButton
 
                 if let note = profile.note, !note.isEmpty {
                     Text(note)
@@ -216,23 +212,15 @@ struct AIProviderSettingsCard: View {
                 if allowsEditSupplier {
                     Button(L10n.tr("编辑供应商"), action: onEdit)
                 }
-                Button(L10n.tr("刷新额度"), action: onRefresh)
                 if profile.kind == .official, let onManageAccount {
                     Button(L10n.tr("管理官方账号…"), action: onManageAccount)
-                }
-                if let url = websiteDestination {
-                    Button(L10n.tr("打开官网")) {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                Button(L10n.tr("复制模型 ID")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(profile.model, forType: .string)
                 }
                 if allowsEditSupplier {
                     Button(L10n.tr("克隆供应商"), action: onClone)
                 }
-                Divider()
+                if allowsEditSupplier || profile.kind == .official {
+                    Divider()
+                }
                 Button(removeActionTitle, role: .destructive, action: onDelete)
             } label: {
                 Image(systemName: "ellipsis")
@@ -284,7 +272,21 @@ struct AIProviderSettingsCard: View {
     }
 
     private var visibleQuickModels: [String] {
-        let all = AIUsageViewModel.mergeQuickModels(quickModels, for: profile)
+        let isDeepSeek = profile.presetID == "deepseek"
+            || profile.baseURL.lowercased().contains("deepseek")
+            || profile.title.lowercased().contains("deepseek")
+        let raw = AIUsageViewModel.mergeQuickModels(quickModels, for: profile)
+        let all: [String]
+        if isDeepSeek {
+            var seen = Set<String>()
+            all = raw.compactMap { item in
+                let cleaned = item.replacingOccurrences(of: "[1M]", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty, seen.insert(cleaned).inserted else { return nil }
+                return cleaned
+            }
+        } else {
+            all = raw
+        }
         guard !quickModelQuery.isEmpty else { return all }
         return all.filter { $0.localizedCaseInsensitiveContains(quickModelQuery) }
     }
@@ -383,10 +385,12 @@ struct AIProviderSettingsCard: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // 列表区不再因无模型而塌陷，也不会无限增高。
-            .frame(minHeight: 96, maxHeight: 260)
+            // 列表区按内容自适应高度，避免模型较少时底部留白。
+            .frame(maxHeight: 260)
+            .fixedSize(horizontal: false, vertical: visibleQuickModels.count <= 6 && !isLoadingModels && quickModelError == nil)
         }
-        .frame(width: 300)
+        .frame(width: 310)
+        .background(SettingsPalette.surface)
     }
 
     private func quickModelRow(_ modelID: String) -> some View {

@@ -680,6 +680,76 @@ final class GeminiAccountTests: XCTestCase {
         XCTAssertEqual(url?.absoluteString, "https://accounts.google.com/o/oauth2/auth?client_id=123&state=abc")
     }
 
+    func testParseAuthenticatedEmailPrefersLatestLogLine() {
+        let log = """
+        2026-11-28 10:00:00 INFO  OAuth: authenticated successfully as first@gmail.com
+        2026-11-28 10:05:00 DEBUG applyAuthResult: email=second@gmail.com, scopes=openid email
+        2026-11-28 10:10:00 INFO  requesting /usage
+        """
+        XCTAssertEqual(
+            AntigravityCLIService.parseAuthenticatedEmail(fromLogText: log),
+            "second@gmail.com"
+        )
+
+        let onlyOAuth = "INFO OAuth: authenticated successfully as alex.chen@gmail.com, ok"
+        XCTAssertEqual(
+            AntigravityCLIService.parseAuthenticatedEmail(fromLogText: onlyOAuth),
+            "alex.chen@gmail.com"
+        )
+        XCTAssertNil(AntigravityCLIService.parseAuthenticatedEmail(fromLogText: "no auth lines here"))
+    }
+
+    func testPrepareIsolatedAccountDirectoryLinksKeychainsSymlink() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-isolation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let accountID = UUID()
+        let dir = try AntigravityCLIService.prepareAccountDirectory(accountID: accountID, customRoot: root)
+        let keychains = dir.appendingPathComponent("Library").appendingPathComponent("Keychains")
+        let realKeychains = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Keychains")
+
+        XCTAssertTrue(dir.path.hasPrefix(root.path))
+        if FileManager.default.fileExists(atPath: realKeychains.path) {
+            var isDir: ObjCBool = false
+            XCTAssertTrue(FileManager.default.fileExists(atPath: keychains.path, isDirectory: &isDir))
+        }
+    }
+
+    func testSwitchAntigravityAccountDoesNotRequireLegacyGeminiCredentials() async throws {
+        let suiteName = "oneboard-agy-switch-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-switch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cliFile = GeminiCLICredentialFile(geminiHome: tempDir)
+        let service = GeminiAccountService(
+            store: store,
+            vault: InMemoryGeminiVault(),
+            cliFile: cliFile,
+            statusProvider: StubGeminiStatusProvider(),
+            modelConfigWriter: NoopAntigravityConfigWriter()
+        )
+        let agyProfile = GeminiAccountProfile(
+            title: "w1317548922@gmail.com",
+            email: "w1317548922@gmail.com",
+            agyHomePath: tempDir.appendingPathComponent("isolated-home").path
+        )
+        store.add(agyProfile)
+
+        // 没有 ~/.gemini/oauth_creds.json、vault 中也没有凭据，仍应能切换成功。
+        XCTAssertFalse(cliFile.exists)
+        try await service.switchAccount(id: agyProfile.id)
+        XCTAssertEqual(service.activeAccountID, agyProfile.id)
+        XCTAssertFalse(cliFile.exists)
+    }
+
     func testAntigravityParseUsageMarksDisabledBuckets() throws {
         let payload = try JSONSerialization.data(withJSONObject: [
             "command": [
@@ -718,6 +788,11 @@ final class GeminiAccountTests: XCTestCase {
         XCTAssertFalse(snapshot.buckets[1].isDisabled)
         XCTAssertEqual(snapshot.buckets[1].remainingPercent, 0)
     }
+}
+
+private final class NoopAntigravityConfigWriter: AIModelConfigurationWriting {
+    func apply(_ profile: AIProviderProfile, apiKey: String?, routing: AIProxyRouting?) throws {}
+    func restoreBackup(for client: AIClient) throws {}
 }
 
 private final class InMemoryGeminiVault: GeminiCredentialVaulting {
@@ -808,5 +883,76 @@ private final class StubGeminiBrowserOpener: GeminiOAuthBrowserOpening {
     func open(_ url: URL) -> Bool {
         openedURLs.append(url)
         return true
+    }
+}
+
+// MARK: - AGY 钥匙串 token 覆写（按账号隔离额度）
+
+final class AntigravityKeychainTokenTests: XCTestCase {
+    /// 构造 AGY CLI 使用的 `go-keyring-base64:<base64(JSON)>` token。
+    private func makeToken(email: String, accessToken: String = "stub-access") -> String {
+        let json: [String: Any] = [
+            "token": [
+                "access_token": accessToken,
+                "token_type": "Bearer",
+                "refresh_token": "stub-refresh",
+                "expiry": "2026-12-01T00:00:00Z"
+            ],
+            "auth_method": "consumer",
+            "id_token_email": email,
+            "writer_id": "stub-writer"
+        ]
+        return AntigravityKeychainTokenStore.encodeToken(json)!
+    }
+
+    func testDecodeTokenExtractsEmail() {
+        let token = makeToken(email: "user-a@example.com")
+        XCTAssertEqual(AntigravityKeychainTokenStore.decodeToken(token)?["id_token_email"] as? String, "user-a@example.com")
+    }
+
+    func testStoreEmailParsing() {
+        let store = AntigravityKeychainTokenStore(keychainPath: "/tmp/nonexistent.keychain-db") { _ in Data() }
+        XCTAssertEqual(store.email(from: makeToken(email: "user-b@example.com")), "user-b@example.com")
+        XCTAssertNil(store.email(from: "not-a-token"))
+    }
+
+    func testApplyTokenWritesAndDeletesViaSecurity() throws {
+        final class Recorder: @unchecked Sendable {
+            var calls: [[String]] = []
+        }
+        let recorder = Recorder()
+        let store = AntigravityKeychainTokenStore(keychainPath: "/tmp/test.keychain-db") { args in
+            recorder.calls.append(args)
+            return Data()
+        }
+        let token = makeToken(email: "user-c@example.com")
+        try store.applyToken(token)
+        XCTAssertEqual(recorder.calls.count, 1)
+        XCTAssertEqual(recorder.calls[0].prefix(2), ["add-generic-password", "-U"])
+        XCTAssertTrue(recorder.calls[0].contains(token))
+        XCTAssertTrue(recorder.calls[0].contains("/tmp/test.keychain-db"))
+
+        try store.applyToken(nil)
+        XCTAssertEqual(recorder.calls[1].prefix(1), ["delete-generic-password"])
+    }
+
+    func testCurrentTokenTrimsNewline() throws {
+        let token = makeToken(email: "user-d@example.com")
+        let store = AntigravityKeychainTokenStore(keychainPath: "/tmp/test.keychain-db") { _ in
+            Data((token + "\n").utf8)
+        }
+        XCTAssertEqual(try store.currentToken(), token)
+    }
+
+    func testPerAccountTokenFileRoundTrip() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.path
+        let token = makeToken(email: "user-e@example.com")
+        XCTAssertNil(AntigravityCLIService.readKeychainToken(homeDirectory: home))
+        try AntigravityCLIService.writeKeychainToken(token, homeDirectory: home)
+        XCTAssertEqual(AntigravityCLIService.readKeychainToken(homeDirectory: home), token)
+        let attrs = try FileManager.default.attributesOfItem(atPath: AntigravityCLIService.keychainTokenFileURL(homeDirectory: home).path)
+        XCTAssertEqual(attrs[.posixPermissions] as? NSNumber, NSNumber(value: 0o600))
     }
 }

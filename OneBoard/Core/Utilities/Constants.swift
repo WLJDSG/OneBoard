@@ -44,6 +44,12 @@ enum Constants {
     /// ChatGPT/Codex macOS 桌面 App 标识符
     static let codexDesktopBundleIdentifier = "com.openai.codex"
 
+    /// Antigravity macOS 桌面 App 标识符
+    static let antigravityDesktopBundleIdentifier = "com.google.antigravity"
+
+    /// WorkBuddy macOS 桌面 App 标识符
+    static let workBuddyDesktopBundleIdentifier = "com.tencent.workbuddy.mac"
+
     // MARK: - UserDefaults Keys
 
     struct UserDefaultsKeys {
@@ -71,9 +77,14 @@ enum Constants {
         static let activeGeminiAccountID = "active_gemini_account_id"
         static let antigravityCLIQuotaSnapshot = "antigravity_cli_quota_snapshot"
         static let deepseekAccountProfiles = "deepseek_account_profiles"
+        static let workBuddyAccountProfiles = "workbuddy_account_profiles"
+        static let activeWorkBuddyAccountID = "active_workbuddy_account_id"
+        static let workBuddyAutoCheckinEnabled = "workbuddy_auto_checkin_enabled"
         static let aiProviderProfiles = "ai_provider_profiles"
         static let activeCodexProviderID = "active_codex_provider_id"
         static let activeClaudeProviderID = "active_claude_provider_id"
+        static let activeAntigravityProviderID = "active_antigravity_provider_id"
+        static let activeWorkBuddyProviderID = "active_workbuddy_provider_id"
         static let selectedSettingsTab = "selected_settings_tab"
 
         // 待办事项

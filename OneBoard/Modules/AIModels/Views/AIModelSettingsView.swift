@@ -4,6 +4,7 @@ private enum AIServiceScope: String, CaseIterable, Identifiable {
     case codex
     case claude
     case antigravity
+    case workbuddy
     case builtIn
 
     var id: String { rawValue }
@@ -13,6 +14,7 @@ private enum AIServiceScope: String, CaseIterable, Identifiable {
         case .codex: return "ChatGPT"
         case .claude: return "Claude Code"
         case .antigravity: return "Antigravity"
+        case .workbuddy: return "WorkBuddy"
         case .builtIn: return L10n.tr("OneBoard 内置")
         }
     }
@@ -22,6 +24,7 @@ private enum AIServiceScope: String, CaseIterable, Identifiable {
         case .codex: return .codex
         case .claude: return .claude
         case .antigravity: return .antigravity
+        case .workbuddy: return .workbuddy
         case .builtIn: return nil
         }
     }
@@ -31,6 +34,7 @@ private enum AIServiceScope: String, CaseIterable, Identifiable {
         case .codex: return "terminal.fill"
         case .claude: return "bubble.left.and.text.bubble.right.fill"
         case .antigravity: return "sparkles"
+        case .workbuddy: return "desktopcomputer"
         case .builtIn: return "wand.and.stars"
         }
     }
@@ -40,6 +44,7 @@ private enum AIServiceScope: String, CaseIterable, Identifiable {
         case .codex: return AIVendorBrand.codex.tintColor
         case .claude: return AIVendorBrand.claude.tintColor
         case .antigravity: return AIVendorBrand.antigravity.tintColor
+        case .workbuddy: return AIVendorBrand.workbuddy.tintColor
         case .builtIn: return .purple
         }
     }
@@ -58,12 +63,15 @@ struct AIModelSettingsView: View {
     @StateObject private var viewModel = AIModelSwitcherViewModel.shared
     @StateObject private var codexAccountViewModel = CodexAccountViewModel.shared
     @StateObject private var geminiViewModel = GeminiAccountViewModel.shared
+    @StateObject private var workBuddyViewModel = WorkBuddyAccountViewModel.shared
     @StateObject private var usageViewModel = AIUsageViewModel()
     @State private var selectedScope: AIServiceScope = .codex
     @State private var editorDraft: EditorSheetState?
     @State private var showLibraryPicker = false
     @State private var deletingProfile: AIProviderProfile?
     @State private var toolsMenuHovered = false
+    @State private var toastMessage: String?
+    @State private var toastDismissTask: Task<Void, Never>?
 
     @AppStorage(ConfiguredAITranslationService.selectionKey) private var translationProviderID = ""
     @AppStorage(Constants.UserDefaultsKeys.translationServiceType) private var translationServiceType = TranslationServiceType.apple.rawValue
@@ -72,14 +80,20 @@ struct AIModelSettingsView: View {
     @AppStorage("textTools.aiProviderID") private var textToolsProviderID = ""
 
     private var selectedClient: AIClient {
-        selectedScope == .claude ? .claude : .codex
+        switch selectedScope {
+        case .claude: return .claude
+        case .antigravity: return .antigravity
+        case .workbuddy: return .workbuddy
+        default: return .codex
+        }
     }
 
     private func scopeCount(for scope: AIServiceScope) -> Int {
         switch scope {
         case .codex: return viewModel.profiles(for: .codex).count
         case .claude: return viewModel.profiles(for: .claude).count
-        case .antigravity: return geminiViewModel.profiles.count
+        case .antigravity: return geminiViewModel.profiles.count + viewModel.profiles(for: .antigravity).count
+        case .workbuddy: return workBuddyViewModel.profiles.count + viewModel.profiles(for: .workbuddy).count
         case .builtIn: return 0
         }
     }
@@ -92,8 +106,8 @@ struct AIModelSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(AIServiceScope.allCases) { scope in
@@ -102,7 +116,7 @@ struct AIModelSettingsView: View {
                             Button { selectedScope = scope } label: {
                                 HStack(spacing: 6) {
                                     if let brand = scope.brand {
-                                        AIVendorBrandIcon(brand: brand, size: 13)
+                                        AIVendorBrandIcon(brand: brand, size: 14)
                                     } else {
                                         Image(systemName: scope.systemImage)
                                             .font(.system(size: 11, weight: .semibold))
@@ -125,73 +139,13 @@ struct AIModelSettingsView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(FeatureSelectionStyle(selected: isSelected, horizontalPadding: 9))
+                            .buttonStyle(FeatureSelectionStyle(selected: isSelected, horizontalPadding: 10))
                         }
                     }
                     .padding(4)
                     .featureCardStyle()
                 }
-                .layoutPriority(1)
 
-                if selectedScope == .codex || selectedScope == .claude {
-                    Button {
-                        Task {
-                            async let official: Void = codexAccountViewModel.refreshAllAccountStatuses()
-                            await usageViewModel.refresh(viewModel.profiles)
-                            await official
-                        }
-                    } label: {
-                        Label(isRefreshingAny ? L10n.tr("刷新中…") : L10n.tr("刷新"), systemImage: "arrow.clockwise")
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(isRefreshingAny)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    Button {
-                        showLibraryPicker = true
-                    } label: {
-                        Label(L10n.tr("添加模型"), systemImage: "plus")
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-                    .fixedSize(horizontal: true, vertical: false)
-                } else if selectedScope == .antigravity {
-                    Button {
-                        Task { await geminiViewModel.refreshAllAccountStatuses() }
-                    } label: {
-                        Label(isRefreshingAny ? L10n.tr("刷新中…") : L10n.tr("刷新额度"), systemImage: "arrow.clockwise")
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(isRefreshingAny)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    Button {
-                        UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
-                        SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
-                    } label: {
-                        Label(L10n.tr("管理 Google 账号"), systemImage: "arrow.up.right")
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-                    .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    Button {
-                        UserDefaults.standard.set(AIAccountPlatform.customAPI.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
-                        SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
-                    } label: {
-                        Label(L10n.tr("管理供应商"), systemImage: "arrow.up.right")
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .fixedSize(horizontal: true, vertical: false)
-                }
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
 
@@ -199,13 +153,11 @@ struct AIModelSettingsView: View {
                 builtInCapabilitiesView
             } else if selectedScope == .antigravity {
                 antigravityClientView
+            } else if selectedScope == .workbuddy {
+                workBuddyClientView
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if let message = viewModel.statusMessage {
-                            statusBanner(message)
-                        }
-
                         officialAccountsClientSection
 
                         customProvidersSection
@@ -217,10 +169,32 @@ struct AIModelSettingsView: View {
                 .scrollIndicators(.hidden)
             }
         }
+        .overlay(alignment: .top) {
+            if let toastMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SettingsPalette.teal)
+                    Text(toastMessage)
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThickMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(FeaturePalette.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         .onAppear {
             codexAccountViewModel.refreshState()
             geminiViewModel.refreshState()
             geminiViewModel.refreshStatusesInBackground()
+        }
+        .onChange(of: viewModel.statusMessage) { _, message in
+            guard let message, !message.isEmpty else { return }
+            showSwitchToast(message)
+            viewModel.statusMessage = nil
         }
         .task { await usageViewModel.refresh(viewModel.profiles) }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
@@ -281,6 +255,20 @@ struct AIModelSettingsView: View {
         }
     }
 
+    private func showSwitchToast(_ message: String) {
+        toastDismissTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) {
+            toastMessage = message
+        }
+        toastDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.2)) {
+                toastMessage = nil
+            }
+        }
+    }
+
     private var deleteAlertBinding: Binding<Bool> {
         Binding(
             get: { deletingProfile != nil },
@@ -314,7 +302,7 @@ struct AIModelSettingsView: View {
         }
     }
 
-    private func statusBanner(_ message: String) -> some View {
+    private func statusBanner(_ message: String, dismissable: Bool = true) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle.fill")
                 .font(.system(size: 12))
@@ -324,16 +312,18 @@ struct AIModelSettingsView: View {
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
             Spacer(minLength: 8)
-            Button {
-                viewModel.statusMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+            if dismissable {
+                Button {
+                    viewModel.statusMessage = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("关闭提示"))
             }
-            .buttonStyle(.plain)
-            .help(L10n.tr("关闭提示"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -346,61 +336,67 @@ struct AIModelSettingsView: View {
 
     @ViewBuilder
     private var antigravityClientView: some View {
+        let hasActiveCustom = viewModel.activeID(for: .antigravity) != nil
+        let officialAccounts = geminiViewModel.profiles
+        let columns = [
+            GridItem(.flexible(minimum: 240), spacing: 12),
+            GridItem(.flexible(minimum: 240), spacing: 12),
+        ]
+
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(geminiViewModel.activeAccountID != nil ? SettingsPalette.teal : Color.secondary.opacity(0.4))
-                        .frame(width: 6, height: 6)
-                    if let active = geminiViewModel.activeProfile {
-                        Text(L10n.format("Antigravity 当前使用：%@", active.displayTitle))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(L10n.tr("尚未选择 Google 账号"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L10n.tr("去「供应商 → Google」管理 →")) {
-                        UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
-                        SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
-                    }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(SettingsPalette.accent)
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 4)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("Antigravity 官方账号"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
 
-                if let msg = geminiViewModel.statusMessage {
-                    statusBanner(msg)
-                }
-
-                if geminiViewModel.profiles.isEmpty {
-                    SettingsCard {
-                        HStack(spacing: 12) {
-                            AIVendorBadgeView(brand: .antigravity, size: 38)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.tr("还没有 Google / Antigravity 账号"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Text(L10n.tr("请在「供应商 → Google」中添加官方账号，即可在此一键切换账号与查看 Gemini 及 Codex/Claude 额度。"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
+                    if officialAccounts.isEmpty {
+                        SettingsCard {
+                            HStack(spacing: 12) {
+                                AIVendorBadgeView(brand: .antigravity, size: 38)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L10n.tr("还没有 Google / Antigravity 账号"))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                    Text(L10n.tr("请在「供应商 → Google」中添加官方账号，即可在此一键切换账号与查看 Gemini 及 Codex/Claude 额度。"))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(L10n.tr("前往添加")) {
+                                    UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+                                    SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
+                                }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
                             }
-                            Spacer()
-                            Button(L10n.tr("前往添加")) {
-                                UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
-                                SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
-                            }
-                            .buttonStyle(SettingsActionStyle(prominent: true))
+                            .padding(16)
                         }
-                        .padding(16)
-                    }
-                } else {
-                    ForEach(geminiViewModel.profiles) { account in
-                        antigravityAccountCard(account)
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(officialAccounts) { account in
+                                    AntigravityOfficialAccountCard(
+                                        account: account,
+                                        isActive: !hasActiveCustom && geminiViewModel.activeAccountID == account.id,
+                                        isSwitching: geminiViewModel.isSwitching,
+                                        onSwitch: {
+                                            Task {
+                                                let message = await geminiViewModel.switchAccount(id: account.id)
+                                                showSwitchToast(message)
+                                            }
+                                        },
+                                        onRelogin: {
+                                            Task {
+                                                let ok = await geminiViewModel.reloginAccount(id: account.id)
+                                                showSwitchToast(ok ? L10n.tr("已重新登录，额度已更新") : L10n.tr("重新登录未完成"))
+                                            }
+                                        }
+                                    )
+                            }
+                        }
                     }
                 }
+
+                customProvidersSection
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
             .padding(.top, 2)
@@ -409,115 +405,155 @@ struct AIModelSettingsView: View {
         .scrollIndicators(.hidden)
     }
 
-    private func antigravityAccountCard(_ account: GeminiAccountProfile) -> some View {
-        let isActive = geminiViewModel.activeAccountID == account.id
-        let buckets = account.status?.antigravityBuckets
-            ?? ((account.id == geminiViewModel.primaryQuotaAccountID) ? geminiViewModel.antigravityQuota?.buckets : nil)
-            ?? []
-        let geminiBuckets = buckets.filter { $0.groupName == "Gemini Models" }
-        let codexClaudeBuckets = buckets.filter { $0.groupName == "Claude and GPT models" }
-
-        return SettingsCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    AIVendorBadgeView(brand: .antigravity, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(account.title)
-                                .font(.system(size: 14, weight: .semibold))
-                            if let tier = account.tierBadgeText {
-                                Text(tier)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(SettingsPalette.accent)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
-                            }
-                            if isActive {
-                                Text(L10n.tr("使用中"))
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(SettingsPalette.teal)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
-                            }
-                        }
-                        Text(account.email)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-
-                    if !isActive {
-                        Button(L10n.tr("切换到此账号")) {
-                            Task { _ = await geminiViewModel.switchAccount(id: account.id) }
-                        }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-                        .disabled(geminiViewModel.isSwitching)
-                    }
-                }
-
-                if !geminiBuckets.isEmpty || !codexClaudeBuckets.isEmpty {
-                    if !geminiBuckets.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 5) {
-                                AIVendorBrandIcon(brand: .gemini, size: 12)
-                                Text(L10n.tr("Gemini 模型（5 小时 / 7 天）"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            HStack(spacing: 12) {
-                                ForEach(geminiBuckets) { bucket in
-                                    let title = bucket.window.lowercased() == "5h" ? L10n.tr("5 小时窗口") : L10n.tr("7 天额度")
-                                    AIUnifiedQuotaBarRow(
-                                        label: title,
-                                        percent: bucket.remainingPercent,
-                                        resetAt: bucket.resetAt,
-                                        isDisabled: bucket.isDisabled
-                                    )
-                                    .padding(11)
-                                    .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                            }
-                        }
-                    }
-
-                    if !codexClaudeBuckets.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 5) {
-                                AIVendorBrandIcon(brand: .claude, size: 12)
-                                Text(L10n.tr("Codex / Claude 模型（5 小时 / 7 天）"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            HStack(spacing: 12) {
-                                ForEach(codexClaudeBuckets) { bucket in
-                                    let title = bucket.window.lowercased() == "5h" ? L10n.tr("5 小时窗口") : L10n.tr("7 天额度")
-                                    AIUnifiedQuotaBarRow(
-                                        label: title,
-                                        percent: bucket.remainingPercent,
-                                        resetAt: bucket.resetAt,
-                                        isDisabled: bucket.isDisabled,
-                                        tint: SettingsPalette.teal
-                                    )
-                                    .padding(11)
-                                    .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Text(L10n.tr("点击右上角刷新按钮读取 Antigravity 实时额度"))
-                        .font(.system(size: 11.5))
+    @ViewBuilder
+    private var workBuddyClientView: some View {
+        let accounts = workBuddyViewModel.profiles
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("WorkBuddy 账号"))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    if accounts.isEmpty {
+                        SettingsCard {
+                            HStack(spacing: 12) {
+                                AIVendorBadgeView(brand: .workbuddy, size: 38)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L10n.tr("还没有 WorkBuddy 账号"))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                    Text(L10n.tr("请在「供应商 → WorkBuddy」中添加登录凭证，即可在此切换账号并开启每日自动签到。"))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(L10n.tr("前往添加")) {
+                                    UserDefaults.standard.set(AIAccountPlatform.workbuddy.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+                                    SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
+                                }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
+                            }
+                            .padding(16)
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.flexible(minimum: 240), spacing: 12), GridItem(.flexible(minimum: 240), spacing: 12)], spacing: 12) {
+                            ForEach(accounts) { account in
+                                let isActive = workBuddyViewModel.activeAccountID == account.id
+                                let subscription = account.quotaSnapshot?.subscriptionPackages.first
+                                let fixedRemaining = account.quotaSnapshot?.fixedRemainingCredits
+                                SettingsCard {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack(spacing: 10) {
+                                            if let raw = account.avatarURL, let url = URL(string: raw) {
+                                                AsyncImage(url: url) { phase in
+                                                    if case let .success(image) = phase {
+                                                        image
+                                                            .resizable()
+                                                            .scaledToFill()
+                                                            .frame(width: 34, height: 34)
+                                                            .clipShape(Circle())
+                                                    } else {
+                                                        AIVendorBadgeView(brand: .workbuddy, size: 34)
+                                                    }
+                                                }
+                                            } else {
+                                                AIVendorBadgeView(brand: .workbuddy, size: 34)
+                                            }
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(account.displayTitle)
+                                                    .font(.system(size: 13.5, weight: .semibold))
+                                                    .lineLimit(1)
+                                                if let status = account.checkinStatus {
+                                                    Text(status.todayCheckedIn
+                                                        ? L10n.format("今日已签 +%@ · 连签 %@ 天", String(status.todayCredit), String(status.streakDays))
+                                                        : L10n.format("今日待签到 · 连签 %@ 天", String(status.streakDays)))
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(status.todayCheckedIn ? SettingsPalette.teal : .secondary)
+                                                } else {
+                                                    Text(L10n.tr("已保存登录凭证"))
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Spacer(minLength: 6)
+                                            if isActive {
+                                                Text(L10n.tr("使用中"))
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(SettingsPalette.teal)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 4)
+                                                    .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
+                                            } else {
+                                                Text(L10n.tr("切换账号"))
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .foregroundStyle(SettingsPalette.accent)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 4)
+                                                    .background(SettingsPalette.accent.opacity(0.10), in: Capsule())
+                                            }
+                                        }
+
+                                        if subscription != nil || fixedRemaining != nil {
+                                            HStack(spacing: 10) {
+                                                if let subscription {
+                                                    HStack(spacing: 8) {
+                                                        AIUnifiedQuotaRingView(
+                                                            percent: subscription.remainingPercent,
+                                                            tint: subscription.remainingPercent <= 20 ? OneBoardColors.warning : SettingsPalette.accent,
+                                                            size: 32,
+                                                            lineWidth: 3.5
+                                                        )
+                                                        VStack(alignment: .leading, spacing: 1) {
+                                                            Text(subscription.packageName)
+                                                                .font(.system(size: 11.5, weight: .semibold))
+                                                                .lineLimit(1)
+                                                            Text(subscription.isUnlimited
+                                                                ? L10n.tr("无限额度")
+                                                                : L10n.format("剩余 %@ / %@", String(Int(subscription.remainingCapacity)), String(Int(subscription.totalCapacity))))
+                                                                .font(.system(size: 10.5))
+                                                                .foregroundStyle(.secondary)
+                                                        }
+                                                    }
+                                                }
+                                                if let fixedRemaining {
+                                                    Text(L10n.format("固定积分剩余 %@ 积分", String(Int(fixedRemaining))))
+                                                        .font(.system(size: 11, weight: .medium))
+                                                        .foregroundStyle(SettingsPalette.muted)
+                                                        .padding(.horizontal, 9)
+                                                        .padding(.vertical, 5)
+                                                        .background(Color.primary.opacity(0.04), in: Capsule())
+                                                }
+                                                Spacer(minLength: 0)
+                                            }
+                                        }
+                                    }
+                                    .padding(14)
+                                }
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius)
+                                        .strokeBorder(isActive ? SettingsPalette.teal.opacity(0.55) : .clear, lineWidth: 1.3)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    guard !isActive, !workBuddyViewModel.isSwitching else { return }
+                                    Task {
+                                        let message = await workBuddyViewModel.switchAccount(id: account.id)
+                                        showSwitchToast(message)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+
+                customProvidersSection
             }
-            .padding(16)
+            .padding(.horizontal, InterfaceMetrics.pageInset)
+            .padding(.top, 2)
+            .padding(.bottom, 28)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius)
-                .strokeBorder(isActive ? SettingsPalette.teal.opacity(0.45) : .clear, lineWidth: 1.2)
-        )
+        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder
@@ -527,23 +563,10 @@ struct AIModelSettingsView: View {
         }
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(L10n.format("%@ 官方账号", selectedScope.title))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(L10n.tr("去「供应商」管理 →")) {
-                    UserDefaults.standard.set(
-                        selectedClient == .codex ? AIAccountPlatform.codex.rawValue : AIAccountPlatform.claude.rawValue,
-                        forKey: AIAccountPlatform.selectedPlatformKey
-                    )
-                    SettingsWindowManager.shared.show(selectedTab: .aiAccounts)
-                }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(SettingsPalette.accent)
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 4)
+            Text(L10n.format("%@ 官方账号", selectedScope.title))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
 
             if selectedClient == .codex {
                 if codexAccountViewModel.profiles.isEmpty {
@@ -588,10 +611,10 @@ struct AIModelSettingsView: View {
         }()
 
         return SettingsCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    AIVendorBadgeView(brand: .codex, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    AIVendorBadgeView(brand: .codex, size: 38)
+                    VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(account.title)
                                 .font(.system(size: 14, weight: .semibold))
@@ -610,13 +633,13 @@ struct AIModelSettingsView: View {
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(SettingsPalette.teal)
                                     .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
+                                    .padding(.vertical, 2.5)
                                     .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
                             }
                         }
                         if let email = account.email, !email.isEmpty, email != account.title {
                             Text(email)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -652,7 +675,7 @@ struct AIModelSettingsView: View {
                                 percent: fiveHour.remainingPercent,
                                 resetAt: fiveHour.resetAt
                             )
-                            .padding(12)
+                            .padding(14)
                             .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         if let weekly = status.weekly {
@@ -661,7 +684,7 @@ struct AIModelSettingsView: View {
                                 percent: weekly.remainingPercent,
                                 resetAt: weekly.resetAt
                             )
-                            .padding(12)
+                            .padding(14)
                             .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
@@ -724,9 +747,6 @@ struct AIModelSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.format("尚未登录 %@ 官方账号", client == .codex ? "OpenAI / ChatGPT" : "Anthropic"))
                         .font(.system(size: 13.5, weight: .semibold))
-                    Text(L10n.tr("请在「供应商」页添加官方订阅账号，随后即可在此切换选用。"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(L10n.tr("去「供应商」登录")) {
@@ -756,6 +776,15 @@ struct AIModelSettingsView: View {
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.05), in: Capsule())
                 Spacer()
+                Button {
+                    showLibraryPicker = true
+                } label: {
+                    Label(L10n.tr("添加模型"), systemImage: "plus")
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 4)
 
@@ -823,6 +852,9 @@ struct AIModelSettingsView: View {
             if translationServiceType == TranslationServiceType.google.rawValue {
                 return ("Google 翻译", true)
             }
+            if translationServiceType == TranslationServiceType.deepL.rawValue {
+                return ("DeepL 翻译", true)
+            }
             return (L10n.tr("Apple 系统翻译"), false)
         }()
 
@@ -859,7 +891,8 @@ struct AIModelSettingsView: View {
                             selection: $translationProviderID,
                             engineOptions: [
                                 BuiltInEngineOption(id: TranslationServiceType.apple.rawValue, title: L10n.tr("Apple 系统翻译"), badgeText: L10n.tr("系统翻译")),
-                                BuiltInEngineOption(id: TranslationServiceType.google.rawValue, title: "Google 翻译", badgeText: "Google 翻译"),
+                                BuiltInEngineOption(id: TranslationServiceType.google.rawValue, title: "Google 翻译", badgeText: "Google"),
+                                BuiltInEngineOption(id: TranslationServiceType.deepL.rawValue, title: "DeepL 翻译", badgeText: "DeepL"),
                             ],
                             engineMode: $translationServiceType,
                             aiEngineModeValue: TranslationServiceType.deepSeek.rawValue
@@ -1150,7 +1183,7 @@ private struct AISupplierLibraryPickerSheet: View {
             list.append(contentsOf: loaded)
         }
         if group.presetID == "deepseek" || group.host.lowercased().contains("deepseek") {
-            for fallback in ["deepseek-chat", "deepseek-reasoner"] where !list.contains(fallback) {
+            for fallback in ["deepseek-flash", "deepseek-v4-pro"] where !list.contains(fallback) {
                 list.append(fallback)
             }
         }
@@ -1161,7 +1194,7 @@ private struct AISupplierLibraryPickerSheet: View {
     }
 
     private func supplierRow(_ group: AIModelSwitcherViewModel.ReusableAPISupplierGroup) -> some View {
-        let defaultModel = group.representative?.model ?? "deepseek-chat"
+        let defaultModel = group.representative?.model ?? "deepseek-flash"
         let models = availableModels(for: group, defaultModel: defaultModel)
         let selectedModel = modelOverrides[group.id] ?? models.first ?? defaultModel
         let isLoading = group.representative.map { usageViewModel.loadingModelProfileIDs.contains($0.id) } ?? false
@@ -1476,7 +1509,7 @@ struct AIProviderEditorView: View {
                                 }
                             ) {
                                 if discoveredModels.isEmpty {
-                                    TextField(L10n.tr("例如：deepseek-chat"), text: $model)
+                                    TextField(L10n.tr("例如：deepseek-flash"), text: $model)
                                 } else {
                                     AIModelComboBox(text: $model, models: discoveredModels).frame(minHeight: 24)
                                 }
@@ -1954,9 +1987,12 @@ struct AIProviderEditorView: View {
     }
 
     private var availableAPIFormats: [AIUpstreamAPIFormat] {
-        client == .claude
-            ? [.anthropic, .openAIChat, .openAIResponses, .geminiNative]
-            : [.openAIResponses, .openAIChat, .anthropic]
+        switch client {
+        case .claude: return [.anthropic, .openAIChat, .openAIResponses, .geminiNative]
+        case .antigravity: return [.geminiNative, .openAIChat]
+        case .codex: return [.openAIResponses, .openAIChat, .anthropic]
+        case .workbuddy: return [.openAIChat, .openAIResponses, .anthropic]
+        }
     }
 
     private var apiFormatPicker: some View {
@@ -2107,5 +2143,165 @@ struct AIProviderEditorView: View {
             guard let object = entry as? [String: Any] else { return nil }
             return (object["id"] as? String) ?? (object["name"] as? String)
         })).sorted()
+    }
+}
+
+private struct AntigravityOfficialAccountCard: View {
+    let account: GeminiAccountProfile
+    let isActive: Bool
+    let isSwitching: Bool
+    let onSwitch: () -> Void
+    let onRelogin: () -> Void
+
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 只展示该账号自己额度刷新时写入的分桶；不再回退到全局 CLI 快照，
+    /// 避免共享钥匙串串号时多个账号共用同一份额度。
+    private var buckets: [AntigravityQuotaBucket] {
+        account.status?.antigravityBuckets ?? []
+    }
+
+    var body: some View {
+        let geminiBuckets = buckets.filter { $0.groupName == "Gemini Models" }
+        let codexClaudeBuckets = buckets.filter { $0.groupName == "Claude and GPT models" }
+
+        return SettingsCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    AIVendorBadgeView(brand: .antigravity, size: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(account.primaryDisplayTitle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .lineLimit(1)
+                                .help(account.primaryDisplayTitle)
+                            if let tier = account.tierBadgeText {
+                                Text(tier)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            if isActive {
+                                Text(L10n.tr("使用中"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(SettingsPalette.teal)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
+                            } else {
+                                Text(L10n.tr("切换账号"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(SettingsPalette.accent.opacity(0.10), in: Capsule())
+                            }
+                            if account.agyHomePath != nil {
+                                Button {
+                                    onRelogin()
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(SettingsPalette.muted)
+                                        .frame(width: 24, height: 24)
+                                        .background(Color.primary.opacity(0.05), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isSwitching)
+                                .help(L10n.tr("重新登录此账号"))
+                            }
+                        }
+                        if !account.email.isEmpty,
+                           account.email.caseInsensitiveCompare(account.primaryDisplayTitle) != .orderedSame {
+                            Text(account.email)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                if !geminiBuckets.isEmpty || !codexClaudeBuckets.isEmpty {
+                    quotaSection(
+                        title: L10n.tr("Gemini 模型（5 小时 / 7 天）"),
+                        symbol: "sparkles",
+                        buckets: geminiBuckets,
+                        tint: SettingsPalette.accent
+                    )
+                    quotaSection(
+                        title: L10n.tr("Codex / Claude 模型（5 小时 / 7 天）"),
+                        symbol: "cpu",
+                        buckets: codexClaudeBuckets,
+                        tint: Color.purple
+                    )
+                } else if let error = account.statusError, !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(L10n.tr("暂无该账号的实时额度，请刷新"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius)
+                .strokeBorder(
+                    isActive ? SettingsPalette.teal.opacity(0.55)
+                        : (hovered ? SettingsPalette.accent.opacity(0.35) : .clear),
+                    lineWidth: isActive ? 1.3 : 1
+                )
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !isActive, !isSwitching else { return }
+            onSwitch()
+        }
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+    }
+
+    private func quotaSection(
+        title: String,
+        symbol: String,
+        buckets: [AntigravityQuotaBucket],
+        tint: Color = SettingsPalette.accent
+    ) -> some View {
+        Group {
+            if !buckets.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(tint)
+                        Text(title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
+                    HStack(spacing: 12) {
+                        ForEach(buckets) { bucket in
+                            let label = bucket.window.lowercased() == "5h" ? L10n.tr("5 小时") : L10n.tr("7 天")
+                            AIUnifiedQuotaBarRow(
+                                label: label,
+                                percent: bucket.remainingPercent,
+                                resetAt: bucket.resetAt,
+                                isDisabled: bucket.isDisabled,
+                                tint: bucket.isDisabled || bucket.remainingPercent == 0 ? .secondary : tint
+                            )
+                        }
+                    }
+                }
+                .padding(10)
+                .background(tint.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.12)))
+            }
+        }
     }
 }

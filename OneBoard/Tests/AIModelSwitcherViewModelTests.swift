@@ -168,6 +168,81 @@ final class AIModelSwitcherViewModelTests: XCTestCase {
         return (viewModel, store, current, target, lifecycle, events)
     }
 
+    func testAntigravityCustomSwitchStartsProxyAndMutuallyExcludesOfficial() async throws {
+        let suiteName = "AIModelSwitcherViewModelTests.agy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let events = AIModelSwitchEventLog()
+        let store = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude",
+            activeAntigravityKey: "agy"
+        )
+        let profile = AIProviderProfile(
+            client: .antigravity,
+            title: "DeepSeek",
+            baseURL: "https://api.deepseek.com",
+            model: "deepseek-chat",
+            apiFormat: .openAIChat
+        )
+        store.save(profile)
+        let writer = AIModelSwitchWriter(events: events)
+        let proxy = StubAntigravityProxy(events: events)
+        let viewModel = AIModelSwitcherViewModel(
+            store: store,
+            vault: AIModelSwitchSecretVault(secrets: [profile.id: "sk-test"]),
+            writer: writer,
+            proxyCoordinator: AIModelSwitchProxy(events: events),
+            applicationLifecycle: AIModelSwitchLifecycle(events: events, isRunning: false),
+            antigravityProxy: proxy
+        )
+
+        let message = await viewModel.switchProfile(id: profile.id)
+        XCTAssertTrue(message.contains("DeepSeek"))
+        XCTAssertEqual(events.values, ["agy.start", "agy.apply"])
+        XCTAssertEqual(store.activeID(for: .antigravity), profile.id)
+        XCTAssertEqual(store.activeID(for: .codex), nil)
+
+        // 切回官方账号时清空第三方选中态并停止代理。
+        viewModel.clearAntigravityCustomSelection()
+        XCTAssertNil(store.activeID(for: .antigravity))
+        XCTAssertTrue(events.values.contains("agy.stop"))
+        XCTAssertTrue(writer.clearedAntigravity)
+    }
+
+    func testAntigravityActiveIDPersistsSeparatelyFromCodexAndClaude() throws {
+        let suiteName = "AIProviderStoreTests.agy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude",
+            activeAntigravityKey: "agy"
+        )
+        let agyID = UUID()
+        let codexID = UUID()
+        store.setActiveID(agyID, for: .antigravity)
+        store.setActiveID(codexID, for: .codex)
+
+        XCTAssertEqual(store.activeID(for: .antigravity), agyID)
+        XCTAssertEqual(store.activeID(for: .codex), codexID)
+        XCTAssertNil(store.activeID(for: .claude))
+
+        let reloaded = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude",
+            activeAntigravityKey: "agy"
+        )
+        XCTAssertEqual(reloaded.activeID(for: .antigravity), agyID)
+    }
+
     func testCloneDraftGeneratesFreshIDAndClearsSourceIdentifier() throws {
         let context = try makeSwitchContext()
         var original = context.target
@@ -218,6 +293,7 @@ private final class AIModelSwitchSecretVault: AIProviderSecretVaulting {
 
 private final class AIModelSwitchWriter: AIModelConfigurationWriting {
     let events: AIModelSwitchEventLog
+    var clearedAntigravity = false
 
     init(events: AIModelSwitchEventLog) {
         self.events = events
@@ -228,6 +304,33 @@ private final class AIModelSwitchWriter: AIModelConfigurationWriting {
     }
 
     func restoreBackup(for client: AIClient) throws {}
+
+    func applyAntigravity(_ profile: AIProviderProfile, apiKey: String?, routing: AIProxyRouting?) throws {
+        events.values.append("agy.apply")
+    }
+
+    func clearAntigravityCustomModel() throws {
+        clearedAntigravity = true
+        events.values.append("agy.clear")
+    }
+}
+
+private final class StubAntigravityProxy: AntigravityProxyServing {
+    let events: AIModelSwitchEventLog
+
+    init(events: AIModelSwitchEventLog) {
+        self.events = events
+    }
+
+    @discardableResult
+    func start(profile: AIProviderProfile, apiKey: String) throws -> UInt16 {
+        events.values.append("agy.start")
+        return 15732
+    }
+
+    func stop() {
+        events.values.append("agy.stop")
+    }
 }
 
 private final class AIModelSwitchProxy: AIProxyCoordinating {

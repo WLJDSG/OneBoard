@@ -26,7 +26,7 @@ enum TranslationProviderPreset: String, CaseIterable, Identifiable {
     var model: String {
         switch self {
         case .custom: return ""
-        case .deepSeek: return "deepseek-chat"
+        case .deepSeek: return "deepseek-flash"
         case .openRouter: return "openai/gpt-4o-mini"
         case .siliconFlow: return "Qwen/Qwen2.5-7B-Instruct"
         }
@@ -34,35 +34,40 @@ enum TranslationProviderPreset: String, CaseIterable, Identifiable {
 }
 
 struct TranslationSettingsView: View {
-    @AppStorage(Constants.UserDefaultsKeys.translationServiceType) private var serviceType = TranslationServiceType.apple.rawValue
-    @AppStorage(ConfiguredAITranslationService.selectionKey) private var providerID = ""
     @AppStorage(Constants.UserDefaultsKeys.translationSourceLanguage) private var sourceLanguage = ""
     @AppStorage(Constants.UserDefaultsKeys.translationTargetLanguage) private var targetLanguage = "zh-Hans"
-    @ObservedObject private var providers = AIModelSwitcherViewModel.shared
+    @AppStorage(Constants.UserDefaultsKeys.ocrLanguage) private var ocrLanguage = "zh-Hans"
+
     var body: some View {
         SettingsForm {
             Section {
-                SettingsSegmentedPicker(
-                    title: L10n.tr("翻译引擎"),
-                    selection: $serviceType,
+                languagePicker(L10n.tr("翻译源语言"), selection: $sourceLanguage, auto: true)
+                languagePicker(L10n.tr("翻译目标语言"), selection: $targetLanguage, auto: false)
+                SettingsDropdownPicker(
+                    title: L10n.tr("OCR 识别语言"),
+                    selection: $ocrLanguage,
                     options: [
-                        SettingsPickerOption(TranslationServiceType.apple.rawValue, L10n.tr("系统翻译")),
-                        SettingsPickerOption(TranslationServiceType.google.rawValue, "Google"),
-                        SettingsPickerOption(TranslationServiceType.deepSeek.rawValue, L10n.tr("自定义 API")),
+                        SettingsPickerOption("zh-Hans", L10n.tr("中文（简体）")),
+                        SettingsPickerOption("zh-Hant", L10n.tr("中文（繁体）")),
+                        SettingsPickerOption("en-US", L10n.tr("英文")),
+                        SettingsPickerOption("ja-JP", L10n.tr("日文")),
                     ]
                 )
-            } header: { Text(L10n.tr("翻译引擎")) }
-            if serviceType == TranslationServiceType.deepSeek.rawValue || serviceType == "third_party" {
-                Section {
-                    AIConfiguredModelPicker(selection: $providerID)
-                } header: { Text(L10n.tr("自定义 API")) }
-            }
+            } header: { Text(L10n.tr("语言偏好")) }
+
             Section {
-                languagePicker(L10n.tr("源语言"), selection: $sourceLanguage, auto: true)
-                languagePicker(L10n.tr("目标语言"), selection: $targetLanguage, auto: false)
-            } header: { Text(L10n.tr("翻译语言")) }
+                HStack {
+                    Text(L10n.tr("翻译与 OCR 模型"))
+                        .font(.system(size: 13))
+                    Spacer()
+                    Button(L10n.tr("前往「OneBoard 内置」配置 →")) {
+                        SettingsWindowManager.shared.show(selectedTab: .aiModels)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(SettingsPalette.accent)
+                }
+            } header: { Text(L10n.tr("引擎与模型")) }
         }
-        .onAppear { providers.reload() }
     }
     private func languagePicker(_ title: String, selection: Binding<String>, auto: Bool) -> some View {
         var options: [SettingsPickerOption<String>] = []

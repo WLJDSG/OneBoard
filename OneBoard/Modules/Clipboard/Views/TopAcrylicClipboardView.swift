@@ -688,13 +688,13 @@ private struct RopeClipboardNode: View {
                         Image(nsImage: img)
                             .resizable()
                             .scaledToFill()
-                            .frame(height: 70)
-                            .frame(maxWidth: .infinity)
+                            .frame(width: 196, height: 70)
+                            .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     } else {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.primary.opacity(0.06))
-                            .frame(height: 70)
+                            .frame(width: 196, height: 70)
                     }
                 } else {
                     Text(entry.plainText ?? entry.previewText)
@@ -716,7 +716,8 @@ private struct RopeClipboardNode: View {
             .onTapGesture(count: 1, perform: onSelect)
         }
         .padding(10)
-        .frame(height: 142)
+        .frame(width: 216, height: 142)
+        .clipped()
         .background(
             AcrylicVisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
                 .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.46))

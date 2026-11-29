@@ -4,31 +4,49 @@ import Foundation
 final class GeminiAccountService {
     private let store: GeminiAccountStore
     private let vault: GeminiCredentialVaulting
+    private let antigravityTokenVault: AntigravityTokenVaulting
     private let cliFile: GeminiCLICredentialFileHandling
     private let statusProvider: GeminiAccountStatusProviding
     private let now: () -> Date
+    private let modelConfigWriter: AIModelConfigurationWriting
+    private let antigravityLifecycle: DesktopApplicationLifecycleControlling?
+    private let antigravityCLI: AntigravityCLIProviding
 
     init(
         store: GeminiAccountStore = .shared,
         vault: GeminiCredentialVaulting = SQLiteGeminiCredentialVault(),
+        antigravityTokenVault: AntigravityTokenVaulting = SQLiteAntigravityTokenVault(),
         cliFile: GeminiCLICredentialFileHandling = GeminiCLICredentialFile(),
         statusProvider: GeminiAccountStatusProviding = GeminiAccountStatusService(),
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        modelConfigWriter: AIModelConfigurationWriting = AIModelConfigurationWriter(),
+        antigravityLifecycle: DesktopApplicationLifecycleControlling? = nil,
+        antigravityCLI: AntigravityCLIProviding = AntigravityCLIService()
     ) {
         self.store = store
         self.vault = vault
+        self.antigravityTokenVault = antigravityTokenVault
         self.cliFile = cliFile
         self.statusProvider = statusProvider
         self.now = now
+        self.modelConfigWriter = modelConfigWriter
+        self.antigravityLifecycle = antigravityLifecycle
+        self.antigravityCLI = antigravityCLI
     }
 
     var profiles: [GeminiAccountProfile] { store.profiles }
     var hasLocalCLICredentials: Bool { cliFile.exists }
 
     var activeAccountID: UUID? {
+        // 已选中的 Antigravity 隔离账号优先，避免被本机 Gemini CLI 凭据库反向覆盖。
+        if let stored = store.activeAccountID,
+           let storedProfile = profiles.first(where: { $0.id == stored }),
+           storedProfile.agyHomePath != nil {
+            return stored
+        }
         if let local = try? cliFile.read(),
            let localEmail = local.emailFromIDToken?.lowercased(),
-           let matched = profiles.first(where: { $0.email.lowercased() == localEmail }) {
+           let matched = profiles.first(where: { $0.agyHomePath == nil && $0.email.lowercased() == localEmail }) {
             return matched.id
         }
         return store.activeAccountID
@@ -114,6 +132,10 @@ final class GeminiAccountService {
         guard var profile = profiles.first(where: { $0.id == id }) else {
             throw GeminiAccountError.accountNotFound
         }
+        if profile.agyHomePath != nil {
+            try await switchAntigravityAccount(profile)
+            return
+        }
         var credential = try vault.load(for: id)
         let prepared = try await statusProvider.prepareCredential(credential)
         if prepared != credential {
@@ -124,6 +146,51 @@ final class GeminiAccountService {
         }
         try cliFile.replace(with: credential)
         store.activeAccountID = id
+    }
+
+    /// 参考 Codex 切换流程：备份当前凭据、关闭 Antigravity 客户端、原子替换本机 `antigravity-oauth-token` 并按需重启。
+    private func switchAntigravityAccount(_ target: GeminiAccountProfile) async throws {
+        let targetToken = (try? antigravityTokenVault.load(for: target.id))
+            ?? AntigravityCLIService.readOAuthTokenData(homeDirectory: target.agyHomePath)
+
+        if let currentID = store.activeAccountID,
+           currentID != target.id,
+           let currentLocalToken = AntigravityCLIService.readOAuthTokenData(homeDirectory: nil) {
+            try? antigravityTokenVault.save(currentLocalToken, for: currentID)
+        }
+
+        let lifecycle: DesktopApplicationLifecycleControlling?
+        if let injected = antigravityLifecycle {
+            lifecycle = injected
+        } else if NSClassFromString("XCTestCase") != nil {
+            lifecycle = nil
+        } else {
+            lifecycle = SystemDesktopApplicationLifecycleController(
+                bundleIdentifier: Constants.antigravityDesktopBundleIdentifier,
+                displayName: "Antigravity"
+            )
+        }
+        let wasRunning = lifecycle?.isRunning ?? false
+        if wasRunning {
+            try await lifecycle?.closeAndWait()
+        }
+
+        // 必须在重启 Antigravity 之前覆写系统钥匙串 token，否则重启后仍会读取旧账号登录态。
+        if let homePath = target.agyHomePath, !homePath.isEmpty {
+            _ = antigravityCLI.activateAccountToken(homeDirectory: homePath)
+        }
+
+        if let targetToken {
+            try? antigravityTokenVault.save(targetToken, for: target.id)
+            try AntigravityCLIService.writeOAuthTokenData(targetToken, homeDirectory: nil)
+        }
+
+        try? modelConfigWriter.clearAntigravityCustomModel()
+        store.activeAccountID = target.id
+
+        if wasRunning {
+            try? await lifecycle?.launch()
+        }
     }
 
     @discardableResult
@@ -192,26 +259,56 @@ final class GeminiAccountService {
             fetchedAt: snapshot.fetchedAt,
             antigravityBuckets: snapshot.buckets
         )
-        if var existing = profiles.first(where: { $0.id == id }) {
-            existing.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            existing.agyHomePath = GeminiAccountProfile.cleanPreservingEmpty(agyHomePath)
+        let resolvedEmail = GeminiAccountProfile.clean(snapshot.accountEmail) ?? ""
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let matchedByID = profiles.first(where: { $0.id == id })
+        let matchedByEmail = !resolvedEmail.isEmpty
+            ? profiles.first(where: { !$0.email.isEmpty && $0.email.caseInsensitiveCompare(resolvedEmail) == .orderedSame })
+            : nil
+        if var existing = matchedByID ?? matchedByEmail {
+            let matchedViaEmail = matchedByID == nil
+            // 按 id 命中已有账号时只补空邮箱，不覆盖；按邮箱去重命中时保留原账号并同步新凭据。
+            if existing.email.isEmpty, !resolvedEmail.isEmpty {
+                existing.email = resolvedEmail
+                if Self.isPlaceholderTitle(existing.title) {
+                    existing.title = resolvedEmail
+                }
+            } else if !trimmedTitle.isEmpty, Self.isPlaceholderTitle(existing.title) {
+                existing.title = trimmedTitle
+            }
+            if matchedViaEmail, let existingHome = existing.agyHomePath, !existingHome.isEmpty, !agyHomePath.isEmpty, existingHome != agyHomePath {
+                if let newKeychainToken = AntigravityCLIService.readKeychainToken(homeDirectory: agyHomePath) {
+                    try? AntigravityCLIService.writeKeychainToken(newKeychainToken, homeDirectory: existingHome)
+                }
+            } else {
+                existing.agyHomePath = GeminiAccountProfile.cleanPreservingEmpty(agyHomePath)
+            }
             existing.status = status
             existing.statusError = nil
             existing.updatedAt = now()
             store.update(existing)
+            if let tokenData = AntigravityCLIService.readOAuthTokenData(homeDirectory: agyHomePath.isEmpty ? nil : agyHomePath) {
+                try? antigravityTokenVault.save(tokenData, for: existing.id)
+            }
             store.activeAccountID = existing.id
             return existing
         }
+
+        let effectiveTitle = !resolvedEmail.isEmpty ? resolvedEmail : (trimmedTitle.isEmpty ? "Gemini" : trimmedTitle)
         let profile = GeminiAccountProfile(
             id: id,
-            title: title,
-            email: "",
+            title: effectiveTitle,
+            email: resolvedEmail,
             status: status,
             agyHomePath: agyHomePath,
             createdAt: now(),
             updatedAt: now()
         )
         store.add(profile)
+        if let tokenData = AntigravityCLIService.readOAuthTokenData(homeDirectory: agyHomePath.isEmpty ? nil : agyHomePath) {
+            try? antigravityTokenVault.save(tokenData, for: profile.id)
+        }
         store.activeAccountID = profile.id
         return profile
     }
@@ -223,6 +320,15 @@ final class GeminiAccountService {
     ) {
         guard var profile = profiles.first(where: { $0.id == id }) else { return }
         if let snapshot {
+            // 只补空邮箱，绝不覆盖已有邮箱：CLI 经共享钥匙串返回的邮箱可能属于另一个账号，
+            // 覆盖会掩盖串号，让 A 的额度显示在 B 的名下。
+            if profile.email.isEmpty,
+               let resolvedEmail = GeminiAccountProfile.clean(snapshot.accountEmail) {
+                profile.email = resolvedEmail
+                if Self.isPlaceholderTitle(profile.title) {
+                    profile.title = resolvedEmail
+                }
+            }
             profile.status = GeminiAccountStatusSnapshot(
                 buckets: [],
                 tierID: profile.status?.tierID,
@@ -238,6 +344,10 @@ final class GeminiAccountService {
         store.update(profile)
     }
 
+    private static func isPlaceholderTitle(_ title: String) -> Bool {
+        GeminiAccountProfile.isPlaceholderTitle(title)
+    }
+
     func deleteAccount(id: UUID) throws {
         guard let profile = profiles.first(where: { $0.id == id }) else {
             throw GeminiAccountError.accountNotFound
@@ -246,6 +356,7 @@ final class GeminiAccountService {
             try? FileManager.default.removeItem(atPath: agyHomePath)
         }
         try? vault.delete(for: id)
+        try? antigravityTokenVault.delete(for: id)
         store.delete(id: id)
         if store.profiles.isEmpty {
             store.antigravityQuota = nil

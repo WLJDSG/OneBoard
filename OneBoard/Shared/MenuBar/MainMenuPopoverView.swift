@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum MainMenuPopoverLayout {
-    static let size = CGSize(width: 310, height: 400)
+    static let size = CGSize(width: 310, height: 336)
 }
 
 /// 菜单栏主图标点击弹出的精致浮窗菜单。
@@ -33,24 +33,6 @@ struct MainMenuPopoverView: View {
                     isActive: submenu.activeLevel2 == .desktopNewFile
                 ) { anchor in
                     MenuBarManager.shared.popupDesktopNewFileMenu(from: anchor)
-                }
-
-                SubmenuTriggerRow(
-                    title: L10n.tr("AI 模型"),
-                    icon: "point.3.connected.trianglepath.dotted",
-                    detail: nil,
-                    isActive: submenu.activeLevel2 == .aiModels
-                ) { anchor in
-                    MenuBarManager.shared.popupAIModelMenu(from: anchor)
-                }
-
-                SubmenuTriggerRow(
-                    title: L10n.tr("账号管理"),
-                    icon: "person.2",
-                    detail: nil,
-                    isActive: submenu.activeLevel2 == .accounts
-                ) { anchor in
-                    MenuBarManager.shared.popupAccountMenu(from: anchor)
                 }
 
                 PopoverActionRow(

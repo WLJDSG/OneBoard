@@ -9,6 +9,8 @@ final class AIProviderStore: @unchecked Sendable {
     private let profilesKey: String
     private let activeCodexKey: String
     private let activeClaudeKey: String
+    private let activeAntigravityKey: String
+    private let activeWorkBuddyKey: String
     private let lock = NSLock()
 
     init(repository: PrivateDataRepository, legacyDefaults: UserDefaults = .standard) {
@@ -18,13 +20,17 @@ final class AIProviderStore: @unchecked Sendable {
         profilesKey = Constants.UserDefaultsKeys.aiProviderProfiles
         activeCodexKey = Constants.UserDefaultsKeys.activeCodexProviderID
         activeClaudeKey = Constants.UserDefaultsKeys.activeClaudeProviderID
+        activeAntigravityKey = Constants.UserDefaultsKeys.activeAntigravityProviderID
+        activeWorkBuddyKey = Constants.UserDefaultsKeys.activeWorkBuddyProviderID
     }
 
     init(
         defaults: UserDefaults = .standard,
         profilesKey: String = Constants.UserDefaultsKeys.aiProviderProfiles,
         activeCodexKey: String = Constants.UserDefaultsKeys.activeCodexProviderID,
-        activeClaudeKey: String = Constants.UserDefaultsKeys.activeClaudeProviderID
+        activeClaudeKey: String = Constants.UserDefaultsKeys.activeClaudeProviderID,
+        activeAntigravityKey: String = Constants.UserDefaultsKeys.activeAntigravityProviderID,
+        activeWorkBuddyKey: String = Constants.UserDefaultsKeys.activeWorkBuddyProviderID
     ) {
         self.defaults = defaults
         legacyDefaults = defaults
@@ -32,6 +38,8 @@ final class AIProviderStore: @unchecked Sendable {
         self.profilesKey = profilesKey
         self.activeCodexKey = activeCodexKey
         self.activeClaudeKey = activeClaudeKey
+        self.activeAntigravityKey = activeAntigravityKey
+        self.activeWorkBuddyKey = activeWorkBuddyKey
     }
 
     var profiles: [AIProviderProfile] {
@@ -90,7 +98,12 @@ final class AIProviderStore: @unchecked Sendable {
     }
 
     private func activeKey(for client: AIClient) -> String {
-        client == .codex ? activeCodexKey : activeClaudeKey
+        switch client {
+        case .codex: return activeCodexKey
+        case .claude: return activeClaudeKey
+        case .antigravity: return activeAntigravityKey
+        case .workbuddy: return activeWorkBuddyKey
+        }
     }
 
     private func loadProfiles() -> [AIProviderProfile] {
@@ -123,7 +136,7 @@ final class AIProviderStore: @unchecked Sendable {
             if let profiles = legacyDefaults.data(forKey: profilesKey) {
                 try repository.saveState(profiles, key: profilesKey)
             }
-            for key in [activeCodexKey, activeClaudeKey] {
+            for key in [activeCodexKey, activeClaudeKey, activeAntigravityKey] {
                 if let value = legacyDefaults.string(forKey: key) {
                     try repository.saveState(Data(value.utf8), key: key)
                 }

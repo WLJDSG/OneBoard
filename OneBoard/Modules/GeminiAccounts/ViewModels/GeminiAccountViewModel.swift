@@ -44,7 +44,7 @@ final class GeminiAccountViewModel: ObservableObject {
         antigravityAccountsRoot: (() -> URL)? = nil,
         startsAutomaticStatusRefresh: Bool = false
     ) {
-        self.service = service ?? GeminiAccountService()
+        self.service = service ?? GeminiAccountService(store: store, antigravityCLI: antigravityCLI)
         self.oauthAuthorizer = oauthAuthorizer ?? SystemGeminiOAuthAuthorizer()
         self.browserOpener = browserOpener ?? SystemGeminiOAuthBrowserOpener()
         self.antigravityCLI = antigravityCLI
@@ -130,9 +130,16 @@ final class GeminiAccountViewModel: ObservableObject {
             refreshState()
         }
         do {
+            let target = service.profiles.first(where: { $0.id == id })
+            let isAntigravity = target?.agyHomePath != nil
             try await service.switchAccount(id: id)
-            let title = service.profiles.first(where: { $0.id == id })?.title ?? ""
-            let message = L10n.format("已切换本机 Gemini CLI 凭据为 %@", title)
+            if isAntigravity {
+                AIModelSwitcherViewModel.shared.clearAntigravityCustomSelection()
+            }
+            let title = service.profiles.first(where: { $0.id == id })?.displayTitle ?? ""
+            let message = isAntigravity
+                ? L10n.format("已切换为 %@", title)
+                : L10n.format("已切换本机 Gemini CLI 凭据为 %@", title)
             statusMessage = message
             return message
         } catch {
@@ -264,20 +271,27 @@ final class GeminiAccountViewModel: ObservableObject {
         antigravityStatusError = nil
         defer { isLoggingInAntigravityCLI = false }
         do {
-            let snapshot = try await antigravityCLI.loginWithBrowser(homeDirectory: accountDir.path) { [weak self] url in
+            let snapshot = try await antigravityCLI.loginWithBrowser(
+                homeDirectory: accountDir.path,
+                clearKeychainBeforeLogin: true
+            ) { [weak self] url in
                 Task { @MainActor [weak self] in
                     self?.antigravityAuthorizationURL = url
                 }
             }
-            let defaultTitle = profiles.isEmpty
+            let fallbackTitle = profiles.isEmpty
                 ? "Gemini"
                 : L10n.format("Gemini 账号 %@", String(describing: profiles.count + 1))
+            let defaultTitle = GeminiAccountProfile.clean(snapshot.accountEmail) ?? fallbackTitle
             let profile = service.saveAntigravityAccount(
                 id: accountID,
                 title: defaultTitle,
                 agyHomePath: accountDir.path,
                 snapshot: snapshot
             )
+            if profile.id != accountID {
+                try? FileManager.default.removeItem(at: accountDir)
+            }
             lastAuthorizedAccountID = profile.id
             antigravityAuthRequired = false
             antigravityAuthorizationURL = nil
@@ -317,7 +331,8 @@ final class GeminiAccountViewModel: ObservableObject {
             let existing = profiles.first { $0.agyHomePath == "" }
             let profile = service.saveAntigravityAccount(
                 id: existing?.id ?? UUID(),
-                title: existing?.title ?? L10n.tr("本机 Antigravity"),
+                title: GeminiAccountProfile.clean(snapshot.accountEmail)
+                    ?? existing?.title ?? L10n.tr("本机 Antigravity"),
                 agyHomePath: "",
                 snapshot: snapshot
             )
@@ -357,7 +372,10 @@ final class GeminiAccountViewModel: ObservableObject {
         defer { isLoggingInAntigravityCLI = false }
         do {
             let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
-            let snapshot = try await antigravityCLI.loginWithBrowser(homeDirectory: resolvedHome) { [weak self] url in
+            let snapshot = try await antigravityCLI.loginWithBrowser(
+                homeDirectory: resolvedHome,
+                clearKeychainBeforeLogin: true
+            ) { [weak self] url in
                 Task { @MainActor [weak self] in
                     self?.antigravityAuthorizationURL = url
                 }
@@ -441,7 +459,31 @@ final class GeminiAccountViewModel: ObservableObject {
            let agyHomePath = profile.agyHomePath {
             do {
                 let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
-                let snapshot = try await antigravityCLI.fetchUsage(homeDirectory: resolvedHome)
+                var snapshot = try await antigravityCLI.fetchUsage(homeDirectory: resolvedHome)
+                // 身份校验：AGY CLI 从共享系统钥匙串读取登录态，可能返回另一个账号的额度。
+                // 若快照邮箱与目标账号不符，拒绝把这份串号额度写入该账号，并给出明确提示。
+                if let returnedEmail = GeminiAccountProfile.clean(snapshot.accountEmail),
+                   !profile.email.isEmpty,
+                   returnedEmail.caseInsensitiveCompare(profile.email) != .orderedSame {
+                    service.updateAntigravityAccountStatus(
+                        id: id,
+                        snapshot: nil,
+                        error: L10n.format(
+                            "登录账号不符：读取到的是 %@，而此账号是 %@。AGY CLI 使用共享系统钥匙串，请改用该账号自身的隔离凭据重新登录，或删除后重新添加。",
+                            returnedEmail,
+                            profile.email
+                        )
+                    )
+                    return
+                }
+                // 目标账号尚无邮箱时，用 CLI 返回的邮箱补全（仅补空，不覆盖）。
+                if profile.email.isEmpty, let returnedEmail = GeminiAccountProfile.clean(snapshot.accountEmail) {
+                    snapshot = AntigravityQuotaSnapshot(
+                        buckets: snapshot.buckets,
+                        fetchedAt: snapshot.fetchedAt,
+                        accountEmail: returnedEmail
+                    )
+                }
                 service.updateAntigravityAccountStatus(id: id, snapshot: snapshot, error: nil)
                 antigravityAuthRequired = false
                 antigravityStatusError = nil
@@ -483,11 +525,13 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     private func runAccountStatusRefreshLoop() async {
+        // 启动时不立即拉起外部 CLI，避免启动弹框或拉起浏览器；仅在定期后台周期刷新。
         while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(900))
+            guard !Task.isCancelled else { break }
             if !profiles.isEmpty {
                 await refreshAllAccountStatuses()
             }
-            try? await Task.sleep(for: .seconds(900))
         }
     }
 

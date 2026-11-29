@@ -9,6 +9,11 @@
 - 自有代码按功能命名，保留第三方源码版权与 LICENSE，以及必要的外部协议、历史存储键和模块标识。
 - 可逆且已授权的常规选择自行推进；无法确定的业务语义、数据安全或外部影响只暂停相关步骤。禁止把卸载或清空配置作为常规验证前置。
 - 修改本项目 UI 或页面布局前，先提供效果图（优先交互式预览）供用户确认，且生成后直接内联展示（如 `<agent-embed>`）或立即打开呈现给用户，无需用户手动点开；用户不确定视觉或布局方向时，主动给出多个方案效果图供选择，确认后再改动源码。
+- **UI 图标与组件优先查库复用**：遇到图标或 UI 组件设计需求时，先从下表开源图标库与组件库中检索设计规范、动效或 SVG 资源（详细笔记见 `.workbuddy/memory/ui-libraries-and-icons.md`），仅在无合适方案时再自行绘制或实现（引入外部 SwiftPM 依赖仍需先确认）：
+  - **AI 品牌图标**：`Lobe Icons`（`github.com/lobehub/lobe-icons`，OpenAI/Claude/Gemini/DeepSeek 等矢量 SVG）
+  - **通用矢量图标**：`Hugeicons`（`hugeicons.com/icons`）、`Phosphor Icons`（`phosphoricons.com`）、`Lucide`（`lucide.dev`）、`Remix Icon`（`remixicon.com`）、`Tabler Icons`（`tabler.io/icons`）
+  - **SwiftUI / macOS 组件与动效**：`Pow`（`github.com/EmergeTools/Pow`，微交互/转场动效）、`SwiftUIX`（`github.com/SwiftUIX/SwiftUIX`，macOS 扩展组件）
+  - **Agent / 仪表盘设计参考**：`HeroUI`（`heroui.com`）、`beUI`（`beui.dev`）、`BoardUI`（`boardui.com`）、`shadcn/ui`（`ui.shadcn.com`）、`Watermelon UI`（`ui.watermelon.sh`）
 
 ## Git 远程与推送授权
 

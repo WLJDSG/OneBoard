@@ -140,6 +140,74 @@ enum TranslationServiceError: LocalizedError {
     }
 }
 
+/// DeepL 网页免 Key 翻译（JSON-RPC，与 Google 网页翻译同为免配置体验）。
+struct DeepLTranslationService: TranslationServiceProtocol {
+    static let apiKeyDefaultsKey = "deepl_translation_api_key"
+    var session: URLSession = .shared
+
+    func translate(_ text: String, from sourceLanguage: String?, to targetLanguage: String) async throws -> String {
+        guard let url = URL(string: "https://www2.deepl.com/jsonrpc") else {
+            throw TranslationServiceError.translationFailed(L10n.tr("DeepL 接口地址无效"))
+        }
+        let id = Int.random(in: 10_000_000...99_999_999)
+        let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+        let src = sourceLanguage.flatMap { $0.isEmpty || $0 == "auto" ? nil : Self.deepLLangCode($0) } ?? "auto"
+        let dst = Self.deepLLangCode(targetLanguage)
+        let body: [String: Any] = [
+            "jsonrpc": "2.0",
+            "method": "LMT_handle_texts",
+            "id": id,
+            "params": [
+                "texts": [["text": text, "requestAlternatives": 0]],
+                "splitting": "newlines",
+                "lang": [
+                    "source_lang_user_selected": src,
+                    "target_lang": dst,
+                ],
+                "timestamp": timestamp,
+            ],
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("https://www.deepl.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw TranslationServiceError.translationFailed(L10n.tr("DeepL 响应无效"))
+        }
+        if http.statusCode == 429 {
+            throw TranslationServiceError.translationFailed(L10n.tr("DeepL 免费接口请求过于频繁，请稍后再试"))
+        }
+        guard (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let texts = result["texts"] as? [[String: Any]],
+              let translated = texts.first?["text"] as? String else {
+            throw TranslationServiceError.translationFailed("DeepL 请求失败（HTTP \(http.statusCode)）")
+        }
+        return translated
+    }
+
+    private static func deepLLangCode(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasPrefix("zh") { return "ZH" }
+        if lower.hasPrefix("en") { return "EN" }
+        if lower.hasPrefix("ja") { return "JA" }
+        if lower.hasPrefix("ko") { return "KO" }
+        if lower.hasPrefix("fr") { return "FR" }
+        if lower.hasPrefix("de") { return "DE" }
+        if lower.hasPrefix("es") { return "ES" }
+        return raw.uppercased()
+    }
+}
+
 /// 翻译服务工厂
 enum TranslationServiceFactory {
     static func create(type: TranslationServiceType = .current()) -> TranslationServiceProtocol {
@@ -148,6 +216,8 @@ enum TranslationServiceFactory {
             return AppleTranslationService()
         case .google:
             return GoogleTranslationService()
+        case .deepL:
+            return DeepLTranslationService()
         case .deepSeek:
             return ConfiguredAISelectionService()
         }

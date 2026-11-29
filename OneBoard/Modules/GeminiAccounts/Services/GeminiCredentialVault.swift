@@ -88,3 +88,31 @@ final class GeminiCLICredentialFile: GeminiCLICredentialFileHandling {
         }
     }
 }
+
+protocol AntigravityTokenVaulting {
+    func save(_ tokenData: Data, for accountID: UUID) throws
+    func load(for accountID: UUID) throws -> Data?
+    func delete(for accountID: UUID) throws
+}
+
+/// 将 Antigravity OAuth token 文件（`antigravity-oauth-token`）统一存入 OneBoard SQLite。
+struct SQLiteAntigravityTokenVault: AntigravityTokenVaulting {
+    private let repository: PrivateDataRepository
+    private let namespace = "antigravity_oauth_token"
+
+    init(repository: PrivateDataRepository = .shared) {
+        self.repository = repository
+    }
+
+    func save(_ tokenData: Data, for accountID: UUID) throws {
+        try repository.save(tokenData, namespace: namespace, recordID: accountID.uuidString)
+    }
+
+    func load(for accountID: UUID) throws -> Data? {
+        try repository.load(namespace: namespace, recordID: accountID.uuidString)
+    }
+
+    func delete(for accountID: UUID) throws {
+        try repository.delete(namespace: namespace, recordID: accountID.uuidString)
+    }
+}

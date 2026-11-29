@@ -28,6 +28,12 @@ struct ConfiguredAISelectionService: TranslationServiceProtocol {
         switch target {
         case let .codex(accountID, _):
             return hasCodexCLI() && codexAccounts.contains { $0.id == accountID && $0.accountID != nil }
+        case let .gemini(accountID, _):
+            return GeminiAccountStore.shared.profiles.contains { $0.id == accountID }
+        case let .claudeOfficial(profileID, _):
+            return profiles.contains { $0.id == profileID && $0.kind == .official && $0.client == .claude }
+        case let .workbuddy(accountID, _):
+            return WorkBuddyAccountStore.shared.profiles.contains { $0.id == accountID }
         case let .providerModel(profileID, _), let .legacyProfile(profileID):
             return profiles.contains { $0.id == profileID && $0.kind == .custom }
         case let .deepSeekModel(accountID, _):
@@ -46,6 +52,15 @@ struct ConfiguredAISelectionService: TranslationServiceProtocol {
         case let .codex(accountID, model):
             guard let account = codexAccounts.first(where: { $0.id == accountID }) else { return nil }
             return (account.title, model)
+        case let .gemini(accountID, model):
+            guard let account = GeminiAccountStore.shared.profiles.first(where: { $0.id == accountID }) else { return nil }
+            return (account.primaryDisplayTitle, model)
+        case let .claudeOfficial(profileID, model):
+            guard let profile = profiles.first(where: { $0.id == profileID }) else { return nil }
+            return (profile.title, model)
+        case let .workbuddy(accountID, model):
+            guard let account = WorkBuddyAccountStore.shared.profiles.first(where: { $0.id == accountID }) else { return nil }
+            return (account.displayTitle, model)
         case let .providerModel(profileID, model):
             guard let profile = profiles.first(where: { $0.id == profileID }) else { return nil }
             return (profile.title, model)

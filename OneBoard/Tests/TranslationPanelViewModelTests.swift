@@ -75,7 +75,7 @@ final class TranslationPanelViewModelTests: XCTestCase {
                 switch serviceType {
                 case .apple:
                     return appleService
-                case .google:
+                case .google, .deepL:
                     return googleService
                 case .deepSeek:
                     return deepSeekService

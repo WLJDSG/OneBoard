@@ -1,4 +1,22 @@
+import AppKit
 import SwiftUI
+
+private enum OfficialAppIconCache {
+    static let cache = NSCache<NSString, NSImage>()
+
+    static func icon(bundleIdentifier: String) -> NSImage? {
+        let key = bundleIdentifier as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        cache.setObject(icon, forKey: key)
+        return icon
+    }
+}
 
 enum AIVendorBrand: Equatable {
     case codex
@@ -6,12 +24,15 @@ enum AIVendorBrand: Equatable {
     case gemini
     case antigravity
     case deepseek
+    case workbuddy
     case generic
 
     static func from(client: AIClient) -> AIVendorBrand {
         switch client {
         case .codex: return .codex
         case .claude: return .claude
+        case .antigravity: return .antigravity
+        case .workbuddy: return .workbuddy
         }
     }
 
@@ -19,6 +40,7 @@ enum AIVendorBrand: Equatable {
         let combined = [presetID ?? "", title, baseURL, model]
             .joined(separator: " ")
             .lowercased()
+        if combined.contains("workbuddy") { return .workbuddy }
         if combined.contains("deepseek") { return .deepseek }
         if combined.contains("antigravity") { return .antigravity }
         if combined.contains("gemini") || combined.contains("google") || combined.contains("generativelanguage") { return .gemini }
@@ -49,6 +71,7 @@ enum AIVendorBrand: Equatable {
         case .gemini: return Color(red: 0.26, green: 0.52, blue: 0.96)
         case .antigravity: return Color(red: 0.31, green: 0.39, blue: 0.96)
         case .deepseek: return Color(red: 0.30, green: 0.42, blue: 1.00)
+        case .workbuddy: return Color(red: 0.09, green: 0.57, blue: 0.96)
         case .generic: return FeaturePalette.accent
         }
     }
@@ -60,6 +83,33 @@ struct AIVendorBrandIcon: View {
     var size: CGFloat = 15
 
     var body: some View {
+        Group {
+            if let officialIcon = officialAppIcon {
+                Image(nsImage: officialIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            } else {
+                vectorIcon
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var officialAppIcon: NSImage? {
+        switch brand {
+        case .antigravity:
+            return OfficialAppIconCache.icon(bundleIdentifier: Constants.antigravityDesktopBundleIdentifier)
+        case .workbuddy:
+            return OfficialAppIconCache.icon(bundleIdentifier: Constants.workBuddyDesktopBundleIdentifier)
+        default:
+            return nil
+        }
+    }
+
+    private var vectorIcon: some View {
         Canvas { context, canvasSize in
             let s = min(canvasSize.width, canvasSize.height) / 24
             let t = CGAffineTransform(scaleX: s, y: s)
@@ -123,13 +173,22 @@ struct AIVendorBrandIcon: View {
                 context.stroke(wave1.applying(t), with: .color(color), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
                 context.stroke(wave2.applying(t), with: .color(color.opacity(0.7)), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
 
+            case .workbuddy:
+                // WorkBuddy 双层对话工作台标志
+                let rect = Path(roundedRect: CGRect(x: 4.5, y: 5, width: 15, height: 12), cornerRadius: 3.5).applying(t)
+                context.fill(rect, with: .color(color.opacity(0.16)))
+                context.stroke(rect, with: .color(color), style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+                let dot1 = Path(ellipseIn: CGRect(x: 8.2, y: 9.8, width: 2.2, height: 2.2)).applying(t)
+                let dot2 = Path(ellipseIn: CGRect(x: 13.6, y: 9.8, width: 2.2, height: 2.2)).applying(t)
+                context.fill(dot1, with: .color(color))
+                context.fill(dot2, with: .color(color))
+
             case .generic:
                 let circle = Path(ellipseIn: CGRect(x: 5, y: 5, width: 14, height: 14)).applying(t)
                 context.stroke(circle, with: .color(color), style: StrokeStyle(lineWidth: 1.8))
             }
         }
         .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 

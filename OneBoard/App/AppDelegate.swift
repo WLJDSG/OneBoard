@@ -48,6 +48,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             _ = CodexAccountViewModel.shared
             _ = GeminiAccountViewModel.shared
+            _ = WorkBuddyAccountViewModel.shared
             AIModelSwitcherViewModel.shared.resumeProxyIfNeeded()
             AppleRemindersSyncService.shared.startObserving {
                 await TodoListViewModel.shared.syncWithAppleReminders()
@@ -181,6 +182,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        AntigravityGeminiProxyServer.shared.stop()
         BasicInteractionHost.shared.stopAll()
         MouseScrollService.shared.stop()
         CodexTextBridge.cancel()

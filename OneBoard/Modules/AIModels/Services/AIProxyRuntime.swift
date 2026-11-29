@@ -43,7 +43,7 @@ final class AIProxyCoordinator: AIProxyCoordinating, @unchecked Sendable {
         var selected = activeIDs
         selected[profile.client] = profile.id
         var runtimeProfiles: [(AIProviderProfile, String)] = []
-        for client in AIClient.allCases {
+        for client in AIClient.allCases where client != .antigravity {
             guard let id = selected[client],
                   let selectedProfile = profiles.first(where: { $0.id == id }),
                   selectedProfile.kind == .custom else { continue }
@@ -76,9 +76,11 @@ final class AIProxyCoordinator: AIProxyCoordinating, @unchecked Sendable {
         activeIDs: [AIClient: UUID],
         secretLoader: (UUID) throws -> String
     ) throws {
-        let activeCustomProfiles = activeIDs.compactMap { client, id in
-            profiles.first { $0.client == client && $0.id == id && $0.kind == .custom }
-        }
+        let activeCustomProfiles = activeIDs
+            .filter { $0.key != .antigravity }
+            .compactMap { client, id in
+                profiles.first { $0.client == client && $0.id == id && $0.kind == .custom }
+            }
         guard let first = activeCustomProfiles.first else {
             stop()
             return
@@ -263,11 +265,15 @@ enum AIProxySnapshotBuilder {
             return ["env": claudeEnvironment(profile: profile)]
         case .codex:
             return ["auth": [String: Any](), "config": codexConfig(profile: profile)]
+        case .antigravity, .workbuddy:
+            return ["env": [:]]
         }
     }
 
     private static func inject(apiKey: String, into settings: inout [String: Any], profile: AIProviderProfile) {
         switch profile.client {
+        case .antigravity, .workbuddy:
+            break
         case .claude:
             var env = settings["env"] as? [String: Any] ?? [:]
             env["ANTHROPIC_BASE_URL"] = profile.baseURL

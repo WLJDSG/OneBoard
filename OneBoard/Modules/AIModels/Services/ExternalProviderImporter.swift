@@ -305,6 +305,8 @@ final class ExternalProviderImporter {
     private static func sanitizedSettingsJSON(_ settings: [String: Any], client: AIClient) -> String? {
         var sanitized = settings
         switch client {
+        case .antigravity, .workbuddy:
+            break
         case .claude:
             if var env = sanitized["env"] as? [String: Any] {
                 ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]

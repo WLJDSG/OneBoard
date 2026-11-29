@@ -15,6 +15,8 @@ struct AIConfiguredModelPicker: View {
 
     @ObservedObject private var providers = AIModelSwitcherViewModel.shared
     @ObservedObject private var accounts = CodexAccountViewModel.shared
+    @ObservedObject private var geminiAccounts = GeminiAccountViewModel.shared
+    @ObservedObject private var workBuddyAccounts = WorkBuddyAccountViewModel.shared
     @ObservedObject private var deepSeekAccounts = DeepSeekAccountViewModel.shared
 
     var body: some View {
@@ -23,6 +25,9 @@ struct AIConfiguredModelPicker: View {
             profiles: providers.configuredToolProfiles,
             supplierGroups: providers.customSupplierGroups,
             accounts: accounts.profiles.filter { $0.accountID != nil },
+            geminiAccounts: geminiAccounts.profiles,
+            claudeOfficialAccounts: providers.profiles(for: .claude).filter { $0.kind == .official && $0.officialAccountID != nil },
+            workBuddyAccounts: workBuddyAccounts.profiles,
             showsManageButton: showsManageButton,
             engineOptions: engineOptions,
             engineMode: engineMode,
@@ -34,9 +39,12 @@ struct AIConfiguredModelPicker: View {
         .onAppear {
             normalize()
             deepSeekAccounts.refreshState()
+            workBuddyAccounts.refreshState()
         }
         .onChange(of: providers.profiles.map(\.id)) { _, _ in normalize() }
         .onChange(of: accounts.profiles.map(\.id)) { _, _ in normalize() }
+        .onChange(of: geminiAccounts.profiles.map(\.id)) { _, _ in normalize() }
+        .onChange(of: workBuddyAccounts.profiles.map(\.id)) { _, _ in normalize() }
         .onChange(of: deepSeekAccounts.profiles.map(\.id)) { _, _ in normalize() }
     }
 
@@ -53,6 +61,9 @@ struct AIConfiguredModelPickerContent: View {
     let profiles: [AIProviderProfile]
     var supplierGroups: [AIModelSwitcherViewModel.ReusableAPISupplierGroup] = []
     var accounts: [CodexAccountProfile] = []
+    var geminiAccounts: [GeminiAccountProfile] = []
+    var claudeOfficialAccounts: [AIProviderProfile] = []
+    var workBuddyAccounts: [WorkBuddyAccountProfile] = []
     var showsManageButton = true
     var engineOptions: [BuiltInEngineOption] = []
     var engineMode: Binding<String>? = nil
@@ -61,11 +72,15 @@ struct AIConfiguredModelPickerContent: View {
 
     private enum ExpandedSource: Equatable {
         case codex(UUID)
+        case gemini(UUID)
+        case claudeOfficial(UUID)
+        case workbuddy(UUID)
         case supplier(String)
     }
 
     @State private var expanded: ExpandedSource?
     @State private var codexModels: [UUID: [CodexTextModel]] = [:]
+    @State private var workBuddyModels: [UUID: [String]] = [:]
     @State private var supplierModels: [String: [String]] = [:]
     @State private var failures: [String: String] = [:]
     @State private var loadingKey: String?
@@ -100,7 +115,7 @@ struct AIConfiguredModelPickerContent: View {
     }
 
     private var hasAnySuppliers: Bool {
-        !effectiveSupplierGroups.isEmpty || !accounts.isEmpty
+        !effectiveSupplierGroups.isEmpty || !accounts.isEmpty || !geminiAccounts.isEmpty || !claudeOfficialAccounts.isEmpty || !workBuddyAccounts.isEmpty
     }
 
     // MARK: - 搜索过滤
@@ -205,6 +220,15 @@ struct AIConfiguredModelPickerContent: View {
         case let .codex(accountID, model):
             guard let account = accounts.first(where: { $0.id == accountID }) else { return nil }
             return (.codex, account.title, model)
+        case let .gemini(accountID, model):
+            guard let account = geminiAccounts.first(where: { $0.id == accountID }) else { return nil }
+            return (.gemini, account.primaryDisplayTitle, model)
+        case let .claudeOfficial(profileID, model):
+            guard let profile = claudeOfficialAccounts.first(where: { $0.id == profileID }) else { return nil }
+            return (.claude, profile.title, model)
+        case let .workbuddy(accountID, model):
+            guard let account = workBuddyAccounts.first(where: { $0.id == accountID }) else { return nil }
+            return (.workbuddy, account.displayTitle, model)
         case let .providerModel(profileID, model):
             guard let profile = (profiles + supplierGroups.compactMap(\.representative)).first(where: { $0.id == profileID })
                 ?? AIProviderStore.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
@@ -224,9 +248,7 @@ struct AIConfiguredModelPickerContent: View {
             Button { showingChoices.toggle() } label: {
                 HStack(spacing: 8) {
                     if let engineOption = activeEngineOption {
-                        Image(systemName: "cpu")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(SettingsPalette.muted)
+                        engineIcon(for: engineOption.id)
                         Text(engineOption.title)
                             .fontWeight(.medium)
                             .lineLimit(1)
@@ -281,6 +303,9 @@ struct AIConfiguredModelPickerContent: View {
         let taskKey: String = {
             switch expanded {
             case let .codex(id): return "codex::\(id.uuidString)::\(retry)"
+            case let .gemini(id): return "gemini::\(id.uuidString)"
+            case let .claudeOfficial(id): return "claude::\(id.uuidString)"
+            case let .workbuddy(id): return "workbuddy::\(id.uuidString)"
             case let .supplier(id): return "supplier::\(id)::\(retry)"
             case nil: return "none"
             }
@@ -339,7 +364,25 @@ struct AIConfiguredModelPickerContent: View {
                             codexAccountCard(account)
                         }
                     }
-                    if visibleEngines.isEmpty && visibleGroups.isEmpty && visibleAccountList.isEmpty {
+                    if !visibleGeminiAccounts.isEmpty {
+                        sectionLabel(L10n.tr("Google 官方账号"))
+                        ForEach(visibleGeminiAccounts) { account in
+                            geminiAccountCard(account)
+                        }
+                    }
+                    if !visibleClaudeAccounts.isEmpty {
+                        sectionLabel(L10n.tr("Anthropic 官方账号"))
+                        ForEach(visibleClaudeAccounts) { profile in
+                            claudeOfficialCard(profile)
+                        }
+                    }
+                    if !visibleWorkBuddyAccounts.isEmpty {
+                        sectionLabel(L10n.tr("WorkBuddy 官方账号"))
+                        ForEach(visibleWorkBuddyAccounts) { account in
+                            workBuddyAccountCard(account)
+                        }
+                    }
+                    if visibleEngines.isEmpty && visibleGroups.isEmpty && visibleAccountList.isEmpty && visibleGeminiAccounts.isEmpty && visibleClaudeAccounts.isEmpty && visibleWorkBuddyAccounts.isEmpty {
                         Text(L10n.tr("没有匹配的引擎或模型"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.tertiary)
@@ -370,7 +413,8 @@ struct AIConfiguredModelPickerContent: View {
             }
             .padding(12)
         }
-        .frame(width: 340)
+        .frame(width: 350)
+        .background(SettingsPalette.surface)
         .onChange(of: searchText) { _, _ in updateSearchExpansion() }
         .task(id: taskKey) {
             await loadExpandedModels()
@@ -385,6 +429,29 @@ struct AIConfiguredModelPickerContent: View {
             .padding(.top, 2)
     }
 
+    @ViewBuilder
+    private func engineIcon(for id: String) -> some View {
+        switch id {
+        case TranslationServiceType.apple.rawValue:
+            Image(systemName: "apple.logo")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 14, height: 14)
+        case TranslationServiceType.google.rawValue:
+            AIVendorBrandIcon(brand: .gemini, size: 13)
+        case TranslationServiceType.deepL.rawValue:
+            Image(systemName: "globe")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SettingsPalette.accent)
+                .frame(width: 14, height: 14)
+        default:
+            Image(systemName: "cpu")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SettingsPalette.muted)
+                .frame(width: 14, height: 14)
+        }
+    }
+
     private func engineOptionRow(_ option: BuiltInEngineOption) -> some View {
         let isSelected = activeEngineOption?.id == option.id
         return Button {
@@ -396,6 +463,7 @@ struct AIConfiguredModelPickerContent: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(SettingsPalette.accent)
                     .opacity(isSelected ? 1 : 0)
+                engineIcon(for: option.id)
                 Text(option.title)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(isSelected ? SettingsPalette.accent : .primary)
@@ -669,14 +737,254 @@ struct AIConfiguredModelPickerContent: View {
         return ""
     }
 
+    private var visibleGeminiAccounts: [GeminiAccountProfile] {
+        guard isSearching else { return geminiAccounts }
+        return geminiAccounts.filter { matchesSearch([$0.primaryDisplayTitle, $0.email, "gemini", "claude", "gpt-oss"]) }
+    }
+
+    private var visibleClaudeAccounts: [AIProviderProfile] {
+        guard isSearching else { return claudeOfficialAccounts }
+        return claudeOfficialAccounts.filter { matchesSearch([$0.title, "claude-sonnet-4-5", "claude-3-7-sonnet-latest"]) }
+    }
+
+    private var visibleWorkBuddyAccounts: [WorkBuddyAccountProfile] {
+        guard isSearching else { return workBuddyAccounts }
+        return workBuddyAccounts.filter {
+            let models = workBuddyModels[$0.id] ?? ["deepseek-v3", "deepseek-r1", "hunyuan-turbos"]
+            return matchesSearch([$0.displayTitle, $0.email ?? ""] + models)
+        }
+    }
+
+    private func geminiAccountCard(_ account: GeminiAccountProfile) -> some View {
+        let isExpanded = expanded == .gemini(account.id)
+        let models = [
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-3-pro-preview",
+            "claude-sonnet-4-5",
+            "claude-opus-4-1",
+            "gpt-oss-120b",
+        ]
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    expanded = isExpanded ? nil : .gemini(account.id)
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    AIVendorBrandIcon(brand: .gemini, size: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(account.primaryDisplayTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        if let tier = account.tierBadgeText {
+                            Text(tier)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider().opacity(0.45).padding(.horizontal, 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(models, id: \.self) { model in
+                        let rawValue = BuiltInAISelectionTarget.gemini(accountID: account.id, model: model).rawValue
+                        let isSelected = selection == rawValue && activeEngineOption == nil
+                        Button {
+                            if let engineMode, !aiEngineModeValue.isEmpty {
+                                engineMode.wrappedValue = aiEngineModeValue
+                            }
+                            selection = rawValue
+                            showingChoices = false
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .opacity(isSelected ? 1 : 0)
+                                Text(model)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(isSelected ? SettingsPalette.accent : .primary)
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? SettingsPalette.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+            }
+        }
+        .background(SettingsPalette.hover.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsPalette.border.opacity(0.7)))
+    }
+
+    private func claudeOfficialCard(_ profile: AIProviderProfile) -> some View {
+        let isExpanded = expanded == .claudeOfficial(profile.id)
+        let models = ["claude-sonnet-4-5", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"]
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    expanded = isExpanded ? nil : .claudeOfficial(profile.id)
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    AIVendorBrandIcon(brand: .claude, size: 14)
+                    Text(profile.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider().opacity(0.45).padding(.horizontal, 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(models, id: \.self) { model in
+                        let rawValue = BuiltInAISelectionTarget.claudeOfficial(profileID: profile.id, model: model).rawValue
+                        let isSelected = selection == rawValue && activeEngineOption == nil
+                        Button {
+                            if let engineMode, !aiEngineModeValue.isEmpty {
+                                engineMode.wrappedValue = aiEngineModeValue
+                            }
+                            selection = rawValue
+                            showingChoices = false
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .opacity(isSelected ? 1 : 0)
+                                Text(model)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(isSelected ? SettingsPalette.accent : .primary)
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? SettingsPalette.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+            }
+        }
+        .background(SettingsPalette.hover.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsPalette.border.opacity(0.7)))
+    }
+
+    private func workBuddyAccountCard(_ account: WorkBuddyAccountProfile) -> some View {
+        let isExpanded = expanded == .workbuddy(account.id)
+        let models = workBuddyModels[account.id] ?? ["deepseek-v3", "deepseek-r1", "hunyuan-turbos"]
+        let keyID = "workbuddy::\(account.id.uuidString)"
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    expanded = isExpanded ? nil : .workbuddy(account.id)
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    AIVendorBrandIcon(brand: .workbuddy, size: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(account.displayTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        if let plan = account.planName ?? account.enterpriseName {
+                            Text(plan)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if loadingKey == keyID {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider().opacity(0.45).padding(.horizontal, 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(models, id: \.self) { model in
+                        let rawValue = BuiltInAISelectionTarget.workbuddy(accountID: account.id, model: model).rawValue
+                        let isSelected = selection == rawValue && activeEngineOption == nil
+                        Button {
+                            if let engineMode, !aiEngineModeValue.isEmpty {
+                                engineMode.wrappedValue = aiEngineModeValue
+                            }
+                            selection = rawValue
+                            showingChoices = false
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .opacity(isSelected ? 1 : 0)
+                                Text(model)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(isSelected ? SettingsPalette.accent : .primary)
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? SettingsPalette.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+            }
+        }
+        .background(SettingsPalette.hover.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsPalette.border.opacity(0.7)))
+    }
+
     private func fallbackModels(for group: AIModelSwitcherViewModel.ReusableAPISupplierGroup) -> [String] {
         var result: [String] = []
-        if let m = group.representative?.model.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
-            result.append(m)
-        }
         let identity = [group.presetID ?? "", group.host, group.title].joined(separator: " ").lowercased()
-        if identity.contains("deepseek") {
-            for candidate in ["deepseek-chat", "deepseek-reasoner"] where !result.contains(candidate) {
+        let isDeepSeek = identity.contains("deepseek")
+        if let m = group.representative?.model.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
+            let normalized = AIUsageViewModel.normalizedModelID(m)
+            let cleaned = isDeepSeek ? normalized.replacingOccurrences(of: "[1M]", with: "") : normalized
+            if !cleaned.isEmpty && !result.contains(cleaned) { result.append(cleaned) }
+        }
+        if isDeepSeek {
+            for candidate in ["deepseek-flash", "deepseek-v4-pro"] where !result.contains(candidate) {
                 result.append(candidate)
             }
         }
@@ -688,11 +996,14 @@ struct AIConfiguredModelPickerContent: View {
         _ loaded: [String],
         for group: AIModelSwitcherViewModel.ReusableAPISupplierGroup
     ) -> [String] {
+        let identity = [group.presetID ?? "", group.host, group.title].joined(separator: " ").lowercased()
+        let isDeepSeek = identity.contains("deepseek")
         var result = supplierModels[group.id] ?? fallbackModels(for: group)
         for candidate in loaded {
             let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !result.contains(trimmed) else { continue }
-            result.append(trimmed)
+            let cleaned = isDeepSeek ? trimmed.replacingOccurrences(of: "[1M]", with: "") : trimmed
+            guard !cleaned.isEmpty, !result.contains(cleaned) else { continue }
+            result.append(cleaned)
         }
         return result
     }
@@ -709,8 +1020,33 @@ struct AIConfiguredModelPickerContent: View {
         // 官方账号的本地缓存目录只在任务里读取，不在 SwiftUI body 中做磁盘 I/O。
         cachedOfficialModelIDs = OfficialModelCatalog.codexModels()
         switch expanded {
-        case nil:
+        case nil, .gemini, .claudeOfficial:
             return
+        case let .workbuddy(id):
+            if let existing = workBuddyModels[id], !existing.isEmpty { return }
+            let keyID = "workbuddy::\(id.uuidString)"
+            loadingKey = keyID
+            defer { if loadingKey == keyID { loadingKey = nil } }
+            guard let account = workBuddyAccounts.first(where: { $0.id == id }),
+                  let cred = try? SQLiteWorkBuddyCredentialVault().load(for: id) else { return }
+            let scope = account.enterpriseId?.isEmpty == false ? account.enterpriseId! : "personal"
+            let base = cred.baseURL.hasSuffix("/") ? String(cred.baseURL.dropLast()) : cred.baseURL
+            guard let url = URL(string: "\(base)/console/enterprises/\(scope)/models") else { return }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 15
+            req.setValue(WorkBuddyDeviceAuthService.browserUserAgent, forHTTPHeaderField: "User-Agent")
+            req.setValue("Bearer \(cred.token)", forHTTPHeaderField: "Authorization")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let rawModels = (root["models"] as? [[String: Any]])
+                    ?? ((root["data"] as? [String: Any])?["models"] as? [[String: Any]])
+                    ?? []
+                let ids = rawModels.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+                if !ids.isEmpty && !Task.isCancelled {
+                    workBuddyModels[id] = ids
+                }
+            }
         case let .codex(id):
             if let existing = codexModels[id], !existing.isEmpty { return }
             let keyID = "codex::\(id.uuidString)"

@@ -3,6 +3,8 @@ import Foundation
 enum AIClient: String, Codable, CaseIterable, Identifiable {
     case codex
     case claude
+    case antigravity
+    case workbuddy
 
     var id: String { rawValue }
 
@@ -10,6 +12,8 @@ enum AIClient: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .codex: return "Codex"
         case .claude: return "Claude Code"
+        case .antigravity: return "Antigravity"
+        case .workbuddy: return "WorkBuddy"
         }
     }
 
@@ -17,6 +21,8 @@ enum AIClient: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .codex: return "terminal"
         case .claude: return "brain.head.profile"
+        case .antigravity: return "sparkles"
+        case .workbuddy: return "desktopcomputer"
         }
     }
 }
@@ -55,16 +61,28 @@ enum AIUpstreamAPIFormat: String, Codable, CaseIterable, Identifiable {
     }
 
     static func defaultValue(for client: AIClient) -> AIUpstreamAPIFormat {
-        client == .claude ? .anthropic : .openAIResponses
+        switch client {
+        case .claude: return .anthropic
+        case .antigravity: return .geminiNative
+        case .codex: return .openAIResponses
+        case .workbuddy: return .openAIChat
+        }
     }
 
     static func recommendedValue(for client: AIClient, baseURL: String) -> AIUpstreamAPIFormat {
-        guard client == .codex,
-              let host = URLComponents(string: baseURL)?.host?.lowercased(),
-              host == "deepseek.com" || host.hasSuffix(".deepseek.com") else {
-            return defaultValue(for: client)
+        let components = URLComponents(string: baseURL)
+        let host = components?.host?.lowercased() ?? ""
+        let isDeepSeek = host == "deepseek.com" || host.hasSuffix(".deepseek.com")
+        if isDeepSeek, client == .codex || client == .antigravity {
+            return .openAIChat
         }
-        return .openAIChat
+        if client == .antigravity {
+            let path = components?.path.lowercased() ?? ""
+            if path == "/v1" || path.hasSuffix("/v1") || path.contains("/v1/") {
+                return .openAIChat
+            }
+        }
+        return defaultValue(for: client)
     }
 }
 

@@ -4,6 +4,9 @@ import Foundation
 /// 支持直接指向「供应商」库里的 OpenAI 官方账号、第三方 API 供应商或 DeepSeek 账号并附带独立模型名称，同时兼容旧版纯 UUID。
 enum BuiltInAISelectionTarget: Equatable {
     case codex(accountID: UUID, model: String)
+    case gemini(accountID: UUID, model: String)
+    case claudeOfficial(profileID: UUID, model: String)
+    case workbuddy(accountID: UUID, model: String)
     case providerModel(profileID: UUID, model: String)
     case deepSeekModel(accountID: UUID, model: String)
     case legacyProfile(profileID: UUID)
@@ -14,6 +17,39 @@ enum BuiltInAISelectionTarget: Equatable {
         if let codex = CodexModelSelection(trimmed) {
             self = .codex(accountID: codex.accountID, model: codex.model)
             return
+        }
+        if trimmed.hasPrefix("gemini-model::") {
+            let rest = String(trimmed.dropFirst("gemini-model::".count))
+            let parts = rest.split(separator: "::", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2, let id = UUID(uuidString: String(parts[0])) {
+                let model = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !model.isEmpty else { return nil }
+                self = .gemini(accountID: id, model: model)
+                return
+            }
+            return nil
+        }
+        if trimmed.hasPrefix("claude-official::") {
+            let rest = String(trimmed.dropFirst("claude-official::".count))
+            let parts = rest.split(separator: "::", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2, let id = UUID(uuidString: String(parts[0])) {
+                let model = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !model.isEmpty else { return nil }
+                self = .claudeOfficial(profileID: id, model: model)
+                return
+            }
+            return nil
+        }
+        if trimmed.hasPrefix("workbuddy-model::") {
+            let rest = String(trimmed.dropFirst("workbuddy-model::".count))
+            let parts = rest.split(separator: "::", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2, let id = UUID(uuidString: String(parts[0])) {
+                let model = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !model.isEmpty else { return nil }
+                self = .workbuddy(accountID: id, model: model)
+                return
+            }
+            return nil
         }
         if trimmed.hasPrefix("provider-model::") {
             let rest = String(trimmed.dropFirst("provider-model::".count))
@@ -48,6 +84,12 @@ enum BuiltInAISelectionTarget: Equatable {
         switch self {
         case let .codex(accountID, model):
             return CodexModelSelection(accountID: accountID, model: model).rawValue
+        case let .gemini(accountID, model):
+            return "gemini-model::\(accountID.uuidString)::\(model)"
+        case let .claudeOfficial(profileID, model):
+            return "claude-official::\(profileID.uuidString)::\(model)"
+        case let .workbuddy(accountID, model):
+            return "workbuddy-model::\(accountID.uuidString)::\(model)"
         case let .providerModel(profileID, model):
             return "provider-model::\(profileID.uuidString)::\(model)"
         case let .deepSeekModel(accountID, model):
@@ -59,7 +101,7 @@ enum BuiltInAISelectionTarget: Equatable {
 
     var modelName: String? {
         switch self {
-        case let .codex(_, model), let .providerModel(_, model), let .deepSeekModel(_, model):
+        case let .codex(_, model), let .gemini(_, model), let .claudeOfficial(_, model), let .workbuddy(_, model), let .providerModel(_, model), let .deepSeekModel(_, model):
             return model
         case .legacyProfile:
             return nil

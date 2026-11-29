@@ -194,6 +194,7 @@ struct TranslationPanelView: View {
         switch viewModel.translationServiceType {
         case .apple: return L10n.tr("Apple 系统翻译")
         case .google: return L10n.tr("Google 翻译")
+        case .deepL: return "DeepL 翻译"
         case .deepSeek: return L10n.tr("使用所选 AI 模型")
         }
     }

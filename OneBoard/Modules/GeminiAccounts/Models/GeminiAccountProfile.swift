@@ -106,11 +106,28 @@ struct GeminiAccountProfile: Codable, Identifiable, Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
+    /// 主标题优先展示真实 Google 邮箱；用户自定义别名时保留别名，邮箱由副标题展示。
+    var primaryDisplayTitle: String {
+        guard !email.isEmpty else { return title }
+        if Self.isPlaceholderTitle(title) { return email }
+        return title
+    }
+
     var displayTitle: String {
-        if title.caseInsensitiveCompare(email) == .orderedSame || email.isEmpty {
-            return title
+        let primary = primaryDisplayTitle
+        if primary.caseInsensitiveCompare(email) == .orderedSame || email.isEmpty {
+            return primary
         }
-        return "\(title) · \(email)"
+        return "\(primary) · \(email)"
+    }
+
+    static func isPlaceholderTitle(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "Gemini" || trimmed == "本机 Antigravity"
+            || trimmed == L10n.tr("本机 Antigravity") {
+            return true
+        }
+        return trimmed.hasPrefix("Gemini 账号 ") || trimmed.hasPrefix("Gemini Account ")
     }
 
     var tierBadgeText: String? {

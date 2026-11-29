@@ -7,6 +7,7 @@ struct FileSettingsView: View {
     @ObservedObject private var stagingViewModel = FileStagingViewModel.shared
     @State private var enabledTypes = FileSettingsView.defaultEnabledTypes
     @State private var customExtension = ""
+    @State private var customColorName = "blue"
     @State private var error: String?
     @State private var desktopMenuHovered = false
     @FocusState private var isCustomExtensionFocused: Bool
@@ -230,6 +231,34 @@ struct FileSettingsView: View {
                             .focused($isCustomExtensionFocused)
                             .onSubmit { addExtension() }
 
+                        HStack(spacing: 4) {
+                            ForEach(["blue", "green", "cyan", "orange", "pink", "purple"], id: \.self) { colorName in
+                                let dotColor: Color = {
+                                    switch colorName {
+                                    case "blue": return .blue
+                                    case "green": return .green
+                                    case "cyan": return .cyan
+                                    case "orange": return .orange
+                                    case "pink": return .pink
+                                    default: return .purple
+                                    }
+                                }()
+                                Button {
+                                    customColorName = colorName
+                                } label: {
+                                    Circle()
+                                        .fill(dotColor)
+                                        .frame(width: 12, height: 12)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(customColorName == colorName ? 0.85 : 0), lineWidth: 1.5)
+                                                .padding(-2)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
                         let canAdd = !customExtension.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button(action: addExtension) {
                             Text(L10n.tr("添加"))
@@ -368,17 +397,7 @@ struct FileSettingsView: View {
     }
 
     private func badgeColor(for ext: String) -> Color {
-        switch ext {
-        case "docx", "ts": return .blue
-        case "xlsx", "py": return .green
-        case "md", "sql": return .cyan
-        case "rtf": return .indigo
-        case "json", "yaml", "js": return .orange
-        case "csv": return .teal
-        case "xml", "swift": return .orange
-        case "html": return .pink
-        default: return .secondary
-        }
+        FileExtensionBadgeIcon.color(for: ext)
     }
 
     private func addExtension() {
@@ -388,6 +407,10 @@ struct FileSettingsView: View {
             error = L10n.tr("后缀最多 32 个字符，仅支持字母、数字及中间的点、短横线、下划线。")
             return
         }
+        let defaults = UserDefaults(suiteName: Constants.appGroupIdentifier)
+        var colors = (defaults?.dictionary(forKey: "finder_custom_file_colors") as? [String: String]) ?? [:]
+        colors[kind.rawValue.lowercased()] = customColorName
+        defaults?.set(colors, forKey: "finder_custom_file_colors")
         if !enabledTypes.contains(kind.rawValue) { enabledTypes.append(kind.rawValue) }
         customExtension = ""
         error = nil

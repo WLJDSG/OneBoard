@@ -16,6 +16,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
     private let proxyCoordinator: AIProxyCoordinating
     private let applicationLifecycle: CodexApplicationLifecycleControlling
     private let externalProviderImporter: ExternalProviderImporter
+    private let antigravityProxy: AntigravityProxyServing
 
     init(
         store: AIProviderStore = .shared,
@@ -23,7 +24,8 @@ final class AIModelSwitcherViewModel: ObservableObject {
         writer: AIModelConfigurationWriting = AIModelConfigurationWriter(),
         proxyCoordinator: AIProxyCoordinating = AIProxyCoordinator.shared,
         applicationLifecycle: CodexApplicationLifecycleControlling? = nil,
-        externalProviderImporter: ExternalProviderImporter = ExternalProviderImporter()
+        externalProviderImporter: ExternalProviderImporter = ExternalProviderImporter(),
+        antigravityProxy: AntigravityProxyServing = AntigravityGeminiProxyServer.shared
     ) {
         self.store = store
         self.vault = vault
@@ -31,6 +33,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
         self.proxyCoordinator = proxyCoordinator
         self.applicationLifecycle = applicationLifecycle ?? SystemCodexApplicationLifecycleController()
         self.externalProviderImporter = externalProviderImporter
+        self.antigravityProxy = antigravityProxy
         reload()
     }
 
@@ -90,6 +93,9 @@ final class AIModelSwitcherViewModel: ObservableObject {
 
     func delete(_ profile: AIProviderProfile) {
         do {
+            if profile.client == .antigravity, store.activeID(for: .antigravity) == profile.id {
+                clearAntigravityCustomSelection()
+            }
             try vault.delete(for: profile.id)
             if profile.client == .claude, let id = profile.officialAccountID { try ClaudeAccountCredentialStore().delete(id: id) }
             store.delete(id: profile.id)
@@ -163,6 +169,11 @@ final class AIModelSwitcherViewModel: ObservableObject {
         })
         let codexWasRunning = profile.client == .codex && applicationLifecycle.isRunning
         do {
+            if profile.client == .antigravity {
+                let message = switchAntigravity(profile: profile)
+                statusMessage = message
+                return message
+            }
             var apiKey = profile.kind == .custom ? try vault.load(for: profile.id) : nil
             if profile.kind == .official, let accountID = profile.officialAccountID {
                 if profile.client == .codex {
@@ -232,6 +243,60 @@ final class AIModelSwitcherViewModel: ObservableObject {
         }
     }
 
+    /// Antigravity 第三方模型走独立的 Swift 本地代理，不混入 Codex / Claude 的 Rust 代理。
+    private func switchAntigravity(profile: AIProviderProfile) -> String {
+        do {
+            guard profile.kind == .custom else {
+                throw AIModelSwitchError.invalidConfiguration("Antigravity 第三方模型需要自定义 API 配置")
+            }
+            let apiKey = try vault.load(for: profile.id)
+            let port = try antigravityProxy.start(profile: profile, apiKey: apiKey)
+            try writer.applyAntigravity(
+                profile,
+                apiKey: nil,
+                routing: AIProxyRouting(baseURL: "http://127.0.0.1:\(port)")
+            )
+            store.setActiveID(profile.id, for: .antigravity)
+            return "已切换 Antigravity CLI（agy）到 \(profile.title) / \(profile.model)；仅 CLI 生效，新终端生效"
+        } catch {
+            antigravityProxy.stop()
+            if let previousID = store.activeID(for: .antigravity),
+               let previous = profiles.first(where: { $0.id == previousID && $0.kind == .custom }),
+               let key = try? vault.load(for: previousID),
+               let port = try? antigravityProxy.start(profile: previous, apiKey: key) {
+                try? writer.applyAntigravity(
+                    previous,
+                    apiKey: nil,
+                    routing: AIProxyRouting(baseURL: "http://127.0.0.1:\(port)")
+                )
+            }
+            return error.localizedDescription
+        }
+    }
+
+    /// 切回官方 Google 账号时清空第三方选中态，保证两种模式互斥高亮。
+    func clearAntigravityCustomSelection() {
+        antigravityProxy.stop()
+        try? writer.clearAntigravityCustomModel()
+        store.setActiveID(nil, for: .antigravity)
+    }
+
+    private func resumeAntigravityProxyIfNeeded() {
+        guard let id = store.activeID(for: .antigravity),
+              let profile = profiles.first(where: { $0.id == id && $0.kind == .custom }),
+              let key = try? vault.load(for: id) else { return }
+        do {
+            let port = try antigravityProxy.start(profile: profile, apiKey: key)
+            try writer.applyAntigravity(
+                profile,
+                apiKey: nil,
+                routing: AIProxyRouting(baseURL: "http://127.0.0.1:\(port)")
+            )
+        } catch {
+            statusMessage = "恢复 Antigravity 本地代理失败：\(error.localizedDescription)"
+        }
+    }
+
     func restoreBackup(for client: AIClient) {
         do {
             try writer.restoreBackup(for: client)
@@ -244,10 +309,13 @@ final class AIModelSwitcherViewModel: ObservableObject {
 
     func resumeProxyIfNeeded() {
         startOfficialCredentialRefresh()
-        let activeProfiles = AIClient.allCases.compactMap { client -> AIProviderProfile? in
-            guard let id = store.activeID(for: client) else { return nil }
-            return profiles.first { $0.id == id && $0.kind == .custom }
-        }
+        resumeAntigravityProxyIfNeeded()
+        let activeProfiles = AIClient.allCases
+            .filter { $0 != .antigravity }
+            .compactMap { client -> AIProviderProfile? in
+                guard let id = store.activeID(for: client) else { return nil }
+                return profiles.first { $0.id == id && $0.kind == .custom }
+            }
         guard let first = activeProfiles.first else { return }
         do {
             let firstKey = try vault.load(for: first.id)
@@ -465,7 +533,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
         let now = Date()
         let resolvedModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : "deepseek-chat"
+            : "deepseek-flash"
         if let existing = profiles.first(where: {
             $0.client == targetClient
                 && $0.kind == .custom
@@ -543,6 +611,7 @@ final class AIModelSwitcherViewModel: ObservableObject {
     }
 
     func activateOfficialAccount(for client: AIClient, accountID: UUID?) async {
+        guard client != .antigravity else { return }
         if let existing = profiles.first(where: {
             $0.client == client && $0.kind == .official && $0.officialAccountID == accountID
         }) {

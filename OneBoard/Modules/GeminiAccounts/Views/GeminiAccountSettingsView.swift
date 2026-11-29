@@ -16,15 +16,6 @@ struct GeminiAccountSettingsView: View {
             emptyTitle: "还没有保存 Gemini 账号",
             emptyIcon: "sparkles",
             extraActions: {
-                if viewModel.isAntigravityCLIInstalled && !viewModel.hasImportedLocalAntigravityAccount {
-                    Button {
-                        Task { _ = await viewModel.importLocalAntigravityAccount() }
-                    } label: {
-                        Label(L10n.tr("导入本机 Antigravity"), systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(viewModel.isLoggingInAntigravityCLI || viewModel.isRefreshingAntigravityQuota)
-                }
                 if viewModel.hasLocalCLICredentials {
                     Button {
                         Task { await viewModel.importLocalCLIAccount() }
@@ -57,9 +48,7 @@ struct GeminiAccountSettingsView: View {
         )
         .onAppear {
             viewModel.refreshState()
-            if viewModel.profiles.isEmpty && viewModel.isAntigravityCLIInstalled {
-                Task { _ = await viewModel.importLocalAntigravityAccount(silentIfUnauthenticated: true) }
-            } else {
+            if !viewModel.profiles.isEmpty {
                 viewModel.refreshStatusesInBackground()
             }
         }
@@ -117,10 +106,10 @@ struct GeminiAccountSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(profile.title)
+                        Text(profile.primaryDisplayTitle)
                             .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
-                            .help(profile.title)
+                            .help(profile.primaryDisplayTitle)
                         if let tier = profile.tierBadgeText {
                             Text(tier)
                                 .font(.caption2.weight(.semibold))
@@ -130,7 +119,8 @@ struct GeminiAccountSettingsView: View {
                                 .foregroundColor(SettingsPalette.accent)
                         }
                     }
-                    if profile.email.caseInsensitiveCompare(profile.title) != .orderedSame {
+                    if !profile.email.isEmpty,
+                       profile.email.caseInsensitiveCompare(profile.primaryDisplayTitle) != .orderedSame {
                         Text(profile.email)
                             .font(.caption)
                             .foregroundColor(SettingsPalette.muted)
@@ -161,11 +151,6 @@ struct GeminiAccountSettingsView: View {
                     Label(L10n.tr("当前"), systemImage: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(SettingsPalette.teal)
-                } else if profile.agyHomePath == nil {
-                    Button(L10n.tr("切换")) {
-                        Task { _ = await viewModel.switchAccount(id: profile.id) }
-                    }
-                    .disabled(viewModel.isSwitching)
                 }
 
                 Menu {

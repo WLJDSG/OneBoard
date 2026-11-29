@@ -131,26 +131,38 @@ final class AIUsageViewModel: ObservableObject {
         quickModelErrors[profile.id] = resolved.error
     }
 
+    /// DeepSeek 已于 2026-07-24 停用 deepseek-chat / deepseek-reasoner，
+    /// 二者曾分别对应 V4-Flash 的非思考/思考模式。统一迁移到当前正式模型 deepseek-flash，
+    /// 让历史配置与线上目录中残留的旧别名也能正常使用。
+    static func normalizedModelID(_ id: String) -> String {
+        switch id.lowercased() {
+        case "deepseek-chat", "deepseek-reasoner":
+            return "deepseek-flash"
+        default:
+            return id
+        }
+    }
+
     /// 打开浮窗时立即可用的模型：当前配置模型优先，DeepSeek 追加常用预设。
     static func fallbackModels(for profile: AIProviderProfile) -> [String] {
         var result: [String] = []
-        let current = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = normalizedModelID(profile.model.trimmingCharacters(in: .whitespacesAndNewlines))
         if !current.isEmpty { result.append(current) }
         if isDeepSeek(profile) {
-            for candidate in ["deepseek-chat", "deepseek-reasoner"] where !result.contains(candidate) {
+            for candidate in ["deepseek-flash", "deepseek-v4-pro"] where !result.contains(candidate) {
                 result.append(candidate)
             }
         }
         return result
     }
 
-    /// 合并当前已展示列表与线上目录，保留顺序、去掉空白项和重复项。
+    /// 合并当前已展示列表与线上目录，保留顺序、去掉空白项和重复项，并归一化已停用的模型别名。
     static func mergeQuickModels(_ fetched: [String], for profile: AIProviderProfile) -> [String] {
         var merged = fallbackModels(for: profile)
         for candidate in fetched {
-            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !merged.contains(trimmed) else { continue }
-            merged.append(trimmed)
+            let normalized = normalizedModelID(candidate.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard !normalized.isEmpty, !merged.contains(normalized) else { continue }
+            merged.append(normalized)
         }
         return merged
     }

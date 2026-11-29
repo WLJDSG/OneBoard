@@ -173,10 +173,7 @@ private struct MenuBarLevel2SubmenuView: View {
                 let enabledTypes = UserDefaults(suiteName: Constants.appGroupIdentifier)?
                     .stringArray(forKey: Constants.UserDefaultsKeys.enabledFileTypes) ?? ["txt", "docx", "xlsx"]
                 ForEach(enabledTypes.compactMap(FinderFileKind.init(rawValue:)), id: \.self) { fileKind in
-                    SubmenuActionRow(
-                        title: L10n.format("新建 .%@ 文件", String(describing: fileKind.rawValue)),
-                        icon: "doc.badge.plus"
-                    ) {
+                    DesktopNewFileMenuRow(ext: fileKind.rawValue) {
                         MenuBarManager.shared.createDesktopFileFromPopover(kind: fileKind)
                     }
                 }
@@ -435,6 +432,76 @@ private struct GeminiDualQuotaAccountCard: View {
                 }
             }
             .frame(height: 5)
+        }
+    }
+}
+
+private struct DesktopNewFileMenuRow: View {
+    let ext: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                FileExtensionBadgeIcon(ext: ext)
+                Text(L10n.format("新建 .%@ 文件", ext))
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovered ? SettingsPalette.accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+struct FileExtensionBadgeIcon: View {
+    let ext: String
+
+    private var tint: Color {
+        Self.color(for: ext)
+    }
+
+    var body: some View {
+        Text(".\(ext.prefix(4))")
+            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(tint)
+            .frame(width: 28, height: 18)
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.7))
+    }
+
+    static func color(for ext: String) -> Color {
+        let custom = UserDefaults(suiteName: Constants.appGroupIdentifier)?
+            .dictionary(forKey: "finder_custom_file_colors") as? [String: String]
+        if let name = custom?[ext.lowercased()] {
+            switch name {
+            case "blue": return .blue
+            case "green": return .green
+            case "cyan": return .cyan
+            case "indigo": return .indigo
+            case "orange": return .orange
+            case "teal": return .teal
+            case "pink": return .pink
+            case "purple": return .purple
+            default: return .secondary
+            }
+        }
+        switch ext.lowercased() {
+        case "docx", "ts": return .blue
+        case "xlsx", "py": return .green
+        case "md", "sql": return .cyan
+        case "rtf": return .indigo
+        case "json", "yaml", "js", "xml", "swift": return .orange
+        case "csv": return .teal
+        case "html": return .pink
+        default: return .secondary
         }
     }
 }

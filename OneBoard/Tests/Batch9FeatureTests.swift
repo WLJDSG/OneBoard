@@ -237,7 +237,7 @@ final class Batch9FeatureTests: XCTestCase {
     func testQuickModelFallbackPreservesCurrentAndDeepSeekPresets() {
         XCTAssertEqual(
             AIUsageViewModel.fallbackModels(for: makeDeepSeekProfile()),
-            ["deepseek-flash", "deepseek-chat", "deepseek-reasoner"]
+            ["deepseek-flash", "deepseek-v4-pro"]
         )
 
         let other = AIProviderProfile(
@@ -264,7 +264,8 @@ final class Batch9FeatureTests: XCTestCase {
             ["deepseek-chat", "deepseek-reasoner", "deepseek-chat", "  ", "custom-model"],
             for: makeDeepSeekProfile()
         )
-        XCTAssertEqual(merged, ["deepseek-flash", "deepseek-chat", "deepseek-reasoner", "custom-model"])
+        // 旧别名 chat/reasoner 归一化为 deepseek-flash 后与兜底去重。
+        XCTAssertEqual(merged, ["deepseek-flash", "deepseek-v4-pro", "custom-model"])
         XCTAssertEqual(Set(merged).count, merged.count)
     }
 
@@ -279,7 +280,7 @@ final class Batch9FeatureTests: XCTestCase {
             for: makeDeepSeekProfile()
         )
         XCTAssertEqual(resolved.error, "模型目录 HTTP 504：网关超时 · 已显示常用模型")
-        XCTAssertEqual(resolved.models, ["deepseek-flash", "deepseek-chat", "deepseek-reasoner", "custom-model"])
+        XCTAssertEqual(resolved.models, ["deepseek-flash", "deepseek-v4-pro", "custom-model"])
     }
 
     func testQuickModelResultPublishesErrorAndClearsItOnSuccess() {
@@ -292,14 +293,14 @@ final class Batch9FeatureTests: XCTestCase {
         let failure: Result<[String], Error> = .failure(CatalogFailure())
         viewModel.applyQuickModelResult(failure, for: profile)
         XCTAssertEqual(viewModel.quickModelErrors[profile.id], "模型目录 HTTP 504：网关超时 · 已显示常用模型")
-        XCTAssertEqual(viewModel.quickModels[profile.id], ["deepseek-flash", "deepseek-chat", "deepseek-reasoner"])
+        XCTAssertEqual(viewModel.quickModels[profile.id], ["deepseek-flash", "deepseek-v4-pro"])
 
         let success: Result<[String], Error> = .success(["deepseek-reasoner", "deepseek-flash", "new-model"])
         viewModel.applyQuickModelResult(success, for: profile)
         XCTAssertNil(viewModel.quickModelErrors[profile.id])
         XCTAssertEqual(
             viewModel.quickModels[profile.id],
-            ["deepseek-flash", "deepseek-chat", "deepseek-reasoner", "new-model"]
+            ["deepseek-flash", "deepseek-v4-pro", "new-model"]
         )
     }
 }

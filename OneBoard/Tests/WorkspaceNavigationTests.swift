@@ -43,7 +43,8 @@ final class WorkspaceNavigationTests: XCTestCase {
         for title in ["日历…", "截图…", "翻译…", "Mac 状态…"] {
             XCTAssertNil(menu.items.first { $0.title == title }, title)
         }
-        XCTAssertNotNil(menu.items.first { $0.title == "账号" }?.submenu?.items.first { $0.title == "Claude Code 账号…" }?.action)
+        XCTAssertNil(menu.items.first { $0.title == "AI 模型" })
+        XCTAssertNil(menu.items.first { $0.title == "账号" })
         XCTAssertNil(menu.items.first { $0.title == "本机 IP 地址…" })
         let tools = try XCTUnwrap(menu.items.first { $0.title == "工具箱" })
         XCTAssertNil(tools.submenu)

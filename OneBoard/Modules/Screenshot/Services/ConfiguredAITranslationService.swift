@@ -63,6 +63,56 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
             }
             let key = try loadProfileKey(profile.id)
             return (profile, key)
+        case let .gemini(accountID, model):
+            guard let account = GeminiAccountStore.shared.profiles.first(where: { $0.id == accountID }) else {
+                throw TranslationServiceError.translationFailed("所选 Google 账号已移除，请重新选择")
+            }
+            let accessToken: String
+            if let oauth = try? SQLiteGeminiCredentialVault().load(for: accountID), !oauth.accessToken.isEmpty {
+                accessToken = oauth.accessToken
+            } else if let agyHome = account.agyHomePath, !agyHome.isEmpty,
+                      let rawToken = AntigravityCLIService.readKeychainToken(homeDirectory: agyHome),
+                      let extracted = AntigravityKeychainTokenStore.accessToken(from: rawToken), !extracted.isEmpty {
+                accessToken = extracted
+            } else {
+                throw TranslationServiceError.translationFailed("该 Google 账号缺少可用访问令牌，请重新授权")
+            }
+            let profile = AIProviderProfile(
+                id: account.id,
+                client: .antigravity,
+                kind: .custom,
+                title: account.primaryDisplayTitle,
+                websiteURL: "https://aistudio.google.com",
+                baseURL: "https://generativelanguage.googleapis.com/v1beta",
+                model: model,
+                apiFormat: .geminiNative
+            )
+            return (profile, accessToken)
+        case let .claudeOfficial(profileID, model):
+            guard var profile = profiles.first(where: { $0.id == profileID && $0.kind == .official }) else {
+                throw TranslationServiceError.translationFailed("所选 Claude 账号已移除，请重新选择")
+            }
+            profile.model = model
+            profile.baseURL = "https://api.anthropic.com"
+            profile.apiFormat = .anthropic
+            let key = try loadProfileKey(profile.id)
+            return (profile, key)
+        case let .workbuddy(accountID, model):
+            guard let account = WorkBuddyAccountStore.shared.profiles.first(where: { $0.id == accountID }) else {
+                throw TranslationServiceError.translationFailed("所选 WorkBuddy 账号已移除，请重新选择")
+            }
+            let cred = try SQLiteWorkBuddyCredentialVault().load(for: accountID)
+            let profile = AIProviderProfile(
+                id: account.id,
+                client: .workbuddy,
+                kind: .custom,
+                title: account.displayTitle,
+                websiteURL: "https://copilot.tencent.com",
+                baseURL: "\(cred.baseURL)/v2",
+                model: model,
+                apiFormat: .openAIChat
+            )
+            return (profile, cred.token)
         case .codex:
             throw TranslationServiceError.translationFailed("Codex 官方账号请通过 Codex 桥接调用")
         }

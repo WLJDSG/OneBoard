@@ -1,6 +1,75 @@
 import SwiftUI
 
-/// 统一的百分比额度进度条（Codex 5h/1w、Claude Code 5h/1w、Google Antigravity Gemini & Codex/Claude 5h/7d 共用）。
+/// 圆环额度进度指示器（统一用于 Codex、Google/Antigravity 及总览多账号卡片）。
+struct AIUnifiedQuotaRingView: View {
+    let percent: Int
+    var isDisabled: Bool = false
+    var tint: Color = SettingsPalette.accent
+    var size: CGFloat = 36
+    var lineWidth: CGFloat = 3.5
+
+    private var clampedPercent: Int {
+        isDisabled ? 0 : max(0, min(100, percent))
+    }
+
+    private var effectiveTint: Color {
+        if isDisabled { return .secondary.opacity(0.45) }
+        return clampedPercent <= 20 ? OneBoardColors.warning : tint
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.09), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: CGFloat(clampedPercent) / 100.0)
+                .stroke(effectiveTint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(clampedPercent)%")
+                .font(.system(size: max(9, size * 0.27), weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(isDisabled ? .secondary : (clampedPercent <= 20 ? OneBoardColors.warning : .primary))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 紧凑型圆环额度格（用于总览卡片多账号四格/双格展示：模型组 + 圆环 + 窗口名）。
+struct AIUnifiedQuotaRingTile: View {
+    let groupLabel: String?
+    let windowLabel: String
+    let percent: Int
+    var isDisabled: Bool = false
+    var tint: Color = SettingsPalette.accent
+
+    var body: some View {
+        VStack(spacing: 5) {
+            if let groupLabel, !groupLabel.isEmpty {
+                Text(groupLabel)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            AIUnifiedQuotaRingView(
+                percent: percent,
+                isDisabled: isDisabled,
+                tint: tint,
+                size: 36,
+                lineWidth: 3.4
+            )
+            Text(windowLabel)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// 统一的百分比额度展示（Codex 5h/1w、Claude Code 5h/1w、Google Antigravity Gemini & Codex/Claude 5h/7d 共用）。
 struct AIUnifiedQuotaBarRow: View {
     let label: String
     let percent: Int
@@ -11,44 +80,57 @@ struct AIUnifiedQuotaBarRow: View {
     var tint: Color = SettingsPalette.accent
     var showsResetLine: Bool = true
 
-    private var effectiveTint: Color {
-        if isDisabled { return .secondary.opacity(0.45) }
-        return percent <= 20 ? OneBoardColors.warning : tint
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(label)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Text(isDisabled ? disabledText : L10n.format("剩余 %@%", String(percent)))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isDisabled ? .secondary : (percent <= 20 ? OneBoardColors.warning : .primary))
-            }
-            ProgressView(value: Double(isDisabled ? 0 : max(0, min(100, percent))), total: 100)
-                .tint(effectiveTint)
-            if showsResetLine {
-                if isDisabled {
-                    Text(L10n.tr("当前窗口已达上限，等待自动重置"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                } else if let resetAt {
-                    let prefix = resetPrefix ?? L10n.tr("重置")
-                    Text("\(prefix)：\(resetAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(L10n.tr("重置时间待服务端返回"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+        HStack(spacing: 12) {
+            AIUnifiedQuotaRingView(
+                percent: percent,
+                isDisabled: isDisabled,
+                tint: tint,
+                size: 40,
+                lineWidth: 4.0
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if isDisabled {
+                        Text(disabledText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(OneBoardColors.warning)
+                    }
+                }
+                if showsResetLine {
+                    if isDisabled {
+                        Text(L10n.tr("当前窗口已达上限，等待自动重置"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.68))
+                            .lineLimit(1)
+                    } else if let resetAt {
+                        let prefix = resetPrefix ?? L10n.tr("重置")
+                        Text("\(prefix)：\(Self.compactResetTime(resetAt))")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.72))
+                            .lineLimit(1)
+                    } else {
+                        Text(L10n.tr("重置时间待服务端返回"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
                 }
             }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static func compactResetTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "MM/dd HH:mm"
+        return formatter.string(from: date)
     }
 }
 
@@ -83,7 +165,7 @@ struct AIUnifiedBalanceMetricsStrip: View {
             Divider().padding(.vertical, 10)
             metricCell(title: L10n.tr("缓存命中"), value: cacheHitTokens)
         }
-        .frame(height: 56)
+        .frame(height: 60)
         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
