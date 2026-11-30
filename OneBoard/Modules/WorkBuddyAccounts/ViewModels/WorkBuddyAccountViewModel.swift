@@ -274,6 +274,9 @@ final class WorkBuddyAccountViewModel: ObservableObject {
         profiles = service.profiles
         activeAccountID = service.activeAccountID
         autoCheckinEnabled = service.autoCheckinEnabled
+        if NSClassFromString("XCTestCase") == nil {
+            WidgetSnapshotPublisher.shared.publishQuotas()
+        }
     }
 
     private func runDailyAutoCheckinLoop() async {

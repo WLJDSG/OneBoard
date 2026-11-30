@@ -200,6 +200,9 @@ final class CodexAccountViewModel: ObservableObject {
         pendingAccountID = service.pendingAccountID
         isCodexRunning = service.isCodexRunning
         hasCurrentAuthCache = service.hasCurrentAuthCache
+        if NSClassFromString("XCTestCase") == nil {
+            WidgetSnapshotPublisher.shared.publishQuotas()
+        }
     }
 
     private func apply(_ outcome: CodexAccountSwitchOutcome) {

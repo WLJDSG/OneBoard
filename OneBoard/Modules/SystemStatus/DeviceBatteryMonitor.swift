@@ -102,6 +102,9 @@ final class DeviceBatteryMonitor: ObservableObject {
         }.value
 
         devices = merged
+        if NSClassFromString("XCTestCase") == nil {
+            WidgetSnapshotPublisher.shared.publishBattery(from: merged)
+        }
 
         let alerts = alertTracker.devicesToNotify(from: merged, enabled: alertEnabled, threshold: threshold)
         for device in alerts {

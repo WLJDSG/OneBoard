@@ -207,6 +207,35 @@ if [ ! -f "$EXTENSION_DIR/Contents/MacOS/OneBoardFinderSync" ]; then
 fi
 echo "Finder Sync Extension bundled at $EXTENSION_DIR"
 
+echo "Building WidgetKit Extension..."
+WIDGETS_BINARY="$BUILD_DIR/OneBoardWidgets"
+CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
+    -O \
+    -parse-as-library \
+    -target "${BUILD_ARCH}-apple-macosx15.0" \
+    -application-extension \
+    "Widgets/OneBoardWidgetBundle.swift" \
+    "Shared/Widgets/WidgetSharedSnapshot.swift" \
+    -framework WidgetKit \
+    -framework SwiftUI \
+    -framework AppKit \
+    -Xlinker -e \
+    -Xlinker _NSExtensionMain \
+    -o "$WIDGETS_BINARY"
+
+WIDGETS_EXTENSION_DIR="$PLUGINS_DIR/OneBoardWidgets.appex"
+mkdir -p "$WIDGETS_EXTENSION_DIR/Contents/MacOS" "$WIDGETS_EXTENSION_DIR/Contents/Resources"
+cp "$WIDGETS_BINARY" "$WIDGETS_EXTENSION_DIR/Contents/MacOS/OneBoardWidgets"
+chmod +x "$WIDGETS_EXTENSION_DIR/Contents/MacOS/OneBoardWidgets"
+strip -x "$WIDGETS_EXTENSION_DIR/Contents/MacOS/OneBoardWidgets"
+cp "Widgets/Info.plist" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist"
+
+if [ -n "${ONEBOARD_BUNDLE_ID_SUFFIX:-}" ]; then
+    WIDGETS_CURRENT_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist")"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${WIDGETS_CURRENT_ID}${ONEBOARD_BUNDLE_ID_SUFFIX}" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist"
+fi
+echo "WidgetKit Extension bundled at $WIDGETS_EXTENSION_DIR"
+
 sed 's/$(EXECUTABLE_NAME)/OneBoard/g' "Resources/Info.plist" > "$CONTENTS_DIR/Info.plist"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
@@ -256,6 +285,10 @@ echo "Signing with identity: $ONEBOARD_CODESIGN_IDENTITY (Team ID: ${ONEBOARD_SI
 if [ -d "$EXTENSION_DIR" ]; then
     EXTENSION_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$EXTENSION_DIR/Contents/Info.plist")"
     codesign_with_stable_dr "$EXTENSION_DIR" "$EXTENSION_BUNDLE_ID" "FinderSync/OneBoardFinderSync.entitlements"
+fi
+if [ -d "$WIDGETS_EXTENSION_DIR" ]; then
+    WIDGETS_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist")"
+    codesign_with_stable_dr "$WIDGETS_EXTENSION_DIR" "$WIDGETS_BUNDLE_ID" "Widgets/OneBoardWidgets.entitlements"
 fi
 codesign_with_stable_dr "$HELPER_APP" "${APP_BUNDLE_ID}-LaunchAtLoginHelper"
 /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-ai-proxy"

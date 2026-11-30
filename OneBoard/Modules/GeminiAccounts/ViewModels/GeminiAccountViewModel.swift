@@ -522,6 +522,9 @@ final class GeminiAccountViewModel: ObservableObject {
         hasLocalCLICredentials = service.hasLocalCLICredentials
         antigravityCLIPath = antigravityCLI.locateBinary()
         antigravityQuota = profiles.isEmpty ? nil : store.antigravityQuota
+        if NSClassFromString("XCTestCase") == nil {
+            WidgetSnapshotPublisher.shared.publishQuotas()
+        }
     }
 
     private func runAccountStatusRefreshLoop() async {

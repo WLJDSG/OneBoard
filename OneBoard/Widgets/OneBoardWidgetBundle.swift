@@ -1,0 +1,584 @@
+import SwiftUI
+import WidgetKit
+
+@main
+struct OneBoardWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        DeviceBatteryWidget()
+        AIQuotaWidget()
+    }
+}
+
+// MARK: - 设备电量小组件
+
+struct DeviceBatteryEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetBatterySnapshot
+}
+
+struct DeviceBatteryProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DeviceBatteryEntry {
+        DeviceBatteryEntry(date: Date(), snapshot: Self.sampleSnapshot)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (DeviceBatteryEntry) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadBattery() ?? Self.sampleSnapshot
+        completion(DeviceBatteryEntry(date: Date(), snapshot: snapshot))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DeviceBatteryEntry>) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadBattery() ?? WidgetBatterySnapshot(devices: [], uptimeText: "", updatedAt: Date())
+        let entry = DeviceBatteryEntry(date: Date(), snapshot: snapshot)
+        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+    }
+
+    private static var sampleSnapshot: WidgetBatterySnapshot {
+        WidgetBatterySnapshot(
+            devices: [
+                WidgetBatteryDevice(id: "mac", name: "MacBook", kindRaw: "mac", percent: 82, isCharging: false, detailText: nil, sourceLabel: "实时"),
+                WidgetBatteryDevice(id: "iphone", name: "iPhone", kindRaw: "iphone", percent: 94, isCharging: true, detailText: "Wi-Fi", sourceLabel: "Wi-Fi"),
+                WidgetBatteryDevice(id: "ipad", name: "iPad Pro", kindRaw: "ipad", percent: 19, isCharging: false, detailText: "USB", sourceLabel: "USB"),
+                WidgetBatteryDevice(id: "airpods", name: "AirPods Pro", kindRaw: "airpods", percent: 100, isCharging: false, detailText: "L 100% · R 100% · 盒 100%", sourceLabel: "实时"),
+            ],
+            uptimeText: "3 天 12 小时",
+            updatedAt: Date()
+        )
+    }
+}
+
+struct DeviceBatteryWidget: Widget {
+    let kind = "OneBoardDeviceBatteryWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: DeviceBatteryProvider()) { entry in
+            DeviceBatteryWidgetView(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("设备电量")
+        .description("实时查看 Mac、iPhone、iPad 与耳机电量。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+private struct DeviceBatteryWidgetView: View {
+    let entry: DeviceBatteryEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var maxCount: Int {
+        switch family {
+        case .systemSmall: return 2
+        case .systemMedium: return 4
+        default: return 8
+        }
+    }
+
+    private var columns: [GridItem] {
+        let count = family == .systemSmall ? 2 : 4
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "battery.100percent")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text("设备电量")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if family != .systemSmall, !entry.snapshot.uptimeText.isEmpty {
+                    Text("运行 \(entry.snapshot.uptimeText)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if entry.snapshot.devices.isEmpty {
+                Spacer()
+                Text("打开 OneBoard 同步设备电量")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                Spacer()
+            } else {
+                Spacer(minLength: 0)
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(entry.snapshot.devices.prefix(maxCount)) { device in
+                        batteryRingItem(device)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+    }
+
+    private func batteryRingItem(_ device: WidgetBatteryDevice) -> some View {
+        let clamped = max(0, min(100, device.percent))
+        let tint: Color = {
+            if clamped <= 20 { return .orange }
+            if device.isCharging || clamped >= 98 { return .green }
+            return .blue
+        }()
+        let ringSize: CGFloat = family == .systemSmall ? 46 : 48
+
+        return VStack(spacing: 4) {
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 4.5)
+                Circle()
+                    .trim(from: 0, to: CGFloat(clamped) / 100.0)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: symbol(for: device.kindRaw))
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.primary)
+                if device.isCharging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.green)
+                        .padding(2)
+                        .background(.background, in: Circle())
+                        .offset(x: 15, y: 15)
+                }
+            }
+            .frame(width: ringSize, height: ringSize)
+
+            Text("\(clamped)%")
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(clamped <= 20 ? .orange : .primary)
+                .lineLimit(1)
+
+            VStack(spacing: 1) {
+                Text(compactDeviceName(device.name))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let sub = compactDetailText(device), !sub.isEmpty {
+                    Text(sub)
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func compactDeviceName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("MacBook") { return "MacBook" }
+        if trimmed.hasPrefix("AirPods") { return "AirPods" }
+        return trimmed
+    }
+
+    private func compactDetailText(_ device: WidgetBatteryDevice) -> String? {
+        if device.kindRaw == "airpods", let detail = device.detailText, detail.contains("L ") {
+            // "L 100% · R 100% · 盒 100%" -> "L·R 100%" 或精简展示
+            let parts = detail.components(separatedBy: " · ")
+            if parts.count >= 2 {
+                let left = parts[0].replacingOccurrences(of: " ", with: "")
+                let right = parts[1].replacingOccurrences(of: " ", with: "")
+                if left.dropFirst() == right.dropFirst() {
+                    return "L·R \(left.dropFirst())"
+                }
+                return "\(left) \(right)"
+            }
+        }
+        if let detail = device.detailText, !detail.isEmpty {
+            return detail
+        }
+        return device.sourceLabel
+    }
+
+    private func symbol(for kindRaw: String) -> String {
+        switch kindRaw {
+        case "mac": return "laptopcomputer"
+        case "iphone": return "iphone"
+        case "ipad": return "ipad"
+        case "airpods": return "airpodspro"
+        default: return "keyboard"
+        }
+    }
+}
+
+// MARK: - 供应商额度小组件
+
+struct AIQuotaEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetQuotaSnapshot
+}
+
+struct AIQuotaProvider: TimelineProvider {
+    func placeholder(in context: Context) -> AIQuotaEntry {
+        AIQuotaEntry(date: Date(), snapshot: Self.sampleSnapshot)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (AIQuotaEntry) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadQuota() ?? Self.sampleSnapshot
+        completion(AIQuotaEntry(date: Date(), snapshot: snapshot))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<AIQuotaEntry>) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadQuota() ?? WidgetQuotaSnapshot(items: [], updatedAt: Date())
+        let entry = AIQuotaEntry(date: Date(), snapshot: snapshot)
+        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+    }
+
+    private static var sampleSnapshot: WidgetQuotaSnapshot {
+        WidgetQuotaSnapshot(
+            items: [
+                WidgetQuotaVendorItem(
+                    id: "codex-1",
+                    vendorKey: "codex",
+                    vendorTitle: "OpenAI",
+                    accountTitle: "user@icloud.com",
+                    isActive: true,
+                    rings: [WidgetQuotaRingItem(id: "1", label: "7 天", percent: 92, isDisabled: false, resetText: "12/06")],
+                    badgeText: "FREE",
+                    balanceText: nil
+                ),
+                WidgetQuotaVendorItem(
+                    id: "gemini-1",
+                    vendorKey: "gemini",
+                    vendorTitle: "Google",
+                    accountTitle: "user@gmail.com",
+                    isActive: true,
+                    rings: [
+                        WidgetQuotaRingItem(id: "g1", label: "Gemini 5h", percent: 75, isDisabled: false, resetText: "23:40"),
+                        WidgetQuotaRingItem(id: "g2", label: "Gemini 7d", percent: 45, isDisabled: false, resetText: "12/06"),
+                    ],
+                    badgeText: nil,
+                    balanceText: nil
+                ),
+                WidgetQuotaVendorItem(
+                    id: "wb-1",
+                    vendorKey: "workbuddy",
+                    vendorTitle: "WorkBuddy",
+                    accountTitle: "WorkBuddy",
+                    isActive: true,
+                    rings: [],
+                    badgeText: "free",
+                    balanceText: "固定积分 100 · 今日已签 +100"
+                ),
+            ],
+            updatedAt: Date()
+        )
+    }
+}
+
+struct AIQuotaWidget: Widget {
+    let kind = "OneBoardAIQuotaWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: AIQuotaProvider()) { entry in
+            AIQuotaWidgetView(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("供应商额度")
+        .description("实时查看 OpenAI、Google、WorkBuddy 与 DeepSeek 额度。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+private struct AIQuotaWidgetView: View {
+    let entry: AIQuotaEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var displayedItems: [WidgetQuotaVendorItem] {
+        let all = entry.snapshot.items
+        switch family {
+        case .systemSmall:
+            if let active = all.first(where: { $0.isActive }) ?? all.first {
+                return [active]
+            }
+            return []
+        case .systemMedium:
+            // 每个厂商优先取当前激活账号，最多展示 3 个
+            var seenVendors = Set<String>()
+            var result: [WidgetQuotaVendorItem] = []
+            let ordered = all.sorted { ($0.isActive ? 0 : 1) < ($1.isActive ? 0 : 1) }
+            for item in ordered where seenVendors.insert(item.vendorKey).inserted {
+                result.append(item)
+                if result.count == 3 { break }
+            }
+            return result
+        default:
+            return Array(all.prefix(6))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.blue)
+                Text("供应商额度")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if family != .systemSmall {
+                    Text(updatedLabel)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if displayedItems.isEmpty {
+                Spacer()
+                Text("打开 OneBoard 添加账号")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                Spacer()
+            } else if family == .systemSmall, let item = displayedItems.first {
+                smallVendorView(item)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(displayedItems.enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 {
+                            Divider()
+                                .opacity(0.45)
+                        }
+                        vendorRow(item)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+    }
+
+    private var updatedLabel: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return "\(formatter.string(from: entry.snapshot.updatedAt)) 更新"
+    }
+
+    private func smallVendorView(_ item: WidgetQuotaVendorItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(vendorColor(item.vendorKey))
+                    .frame(width: 7, height: 7)
+                Text(item.vendorTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+            }
+            if let subtitle = cleanAccountTitle(item), !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if !item.rings.isEmpty {
+                HStack(spacing: 12) {
+                    ForEach(prioritizedRings(item.rings, limit: 2)) { ring in
+                        VStack(spacing: 3) {
+                            WidgetQuotaRing(percent: ring.percent, isDisabled: ring.isDisabled, tint: vendorColor(item.vendorKey), size: 32)
+                            Text(compactRingLabel(ring.label))
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            } else if let balance = item.balanceText {
+                Text(balance)
+                    .font(.system(size: 16, weight: .bold).monospacedDigit())
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func vendorRow(_ item: WidgetQuotaVendorItem) -> some View {
+        let subtitle = cleanAccountTitle(item)
+        let ringLimit = family == .systemLarge ? 3 : 2
+        let rings = prioritizedRings(item.rings, limit: ringLimit)
+
+        return HStack(spacing: 8) {
+            // 左侧：厂商色点 + 名称 + 精简副标
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(vendorColor(item.vendorKey))
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(item.vendorTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+
+                        if item.rings.isEmpty, let tag = inlineHighlightTag(item) {
+                            Text(tag)
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(vendorColor(item.vendorKey))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(vendorColor(item.vendorKey).opacity(0.12), in: Capsule())
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            // 右侧：圆环或余额数字
+            if !rings.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(rings) { ring in
+                        HStack(spacing: 4) {
+                            WidgetQuotaRing(percent: ring.percent, isDisabled: ring.isDisabled, tint: vendorColor(item.vendorKey), size: 22)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(compactRingLabel(ring.label))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                if let reset = compactResetText(ring.resetText), !reset.isEmpty {
+                                    Text(reset)
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            } else if let metric = primaryMetricText(item) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(metric.value)
+                        .font(.system(size: 13.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.primary)
+                    if let unit = metric.unit {
+                        Text(unit)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// 过滤无效（如 "."）或与厂商名完全重复的账号名；邮箱仅保留前缀以节省横向空间
+    private func cleanAccountTitle(_ item: WidgetQuotaVendorItem) -> String? {
+        let raw = item.accountTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty || raw == "." || raw == "-" || raw.caseInsensitiveCompare(item.vendorTitle) == .orderedSame {
+            if item.vendorKey == "deepseek" { return "API 余额" }
+            return nil
+        }
+        if let at = raw.firstIndex(of: "@") {
+            return String(raw[..<at])
+        }
+        return raw
+    }
+
+    /// 优先展示未受限/有剩余额度的窗口，避免 0% 占满有限横向空间导致核心额度被挤掉
+    private func prioritizedRings(_ rings: [WidgetQuotaRingItem], limit: Int) -> [WidgetQuotaRingItem] {
+        guard rings.count > limit else { return rings }
+        let active = rings.filter { !$0.isDisabled && $0.percent > 0 }
+        let rest = rings.filter { $0.isDisabled || $0.percent == 0 }
+        return Array((active + rest).prefix(limit))
+    }
+
+    private func compactRingLabel(_ label: String) -> String {
+        var text = label
+            .replacingOccurrences(of: "Gemini", with: "Gem")
+            .replacingOccurrences(of: "Claude/GPT", with: "Cla")
+            .replacingOccurrences(of: "Claude", with: "Cla")
+            .replacingOccurrences(of: "小时", with: "h")
+            .replacingOccurrences(of: "天", with: "d")
+            .replacingOccurrences(of: " ", with: "")
+        if text.hasPrefix("Gem") && text.count > 3 {
+            text = "Gem " + text.dropFirst(3)
+        } else if text.hasPrefix("Cla") && text.count > 3 {
+            text = "Cla " + text.dropFirst(3)
+        }
+        return text
+    }
+
+    private func compactResetText(_ text: String?) -> String? {
+        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        // 例如 "12/06 02:58" -> "12/06"，"03:19" -> "03:19"
+        let parts = raw.split(separator: " ")
+        if parts.count >= 2, parts[0].contains("/") {
+            return String(parts[0])
+        }
+        return raw
+    }
+
+    private func inlineHighlightTag(_ item: WidgetQuotaVendorItem) -> String? {
+        guard let bal = item.balanceText else { return nil }
+        if bal.contains("今日已签") {
+            if let range = bal.range(of: "今日已签[^·]*", options: .regularExpression) {
+                return String(bal[range]).trimmingCharacters(in: .whitespaces)
+            }
+            return "今日已签"
+        }
+        return nil
+    }
+
+    private func primaryMetricText(_ item: WidgetQuotaVendorItem) -> (value: String, unit: String?)? {
+        guard let bal = item.balanceText?.trimmingCharacters(in: .whitespacesAndNewlines), !bal.isEmpty else {
+            return nil
+        }
+        if item.vendorKey == "workbuddy", let match = bal.range(of: "固定积分\\s*([0-9]+)", options: .regularExpression) {
+            let digits = bal[match].replacingOccurrences(of: "固定积分", with: "").trimmingCharacters(in: .whitespaces)
+            return (digits, "积分")
+        }
+        return (bal, nil)
+    }
+
+    private func vendorColor(_ key: String) -> Color {
+        switch key {
+        case "codex": return .teal
+        case "gemini": return .blue
+        case "workbuddy": return .green
+        case "deepseek": return .indigo
+        default: return .blue
+        }
+    }
+}
+
+private struct WidgetQuotaRing: View {
+    let percent: Int
+    let isDisabled: Bool
+    let tint: Color
+    var size: CGFloat = 22
+
+    private var clamped: Int { isDisabled ? 0 : max(0, min(100, percent)) }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.09), lineWidth: 2.6)
+            Circle()
+                .trim(from: 0, to: CGFloat(clamped) / 100.0)
+                .stroke(isDisabled ? .secondary : (clamped <= 20 ? .orange : tint), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(clamped)")
+                .font(.system(size: size >= 30 ? 9.5 : 7.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(.primary.opacity(0.88))
+        }
+        .frame(width: size, height: size)
+    }
+}
