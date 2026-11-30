@@ -6,6 +6,9 @@ import KeyboardShortcuts
 // 此文件仅保留设置窗口相关类型
 
 public enum SettingsTab: String, CaseIterable, Identifiable {
+    case history
+    case schedule
+    // 兼容旧深链和已保存的 selected_settings_tab；不再出现在侧边栏。
     case general
     case screenshotHistory
     case appSettings
@@ -30,9 +33,25 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
+    /// 旧版本把剪贴板与截图历史拆成两个设置页，读取时统一落到历史记录页。
+    static func resolve(_ rawValue: String) -> SettingsTab {
+        switch rawValue {
+        case "general", "screenshotHistory":
+            return .history
+        case "todo", "calendar":
+            return .schedule
+        case "folderPreview":
+            return .authorization
+        default:
+            return SettingsTab(rawValue: rawValue) ?? .history
+        }
+    }
+
     var title: String {
         switch self {
         case .appSettings: return L10n.tr("App 设置")
+        case .history: return L10n.tr("历史记录")
+        case .schedule: return L10n.tr("日程")
         case .general: return L10n.tr("剪贴板")
         case .screenshotHistory: return L10n.tr("截图历史")
         case .authorization: return L10n.tr("授权")
@@ -59,6 +78,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .appSettings: return L10n.tr("调整外观与界面语言。")
+        case .history: return L10n.tr("统一管理剪贴板、截图与录屏历史的保留周期和容量。")
+        case .schedule: return L10n.tr("在一个面板里管理日历、倒数日与待办。")
         case .general: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
         case .screenshotHistory: return L10n.tr("管理截图与录屏历史的保留天数与容量。")
         case .authorization: return L10n.tr("管理系统权限与扩展能力。")
@@ -85,6 +106,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .appSettings: return "slider.horizontal.3"
+        case .history: return "clock.arrow.circlepath"
+        case .schedule: return "calendar.badge.clock"
         case .general: return "doc.on.clipboard.fill"
         case .screenshotHistory: return "clock.arrow.circlepath"
         case .authorization: return "lock.shield.fill"
@@ -110,6 +133,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     var iconColor: Color {
         switch self {
+        case .history: return .indigo
+        case .schedule: return .red
         case .general: return .indigo
         case .screenshotHistory: return .blue
         case .recognition: return .blue
@@ -144,7 +169,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
     private override init() {}
 
-    public func show(selectedTab: SettingsTab = .general) {
+    public func show(selectedTab: SettingsTab = .history) {
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         let resolvedTab: SettingsTab
@@ -213,11 +238,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 }
 
 struct SettingsView: View {
-    @AppStorage(Constants.UserDefaultsKeys.maxClipboardItems) private var maxItems = Constants.defaultMaxClipboardItems
-    @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var retentionDays = Constants.defaultRetentionDays
-    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryMaxCount) private var screenshotHistoryMaxCount = Constants.defaultScreenshotHistoryMaxCount
-    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryRetentionDays) private var screenshotHistoryRetentionDays = Constants.defaultScreenshotHistoryRetentionDays
-    @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.general.rawValue
+    @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.history.rawValue
     @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
     @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
@@ -233,7 +254,7 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        navigationGroup(L10n.tr("日常工具"), tabs: [.general, .screenshotHistory, .translation, .todo, .calendar, .files])
+                        navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.mouseScrolling, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
@@ -280,7 +301,7 @@ struct SettingsView: View {
     }
 
     private var selectedSettingsTab: SettingsTab {
-        selectedTabRawValue == "folderPreview" ? .authorization : SettingsTab(rawValue: selectedTabRawValue) ?? .general
+        SettingsTab.resolve(selectedTabRawValue)
     }
 
     private func navigationGroup(_ title: String, tabs: [SettingsTab]) -> some View {
@@ -302,10 +323,10 @@ struct SettingsView: View {
         switch selectedSettingsTab {
         case .appSettings:
             AppPreferencesView()
-        case .general:
-            generalSettings
-        case .screenshotHistory:
-            screenshotHistorySettings
+        case .history, .general, .screenshotHistory:
+            HistorySettingsView()
+        case .schedule, .todo, .calendar:
+            ScheduleSettingsView()
         case .authorization:
             authorizationSettings
         case .hotkeys:
@@ -320,79 +341,14 @@ struct SettingsView: View {
             TranslationSettingsView()
         case .files:
             FileSettingsView()
-        case .todo:
-            TodoSettingsView()
         case .mouseScrolling:
             MouseScrollSettingsView()
-        case .calendar:
-            CalendarSettingsView()
         case .macStatus:
             MacStatusSettingsView()
         case .iCloud:
             CloudSyncSettingsView()
         case .about:
             aboutView
-        }
-    }
-
-    private var screenshotHistorySettings: some View {
-        SettingsForm {
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("保留时长"),
-                    selection: $screenshotHistoryRetentionDays,
-                    options: [
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(-1, L10n.tr("永久保留")),
-                    ]
-                )
-                SettingsDropdownPicker(
-                    title: L10n.tr("最多保留条数"),
-                    selection: $screenshotHistoryMaxCount,
-                    options: [
-                        SettingsPickerOption(50, L10n.tr("50 条")),
-                        SettingsPickerOption(100, L10n.tr("100 条（默认）")),
-                        SettingsPickerOption(200, L10n.tr("200 条")),
-                        SettingsPickerOption(500, L10n.tr("500 条")),
-                    ]
-                )
-            }
-        }
-        .onChange(of: screenshotHistoryRetentionDays) { _, _ in
-            ScreenshotHistoryStore.shared.applyRetentionPolicy()
-        }
-        .onChange(of: screenshotHistoryMaxCount) { _, _ in
-            ScreenshotHistoryStore.shared.applyRetentionPolicy()
-        }
-    }
-
-    private var generalSettings: some View {
-        SettingsForm {
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("历史记录容量"),
-                    selection: $maxItems,
-                    options: [
-                        SettingsPickerOption(100, L10n.tr("100 条")),
-                        SettingsPickerOption(200, L10n.tr("200 条（默认）")),
-                        SettingsPickerOption(500, L10n.tr("500 条")),
-                        SettingsPickerOption(1000, L10n.tr("1000 条")),
-                    ]
-                )
-                SettingsDropdownPicker(
-                    title: L10n.tr("保留时长"),
-                    selection: $retentionDays,
-                    options: [
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(14, L10n.tr("14 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(-1, L10n.tr("永久")),
-                    ]
-                )
-            }
         }
     }
 
@@ -409,7 +365,6 @@ struct SettingsView: View {
 
             Section {
                 capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: L10n.tr("免密切换网关"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
-                Toggle(L10n.tr("开机自启"), isOn: Binding(get: { systemCapabilities.launchAtLoginEnabled }, set: { systemCapabilities.setLaunchAtLoginEnabled($0) }))
                 systemCapabilityRow(.finderExtension, iconColor: .blue)
                 FolderPreviewAuthorizationRow()
                 if let error = systemCapabilities.errorMessage {

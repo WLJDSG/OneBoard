@@ -90,6 +90,32 @@ final class DeepSeekAccountTests: XCTestCase {
     }
 
     @MainActor
+    func testDuplicateKeyIsRejectedForAddAndEdit() async throws {
+        let store = MemoryDeepSeekStore()
+        let vault = MemoryDeepSeekVault()
+        let service = StubBalanceService(.success(DeepSeekBalanceSnapshot(
+            isAvailable: true,
+            balanceInfos: [DeepSeekBalanceInfo(currency: "CNY", totalBalance: "1", grantedBalance: "0", toppedUpBalance: "1")],
+            fetchedAt: Date()
+        )))
+        let model = DeepSeekAccountViewModel(store: store, vault: vault, balanceService: service, importableKeys: { [] })
+
+        let firstAdded = await model.addAccount(title: "A", apiKey: "sk-duplicate-0001")
+        XCTAssertTrue(firstAdded)
+        let duplicateAdded = await model.addAccount(title: "B", apiKey: "sk-duplicate-0001")
+        XCTAssertFalse(duplicateAdded)
+        XCTAssertEqual(model.profiles.count, 1)
+        XCTAssertNotNil(model.errorMessage)
+
+        let secondAdded = await model.addAccount(title: "B", apiKey: "sk-duplicate-0002")
+        XCTAssertTrue(secondAdded)
+        let secondID = try XCTUnwrap(model.profiles.last?.id)
+        await model.updateAccount(id: secondID, title: "B", apiKey: "sk-duplicate-0001")
+        XCTAssertEqual(try vault.load(for: secondID), "sk-duplicate-0002")
+        XCTAssertEqual(model.profiles.count, 2)
+    }
+
+    @MainActor
     func testViewModelLifecycleKeepsOldSnapshotOnFailure() async throws {
         let store = MemoryDeepSeekStore()
         let vault = MemoryDeepSeekVault()
@@ -133,4 +159,11 @@ final class DeepSeekAccountTests: XCTestCase {
         XCTAssertFalse(AntigravityCLIService.isTimedOutOutput(stderr: Data("other".utf8), stdout: Data()))
         XCTAssertTrue(AntigravityCLIError.loginTimedOut.localizedDescription.contains("60"))
     }
+    func testDeepSeekUsageIdentityUsesHostNotPath() {
+        let chat = AIProviderProfile(client: .codex, kind: .custom, title: "DeepSeek", baseURL: "https://api.deepseek.com/v1", model: "")
+        let anthropic = AIProviderProfile(client: .claude, kind: .custom, title: "DeepSeek", baseURL: "https://api.deepseek.com/anthropic", model: "")
+        XCTAssertEqual(AIUsageIdentity.make(profile: chat, key: "sk-same"), AIUsageIdentity.make(profile: anthropic, key: "sk-same"))
+        XCTAssertNotEqual(AIUsageIdentity.make(profile: chat, key: "sk-same"), AIUsageIdentity.make(profile: chat, key: "sk-other"))
+    }
+
 }

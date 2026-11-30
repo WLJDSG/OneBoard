@@ -9,7 +9,7 @@
 - [MosaicPixels.swift](MosaicPixels.swift) — 按原图坐标生成对齐的固定方格马赛克，预览与导出共用。
 - [LongScreenshotCaptureService.swift](LongScreenshotCaptureService.swift) — 手动长截图：滚动帧捕获、重叠比对与拼接、选区布局、撤销/完成/取消。
 - [OCRService.swift](OCRService.swift) — OCR 协议、Apple Vision 实现、第三方视觉接口与按配置创建服务的工厂。
-- [TranslationService.swift](TranslationService.swift) — Apple Translation、Google、DeepL 翻译实现、错误类型与服务工厂。
+- [TranslationService.swift](TranslationService.swift) — Apple Translation、Google 翻译实现、错误类型与服务工厂。
 - [ConfiguredAITranslationService.swift](ConfiguredAITranslationService.swift) — 复用 AIModels 的供应商连接和本机凭据调用翻译，不切换 Codex/Claude 活动配置。
 - [ScreenshotHistoryStore.swift](ScreenshotHistoryStore.swift) — 文件式历史记录（`meta.json`、原图/缩略图/视频），负责保存、删除、保留上限、导出与跨进程刷新。
 

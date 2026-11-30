@@ -159,14 +159,15 @@ struct AIUnifiedBalanceMetricsStrip: View {
             .padding(.horizontal, 14)
 
             Divider().padding(.vertical, 10)
-            metricCell(title: L10n.tr("当日 Token"), value: todayTokens)
+            metricCell(title: L10n.tr("本机当日 Token"), value: todayTokens)
             Divider().padding(.vertical, 10)
-            metricCell(title: L10n.tr("累计 Token"), value: totalTokens)
+            metricCell(title: L10n.tr("本机累计 Token"), value: totalTokens)
             Divider().padding(.vertical, 10)
-            metricCell(title: L10n.tr("缓存命中"), value: cacheHitTokens)
+            metricCell(title: L10n.tr("本机缓存命中"), value: cacheHitTokens)
         }
         .frame(height: 60)
         .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .help(L10n.tr("Token 仅统计经 OneBoard 的请求；平台全量用量请查看供应商后台"))
     }
 
     private func metricCell(title: String, value: Int64?) -> some View {

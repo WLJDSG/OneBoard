@@ -46,9 +46,9 @@ enum QuickLaunchBindings {
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
         ("shelf", L10n.tr("暂存区"), "tray.full.fill"),
         ("gateway", L10n.tr("网关"), "network"),
-        ("todo", L10n.tr("待办"), "checklist"),
+        ("todo", L10n.tr("日程"), "calendar.badge.clock"),
         ("addTodo", L10n.tr("选文到待办"), "plus.circle.fill"),
-        ("calendar", L10n.tr("日历"), "calendar"),
+        ("calendar", L10n.tr("日程日历"), "calendar"),
         ("status", L10n.tr("Mac 状态"), "cpu.fill"),
         ("textTools", L10n.tr("文本与开发工具"), "wrench.and.screwdriver.fill"),
         ("polish", L10n.tr("选文润色"), "wand.and.stars"),
@@ -103,7 +103,7 @@ enum QuickLaunchBindings {
         case "translate": return ("character.bubble.fill", .teal)
         case "shelf": return ("tray.full.fill", .orange)
         case "gateway": return ("network", .cyan)
-        case "todo": return ("checklist", .green)
+        case "todo": return ("calendar.badge.clock", .green)
         case "addTodo": return ("plus.circle.fill", .mint)
         case "calendar": return ("calendar", .red)
         case "status": return ("cpu.fill", .purple)
@@ -394,7 +394,7 @@ enum QuickLaunchBindings {
             case "calendar": CalendarPanelWindowManager.shared.show()
             case "status": MacStatusWindowManager.shared.card.toggle()
             case "shelf": FileStagingViewModel.shared.toggleFloatingShelf()
-            case "todo": TodoSlidePanelWindowManager.shared.toggle()
+            case "todo": CalendarPanelWindowManager.shared.show()
             case "screenshot": BasicInteractionHost.shared.capture()
             case "screenshotHistory": ScreenshotHistoryTimelineWindowManager.shared.toggle()
             case "screenRecording": ScreenRecordingOverlayController.shared.toggleOrStart()
@@ -1079,9 +1079,9 @@ private struct QuickLaunchBindingSheet: View {
         case "translate": return L10n.tr("即时翻译当前选中文字")
         case "shelf": return L10n.tr("展开或收起文件暂存区")
         case "gateway": return L10n.tr("快速切换网络网关配置")
-        case "todo": return L10n.tr("展开或收期待办列表")
+        case "todo": return L10n.tr("打开日程面板")
         case "addTodo": return L10n.tr("把当前选中文字加入待办")
-        case "calendar": return L10n.tr("打开农历与待办日历面板")
+        case "calendar": return L10n.tr("打开日程面板")
         case "status": return L10n.tr("查看系统监控与设备电量")
         case "textTools": return L10n.tr("打开文本与开发工具箱")
         case "polish": return L10n.tr("AI 润色当前选中文字")

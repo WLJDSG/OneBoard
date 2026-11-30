@@ -119,8 +119,10 @@ struct MacStatusView: View {
                 Spacer(minLength: 2)
                 if device.isCharging {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Color.green)
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundStyle(.green)
+                        .help(L10n.tr("正在充电"))
+                        .accessibilityLabel(L10n.tr("正在充电"))
                 }
                 Text("\(device.level)%")
                     .font(.system(size: 11, weight: .semibold))

@@ -136,14 +136,6 @@ private struct DeviceBatteryWidgetView: View {
                 Image(systemName: symbol(for: device.kindRaw))
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary)
-                if device.isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.green)
-                        .padding(2)
-                        .background(.background, in: Circle())
-                        .offset(x: 15, y: 15)
-                }
             }
             .frame(width: ringSize, height: ringSize)
 
@@ -178,6 +170,9 @@ private struct DeviceBatteryWidgetView: View {
     }
 
     private func compactDetailText(_ device: WidgetBatteryDevice) -> String? {
+        if device.isCharging {
+            return "充电中"
+        }
         if device.kindRaw == "airpods", let detail = device.detailText, detail.contains("L ") {
             // "L 100% · R 100% · 盒 100%" -> "L·R 100%" 或精简展示
             let parts = detail.components(separatedBy: " · ")

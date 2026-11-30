@@ -52,6 +52,11 @@ final class DeepSeekAccountViewModel: ObservableObject {
     func addAccount(title: String, apiKey: String) async -> Bool {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { errorMessage = DeepSeekAccountError.emptyAPIKey.localizedDescription; return false }
+        let existingKeys = Set(store.profiles.compactMap { try? vault.load(for: $0.id) })
+        guard !existingKeys.contains(key) else {
+            errorMessage = L10n.tr("该 API Key 已存在，请直接使用现有 DeepSeek 账号。")
+            return false
+        }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = DeepSeekAccountProfile(
             title: cleanTitle.isEmpty ? L10n.format("DeepSeek %@", String(store.profiles.count + 1)) : cleanTitle,
@@ -74,10 +79,18 @@ final class DeepSeekAccountViewModel: ObservableObject {
     func updateAccount(id: UUID, title: String, apiKey: String?) async {
         var all = store.profiles
         guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        errorMessage = nil
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanTitle.isEmpty { all[index].title = cleanTitle }
         var keyChanged = false
         if let apiKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !apiKey.isEmpty {
+            let duplicate = store.profiles.contains { other in
+                other.id != id && (try? vault.load(for: other.id)) == apiKey
+            }
+            guard !duplicate else {
+                errorMessage = L10n.tr("该 API Key 已存在，请直接使用现有 DeepSeek 账号。")
+                return
+            }
             do {
                 try vault.save(apiKey, for: id)
                 all[index].maskedKey = DeepSeekAccountProfile.mask(apiKey: apiKey)

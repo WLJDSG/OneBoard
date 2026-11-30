@@ -109,8 +109,10 @@ struct FeatureEmptyState: View {
             Image(systemName: icon).font(.system(size: 28, weight: .regular))
                 .foregroundStyle(FeaturePalette.accent)
             Text(L10n.tr(title)).font(.system(size: 13, weight: .medium))
-            Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if !subtitle.isEmpty {
+                Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(24)

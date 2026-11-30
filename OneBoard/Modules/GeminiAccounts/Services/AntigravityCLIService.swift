@@ -97,6 +97,7 @@ enum AntigravityCLIError: LocalizedError, Equatable {
     case installFailed(String)
     case loginCancelled
     case loginTimedOut
+    case sessionAccountMismatch(expected: String, actual: String)
     case commandFailed(String)
     case invalidOutput
 
@@ -105,13 +106,15 @@ enum AntigravityCLIError: LocalizedError, Equatable {
         case .notInstalled:
             return L10n.tr("未检测到官方 Antigravity CLI（agy），请先点击安装。")
         case .authenticationRequired:
-            return L10n.tr("Antigravity CLI 尚未登录，请在浏览器中完成登录后刷新。")
+            return L10n.tr("Antigravity CLI 尚未登录，请点击该账号的“重新登录”完成授权；自动刷新不会打开浏览器。")
         case .installFailed(let reason):
             return L10n.format("安装 Antigravity CLI 失败：%@", reason)
         case .loginCancelled:
             return L10n.tr("已取消 Antigravity CLI 登录。")
         case .loginTimedOut:
             return L10n.tr("Antigravity CLI 登录超时（60 秒）。请在浏览器完成授权后，复制页面上的授权码粘贴到输入框并提交。")
+        case .sessionAccountMismatch(let expected, let actual):
+            return L10n.format("登录到的账号是 %@，与目标账号 %@ 不一致，未保存登录态。", actual, expected)
         case .commandFailed(let reason):
             return L10n.format("读取 Antigravity CLI 额度失败：%@", reason)
         case .invalidOutput:
@@ -131,6 +134,7 @@ protocol AntigravityCLIProviding: Sendable {
     func loginWithBrowser(
         homeDirectory: String?,
         clearKeychainBeforeLogin: Bool,
+        expectedEmail: String?,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot
     func submitAuthorizationCode(_ code: String)
@@ -138,6 +142,9 @@ protocol AntigravityCLIProviding: Sendable {
     func captureCurrentTokenIntoAccount(homeDirectory: String) throws
     @discardableResult
     func activateAccountToken(homeDirectory: String) -> Bool
+    /// 账号目录缺少 token 时，若当前共享钥匙串恰好属于该账号，把它补写为账号独立凭据。
+    @discardableResult
+    func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool
 }
 
 extension AntigravityCLIProviding {
@@ -154,6 +161,7 @@ extension AntigravityCLIProviding {
     func loginWithBrowser(
         homeDirectory: String?,
         clearKeychainBeforeLogin: Bool,
+        expectedEmail: String?,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot {
         try await loginWithBrowser(homeDirectory: homeDirectory, onAuthorizationURL: onAuthorizationURL)
@@ -163,6 +171,11 @@ extension AntigravityCLIProviding {
 
     @discardableResult
     func activateAccountToken(homeDirectory: String) -> Bool { false }
+
+    @discardableResult
+    func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool {
+        false
+    }
 }
 
 /// 通过官方 `agy` CLI（`--print /usage --output-format json`）读取个人额度与驱动浏览器登录。
@@ -255,6 +268,41 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         let token = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return token?.isEmpty == false ? token : nil
+    }
+
+    /// 账号目录里是否存在可用的 AGY 登录凭据。自动额度刷新必须先过这一关，
+    /// 不能把“没有凭据”交给 CLI 处理，否则 `agy` 会自行打开浏览器登录页。
+    static func hasStoredCredential(homeDirectory: String, fileManager: FileManager = .default) -> Bool {
+        let trimmed = homeDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if readKeychainToken(homeDirectory: trimmed, fileManager: fileManager) != nil {
+            return true
+        }
+        guard let data = readOAuthTokenData(homeDirectory: trimmed, fileManager: fileManager) else {
+            return false
+        }
+        return !data.isEmpty
+    }
+
+    /// 共享登录态（`agyHomePath == ""`）是否已有当前钥匙串凭据或 OAuth token 文件。
+    func hasAvailableCredential(homeDirectory: String?) -> Bool {
+        let trimmed = homeDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty {
+            return Self.hasStoredCredential(homeDirectory: trimmed, fileManager: fileManager)
+        }
+        if (try? keychainTokens.currentToken()) != nil {
+            return true
+        }
+        guard let data = Self.readOAuthTokenData(homeDirectory: nil, fileManager: fileManager) else {
+            return false
+        }
+        return !data.isEmpty
+    }
+
+    /// 认证提示可能出现在 stderr，也可能出现在 stdout；额度查询路径在检测到后必须立刻终止。
+    static func containsAuthenticationPrompt(_ text: String) -> Bool {
+        text.contains("Authentication required.")
+            || extractAuthorizationURL(from: text) != nil
     }
 
     static func writeKeychainToken(_ token: String, homeDirectory: String, fileManager: FileManager = .default) throws {
@@ -368,6 +416,10 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
         // 钥匙串 token 是全局单例：覆写→查询→回读→还原必须串行，否则并发查询会串号。
         return try await executionGate.withLock { [self] in
+            // 自动刷新只允许读取已有登录态；没有凭据时必须直接失败，不能启动 agy 的登录流程。
+            guard hasAvailableCredential(homeDirectory: homeDirectory) else {
+                throw AntigravityCLIError.authenticationRequired
+            }
             let originalToken = try? keychainTokens.currentToken()
             var appliedAccountToken: String?
             if let homeDirectory, !homeDirectory.isEmpty {
@@ -438,6 +490,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     func loginWithBrowser(
         homeDirectory: String? = nil,
         clearKeychainBeforeLogin: Bool,
+        expectedEmail: String? = nil,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot {
         guard let binaryPath = locateBinary() else {
@@ -476,14 +529,24 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                     ?? "exit code \(result.exitCode)"
                 throw AntigravityCLIError.commandFailed(detail)
             }
+            let freshToken = try? keychainTokens.currentToken()
+            let actualEmail = freshToken.flatMap { keychainTokens.email(from: $0) }
+            let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !expected.isEmpty {
+                guard let actualEmail, actualEmail.caseInsensitiveCompare(expected) == .orderedSame else {
+                    // 钥匙串里可能仍是上一个账号的静默登录态，绝不能把它写成目标账号凭据。
+                    throw AntigravityCLIError.sessionAccountMismatch(
+                        expected: expected,
+                        actual: actualEmail ?? L10n.tr("未知账号")
+                    )
+                }
+            }
             didSucceed = true
             // 登录成功后，CLI 已把新 token 写入钥匙串：立即捕获到该账号专属文件，
             // 之后查询该账号额度时即可覆写钥匙串、以正确身份读取。
-            var loginEmail: String?
-            if let homeDirectory, !homeDirectory.isEmpty,
-               let token = try? keychainTokens.currentToken() {
+            var loginEmail = actualEmail
+            if let homeDirectory, !homeDirectory.isEmpty, let token = freshToken {
                 try? Self.writeKeychainToken(token, homeDirectory: homeDirectory, fileManager: fileManager)
-                loginEmail = keychainTokens.email(from: token)
             }
             var snapshot = try Self.parseUsageJSON(result.stdoutData, now: now())
             let email = loginEmail ?? readAuthenticatedEmail(homeDirectory: homeDirectory)
@@ -515,6 +578,25 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
         do {
             try keychainTokens.applyToken(token)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 兼容旧账号：早期版本只把 token 留在共享钥匙串，没有写入账号目录。
+    /// 只有当前钥匙串邮箱与目标账号一致时才回填，避免把 A 的 token 写到 B 名下。
+    @discardableResult
+    func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool {
+        let email = matchingEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty,
+              let token = try? keychainTokens.currentToken(),
+              let tokenEmail = keychainTokens.email(from: token),
+              tokenEmail.caseInsensitiveCompare(email) == .orderedSame else {
+            return false
+        }
+        do {
+            try Self.writeKeychainToken(token, homeDirectory: homeDirectory, fileManager: fileManager)
             return true
         } catch {
             return false
@@ -561,6 +643,38 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         var finished = false
     }
 
+    /// 额度查询子进程的浏览器隔离：在 PATH 前置一个只含 `open`/`xdg-open` 空实现的临时目录。
+    /// 这是 `BROWSER` 环境变量之外的兜底；显式登录流程不会创建它。
+    private final class BrowserLaunchGuard: @unchecked Sendable {
+        let directory: URL?
+        private let fileManager: FileManager
+
+        init(fileManager: FileManager) {
+            self.fileManager = fileManager
+            let dir = fileManager.temporaryDirectory
+                .appendingPathComponent("oneboard-agy-no-browser-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+                let script = "#!/bin/sh\nexit 0\n"
+                for name in ["open", "xdg-open"] {
+                    let url = dir.appendingPathComponent(name)
+                    try script.write(to: url, atomically: true, encoding: .utf8)
+                    try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+                }
+                directory = dir
+            } catch {
+                directory = nil
+            }
+        }
+
+        func cleanup() {
+            guard let directory else { return }
+            try? fileManager.removeItem(at: directory)
+        }
+
+        deinit { cleanup() }
+    }
+
     private func runUsageCommand(
         binaryPath: String,
         homeDirectory: String?,
@@ -569,7 +683,9 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         onAuthorizationURL: (@Sendable (URL) -> Void)?,
         registerLoginSession: Bool
     ) async throws -> UsageCommandResult {
-        try await withCheckedThrowingContinuation { continuation in
+        let browserGuard = terminateOnAuthPrompt ? BrowserLaunchGuard(fileManager: fileManager) : nil
+        defer { browserGuard?.cleanup() }
+        return try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: binaryPath)
             process.arguments = ["--print", "/usage", "--output-format", "json"]
@@ -577,6 +693,9 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             if terminateOnAuthPrompt {
                 // 额度查询时禁止 agy 自动拉起默认浏览器打开登录页。
                 env["BROWSER"] = "/usr/bin/true"
+                if let guardDirectory = browserGuard?.directory {
+                    env["PATH"] = "\(guardDirectory.path):\(env["PATH"] ?? "")"
+                }
             }
             process.environment = env
 
@@ -598,8 +717,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                     guard let text = String(data: state.stderrData, encoding: .utf8) else {
                         return .none
                     }
-                    let hasPrompt = text.contains("Authentication required.")
-                        || Self.extractAuthorizationURL(from: text) != nil
+                    let hasPrompt = Self.containsAuthenticationPrompt(text)
                     if terminateOnAuthPrompt, hasPrompt {
                         state.authRequired = true
                         return .terminateAuth
@@ -679,9 +797,19 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                     return
                 }
                 ioQueue.async {
-                    state.lock.withLock {
+                    let text: String? = state.lock.withLock {
                         state.stdoutData.append(chunk)
+                        return String(data: state.stdoutData, encoding: .utf8)
                     }
+                    guard terminateOnAuthPrompt, let text, Self.containsAuthenticationPrompt(text) else {
+                        return
+                    }
+                    let shouldTerminate = state.lock.withLock { () -> Bool in
+                        guard !state.finished else { return false }
+                        state.authRequired = true
+                        return true
+                    }
+                    if shouldTerminate, process.isRunning { process.terminate() }
                 }
             }
 

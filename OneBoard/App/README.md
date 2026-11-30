@@ -6,6 +6,8 @@
 
 - [AppDelegate.swift](AppDelegate.swift)
 - [OneBoardApp.swift](OneBoardApp.swift)
+- [HistorySettingsView.swift](HistorySettingsView.swift) — 剪贴板与截图/录屏历史的统一保留策略设置页
+- [ScheduleSettingsView.swift](ScheduleSettingsView.swift) — 日历与待办合并后的统一设置页
 
 ## 归属边界
 

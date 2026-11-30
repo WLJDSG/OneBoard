@@ -272,9 +272,9 @@ final class TranslationPanelViewModel: ObservableObject {
     private func appleTranslationErrorMessage(_ error: Error) -> String {
         let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.isEmpty || message == "无法翻译" {
-            return "Apple Translation 暂时无法翻译当前内容，请手动选择源语言，或切换 Google/已配置 API。"
+            return "Apple 翻译无法处理当前内容，请切换服务或手动选择源语言。"
         }
-        return "Apple Translation：\(message)"
+        return "Apple 翻译失败：\(message)"
     }
 
     private struct TranslationRequestSnapshot {

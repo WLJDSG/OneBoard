@@ -269,6 +269,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func switchGeminiAccountFromPopover(id: UUID) {
         closeMainMenuPanel()
         Task { @MainActor in
+            if GeminiAccountViewModel.shared.requiresAntigravityLogin(id: id) {
+                SettingsWindowManager.shared.show(selectedTab: .geminiAccounts)
+            }
             let message = await GeminiAccountViewModel.shared.switchAccount(id: id)
             let alert = NSAlert()
             alert.messageText = L10n.tr("Gemini 账号")
@@ -304,7 +307,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
         desktop.submenu = desktopMenu
         desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
-        menu.addItem(actionItem(L10n.tr("待办列表…"), icon: "checklist", action: #selector(openTodoPanel)))
+        menu.addItem(actionItem(L10n.tr("日程…"), icon: "calendar.badge.clock", action: #selector(openTodoPanel)))
         menu.addItem(tools)
         menu.addItem(actionItem(L10n.tr("网络抓包…"), icon: "network", action: #selector(openNetworkCapture)))
         menu.addItem(desktop)
@@ -366,8 +369,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         updateCalendarIconIfNeeded(force: true)
         calendar.button?.target = self
         calendar.button?.action = #selector(openCalendar)
-        calendar.button?.toolTip = L10n.tr("OneBoard 日历")
-        calendar.button?.setAccessibilityLabel(L10n.tr("OneBoard 日历"))
+        calendar.button?.toolTip = L10n.tr("OneBoard 日程")
+        calendar.button?.setAccessibilityLabel(L10n.tr("OneBoard 日程"))
         calendar.button?.setAccessibilityIdentifier("OneBoard.Calendar")
         macStatus.button?.target = self
         macStatus.button?.action = #selector(openMacStatus)
@@ -479,6 +482,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         guard let value = sender.representedObject as? String,
               let accountID = UUID(uuidString: value) else { return }
         Task { @MainActor in
+            if GeminiAccountViewModel.shared.requiresAntigravityLogin(id: accountID) {
+                SettingsWindowManager.shared.show(selectedTab: .geminiAccounts)
+            }
             let message = await GeminiAccountViewModel.shared.switchAccount(id: accountID)
             let alert = NSAlert()
             alert.messageText = L10n.tr("Gemini 账号")
@@ -615,7 +621,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openTodoPanel() {
         Task { @MainActor in
-            TodoSlidePanelWindowManager.shared.toggle()
+            CalendarPanelWindowManager.shared.show()
         }
     }
 

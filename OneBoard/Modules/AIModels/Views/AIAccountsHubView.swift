@@ -21,7 +21,7 @@ enum AIAccountPlatform: String, CaseIterable, Identifiable {
         case .gemini: return "Google"
         case .deepseek: return "DeepSeek"
         case .workbuddy: return "WorkBuddy"
-        case .customAPI: return L10n.tr("自定义 API")
+        case .customAPI: return L10n.tr("API 供应商")
         }
     }
 
@@ -84,7 +84,23 @@ struct AIAccountsHubView: View {
     }
 
     private var customGroups: [AIModelSwitcherViewModel.ReusableAPISupplierGroup] {
-        aiModels.customSupplierGroups
+        // DeepSeek 由独立账号页管理，避免同一 Key 在 API 供应商中再次出现。
+        aiModels.customSupplierGroups.filter { !$0.isDeepSeek }
+    }
+
+    private var presetSupplierGroups: [AIModelSwitcherViewModel.ReusableAPISupplierGroup] {
+        customGroups.filter(isPresetSupplier)
+    }
+
+    private var thirdPartySupplierGroups: [AIModelSwitcherViewModel.ReusableAPISupplierGroup] {
+        customGroups.filter { !isPresetSupplier($0) }
+    }
+
+    private func isPresetSupplier(_ group: AIModelSwitcherViewModel.ReusableAPISupplierGroup) -> Bool {
+        if group.presetID == "deepseek" { return false }
+        if let presetID = group.presetID, AIProviderPreset.find(presetID) != nil { return true }
+        guard let profile = group.representative else { return false }
+        return AIProviderPreset.matching(profile) != nil
     }
 
     private var connectedPlatformCount: Int {
@@ -163,25 +179,29 @@ struct AIAccountsHubView: View {
                 profile: nil,
                 savedAPIKey: nil,
                 allowsSwitch: false,
-                initialPresetID: "deepseek",
-                isCloning: false
-            ) { profile, key in
-                try await aiModels.save(profile, apiKey: key)
-                isAddingCustomSupplier = false
-                Task {
-                    await deepseek.syncFromAIModelsIfNeeded()
-                    await usageViewModel.refresh(aiModels.profiles)
+                initialPresetID: nil,
+                excludedPresetIDs: ["deepseek", "openai", "anthropic", "gemini"],
+                isCloning: false,
+                onSave: { profile, key in
+                    try await aiModels.save(profile, apiKey: key)
+                    isAddingCustomSupplier = false
+                    Task {
+                        await deepseek.syncFromAIModelsIfNeeded()
+                        await usageViewModel.refresh(aiModels.profiles)
+                    }
+                },
+                onSaveAndSwitch: { profile, key in
+                    try await aiModels.save(profile, apiKey: key)
+                    isAddingCustomSupplier = false
+                    Task {
+                        await deepseek.syncFromAIModelsIfNeeded()
+                        await usageViewModel.refresh(aiModels.profiles)
+                    }
+                },
+                onCancel: {
+                    isAddingCustomSupplier = false
                 }
-            } onSaveAndSwitch: { profile, key in
-                try await aiModels.save(profile, apiKey: key)
-                isAddingCustomSupplier = false
-                Task {
-                    await deepseek.syncFromAIModelsIfNeeded()
-                    await usageViewModel.refresh(aiModels.profiles)
-                }
-            } onCancel: {
-                isAddingCustomSupplier = false
-            }
+            )
         }
         .sheet(item: $editingCustomProfile) { profile in
             AIProviderEditorView(
@@ -190,24 +210,28 @@ struct AIAccountsHubView: View {
                 savedAPIKey: aiModels.savedAPIKey(for: profile),
                 allowsSwitch: false,
                 initialPresetID: nil,
-                isCloning: false
-            ) { savedProfile, key in
-                try await aiModels.save(savedProfile, apiKey: key)
-                editingCustomProfile = nil
-                Task {
-                    await deepseek.syncFromAIModelsIfNeeded()
-                    await usageViewModel.refresh(aiModels.profiles)
+                excludedPresetIDs: ["deepseek", "openai", "anthropic", "gemini"],
+                isCloning: false,
+                onSave: { savedProfile, key in
+                    try await aiModels.save(savedProfile, apiKey: key)
+                    editingCustomProfile = nil
+                    Task {
+                        await deepseek.syncFromAIModelsIfNeeded()
+                        await usageViewModel.refresh(aiModels.profiles)
+                    }
+                },
+                onSaveAndSwitch: { savedProfile, key in
+                    try await aiModels.save(savedProfile, apiKey: key)
+                    editingCustomProfile = nil
+                    Task {
+                        await deepseek.syncFromAIModelsIfNeeded()
+                        await usageViewModel.refresh(aiModels.profiles)
+                    }
+                },
+                onCancel: {
+                    editingCustomProfile = nil
                 }
-            } onSaveAndSwitch: { savedProfile, key in
-                try await aiModels.save(savedProfile, apiKey: key)
-                editingCustomProfile = nil
-                Task {
-                    await deepseek.syncFromAIModelsIfNeeded()
-                    await usageViewModel.refresh(aiModels.profiles)
-                }
-            } onCancel: {
-                editingCustomProfile = nil
-            }
+            )
         }
         .alert(
             L10n.tr("删除供应商？"),
@@ -339,7 +363,7 @@ struct AIAccountsHubView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    Text(L10n.tr("第三方 API 供应商"))
+                    Text(L10n.tr("API 供应商"))
                         .font(.system(size: 13.5, weight: .semibold))
                     Spacer()
                     Button {
@@ -365,23 +389,20 @@ struct AIAccountsHubView: View {
                 }
                 .padding(.horizontal, 2)
 
-                if customGroups.isEmpty {
+                if presetSupplierGroups.isEmpty, thirdPartySupplierGroups.isEmpty {
                     SettingsCard {
                         FeatureEmptyState(
-                            title: L10n.tr("暂无第三方 API 供应商"),
-                            subtitle: L10n.tr("点击右上角“新增供应商”，添加 DeepSeek、OpenRouter 或自建 API Key 后，即可在 Agent 客户端选用。"),
+                            title: L10n.tr("暂无 API 供应商"),
+                            subtitle: "",
                             icon: "key.horizontal"
                         )
                     }
                 } else {
-                    SettingsCard {
-                        VStack(spacing: 0) {
-                            ForEach(Array(customGroups.enumerated()), id: \.element.id) { index, group in
-                                if index > 0 { Divider().opacity(0.45).padding(.horizontal, 16) }
-                                customSupplierRow(group)
-                                    .padding(16)
-                            }
-                        }
+                    if !presetSupplierGroups.isEmpty {
+                        supplierSection(title: L10n.tr("预设供应商"), groups: presetSupplierGroups)
+                    }
+                    if !thirdPartySupplierGroups.isEmpty {
+                        supplierSection(title: L10n.tr("第三方 API"), groups: thirdPartySupplierGroups)
                     }
                 }
             }
@@ -390,6 +411,25 @@ struct AIAccountsHubView: View {
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private func supplierSection(title: String, groups: [AIModelSwitcherViewModel.ReusableAPISupplierGroup]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Text("\(groups.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 2)
+            SettingsCard {
+                VStack(spacing: 0) {
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                        if index > 0 { Divider().opacity(0.45).padding(.horizontal, 16) }
+                        customSupplierRow(group)
+                            .padding(16)
+                    }
+                }
+            }
+        }
     }
 
     private func customSupplierRow(_ group: AIModelSwitcherViewModel.ReusableAPISupplierGroup) -> some View {
@@ -727,9 +767,16 @@ struct AIAccountsHubView: View {
     }
 
     private var customAPIOverviewCard: some View {
-        AIAccountPlatformCard(
+        let overviewSubtitle: String = {
+            if customGroups.isEmpty { return L10n.tr("暂无 API 供应商") }
+            if thirdPartySupplierGroups.isEmpty {
+                return L10n.format("预设 %@ 个", String(presetSupplierGroups.count))
+            }
+            return L10n.format("预设 %@ · 第三方 %@", String(presetSupplierGroups.count), String(thirdPartySupplierGroups.count))
+        }()
+        return AIAccountPlatformCard(
             platform: .customAPI,
-            subtitle: customGroups.isEmpty ? L10n.tr("暂无第三方 API 供应商") : L10n.format("已配置 %@ 个供应商", String(customGroups.count)),
+            subtitle: overviewSubtitle,
             isConnected: !customGroups.isEmpty,
             accountCount: customGroups.count,
             onTap: { selectedPlatformRaw = AIAccountPlatform.customAPI.rawValue }

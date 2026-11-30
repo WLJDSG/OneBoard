@@ -389,6 +389,14 @@ final class AIModelSwitcherViewModel: ObservableObject {
         var enabledClients: [AIClient] {
             AIClient.allCases.filter { profilesByClient[$0] != nil }
         }
+
+        /// DeepSeek 官方账号在「供应商 → DeepSeek」单独管理，不再作为自定义 API 供应商重复展示。
+        var isDeepSeek: Bool {
+            if presetID?.lowercased() == "deepseek" { return true }
+            if host.lowercased().contains("deepseek") { return true }
+            if representative?.quotaAPI == .deepseek { return true }
+            return deepSeekAccount != nil
+        }
     }
 
     var customSupplierGroups: [ReusableAPISupplierGroup] {

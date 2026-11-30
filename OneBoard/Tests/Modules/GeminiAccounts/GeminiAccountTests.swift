@@ -729,17 +729,23 @@ final class GeminiAccountTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let cliFile = GeminiCLICredentialFile(geminiHome: tempDir)
+        let isolatedHome = tempDir.appendingPathComponent("isolated-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedHome, withIntermediateDirectories: true)
+        try AntigravityCLIService.writeKeychainToken("stub-agy-token", homeDirectory: isolatedHome.path)
+        let cli = StubAntigravityCLIProvider()
+        cli.activateResult = true
         let service = GeminiAccountService(
             store: store,
             vault: InMemoryGeminiVault(),
             cliFile: cliFile,
             statusProvider: StubGeminiStatusProvider(),
-            modelConfigWriter: NoopAntigravityConfigWriter()
+            modelConfigWriter: NoopAntigravityConfigWriter(),
+            antigravityCLI: cli
         )
         let agyProfile = GeminiAccountProfile(
             title: "w1317548922@gmail.com",
             email: "w1317548922@gmail.com",
-            agyHomePath: tempDir.appendingPathComponent("isolated-home").path
+            agyHomePath: isolatedHome.path
         )
         store.add(agyProfile)
 
@@ -747,7 +753,57 @@ final class GeminiAccountTests: XCTestCase {
         XCTAssertFalse(cliFile.exists)
         try await service.switchAccount(id: agyProfile.id)
         XCTAssertEqual(service.activeAccountID, agyProfile.id)
+        XCTAssertEqual(cli.activatedHomeDirectories, [isolatedHome.path])
         XCTAssertFalse(cliFile.exists)
+    }
+
+    func testSwitchAntigravityAccountWithoutCredentialKeepsPreviousActiveAccount() async throws {
+        let suiteName = "oneboard-agy-switch-missing-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-switch-missing-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let current = GeminiAccountProfile(
+            title: "current@example.com",
+            email: "current@example.com",
+            agyHomePath: tempDir.appendingPathComponent("current-home").path
+        )
+        let target = GeminiAccountProfile(
+            title: "target@example.com",
+            email: "target@example.com",
+            agyHomePath: tempDir.appendingPathComponent("target-home").path
+        )
+        store.add(current)
+        store.add(target)
+        store.activeAccountID = current.id
+
+        let cli = StubAntigravityCLIProvider()
+        cli.restoreResult = false
+        cli.activateResult = false
+        let service = GeminiAccountService(
+            store: store,
+            vault: InMemoryGeminiVault(),
+            cliFile: GeminiCLICredentialFile(geminiHome: tempDir),
+            statusProvider: StubGeminiStatusProvider(),
+            modelConfigWriter: NoopAntigravityConfigWriter(),
+            antigravityCLI: cli
+        )
+
+        do {
+            try await service.switchAccount(id: target.id)
+            XCTFail("缺少独立凭据时不能静默切换")
+        } catch {
+            XCTAssertEqual(error as? AntigravityCLIError, .authenticationRequired)
+        }
+        XCTAssertEqual(service.activeAccountID, current.id)
+        XCTAssertEqual(cli.restoreRequests.count, 1)
+        XCTAssertEqual(cli.restoreRequests.first?.email, target.email)
+        XCTAssertTrue(cli.activatedHomeDirectories.isEmpty)
     }
 
     func testAntigravityParseUsageMarksDisabledBuckets() throws {
@@ -840,6 +896,10 @@ private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchec
     var submittedCodes: [String] = []
     var loginHomeDirectories: [String?] = []
     var didCancel = false
+    var activateResult = false
+    var restoreResult = false
+    var activatedHomeDirectories: [String] = []
+    var restoreRequests: [(homeDirectory: String, email: String)] = []
 
     func locateBinary() -> String? {
         binaryPath
@@ -873,6 +933,16 @@ private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchec
 
     func cancelBrowserLogin() {
         didCancel = true
+    }
+
+    func activateAccountToken(homeDirectory: String) -> Bool {
+        activatedHomeDirectories.append(homeDirectory)
+        return activateResult
+    }
+
+    func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool {
+        restoreRequests.append((homeDirectory, matchingEmail))
+        return restoreResult
     }
 }
 
@@ -942,6 +1012,83 @@ final class AntigravityKeychainTokenTests: XCTestCase {
             Data((token + "\n").utf8)
         }
         XCTAssertEqual(try store.currentToken(), token)
+    }
+
+    func testRestoreCredentialOnlyWhenSharedKeychainEmailMatches() throws {
+        final class StubTokenStore: AntigravityKeychainTokenStoring, @unchecked Sendable {
+            var token: String?
+            func currentToken() throws -> String? { token }
+            func applyToken(_ token: String?) throws {}
+            func email(from token: String) -> String? {
+                AntigravityKeychainTokenStore.decodeToken(token)?["id_token_email"] as? String
+            }
+            func performSerialized<T>(_ body: () throws -> T) throws -> T { try body() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("recovered", isDirectory: true)
+        let otherHome = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherHome, withIntermediateDirectories: true)
+
+        let token = makeToken(email: "user-e@example.com")
+        let tokenStore = StubTokenStore()
+        tokenStore.token = token
+        let service = AntigravityCLIService(keychainTokens: tokenStore)
+
+        XCTAssertFalse(service.restoreCredentialFromCurrentKeychain(homeDirectory: otherHome.path, matchingEmail: "other@example.com"))
+        XCTAssertNil(AntigravityCLIService.readKeychainToken(homeDirectory: otherHome.path))
+
+        XCTAssertTrue(service.restoreCredentialFromCurrentKeychain(homeDirectory: home.path, matchingEmail: "USER-E@example.com"))
+        XCTAssertEqual(AntigravityCLIService.readKeychainToken(homeDirectory: home.path), token)
+    }
+
+    func testCredentialPreflightRequiresAccountTokenOrOAuthFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let accountHome = root.appendingPathComponent("account", isDirectory: true)
+        let oauthHome = root.appendingPathComponent("oauth", isDirectory: true)
+        try FileManager.default.createDirectory(at: accountHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: oauthHome, withIntermediateDirectories: true)
+
+        XCTAssertFalse(AntigravityCLIService.hasStoredCredential(homeDirectory: accountHome.path))
+        try AntigravityCLIService.writeKeychainToken("stub-token", homeDirectory: accountHome.path)
+        XCTAssertTrue(AntigravityCLIService.hasStoredCredential(homeDirectory: accountHome.path))
+
+        XCTAssertFalse(AntigravityCLIService.hasStoredCredential(homeDirectory: oauthHome.path))
+        try AntigravityCLIService.writeOAuthTokenData(Data("{}".utf8), homeDirectory: oauthHome.path)
+        XCTAssertTrue(AntigravityCLIService.hasStoredCredential(homeDirectory: oauthHome.path))
+        XCTAssertFalse(AntigravityCLIService.hasStoredCredential(homeDirectory: ""))
+    }
+
+    func testFetchUsageWithoutCredentialDoesNotLaunchCLI() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let accountHome = root.appendingPathComponent("account", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: accountHome, withIntermediateDirectories: true)
+        let marker = root.appendingPathComponent("agy-invoked")
+        let script = "#!/bin/sh\ntouch '\(marker.path)'\nexit 1\n"
+        let binary = bin.appendingPathComponent("agy")
+        try script.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let service = AntigravityCLIService(extraSearchPaths: [bin.path])
+        do {
+            _ = try await service.fetchUsage(homeDirectory: accountHome.path)
+            XCTFail("missing credential must fail before launching agy")
+        } catch {
+            XCTAssertEqual(error as? AntigravityCLIError, .authenticationRequired)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "无凭据时不能启动 agy")
+    }
+
+    func testAuthenticationPromptDetectionCoversStdoutAndStderr() {
+        XCTAssertTrue(AntigravityCLIService.containsAuthenticationPrompt("Authentication required. Please visit the URL to log in:"))
+        XCTAssertTrue(AntigravityCLIService.containsAuthenticationPrompt("https://accounts.google.com/o/oauth2/auth?client_id=test"))
+        XCTAssertFalse(AntigravityCLIService.containsAuthenticationPrompt("{\"buckets\":[]}"))
     }
 
     func testPerAccountTokenFileRoundTrip() throws {

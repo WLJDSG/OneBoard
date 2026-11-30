@@ -4,10 +4,10 @@
 
 ## 文件
 
-- [AIAccountsHubView.swift](AIAccountsHubView.swift) — 账号中心：平台总览及各供应商账号入口。
+- [AIAccountsHubView.swift](AIAccountsHubView.swift) — 账号中心：平台总览及各供应商账号入口；API 供应商分为预设供应商与第三方 API，DeepSeek 从列表中排除。
 - [AIConfiguredModelPicker.swift](AIConfiguredModelPicker.swift) — 内置 AI 功能的统一模型/账号选型器。
 - [AIModelComboBox.swift](AIModelComboBox.swift) — 可选择或手输模型 ID 的 NSComboBox 封装。
-- [AIModelSettingsView.swift](AIModelSettingsView.swift) — 模型设置主页、供应商编辑器与模板库面板。
+- [AIModelSettingsView.swift](AIModelSettingsView.swift) — 模型设置主页、供应商编辑器与模板库面板；供应商编辑器只保留 Key、Base URL 和支持模型列表，不暴露默认模型/高级兼容项，API 供应商不提供 DeepSeek。
 - [AIProviderSettingsCard.swift](AIProviderSettingsCard.swift) — 供应商卡片：额度、快捷模型与切换/编辑操作。
 - [AIQuotaUnifiedComponents.swift](AIQuotaUnifiedComponents.swift) — 额度圆环、进度条、余额指标等复用组件。
 - [ClaudeAccountSettingsView.swift](ClaudeAccountSettingsView.swift) — Claude 官方账号列表与重新授权管理。

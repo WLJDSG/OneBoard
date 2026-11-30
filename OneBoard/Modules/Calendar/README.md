@@ -1,10 +1,10 @@
 # Calendar · 日历
 
-展示月历、农历及节假日、倒数日与按日期聚合的待办。
+展示统一「日程」面板：月历、农历及节假日、倒数日，以及按日期聚合的待办。
 
 ## 阅读入口
 
-- [CalendarPanelView.swift](Views/CalendarPanelView.swift)
+- [CalendarPanelView.swift](Views/CalendarPanelView.swift) — 单页日程面板，不再区分日历/待办 tab
 - [CalendarTodoSnapshot.swift](Models/CalendarTodoSnapshot.swift)
 
 ## 代码归属

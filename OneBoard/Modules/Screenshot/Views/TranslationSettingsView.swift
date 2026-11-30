@@ -37,6 +37,10 @@ struct TranslationSettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.translationSourceLanguage) private var sourceLanguage = ""
     @AppStorage(Constants.UserDefaultsKeys.translationTargetLanguage) private var targetLanguage = "zh-Hans"
     @AppStorage(Constants.UserDefaultsKeys.ocrLanguage) private var ocrLanguage = "zh-Hans"
+    @AppStorage(Constants.UserDefaultsKeys.translationServiceType) private var translationServiceType = TranslationServiceType.apple.rawValue
+    @AppStorage(ConfiguredAITranslationService.selectionKey) private var translationProviderID = ""
+    @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
+    @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
 
     var body: some View {
         SettingsForm {
@@ -56,17 +60,34 @@ struct TranslationSettingsView: View {
             } header: { Text(L10n.tr("语言偏好")) }
 
             Section {
-                HStack {
-                    Text(L10n.tr("翻译与 OCR 模型"))
-                        .font(.system(size: 13))
-                    Spacer()
-                    Button(L10n.tr("前往「OneBoard 内置」配置 →")) {
-                        SettingsWindowManager.shared.show(selectedTab: .aiModels)
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(SettingsPalette.accent)
+                SettingsDropdownPicker(
+                    title: L10n.tr("翻译服务"),
+                    selection: $translationServiceType,
+                    options: TranslationServiceType.allCases.map { SettingsPickerOption($0.rawValue, L10n.tr($0.displayName)) }
+                )
+                if translationServiceType == TranslationServiceType.deepSeek.rawValue {
+                    AIConfiguredModelPicker(selection: $translationProviderID)
                 }
-            } header: { Text(L10n.tr("引擎与模型")) }
+            } header: { Text(L10n.tr("翻译服务")) }
+
+            Section {
+                SettingsDropdownPicker(
+                    title: L10n.tr("文字识别服务"),
+                    selection: $ocrServiceType,
+                    options: [
+                        SettingsPickerOption("apple", L10n.tr("Apple Vision（离线）")),
+                        SettingsPickerOption("third_party", L10n.tr("AI 识别")),
+                    ]
+                )
+                if ocrServiceType == "third_party" {
+                    AIConfiguredModelPicker(selection: $ocrProviderID)
+                }
+            } header: { Text(L10n.tr("文字识别")) }
+        }
+        .onAppear {
+            if TranslationServiceType(rawValue: translationServiceType) == nil {
+                translationServiceType = TranslationServiceType.apple.rawValue
+            }
         }
     }
     private func languagePicker(_ title: String, selection: Binding<String>, auto: Bool) -> some View {

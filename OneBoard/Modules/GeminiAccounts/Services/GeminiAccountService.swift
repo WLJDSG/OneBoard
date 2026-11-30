@@ -150,6 +150,21 @@ final class GeminiAccountService {
 
     /// 参考 Codex 切换流程：备份当前凭据、关闭 Antigravity 客户端、原子替换本机 `antigravity-oauth-token` 并按需重启。
     private func switchAntigravityAccount(_ target: GeminiAccountProfile) async throws {
+        let targetHome = target.agyHomePath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 隔离账号必须有独立 AGY 凭据；否则覆写钥匙串时只会失败，界面却已切到新账号。
+        // 先尝试从当前共享钥匙串回填（旧版本漏存 token 的账号），再决定是否要求重新登录。
+        if let targetHome, !targetHome.isEmpty {
+            if AntigravityCLIService.readKeychainToken(homeDirectory: targetHome) == nil {
+                _ = antigravityCLI.restoreCredentialFromCurrentKeychain(
+                    homeDirectory: targetHome,
+                    matchingEmail: target.email
+                )
+            }
+            guard AntigravityCLIService.readKeychainToken(homeDirectory: targetHome) != nil else {
+                throw AntigravityCLIError.authenticationRequired
+            }
+        }
+
         let targetToken = (try? antigravityTokenVault.load(for: target.id))
             ?? AntigravityCLIService.readOAuthTokenData(homeDirectory: target.agyHomePath)
 
@@ -175,18 +190,27 @@ final class GeminiAccountService {
             try await lifecycle?.closeAndWait()
         }
 
-        // 必须在重启 Antigravity 之前覆写系统钥匙串 token，否则重启后仍会读取旧账号登录态。
-        if let homePath = target.agyHomePath, !homePath.isEmpty {
-            _ = antigravityCLI.activateAccountToken(homeDirectory: homePath)
-        }
+        do {
+            // 必须在重启 Antigravity 之前覆写系统钥匙串 token，否则重启后仍会读取旧账号登录态。
+            if let targetHome, !targetHome.isEmpty {
+                guard antigravityCLI.activateAccountToken(homeDirectory: targetHome) else {
+                    throw AntigravityCLIError.authenticationRequired
+                }
+            }
 
-        if let targetToken {
-            try? antigravityTokenVault.save(targetToken, for: target.id)
-            try AntigravityCLIService.writeOAuthTokenData(targetToken, homeDirectory: nil)
-        }
+            if let targetToken {
+                try? antigravityTokenVault.save(targetToken, for: target.id)
+                try AntigravityCLIService.writeOAuthTokenData(targetToken, homeDirectory: nil)
+            }
 
-        try? modelConfigWriter.clearAntigravityCustomModel()
-        store.activeAccountID = target.id
+            try? modelConfigWriter.clearAntigravityCustomModel()
+            store.activeAccountID = target.id
+        } catch {
+            if wasRunning {
+                try? await lifecycle?.launch()
+            }
+            throw error
+        }
 
         if wasRunning {
             try? await lifecycle?.launch()

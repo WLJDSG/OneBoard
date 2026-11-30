@@ -69,7 +69,7 @@ struct FileSettingsView: View {
                                     .padding(.vertical, 2)
                                     .background(Color.primary.opacity(0.05), in: Capsule())
                             }
-                            Text(L10n.tr("拖文件到刘海或悬停刘海快速暂存"))
+                            Text(L10n.tr("把文件拖到刘海即可暂存"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -77,13 +77,8 @@ struct FileSettingsView: View {
                         Spacer(minLength: 0)
                     }
 
-                    HStack(spacing: 8) {
-                        Button(L10n.tr("打开暂存区")) {
-                            stagingViewModel.showFloatingShelf()
-                        }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-
-                        if !stagingViewModel.stagedFiles.isEmpty {
+                    if !stagingViewModel.stagedFiles.isEmpty {
+                        HStack(spacing: 8) {
                             Button(L10n.tr("清空")) {
                                 let files = stagingViewModel.stagedFiles
                                 Task {
@@ -93,8 +88,8 @@ struct FileSettingsView: View {
                                 }
                             }
                             .buttonStyle(SettingsActionStyle())
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
                 }
                 .padding(16)

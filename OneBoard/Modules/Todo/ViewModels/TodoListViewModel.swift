@@ -283,7 +283,7 @@ final class TodoListViewModel: ObservableObject {
         Task {
             let copiedText = await SelectedTextReader.readSelectedText()
             if !copiedText.isEmpty {
-                TodoSlidePanelWindowManager.shared.show()
+                CalendarPanelWindowManager.shared.show()
                 addTodo(text: copiedText, sourceAppBundleId: sourceBundleId, showsFeedback: true)
                 return
             }
@@ -295,7 +295,7 @@ final class TodoListViewModel: ObservableObject {
     private func addSelectedTextUsingAccessibility(sourceBundleId: String?) {
         guard PermissionManager.shared.hasAccessibilityPermission else {
             print("[TodoListViewModel] 缺少辅助功能权限，无法读取选中文字")
-            TodoSlidePanelWindowManager.shared.show()
+            CalendarPanelWindowManager.shared.show()
             showFeedback("需要辅助功能权限才能读取选中文字")
             PermissionManager.shared.promptAccessibilityPermission()
             return
@@ -335,12 +335,12 @@ final class TodoListViewModel: ObservableObject {
             return
         }
 
-        TodoSlidePanelWindowManager.shared.show()
+        CalendarPanelWindowManager.shared.show()
         addTodo(text: text, sourceAppBundleId: sourceBundleId, showsFeedback: true)
     }
 
     private func showManualAddPrompt(_ message: String) {
-        TodoSlidePanelWindowManager.shared.show()
+        CalendarPanelWindowManager.shared.show()
         showFeedback(message)
         manualAddRequestID += 1
     }

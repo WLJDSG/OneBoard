@@ -5,6 +5,7 @@ struct AppPreferencesView: View {
     @AppStorage("appLanguage") private var language = "zh-Hans"
 
     @State private var showsLanguageNotice = false
+    @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     private var needsRestart: Bool { language != L10n.language }
     private func selectedText(_ key: String) -> String { L10n.translate(key, language: language) }
 
@@ -56,6 +57,19 @@ struct AppPreferencesView: View {
             } footer: {
                 Text(L10n.tr("语言更改将在下次启动 OneBoard 时生效。不会修改翻译目标语言或用户内容。"))
             }
+            Section {
+                Toggle(
+                    L10n.tr("开机自启"),
+                    isOn: Binding(
+                        get: { systemCapabilities.launchAtLoginEnabled },
+                        set: { systemCapabilities.setLaunchAtLoginEnabled($0) }
+                    )
+                )
+            } header: {
+                Text(L10n.tr("启动"))
+            } footer: {
+                Text(L10n.tr("登录 macOS 后自动启动 OneBoard 并恢复菜单栏入口。"))
+            }
         }
         .alert(selectedText("重启后切换语言"), isPresented: $showsLanguageNotice) {
             Button(selectedText("知道了"), role: .cancel) {}
@@ -63,6 +77,7 @@ struct AppPreferencesView: View {
             Text(selectedText("语言已保存，请退出并重新打开 OneBoard 以应用更改。"))
         }
         .onAppear {
+            systemCapabilities.refresh()
             DispatchQueue.main.async { AppearanceReveal.warmUp() }
         }
         .onChange(of: language) {

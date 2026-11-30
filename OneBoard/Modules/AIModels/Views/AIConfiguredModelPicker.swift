@@ -439,11 +439,6 @@ struct AIConfiguredModelPickerContent: View {
                 .frame(width: 14, height: 14)
         case TranslationServiceType.google.rawValue:
             AIVendorBrandIcon(brand: .gemini, size: 13)
-        case TranslationServiceType.deepL.rawValue:
-            Image(systemName: "globe")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SettingsPalette.accent)
-                .frame(width: 14, height: 14)
         default:
             Image(systemName: "cpu")
                 .font(.system(size: 12, weight: .semibold))

@@ -1,6 +1,8 @@
 # DeepSeekAccounts · DeepSeek 账号
 
-管理 DeepSeek API Key 账号：档案与掩码 Key、余额查询、排序，以及从 AIModels 导入已有 Key。DeepSeek 官方仅支持 API Key，本模块不做 OAuth，也没有客户端凭据切换。
+管理 DeepSeek API Key 账号：档案与掩码 Key、余额查询、排序、可用模型展示，以及从 AIModels 导入已有 Key。DeepSeek 官方仅支持 API Key，本模块不做 OAuth，也没有客户端凭据切换。
+
+DeepSeek 是独立账号类型，只在「供应商 → DeepSeek」管理；自定义 API 页不展示 DeepSeek，也不允许从自定义 API 新增 DeepSeek。Agent 客户端仍可使用由本模块接入的 Codex/Claude Code/Antigravity 连接。
 
 ## 阅读入口
 

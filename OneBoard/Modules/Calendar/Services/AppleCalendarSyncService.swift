@@ -11,6 +11,7 @@ struct AppleCalendarEventItem: Identifiable, Equatable, Sendable {
     let endDate: Date
     let isAllDay: Bool
     let isBirthday: Bool
+    let isRecurring: Bool
     let calendarTitle: String
     let colorRed: Double
     let colorGreen: Double
@@ -197,7 +198,7 @@ final class AppleCalendarSyncService: ObservableObject {
         return eventsByDay[calendar.startOfDay(for: date)] ?? []
     }
 
-    func createAllDayEvent(title: String, date: Date, reminderDate: Date? = nil) -> String? {
+    func createAllDayEvent(title: String, date: Date, reminderDate: Date? = nil, recurrence: CalendarRecurrence = .none) -> String? {
         guard isEnabled else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -215,6 +216,9 @@ final class AppleCalendarSyncService: ObservableObject {
         if let reminderDate {
             event.addAlarm(EKAlarm(absoluteDate: reminderDate))
         }
+        if let rule = recurrenceRule(for: recurrence) {
+            event.addRecurrenceRule(rule)
+        }
 
         do {
             lastLocalMutationAt = Date()
@@ -227,12 +231,27 @@ final class AppleCalendarSyncService: ObservableObject {
         }
     }
 
-    func deleteEvent(identifier: String?) {
+    private func recurrenceRule(for recurrence: CalendarRecurrence) -> EKRecurrenceRule? {
+        let frequency: EKRecurrenceFrequency
+        switch recurrence {
+        case .none: return nil
+        case .daily: frequency = .daily
+        case .weekly: frequency = .weekly
+        case .monthly: frequency = .monthly
+        case .yearly: frequency = .yearly
+        }
+        return EKRecurrenceRule(recurrenceWith: frequency, interval: 1, end: nil)
+    }
+
+    func deleteEvent(identifier: String?, deleteSeries: Bool = false) {
         guard isEnabled, let identifier, !identifier.isEmpty,
               let event = store.event(withIdentifier: identifier) else { return }
         do {
             lastLocalMutationAt = Date()
-            try store.remove(event, span: .thisEvent, commit: true)
+            let span: EKSpan = deleteSeries && (event.hasRecurrenceRules || event.recurrenceRules?.isEmpty == false)
+                ? .futureEvents
+                : .thisEvent
+            try store.remove(event, span: span, commit: true)
             reloadCurrentMonth()
         } catch {
             print("[AppleCalendarSync] 删除系统日历事件失败: \(error)")
@@ -254,6 +273,7 @@ final class AppleCalendarSyncService: ObservableObject {
             endDate: event.endDate ?? startDate,
             isAllDay: event.isAllDay,
             isBirthday: event.calendar?.type == .birthday,
+            isRecurring: !(event.recurrenceRules?.isEmpty ?? true),
             calendarTitle: event.calendar?.title ?? "",
             colorRed: red,
             colorGreen: green,

@@ -301,7 +301,7 @@ struct ScreenshotHistoryTimelineView: View {
 
             Button {
                 onClose()
-                SettingsWindowManager.shared.show(selectedTab: .screenshotHistory)
+                SettingsWindowManager.shared.show(selectedTab: .history)
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 11, weight: .medium))

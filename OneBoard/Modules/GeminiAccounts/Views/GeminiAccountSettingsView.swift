@@ -10,7 +10,7 @@ struct GeminiAccountSettingsView: View {
             accountCount: viewModel.profiles.count,
             addDisabled: viewModel.isLoggingInAntigravityCLI || viewModel.isInstallingAntigravityCLI,
             onAdd: { Task { _ = await viewModel.addAccountWithAntigravityCLI() } },
-            authBanner: activeAuthBanner,
+            authBanner: installAuthBanner,
             errorMessage: viewModel.antigravityStatusError,
             statusMessage: viewModel.statusMessage,
             emptyTitle: "还没有保存 Gemini 账号",
@@ -52,6 +52,9 @@ struct GeminiAccountSettingsView: View {
                 viewModel.refreshStatusesInBackground()
             }
         }
+        .sheet(isPresented: antigravityLoginPresented) {
+            AntigravityLoginSheet(viewModel: viewModel)
+        }
         .sheet(item: $editingProfile) { profile in
             GeminiAccountEditorView(
                 initialTitle: profile.title,
@@ -74,22 +77,20 @@ struct GeminiAccountSettingsView: View {
         }
     }
 
-    private var activeAuthBanner: AccountAuthBannerState? {
-        if viewModel.isInstallingAntigravityCLI {
-            return AccountAuthBannerState(title: L10n.tr("正在安装官方 Antigravity CLI…"))
-        }
-        if viewModel.isLoggingInAntigravityCLI {
-            return AccountAuthBannerState(
-                title: L10n.tr("请在浏览器完成授权，并将页面显示的授权码粘贴到下方提交（60 秒内）"),
-                cancelTitle: L10n.tr("取消登录"),
-                authorizationURL: viewModel.antigravityAuthorizationURL,
-                onCancel: { viewModel.cancelAntigravityLogin() },
-                codePlaceholder: L10n.tr("粘贴授权码"),
-                codeSubmitTitle: L10n.tr("提交授权码"),
-                onSubmitCode: { viewModel.submitAntigravityAuthCode($0) }
-            )
-        }
-        return nil
+    private var installAuthBanner: AccountAuthBannerState? {
+        guard viewModel.isInstallingAntigravityCLI else { return nil }
+        return AccountAuthBannerState(title: L10n.tr("正在安装官方 Antigravity CLI…"))
+    }
+
+    private var antigravityLoginPresented: Binding<Bool> {
+        Binding(
+            get: { viewModel.isLoggingInAntigravityCLI },
+            set: { isPresented in
+                if !isPresented, viewModel.isLoggingInAntigravityCLI {
+                    viewModel.cancelAntigravityLogin()
+                }
+            }
+        )
     }
 
     private var deleteAlertBinding: Binding<Bool> {

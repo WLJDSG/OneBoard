@@ -60,9 +60,9 @@ struct TranslationPanelView: View {
             SettingsSegmentedPicker(
                 selection: Binding(get: { viewModel.translationServiceType }, set: onSelectService),
                 options: [
-                    SettingsPickerOption(TranslationServiceType.apple, "Apple"),
-                    SettingsPickerOption(TranslationServiceType.google, "Google"),
-                    SettingsPickerOption(TranslationServiceType.deepSeek, L10n.tr("AI 模型")),
+                    SettingsPickerOption(TranslationServiceType.apple, L10n.tr("Apple 翻译")),
+                    SettingsPickerOption(TranslationServiceType.google, L10n.tr("Google 翻译")),
+                    SettingsPickerOption(TranslationServiceType.deepSeek, L10n.tr("AI 翻译")),
                 ],
                 compact: true
             )
@@ -194,7 +194,6 @@ struct TranslationPanelView: View {
         switch viewModel.translationServiceType {
         case .apple: return L10n.tr("Apple 系统翻译")
         case .google: return L10n.tr("Google 翻译")
-        case .deepL: return "DeepL 翻译"
         case .deepSeek: return L10n.tr("使用所选 AI 模型")
         }
     }

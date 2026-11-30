@@ -6,7 +6,7 @@ final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
     func testDailyToolsAreReachableAndMaintenanceIsSeparate() {
         let menu = MenuBarManager.shared.makeMainMenu()
-        for title in ["剪贴板历史…", "待办列表…", "网关切换…", "设置…"] {
+        for title in ["剪贴板历史…", "日程…", "网关切换…", "设置…"] {
             let item = menu.items.first { $0.title == title }
             XCTAssertNotNil(item, title)
             XCTAssertNotNil(item?.action, title)
@@ -59,8 +59,19 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(SettingsTab(rawValue: "general"), .general)
         XCTAssertEqual(SettingsTab(rawValue: "recognition"), .recognition)
         XCTAssertEqual(SettingsTab(rawValue: "todo"), .todo)
+        XCTAssertEqual(SettingsTab(rawValue: "schedule"), .schedule)
         XCTAssertNotEqual(SettingsTab.translation, .recognition)
-        XCTAssertNotEqual(SettingsTab.files, .todo)
+        XCTAssertNotEqual(SettingsTab.files, .schedule)
+
+        XCTAssertEqual(SettingsTab.resolve("general"), .history)
+        XCTAssertEqual(SettingsTab.resolve("todo"), .schedule)
+        XCTAssertEqual(SettingsTab.resolve("calendar"), .schedule)
+        XCTAssertEqual(SettingsTab.resolve("screenshotHistory"), .history)
+        XCTAssertEqual(SettingsTab.resolve("history"), .history)
+        XCTAssertEqual(SettingsTab.resolve("folderPreview"), .authorization)
+        XCTAssertEqual(SettingsTab.resolve("unknown"), .history)
+        XCTAssertEqual(SettingsTab.history.title, "历史记录")
+        XCTAssertEqual(SettingsTab.schedule.title, "日程")
     }
 
     func testMenuBarOrganizerTabRemoved() {

@@ -163,6 +163,37 @@ final class Batch9FeatureTests: XCTestCase {
         XCTAssertEqual(AIVendorBrand.from(presetID: "deepseek"), .deepseek)
     }
 
+    func testDeepSeekSupplierGroupClassification() {
+        let deepSeek = AIModelSwitcherViewModel.ReusableAPISupplierGroup(
+            id: "deepseek",
+            title: "DeepSeek",
+            host: "api.deepseek.com",
+            presetID: "deepseek",
+            profilesByClient: [:],
+            representative: makeDeepSeekProfile(),
+            deepSeekAccount: nil
+        )
+        XCTAssertTrue(deepSeek.isDeepSeek)
+
+        let other = AIModelSwitcherViewModel.ReusableAPISupplierGroup(
+            id: "openrouter",
+            title: "OpenRouter",
+            host: "openrouter.ai",
+            presetID: "openrouter",
+            profilesByClient: [:],
+            representative: AIProviderProfile(
+                client: .codex,
+                kind: .custom,
+                title: "OpenRouter",
+                baseURL: "https://openrouter.ai/api/v1",
+                model: "openai/gpt-4o-mini",
+                presetID: "openrouter"
+            ),
+            deepSeekAccount: nil
+        )
+        XCTAssertFalse(other.isDeepSeek)
+    }
+
     func testBuiltInAISelectionEncodingAndDirectSupplierResolution() throws {
         let profileID = UUID()
         let deepSeekID = UUID()

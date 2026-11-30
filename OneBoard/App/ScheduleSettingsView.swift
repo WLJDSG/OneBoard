@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// 待办设置页
-struct TodoSettingsView: View {
+/// 日历与待办共用的设置页：同一页面内管理时间、提醒和同步，不再拆成两个入口。
+struct ScheduleSettingsView: View {
+    @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
+    @AppStorage(Constants.UserDefaultsKeys.calendarShowInMenuBar) private var showCalendarInMenuBar = true
+    @AppStorage(Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar) private var syncWithAppleCalendar = false
+
     @AppStorage(Constants.UserDefaultsKeys.todoRetentionDays) private var retentionDays = -1
-    @AppStorage(Constants.UserDefaultsKeys.todoAutoRetractDelay) private var autoRetractDelay = 1.0
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var showNotifications = true
     @AppStorage(Constants.UserDefaultsKeys.todoSyncWithAppleReminders) private var syncWithAppleReminders = false
     @AppStorage(Constants.UserDefaultsKeys.todoDefaultReminderListID) private var defaultReminderListID = ""
@@ -12,7 +15,31 @@ struct TodoSettingsView: View {
 
     var body: some View {
         SettingsForm {
-            // 待办设置
+            Section {
+                SettingsSegmentedPicker(
+                    title: L10n.tr("每周开始于"),
+                    selection: $weekStartRaw,
+                    options: CalendarWeekStart.allCases.map { SettingsPickerOption($0.rawValue, L10n.tr($0.title)) }
+                )
+                Toggle(L10n.tr("在菜单栏显示日程"), isOn: $showCalendarInMenuBar)
+                Toggle(L10n.tr("同步系统日历"), isOn: Binding(
+                    get: { syncWithAppleCalendar },
+                    set: { newValue in
+                        if newValue {
+                            if PermissionManager.shared.hasCalendarPermission {
+                                syncWithAppleCalendar = true
+                                AppleCalendarSyncService.shared.reloadCurrentMonth()
+                            } else {
+                                SystemCapabilityViewModel.shared.setCalendarEnabled(true)
+                            }
+                        } else {
+                            syncWithAppleCalendar = false
+                            AppleCalendarSyncService.shared.reloadCurrentMonth()
+                        }
+                    }
+                ))
+            } header: { Text(L10n.tr("日历")) }
+
             Section {
                 SettingsDropdownPicker(
                     title: L10n.tr("历史保留天数"),
@@ -23,19 +50,6 @@ struct TodoSettingsView: View {
                         SettingsPickerOption(30, L10n.tr("30 天")),
                         SettingsPickerOption(90, L10n.tr("90 天")),
                         SettingsPickerOption(-1, L10n.tr("永久（默认）")),
-                    ]
-                )
-
-                SettingsDropdownPicker(
-                    title: L10n.tr("面板自动收起延迟"),
-                    selection: Binding(
-                        get: { autoRetractDelay },
-                        set: { autoRetractDelay = $0 }
-                    ),
-                    options: [
-                        SettingsPickerOption(0.5, L10n.tr("0.5 秒")),
-                        SettingsPickerOption(1.0, L10n.tr("1 秒（默认）")),
-                        SettingsPickerOption(2.0, L10n.tr("2 秒")),
                     ]
                 )
 
@@ -123,9 +137,10 @@ struct TodoSettingsView: View {
                     }
                     .padding(.vertical, 2)
                 }
-            }
+            } header: { Text(L10n.tr("待办")) }
         }
         .onAppear { refreshReminderLists() }
+        .onChange(of: showCalendarInMenuBar) { _, _ in MenuBarManager.shared.updateCalendarStatusItemVisibility() }
         .onChange(of: syncWithAppleReminders) { _, _ in refreshReminderLists() }
     }
 

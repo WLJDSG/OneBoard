@@ -48,14 +48,19 @@ struct ChineseCalendarInfo: Sendable {
     }
 }
 
+private enum ScheduleComposeKind {
+    case event
+    case todo
+}
+
 struct CalendarPanelView: View {
     @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
     @AppStorage("calendar.countdowns") private var countdownData = Data()
     @State private var month = Date()
     @State private var selected = Date()
-    @State private var tab = 0
-    @State private var showUnscheduled = false
-    @State private var filter = L10n.tr("全部")
+    @State private var composeKind: ScheduleComposeKind = .todo
+    @State private var monthTransitionDirection: Int = 1
+    @State private var deletingSystemEvent: AppleCalendarEventItem?
     @State private var selectedGroupKey: String? = nil
     @ObservedObject private var card = CalendarPanelWindowManager.shared.card
     @State private var adding = false
@@ -64,12 +69,13 @@ struct CalendarPanelView: View {
     @State private var hasDueDate = false
     @State private var newPriority: Priority = .medium
     @State private var hasReminderTime = true
+    @State private var newRecurrence: CalendarRecurrence = .none
     @State private var selectedNewListID = ""
     @ObservedObject private var todos: TodoListViewModel
     @ObservedObject private var appleCalendar = AppleCalendarSyncService.shared
     init(todos: TodoListViewModel = .shared, showsTodos: Bool = false) {
         self.todos = todos
-        _tab = State(initialValue: showsTodos ? 1 : 0)
+        _composeKind = State(initialValue: showsTodos ? .todo : .event)
     }
     private var grid: CalendarGrid { CalendarGrid(weekStart: CalendarWeekStart(rawValue: weekStartRaw) ?? .monday) }
     private var countdowns: [CalendarCountdown] { (try? JSONDecoder().decode([CalendarCountdown].self, from: countdownData)) ?? [] }
@@ -77,13 +83,9 @@ struct CalendarPanelView: View {
 
     var body: some View {
         let fullSnapshot = CalendarTodoSnapshot(items: todos.calendarItems, calendar: grid.calendar)
-        let scopedItems: [TodoItem] = showUnscheduled
-            ? fullSnapshot.unscheduled
-            : fullSnapshot.items(on: selected)
-        let scopedGroups = TodoListGroupSummary.extract(from: scopedItems)
-        let activeGroupKey = scopedGroups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
-        let visibleItems = activeGroupKey.map { key in todos.calendarItems.filter { $0.groupKey == key } } ?? todos.calendarItems
-        let snapshot = CalendarTodoSnapshot(items: visibleItems, calendar: grid.calendar)
+        let dayItems = fullSnapshot.items(on: selected)
+        let groups = TodoListGroupSummary.extract(from: dayItems + fullSnapshot.unscheduled)
+        let activeGroupKey = groups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
         let monthDays = grid.days(containing: month)
         HStack(spacing: 0) {
             VStack(spacing: 14) {
@@ -93,7 +95,10 @@ struct CalendarPanelView: View {
                         Text(month, format: .dateTime.year().month(.twoDigits)).font(.system(size: 20, weight: .semibold)).monospacedDigit()
                         FeaturePanelIconButton(icon: "chevron.right", title: L10n.tr("下个月")) { move(1) }
                     }
-                    Button { month = Date(); selected = Date() } label: { Label(L10n.tr("今天"), systemImage: "calendar.badge.clock") }.buttonStyle(SettingsActionStyle())
+                    Button {
+                        monthTransitionDirection = 0
+                        withAnimation(.easeInOut(duration: 0.2)) { month = Date(); selected = Date() }
+                    } label: { Label(L10n.tr("今天"), systemImage: "calendar.badge.clock") }.buttonStyle(SettingsActionStyle())
                     Spacer(minLength: 0)
                     CalendarClock().font(.system(size: 12, weight: .medium))
                 }.frame(height: 44)
@@ -117,39 +122,48 @@ struct CalendarPanelView: View {
                         }
                     }
                 }
-                HStack {
-                    Text(selected, format: .dateTime.year().month().day().weekday())
-                    Text(CalendarLunar.label(selected))
-                    Spacer()
-                    if Calendar.current.component(.year, from: month) > 2026 { Text(L10n.tr("该年调休安排尚未发布")).foregroundStyle(.orange) }
-                }.font(.system(size: 11)).foregroundStyle(.secondary)
-            }.padding(20).frame(minWidth: 530, maxWidth: .infinity)
+                .id(month)
+                .transition(.asymmetric(
+                    insertion: .move(edge: monthTransitionDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+                    removal: .move(edge: monthTransitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                ))
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14).frame(minWidth: 530, maxWidth: .infinity)
                 .background(CalendarMonthScrollView(onMove: move))
             Divider().padding(.vertical, 16)
-            sidebar(snapshot, fullSnapshot: fullSnapshot, groups: scopedGroups, activeGroupKey: activeGroupKey).frame(width: 300).padding(20)
+            sidebar(snapshot: fullSnapshot, groups: groups, activeGroupKey: activeGroupKey).frame(width: 320).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
+        }
+        .alert(L10n.tr("删除日程？"), isPresented: Binding(
+            get: { deletingSystemEvent != nil },
+            set: { if !$0 { deletingSystemEvent = nil } }
+        ), presenting: deletingSystemEvent) { event in
+            Button(L10n.tr("取消"), role: .cancel) { deletingSystemEvent = nil }
+            Button(L10n.tr("删除"), role: .destructive) {
+                for linked in countdowns where linked.calendarEventIdentifier == event.eventIdentifier {
+                    CalendarCountdownReminderScheduler.cancel(id: linked.id)
+                }
+                let remaining = countdowns.filter { $0.calendarEventIdentifier != event.eventIdentifier }
+                if remaining.count != countdowns.count { save(remaining) }
+                appleCalendar.deleteEvent(identifier: event.eventIdentifier, deleteSeries: event.isRecurring)
+                deletingSystemEvent = nil
+            }
+        } message: { event in
+            Text(event.isRecurring ? L10n.tr("将删除这个重复日程及后续发生。") : L10n.tr("将删除这个日程。"))
         }
         .featurePanelStyle()
         .onAppear { appleCalendar.loadMonth(containing: month, calendar: grid.calendar) }
         .onChange(of: month) { _, newMonth in appleCalendar.loadMonth(containing: newMonth, calendar: grid.calendar) }
-        .onChange(of: selectedGroupKey) { _, newKey in
-            guard let newKey, !showUnscheduled else { return }
-            let groupItems = todos.calendarItems.filter { !$0.isCompleted && $0.groupKey == newKey }
-            guard !groupItems.contains(where: { $0.dueDate.map { grid.calendar.isDate($0, inSameDayAs: selected) } ?? false }) else { return }
-            if groupItems.contains(where: { $0.dueDate == nil }) {
-                showUnscheduled = true
-            } else if let targetDate = groupItems.compactMap(\.dueDate).sorted().first {
-                selected = targetDate
-                month = targetDate
-            }
+        .onChange(of: todos.manualAddRequestID) { _, _ in
+            beginAdding(kind: .todo)
         }
         .sheet(isPresented: $adding) {
-            let reminderLists = tab == 1 && AppleRemindersSyncService.shared.isEnabled ? AppleRemindersSyncService.shared.availableLists() : []
+            let reminderLists = AppleRemindersSyncService.shared.isEnabled ? AppleRemindersSyncService.shared.availableLists() : []
             CalendarQuickAddSheet(
-                isTodo: tab == 1,
+                isTodo: Binding(get: { composeKind == .todo }, set: { composeKind = $0 ? .todo : .event }),
                 title: $title,
                 date: $newDate,
                 hasDueDate: $hasDueDate,
                 hasReminderTime: $hasReminderTime,
+                recurrence: $newRecurrence,
                 priority: $newPriority,
                 selectedListID: $selectedNewListID,
                 reminderLists: reminderLists,
@@ -157,15 +171,16 @@ struct CalendarPanelView: View {
                 onSubmit: {
                     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { return }
-                    if tab == 0 {
+                    if composeKind == .event {
                         let reminderDate = hasReminderTime ? newDate : nil
-                        let eventID = appleCalendar.createAllDayEvent(title: trimmed, date: newDate, reminderDate: reminderDate)
+                        let eventID = appleCalendar.createAllDayEvent(title: trimmed, date: newDate, reminderDate: reminderDate, recurrence: newRecurrence)
                         let countdown = CalendarCountdown(
                             title: trimmed,
                             date: newDate,
                             calendarEventIdentifier: eventID,
                             priority: newPriority,
-                            reminderDate: reminderDate
+                            reminderDate: reminderDate,
+                            recurrence: newRecurrence
                         )
                         CalendarCountdownReminderScheduler.schedule(countdown)
                         save(countdowns + [countdown])
@@ -190,12 +205,13 @@ struct CalendarPanelView: View {
     private func dayCell(_ day: CalendarDay, count: Int) -> some View {
         let info = ChineseCalendarInfo.cached(for: day.date, calendar: grid.calendar)
         let active = grid.calendar.isDate(selected, inSameDayAs: day.date)
-        let dayEvents = appleCalendar.events(on: day.date, calendar: grid.calendar)
+        let dayEvents = deduplicatedSystemEvents(appleCalendar.events(on: day.date, calendar: grid.calendar))
         return Button {
             selected = day.date
-            showUnscheduled = false
-            if count > 0 { tab = 1 }
-            if !day.isInDisplayedMonth { month = day.date }
+            if !day.isInDisplayedMonth {
+                monthTransitionDirection = day.date > month ? 1 : -1
+                withAnimation(.easeInOut(duration: 0.2)) { month = day.date }
+            }
         } label: {
             VStack(spacing: 1) {
                 Text("\(day.day)").font(.system(size: 23, weight: day.isInDisplayedMonth ? .semibold : .regular))
@@ -239,153 +255,174 @@ struct CalendarPanelView: View {
         }.buttonStyle(.plain).help(count > 0 ? L10n.format("%@ 项未完成待办", String(describing: count)) : "")
     }
 
-    private func sidebar(_ snapshot: CalendarTodoSnapshot, fullSnapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
-        VStack(spacing: 14) {
-            HStack {
-                HStack(spacing: 4) {
-                    ForEach(0..<2) { index in
-                        Button { tab = index } label: {
-                            Label(index == 0 ? L10n.tr("倒数日") : L10n.tr("待办"), systemImage: index == 0 ? "hourglass" : "checklist")
+    private func sidebar(snapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
+        let allItems = todos.calendarItems
+        let dayItems = filtered(snapshot.items(on: selected), groupKey: activeGroupKey)
+        let unscheduledItems = filtered(snapshot.unscheduled, groupKey: activeGroupKey)
+        let dayEvents = deduplicatedSystemEvents(appleCalendar.events(on: selected, calendar: grid.calendar))
+        let dayCountdowns = events(on: selected).filter { event in
+            !dayEvents.contains { system in
+                grid.calendar.isDate(system.startDate, inSameDayAs: event.date)
+                    && normalizedEventTitle(system.title).contains(normalizedEventTitle(event.title))
+            }
+        }
+        let todayDue = allItems.filter { $0.dueDate.map { grid.calendar.isDateInToday($0) } ?? false }.count
+        let overdue = allItems.filter(\.isOverdue).count
 
-                        }.buttonStyle(FeatureSelectionStyle(selected: tab == index))
-                    }
-                }.padding(3).featureCardStyle()
+        return VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(selected, format: .dateTime.month().day()).font(.system(size: 16, weight: .semibold))
+                    Text(selected, format: .dateTime.weekday(.wide)).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 0)
                 FeaturePanelIconButton(icon: card.pinned ? "pin.fill" : "pin", title: card.pinned ? L10n.tr("取消置顶") : L10n.tr("置顶"), selected: card.pinned) { card.setPinned(!card.pinned) }
-            }.frame(height: 44)
-            if tab == 0 {
-                HStack {
-                    ForEach([L10n.tr("全部"), L10n.tr("节假日"), L10n.tr("24 节气"), L10n.tr("自定义")], id: \.self) { item in
-                        Button { filter = item } label: {
-                            VStack(spacing: 0) {
-                                Text(item).font(.system(size: 11, weight: .medium))
-                            }
-                        }.buttonStyle(FeatureSelectionStyle(selected: filter == item, horizontalPadding: 6)).frame(maxWidth: .infinity)
-                    }
-                }.frame(height: 30)
-            } else {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        let dayCount = fullSnapshot.items(on: selected).count
-                        let unscheduledCount = fullSnapshot.unscheduled.count
-                        Button { showUnscheduled = false } label: {
-                            HStack(spacing: 6) {
-                                Text(selected, format: .dateTime.month().day())
-                                if dayCount > 0 {
-                                    unreadCountBadge(dayCount, selected: !showUnscheduled)
-                                }
-                            }.frame(maxWidth: .infinity)
-                        }.buttonStyle(FeatureSelectionStyle(selected: !showUnscheduled, horizontalPadding: 6))
-                        Button { showUnscheduled = true } label: {
-                            HStack(spacing: 6) {
-                                Text(L10n.tr("未安排"))
-                                if unscheduledCount > 0 {
-                                    unreadCountBadge(unscheduledCount, selected: showUnscheduled)
-                                }
-                            }.frame(maxWidth: .infinity)
-                        }.buttonStyle(FeatureSelectionStyle(selected: showUnscheduled, horizontalPadding: 6))
-                    }.font(.system(size: 11)).frame(height: 30)
-                    if groups.count >= 2 {
-                        TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
-                    }
-                }
             }
+            .frame(height: 44)
+
+            HStack(spacing: 8) {
+                metricTile(L10n.tr("今天到期"), value: todayDue, color: FeaturePalette.accent)
+                metricTile(L10n.tr("已逾期"), value: overdue, color: .orange)
+                metricTile(L10n.tr("未安排"), value: snapshot.unscheduled.count, color: FeaturePalette.secondary)
+            }
+
             Divider()
-            Button {
-                newDate = grid.calendar.date(bySettingHour: 9, minute: 0, second: 0, of: selected) ?? selected
-                hasDueDate = tab == 1 && !showUnscheduled
-                newPriority = .medium
-                hasReminderTime = true
-                if let activeGroupKey, activeGroupKey.hasPrefix("list:") {
-                    selectedNewListID = String(activeGroupKey.dropFirst(5))
-                } else {
-                    selectedNewListID = AppleRemindersSyncService.shared.defaultListID ?? ""
-                }
-                adding = true
-            } label: {
-                Label(tab == 0 ? L10n.tr("添加倒数日") : L10n.tr("添加待办"), systemImage: "plus.circle.fill")
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-            }.buttonStyle(SettingsActionStyle())
+
             ScrollView {
-                LazyVStack(spacing: 10) {
-                    if tab == 0 {
-                        let dayEvents = appleCalendar.events(on: selected, calendar: grid.calendar)
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if !dayEvents.isEmpty || !dayCountdowns.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(L10n.tr("日程")).font(.system(size: 12, weight: .semibold))
+                            Text("\(dayEvents.count + dayCountdowns.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                        }
                         if !dayEvents.isEmpty {
                             systemCalendarSection(events: dayEvents)
                         }
-                        ForEach(events) { event in
-                            HStack {
-                                Image(systemName: event.kind == L10n.tr("24 节气") ? "leaf.fill" : event.kind == L10n.tr("生日") ? "birthday.cake.fill" : "calendar")
-                                    .foregroundStyle(event.kind == L10n.tr("24 节气") ? blue : event.kind == L10n.tr("生日") ? .pink : .green)
-                                    .frame(width: 34, height: 36)
-                                    .background((event.kind == L10n.tr("生日") ? Color.pink : blue).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 5) {
-                                        if let priority = event.priority {
-                                            Circle().fill(priority.color).frame(width: 6, height: 6)
-                                        }
-                                        Text(event.customID == nil && event.kind != L10n.tr("生日") ? L10n.tr(event.title) : event.title).font(.system(size: 13, weight: .semibold))
-                                    }
-                                    HStack(spacing: 6) {
-                                        Text(event.date, format: .dateTime.month().day())
-                                        if let reminderDate = event.reminderDate {
-                                            Label {
-                                                Text(reminderDate, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                                                    .monospacedDigit()
-                                            } icon: {
-                                                Image(systemName: "bell.fill").font(.system(size: 9))
-                                            }
-                                        }
-                                    }.font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                let remaining = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: event.date).day ?? 0
-                                Text(remaining == 0 ? L10n.tr("今天") : L10n.format(remaining < 0 ? "%@ 天前" : "%@ 天后", String(abs(remaining)))).foregroundStyle(event.kind == L10n.tr("生日") ? .pink : blue).font(.system(size: 13, weight: .medium))
-                            }.padding(12).featureCardStyle()
-                            .contextMenu {
-                                if let id = event.customID {
-                                    Button(L10n.tr("删除"), role: .destructive) {
-                                        if let target = countdowns.first(where: { $0.id == id }) {
-                                            appleCalendar.deleteEvent(identifier: target.calendarEventIdentifier)
-                                        }
-                                        CalendarCountdownReminderScheduler.cancel(id: id)
-                                        save(countdowns.filter { $0.id != id })
-                                    }
-                                }
-                            }
+                        countdownSection(dayCountdowns)
+                        Divider().padding(.vertical, 2)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(L10n.tr("待办")).font(.system(size: 12, weight: .semibold))
+                        Text("\(dayItems.count + unscheduledItems.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        if !unscheduledItems.isEmpty {
+                            Text(L10n.format("未安排 %@", String(unscheduledItems.count))).font(.system(size: 10.5)).foregroundStyle(.secondary)
                         }
-                        if events.isEmpty { Text(L10n.tr("暂无倒数日")).foregroundStyle(.secondary).padding() }
-                    } else {
-                        if showUnscheduled {
-                            let unscheduledGroups = TodoListGroupSummary.extract(from: snapshot.unscheduled)
-                            if activeGroupKey == nil, unscheduledGroups.count >= 2 {
-                                ForEach(unscheduledGroups) { group in
-                                    let items = snapshot.unscheduled.filter { $0.groupKey == group.key }
-                                    todoSection(title: group.title, dotColor: group.color, items: items, empty: L10n.tr("没有未安排的待办"))
-                                }
-                            } else {
-                                todoSection(title: L10n.tr("未安排"), items: snapshot.unscheduled, empty: L10n.tr("没有未安排的待办"))
-                            }
-                        } else {
-                            let dayItems = snapshot.items(on: selected)
-                            todoSection(title: selected.formatted(.dateTime.month().day()), items: dayItems, empty: L10n.tr("这一天没有到期的待办"))
-                            let dayEvents = appleCalendar.events(on: selected, calendar: grid.calendar)
-                            if !dayEvents.isEmpty {
-                                systemCalendarSection(events: dayEvents)
-                            }
-                            if let activeGroupKey, dayItems.isEmpty {
-                                let groupItems = todos.calendarItems.filter { !$0.isCompleted && $0.groupKey == activeGroupKey }
-                                if !groupItems.isEmpty {
-                                    let activeGroup = groups.first(where: { $0.key == activeGroupKey })
-                                    todoSection(title: activeGroup?.title ?? L10n.tr("待办"), dotColor: activeGroup?.color, items: groupItems, empty: "")
-                                }
-                            }
-                        }
+                    }
+                    if groups.count >= 2 {
+                        TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
+                    }
+                    if !dayItems.isEmpty {
+                        todoSection(title: L10n.tr("当天到期"), items: dayItems, empty: "")
+                    }
+                    if !unscheduledItems.isEmpty {
+                        todoSection(title: L10n.tr("未安排"), items: unscheduledItems, empty: "")
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+            .scrollIndicators(.hidden)
+
+            Button {
+                beginAdding(kind: composeKind)
+                if let activeGroupKey, activeGroupKey.hasPrefix("list:") {
+                    selectedNewListID = String(activeGroupKey.dropFirst(5))
+                }
+            } label: {
+                Label(L10n.tr("添加"), systemImage: "plus.circle.fill")
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
+            .buttonStyle(SettingsActionStyle(prominent: true))
+        }
+    }
+
+    private func metricTile(_ title: String, value: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+            Text(title).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FeaturePalette.border))
+    }
+
+    private func countdownSection(_ items: [Event]) -> some View {
+        ForEach(items) { event in
+            HStack(spacing: 8) {
+                Image(systemName: event.kind == L10n.tr("24 节气") ? "leaf.fill" : event.kind == L10n.tr("生日") ? "birthday.cake.fill" : "calendar")
+                    .foregroundStyle(event.kind == L10n.tr("24 节气") ? blue : event.kind == L10n.tr("生日") ? .pink : .green)
+                    .frame(width: 30, height: 32)
+                    .background((event.kind == L10n.tr("生日") ? Color.pink : blue).opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(event.kind).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                let remaining = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: event.date).day ?? 0
+                Text(remaining == 0 ? L10n.tr("今天") : L10n.format(remaining < 0 ? "%@ 天前" : "%@ 天后", String(abs(remaining))))
+                    .foregroundStyle(event.kind == L10n.tr("生日") ? .pink : blue)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .featureCardStyle()
+            .contextMenu {
+                if let id = event.customID, let target = countdowns.first(where: { $0.id == id }) {
+                    Button(L10n.tr("删除"), role: .destructive) {
+                        appleCalendar.deleteEvent(
+                            identifier: target.calendarEventIdentifier,
+                            deleteSeries: target.recurrence != nil && target.recurrence != .none
+                        )
+                        CalendarCountdownReminderScheduler.cancel(id: id)
+                        save(countdowns.filter { $0.id != id })
                     }
                 }
             }
         }
     }
+
+    private func beginAdding(kind: ScheduleComposeKind) {
+        composeKind = kind
+        newDate = grid.calendar.date(bySettingHour: 9, minute: 0, second: 0, of: selected) ?? selected
+        hasDueDate = kind == .todo
+        newPriority = .medium
+        hasReminderTime = true
+        newRecurrence = .none
+        selectedNewListID = AppleRemindersSyncService.shared.defaultListID ?? ""
+        adding = true
+    }
+
+    private func deduplicatedSystemEvents(_ items: [AppleCalendarEventItem]) -> [AppleCalendarEventItem] {
+        var seen = Set<String>()
+        return items.filter { event in
+            let key = normalizedEventTitle(event.title) + "|" + "\(event.startDate.timeIntervalSince1970)" + "|\(event.isAllDay)"
+            return seen.insert(key).inserted
+        }
+    }
+
+    private func normalizedEventTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+            .replacingOccurrences(of: "(休)", with: "")
+            .replacingOccurrences(of: "(班)", with: "")
+            .replacingOccurrences(of: "节", with: "")
+            .lowercased()
+    }
+
+    private func filtered(_ items: [TodoItem], groupKey: String?) -> [TodoItem] {
+        guard let groupKey else { return items }
+        return items.filter { $0.groupKey == groupKey }
+    }
+
+    private func events(on date: Date) -> [Event] {
+        allCountdownEvents.filter { grid.calendar.isDate($0.date, inSameDayAs: date) }
+    }
+
     private func unreadCountBadge(_ count: Int, selected: Bool) -> some View {
         Text(count > 99 ? "99+" : "\(count)")
             .font(.system(size: 10, weight: .semibold))
@@ -449,6 +486,19 @@ struct CalendarPanelView: View {
                     } else {
                         Text(event.startDate, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
+                    if !event.isBirthday {
+                        Menu {
+                            Button(L10n.tr("删除日程"), role: .destructive) { deletingSystemEvent = event }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityLabel(L10n.tr("更多操作"))
+                    }
                 }.padding(.horizontal, 10).padding(.vertical, 8).featureCardStyle()
             }
         }
@@ -458,7 +508,7 @@ struct CalendarPanelView: View {
         let title: String; let date: Date; let kind: String; var customID: UUID? = nil; var priority: Priority? = nil; var reminderDate: Date? = nil
         var id: String { customID?.uuidString ?? "\(date.timeIntervalSince1970)-\(kind)-\(title)" }
     }
-    private var events: [Event] {
+    private var allCountdownEvents: [Event] {
         var result = countdowns.map {
             Event(title: $0.title, date: Calendar.current.startOfDay(for: $0.date), kind: L10n.tr("自定义"), customID: $0.id, priority: $0.priority, reminderDate: $0.reminderDate)
         }
@@ -473,14 +523,13 @@ struct CalendarPanelView: View {
             }
             previousHoliday = info.festival
         }
-        for birthday in appleCalendar.upcomingBirthdays {
-            result.append(Event(title: birthday.title, date: Calendar.current.startOfDay(for: birthday.startDate), kind: L10n.tr("生日")))
-        }
-        return result.filter { filter == L10n.tr("全部") || $0.kind == filter }.sorted { $0.date < $1.date }
+        return result.sorted { $0.date < $1.date }
     }
     private func move(_ offset: Int) {
         let first = Calendar.current.dateInterval(of: .month, for: month)!.start
-        month = Calendar.current.date(byAdding: .month, value: offset, to: first)!
+        let next = Calendar.current.date(byAdding: .month, value: offset, to: first)!
+        monthTransitionDirection = offset
+        withAnimation(.easeInOut(duration: 0.2)) { month = next }
     }
     private func save(_ items: [CalendarCountdown]) { countdownData = (try? JSONEncoder().encode(items)) ?? Data() }
 }
@@ -496,43 +545,6 @@ private struct CalendarClock: View {
     }
 }
 
-struct CalendarSettingsView: View {
-    @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
-    @AppStorage(Constants.UserDefaultsKeys.calendarShowInMenuBar) private var showInMenuBar = true
-    @AppStorage(Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar) private var syncWithAppleCalendar = false
-
-    var body: some View {
-        SettingsForm {
-            Section {
-                SettingsSegmentedPicker(
-                    title: L10n.tr("每周开始于"),
-                    selection: $weekStartRaw,
-                    options: CalendarWeekStart.allCases.map { SettingsPickerOption($0.rawValue, L10n.tr($0.title)) }
-                )
-                Toggle(L10n.tr("在菜单栏显示日历"), isOn: $showInMenuBar)
-                Toggle(L10n.tr("同步系统日历"), isOn: Binding(
-                    get: { syncWithAppleCalendar },
-                    set: { newValue in
-                        if newValue {
-                            if PermissionManager.shared.hasCalendarPermission {
-                                syncWithAppleCalendar = true
-                                AppleCalendarSyncService.shared.reloadCurrentMonth()
-                            } else {
-                                SystemCapabilityViewModel.shared.setCalendarEnabled(true)
-                            }
-                        } else {
-                            syncWithAppleCalendar = false
-                            AppleCalendarSyncService.shared.reloadCurrentMonth()
-                        }
-                    }
-                ))
-            }
-
-        }
-        .onChange(of: showInMenuBar) { _, _ in MenuBarManager.shared.updateCalendarStatusItemVisibility() }
-    }
-}
-
 struct CalendarCountdown: Codable, Identifiable {
     var id = UUID()
     let title: String
@@ -540,6 +552,7 @@ struct CalendarCountdown: Codable, Identifiable {
     var calendarEventIdentifier: String? = nil
     var priority: Priority? = nil
     var reminderDate: Date? = nil
+    var recurrence: CalendarRecurrence? = nil
 }
 
 @MainActor
@@ -567,11 +580,12 @@ private enum CalendarCountdownReminderScheduler {
 }
 
 private struct CalendarQuickAddSheet: View {
-    let isTodo: Bool
+    @Binding var isTodo: Bool
     @Binding var title: String
     @Binding var date: Date
     @Binding var hasDueDate: Bool
     @Binding var hasReminderTime: Bool
+    @Binding var recurrence: CalendarRecurrence
     @Binding var priority: Priority
     @Binding var selectedListID: String
     let reminderLists: [AppleReminderListInfo]
@@ -583,7 +597,7 @@ private struct CalendarQuickAddSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Text(isTodo ? L10n.tr("添加待办") : L10n.tr("添加倒数日"))
+                Text(isTodo ? L10n.tr("添加待办") : L10n.tr("添加日程"))
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if !isTodo || hasDueDate {
@@ -609,6 +623,16 @@ private struct CalendarQuickAddSheet: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            SettingsSegmentedPicker(
+                title: L10n.tr("类型"),
+                selection: $isTodo,
+                options: [
+                    SettingsPickerOption(false, L10n.tr("日程")),
+                    SettingsPickerOption(true, L10n.tr("待办")),
+                ],
+                compact: true
+            )
 
             TextField(L10n.tr("名称"), text: $title)
                 .textFieldStyle(.plain)
@@ -650,6 +674,11 @@ private struct CalendarQuickAddSheet: View {
 
             if !isTodo {
                 InlineCalendarDateTimePicker(date: $date, showsTime: false)
+                SettingsDropdownPicker(
+                    title: L10n.tr("重复"),
+                    selection: $recurrence,
+                    options: CalendarRecurrence.allCases.map { SettingsPickerOption($0, L10n.tr($0.title)) }
+                )
                 Toggle(L10n.tr("到期提醒"), isOn: $hasReminderTime)
                     .toggleStyle(SettingsToggleStyle())
                     .font(.system(size: 12, weight: .medium))
@@ -687,6 +716,10 @@ private struct CalendarQuickAddSheet: View {
         .frame(width: 380)
         .background(SettingsBackdrop())
         .onAppear { titleFocused = true }
+        .onChange(of: isTodo) { _, todo in
+            hasDueDate = todo
+            hasReminderTime = true
+        }
     }
 }
 

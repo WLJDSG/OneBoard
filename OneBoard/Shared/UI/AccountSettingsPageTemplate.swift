@@ -47,8 +47,6 @@ struct AccountSettingsPageTemplate<ExtraActions: View, ListContent: View>: View 
     @ViewBuilder let extraActions: () -> ExtraActions
     @ViewBuilder let listContent: () -> ListContent
 
-    @State private var authCode = ""
-
     init(
         accountCount: Int,
         addDisabled: Bool = false,
@@ -115,7 +113,6 @@ struct AccountSettingsPageTemplate<ExtraActions: View, ListContent: View>: View 
                 Spacer()
                 extraActions()
                 Button(action: {
-                    authCode = ""
                     onAdd()
                 }) {
                     Label(L10n.tr("添加账号"), systemImage: "plus")
@@ -128,66 +125,7 @@ struct AccountSettingsPageTemplate<ExtraActions: View, ListContent: View>: View 
             SettingsForm {
                 if let banner = authBanner {
                     Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                ProgressView().controlSize(.small)
-                                Text(banner.title)
-                                    .font(.callout)
-                                    .foregroundColor(SettingsPalette.muted)
-                                Spacer()
-                                if let onCancel = banner.onCancel {
-                                    Button(banner.cancelTitle) {
-                                        authCode = ""
-                                        onCancel()
-                                    }
-                                }
-                            }
-                            if let url = banner.authorizationURL {
-                                HStack(spacing: 8) {
-                                    Text(url.absoluteString)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .font(.caption.monospaced())
-                                        .foregroundColor(SettingsPalette.muted)
-                                    Button(L10n.tr("在浏览器中打开")) {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                    .buttonStyle(SettingsActionStyle())
-                                    Button {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help(L10n.tr("复制授权链接"))
-                                }
-                            }
-                            if let codePlaceholder = banner.codePlaceholder,
-                               let onSubmitCode = banner.onSubmitCode {
-                                HStack(spacing: 8) {
-                                    TextField(codePlaceholder, text: $authCode)
-                                        .textFieldStyle(.roundedBorder)
-                                        .disabled(banner.isSubmittingCode)
-                                        .onSubmit {
-                                            let trimmed = authCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                                            guard !banner.isSubmittingCode, !trimmed.isEmpty else { return }
-                                            let submitted = authCode
-                                            authCode = ""
-                                            onSubmitCode(submitted)
-                                        }
-                                    Button(banner.codeSubmitTitle) {
-                                        let submitted = authCode
-                                        authCode = ""
-                                        onSubmitCode(submitted)
-                                    }
-                                    .disabled(
-                                        banner.isSubmittingCode
-                                            || authCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    )
-                                }
-                            }
-                        }
+                        AccountAuthBannerView(state: banner)
                     }
                 }
 
@@ -230,5 +168,75 @@ struct AccountSettingsPageTemplate<ExtraActions: View, ListContent: View>: View 
                     .padding(.horizontal, InterfaceMetrics.pageInset)
             }
         }
+    }
+}
+
+/// Codex、Claude Code、Gemini/Antigravity 共用的授权等待条：
+/// 展示授权链接，并在 CLI 需要粘贴授权码时提供输入框。
+struct AccountAuthBannerView: View {
+    let state: AccountAuthBannerState
+    @State private var authCode = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(state.title)
+                    .font(.callout)
+                    .foregroundColor(SettingsPalette.muted)
+                Spacer()
+                if let onCancel = state.onCancel {
+                    Button(state.cancelTitle) {
+                        authCode = ""
+                        onCancel()
+                    }
+                }
+            }
+            if let url = state.authorizationURL {
+                HStack(spacing: 8) {
+                    Text(url.absoluteString)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .font(.caption.monospaced())
+                        .foregroundColor(SettingsPalette.muted)
+                    Button(L10n.tr("在浏览器中打开")) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.tr("复制授权链接"))
+                }
+            }
+            if let codePlaceholder = state.codePlaceholder,
+               let onSubmitCode = state.onSubmitCode {
+                HStack(spacing: 8) {
+                    TextField(codePlaceholder, text: $authCode)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(state.isSubmittingCode)
+                        .onSubmit { submit(onSubmitCode) }
+                    Button(state.codeSubmitTitle) {
+                        submit(onSubmitCode)
+                    }
+                    .disabled(
+                        state.isSubmittingCode
+                            || authCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+            }
+        }
+    }
+
+    private func submit(_ onSubmitCode: (String) -> Void) {
+        let trimmed = authCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !state.isSubmittingCode, !trimmed.isEmpty else { return }
+        let submitted = authCode
+        authCode = ""
+        onSubmitCode(submitted)
     }
 }
