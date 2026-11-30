@@ -1,0 +1,10 @@
+# Tests · App
+
+应用装配层回归：设置页语言/占位符渲染、窗口描边与 Alpha 遮罩取景、快速启动迁移与安全输入。
+
+## 文件
+- [AppLanguageRenderTests.swift](AppLanguageRenderTests.swift) — 设置 ONEBOARD_PREFERENCES_RENDER 后按明暗外观渲染设置页 PNG，未设置则跳过。
+- [AppPreferencesAndOutlineTests.swift](AppPreferencesAndOutlineTests.swift) — 中英文案与格式占位符；窗口 Alpha 描边跨屏/透明间隙/圆角；窗口截图缩放与背景复制。
+- [QuickLaunchMigrationTests.swift](QuickLaunchMigrationTests.swift) — 快速启动槽位迁移保留占用且幂等；安全输入下 Option 键与截图路由；菜单图标高度与含天数的运行时长。
+
+[返回 Tests](../README.md)

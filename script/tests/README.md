@@ -1,0 +1,20 @@
+# script/tests · 脚本测试
+
+存放脚本层的 Swift 检查程序与 Python 回归驱动；Swift 检查由对应的 Python 脚本编译后运行。
+
+- [folder_activation.swift](folder_activation.swift) — 离屏检查文件夹预览激活请求，初始/导航/重载不抢占键盘
+- [folder_key_equivalent.swift](folder_key_equivalent.swift) — 检查预览优先消费 Command/Space 等键，未命中才交还宿主
+- [folder_preview.swift](folder_preview.swift) — 目录枚举、排序、隐藏项、包/链接、权限拒绝、导航与关闭取消
+- [folder_thumbnail.swift](folder_thumbnail.swift) — 表头与滚动恢复、缩略图并发/取消、失败回退与 LRU 缓存
+- [navigation_accessibility.swift](navigation_accessibility.swift) — 通过辅助功能树检查设置窗口导航按钮
+- [settings_cold_start.swift](settings_cold_start.swift) — 校验打包资源与 KeyboardShortcuts 本地化后冷启动设置
+- [test_ai_usage_proxy.py](test_ai_usage_proxy.py) — 用本地假上游验证代理的非流式与流式 Token 事件
+- [test_bundle_resources.py](test_bundle_resources.py) — 测试 bundle_resources 的资源搬迁、排除测试包与校验
+- [test_folder_activation.py](test_folder_activation.py) — 编译并运行文件夹预览激活检查
+- [test_folder_key_equivalent.py](test_folder_key_equivalent.py) — 编译并运行命令等价检查
+- [test_folder_preview.py](test_folder_preview.py) — 编译目录与缩略图检查，并验证扩展 Info.plist 与沙盒声明
+- [test_menu_bar_config_repair.py](test_menu_bar_config_repair.py) — 覆盖只修复本应用记录、尊重用户拒绝、幂等与异常格式拒绝
+- [test_navigation_accessibility.py](test_navigation_accessibility.py) — 生成临时 App 并驱动 AX 导航检查（`--live`，需图形会话）
+- [test_settings_cold_start.py](test_settings_cold_start.py) — 构建临时 App 并运行设置冷启动检查
+
+[返回脚本入口](../README.md) · [工程结构](../../OneBoard/README.md)

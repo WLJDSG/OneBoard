@@ -18,29 +18,31 @@ extension ProcessInfo {
     }
 }
 
-// 源码目录内的职责说明不参与编译。
-let hostDocumentation = [
-    "App/README.md",
-    "Core/README.md",
-    "Modules/AIModels/README.md",
-    "Modules/Calendar/README.md",
-    "Modules/Clipboard/README.md",
-    "Modules/CloudSync/README.md",
-    "Modules/CodexAccounts/README.md",
-    "Modules/FileStaging/README.md",
-    "Modules/Gateway/README.md",
-    "Modules/GeminiAccounts/README.md",
-    "Modules/MenuBarOrganizer/README.md",
-    "Modules/MouseScrolling/README.md",
-    "Modules/NetworkCapture/README.md",
-    "Modules/README.md",
-    "Modules/Screenshot/README.md",
-    "Modules/SystemStatus/README.md",
-    "Modules/TextTools/README.md",
-    "Modules/Todo/README.md",
-    "README.md",
-    "Shared/README.md",
-]
+// 目录 README 只用于说明职责，不参与编译；按目录扫描，避免新增 README 时漏配。
+func documentation(in roots: [String], skipping prefixes: [String] = []) -> [String] {
+    let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    var paths: [String] = []
+    for root in roots {
+        let directory = packageRoot.appendingPathComponent(root)
+        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else { continue }
+        for case let file as URL in enumerator where file.lastPathComponent == "README.md" {
+            let relative = file.path.replacingOccurrences(of: packageRoot.path + "/", with: "")
+            if prefixes.contains(where: { relative.hasPrefix($0) }) { continue }
+            paths.append(relative)
+        }
+    }
+    return paths.sorted()
+}
+
+let hostDocumentation = documentation(
+    in: ["App", "Core", "Modules", "Shared"],
+    skipping: [
+        "Modules/MenuBarOrganizer/Engine/",
+        "Modules/AIModels/ProxyRuntime/",
+        "Modules/NetworkCapture/Runtime/",
+    ]
+) + ["README.md"]
+let testDocumentation = documentation(in: ["Tests"])
 
 let package = Package(
     name: "OneBoard",
@@ -93,7 +95,7 @@ let package = Package(
             name: "OneBoardTests",
             dependencies: ["OneBoardKit"],
             path: "Tests",
-            exclude: ["README.md"]
+            exclude: testDocumentation
         )
     ]
 )

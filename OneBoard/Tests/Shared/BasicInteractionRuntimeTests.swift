@@ -14,7 +14,10 @@ final class BasicInteractionRuntimeTests: XCTestCase {
     }
 
     @MainActor func testRuntimeRespondsWhileHostMainThreadIsBlockedAndExitsOnEOF() throws {
-        let executable = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let executable = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .appendingPathComponent(".build/debug/OneBoard")
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = executable

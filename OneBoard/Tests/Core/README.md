@@ -1,0 +1,9 @@
+# Tests · Core
+
+基础设施层回归：外观切换揭幕遮罩与私有数据仓储（SQLite/Keychain 迁移）。
+
+## 文件
+- [AppearanceRevealTests.swift](AppearanceRevealTests.swift) — 切换时旧外观覆盖内容、下一主队列轮次揭幕、最新点击拥有遮罩。
+- [PrivateDataRepositoryTests.swift](PrivateDataRepositoryTests.swift) — SQLite 私密库持久化凭据（无需 Keychain）、应用密钥迁入 SQLite、外部供应商导入与展示元数据持久化。
+
+[返回 Tests](../README.md)

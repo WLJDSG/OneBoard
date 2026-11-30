@@ -1,0 +1,12 @@
+# Screenshot · Models
+
+截图、标注与翻译共用的值类型：工具枚举、选区几何、窗口候选和语言/服务选项。
+
+- [AnnotationLayer.swift](AnnotationLayer.swift) — 标注工具枚举与图层模型，覆盖矩形、椭圆、箭头、文字、马赛克、序号，并提供可持久化版本和 `ScreenshotResult`。
+- [CalloutGeometry.swift](CalloutGeometry.swift) — 智能文字引线框在目标附近、画布边界内的定位计算。
+- [ScreenshotSelection.swift](ScreenshotSelection.swift) — 八向缩放手柄、选区阶段与拖动路由、几何换算，以及内联工具栏的摆放位置。
+- [ScreenshotWindowCandidate.swift](ScreenshotWindowCandidate.swift) — 遮罩出现前快照可见窗口顺序，只保留窗口 ID 与几何信息，用于窗口吸附。
+- [TranslationLanguage.swift](TranslationLanguage.swift) — 翻译面板的源/目标语言选项与显示名。
+- [TranslationServiceType.swift](TranslationServiceType.swift) — Apple、Google、DeepL、DeepSeek 翻译服务枚举及持久化选择。
+
+[返回 Screenshot](../README.md) · [工程结构](../../README.md)

@@ -1,0 +1,9 @@
+# Core · Utilities
+
+提供跨模块复用的全局常量、缩略图、剪贴板类型映射与敏感操作验证。
+
+[Constants.swift](Constants.swift) 定义轮询间隔、保留条数、窗口尺寸、数据库文件名及 UserDefaults 键；[FileIconProvider.swift](FileIconProvider.swift) 异步生成 QuickLook 缩略图并处理取消与回退；[PasteboardTypeMapper.swift](PasteboardTypeMapper.swift) 映射文本、RTF、HTML、图片和文件 URL；[SensitiveOperationAuthorizer.swift](SensitiveOperationAuthorizer.swift) 用 LocalAuthentication 校验设备所有者。这里放不持有业务状态的工具，权限流程归 Shared/Permissions。
+
+新增常量先归入 `Constants` 的对应分组，避免魔法数字散落到各模块。
+
+[返回 Core](../README.md) · [工程结构](../../README.md)

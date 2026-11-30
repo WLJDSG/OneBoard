@@ -32,6 +32,8 @@
 | `OneBoard/Modules/AIModels/ProxyRuntime/` | Rust 代理及锁定依赖 |
 | `script/` | 构建、打包、诊断、卸载与验证入口 |
 | `docs/` | 产品、开发、专题资料与日志 |
+| `.agents/` | 随仓库维护的 agent 技能（SKILL.md、执行配置与参考资料） |
+| `.planning/` | 历史任务计划与进度记录，不代表当前实现 |
 | `build/` | 仅保存最终 OneBoard.dmg，不提交版本库 |
 
 ## 维护方式

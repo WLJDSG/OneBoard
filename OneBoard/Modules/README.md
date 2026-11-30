@@ -9,15 +9,18 @@
 | [Clipboard · 剪贴板](Clipboard/README.md) | 监听剪贴板，保存历史、收藏与模板，提供预览、搜索及向原目标粘贴。 |
 | [CloudSync · 配置备份](CloudSync/README.md) | 管理目录连接、iCloud 配置备份、快照生成和恢复。 |
 | [CodexAccounts · Codex 账号](CodexAccounts/README.md) | 负责官方 OAuth、账号身份、凭据、额度、客户端账号切换及隔离文本调用。 |
+| [DeepSeekAccounts · DeepSeek 账号](DeepSeekAccounts/README.md) | 管理 DeepSeek API Key 账号、SQLite 凭据与余额查询，并向 AI 客户端提供模型配置。 |
 | [FileStaging · 文件暂存](FileStaging/README.md) | 检测文件拖动，控制顶部暂存区，接收、展示、拖出和分享文件。 |
 | [Gateway · 网关与网络配置](Gateway/README.md) | 保存网络方案、检查网络状态，通过受控 Helper 切换网关与 DNS。 |
 | [GeminiAccounts · Gemini 账号](GeminiAccounts/README.md) | 负责 Google 官方 OAuth、本机 Gemini CLI 凭据同步切换及模型额度查询。 |
 | [MenuBarOrganizer · 菜单栏管理](MenuBarOrganizer/README.md) | 负责菜单栏引擎的宿主接入、启停、状态项连接和设置桥接。 |
 | [MouseScrolling · 鼠标滚动](MouseScrolling/README.md) | 配置普通鼠标滚轮的平滑、方向、速度与缓动，管理事件接管生命周期。 |
 | [NetworkCapture · 网络抓包](NetworkCapture/README.md) | 管理抓包引擎、系统代理恢复、请求检查与重放、收藏会话及 AI 工程交付。 |
+| [ScreenRecording · 屏幕录制](ScreenRecording/README.md) | 框选区域或吸附窗口录制，支持系统声音、麦克风、暂停与录制中标注，输出 H.264 MP4。 |
 | [Screenshot · 截图、标注与翻译](Screenshot/README.md) | 负责分屏截图、窗口选区、标注、手动长截图、OCR、贴图和翻译窗口。 |
 | [SystemStatus · Mac 状态](SystemStatus/README.md) | 采集并展示网络、CPU、内存、磁盘、电池及进程信息。 |
 | [TextTools · 文本与密码工具箱](TextTools/README.md) | 提供 AI 文本处理、JSON、时间戳、编码、密码运算、JWT、本机 IP 与结果阅读。 |
 | [Todo · 待办](Todo/README.md) | 维护任务、截止时间、优先级、提醒、历史及待办浮窗。 |
+| [WorkBuddyAccounts · WorkBuddy 账号](WorkBuddyAccounts/README.md) | 管理官网授权账号、登录凭据、额度与每日自动签到，并向 AI 客户端提供模型配置。 |
 
 [返回工程结构](../README.md)

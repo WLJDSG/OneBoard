@@ -97,6 +97,7 @@ final class FinderFileCreationTests: XCTestCase {
         let testsDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let entitlementsURL = testsDirectory
             .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .appendingPathComponent("FinderSync/OneBoardFinderSync.entitlements")
         let data = try Data(contentsOf: entitlementsURL)
         let plist = try XCTUnwrap(
