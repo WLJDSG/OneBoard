@@ -45,6 +45,9 @@ dist/
 /tmp/
 .superpowers/
 
+# Local agent notes (not part of project source)
+.workbuddy/
+
 # Vendored Thaw build recipe is part of corresponding source.
 !OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/
 !OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/**
