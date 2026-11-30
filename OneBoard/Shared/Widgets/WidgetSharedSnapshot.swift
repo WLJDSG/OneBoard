@@ -14,6 +14,16 @@ struct WidgetBatterySnapshot: Codable, Equatable, Sendable {
     let devices: [WidgetBatteryDevice]
     let uptimeText: String
     let updatedAt: Date
+
+    /// 只包含小组件实际绘制的内容，忽略 `updatedAt`，用于判断是否需要请求 WidgetKit 重载。
+    var displaySignature: String {
+        let devicePart = devices.map {
+            [$0.id, $0.name, $0.kindRaw, String($0.percent), $0.isCharging ? "1" : "0", $0.detailText ?? "", $0.sourceLabel]
+                .map { $0.replacingOccurrences(of: "\u{1F}", with: " ") }
+                .joined(separator: "\u{1F}")
+        }.joined(separator: "\u{1E}")
+        return devicePart + "\u{1D}" + uptimeText
+    }
 }
 
 struct WidgetQuotaRingItem: Codable, Equatable, Sendable, Identifiable {
@@ -38,6 +48,20 @@ struct WidgetQuotaVendorItem: Codable, Equatable, Sendable, Identifiable {
 struct WidgetQuotaSnapshot: Codable, Equatable, Sendable {
     let items: [WidgetQuotaVendorItem]
     let updatedAt: Date
+
+    /// 只包含小组件实际绘制的内容，忽略 `updatedAt`，用于判断是否需要请求 WidgetKit 重载。
+    var displaySignature: String {
+        items.map { item in
+            let rings = item.rings.map {
+                [$0.id, $0.label, String($0.percent), $0.isDisabled ? "1" : "0", $0.resetText ?? ""]
+                    .joined(separator: "\u{1F}")
+            }.joined(separator: "\u{1E}")
+            return [
+                item.id, item.vendorKey, item.vendorTitle, item.accountTitle,
+                item.isActive ? "1" : "0", item.badgeText ?? "", item.balanceText ?? "", rings
+            ].joined(separator: "\u{1F}")
+        }.joined(separator: "\u{1D}")
+    }
 }
 
 enum WidgetSnapshotStore {

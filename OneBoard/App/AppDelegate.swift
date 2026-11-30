@@ -8,6 +8,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var userRequestedTermination = false
     private var configurationSyncObserver: NSObjectProtocol?
     private var notificationCapabilityObserver: NSObjectProtocol?
+    private var workspaceWakeObserver: NSObjectProtocol?
+    private var appActiveObserver: NSObjectProtocol?
+    private var backgroundActivity: NSObjectProtocol?
     // 重装监控：拖拽替换 /Applications 里的 OneBoard.app 不会终止旧进程，
     // 菜单栏图标和功能会一直是旧版本。定期对比磁盘上的 Info.plist，
     // 发现被替换后提示用户一键重启到新版本。
@@ -43,12 +46,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         PasteboardMonitor.shared.start()
         setupPasteboardObserver()
         DragDetector.shared.start()
+        // 设备电量采集不再依赖 Mac 状态浮窗首次打开；小组件和低电量提醒都需要后台持续轮询。
+        // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证定时任务不被系统推迟到用户打开页面。
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "保持设备电量与小组件快照后台轮询"
+        )
+        DeviceBatteryMonitor.shared.start()
+        setupWidgetRefreshObservers()
         _ = FileStagingViewModel.shared
         _ = GatewayProfileStore.shared.initializeDefaultsIfNeeded()
         Task { @MainActor in
             _ = CodexAccountViewModel.shared
             _ = GeminiAccountViewModel.shared
             _ = WorkBuddyAccountViewModel.shared
+            _ = DeepSeekAccountViewModel.shared
+            WidgetSnapshotPublisher.shared.publishQuotas()
             AIModelSwitcherViewModel.shared.resumeProxyIfNeeded()
             AppleRemindersSyncService.shared.startObserving {
                 await TodoListViewModel.shared.syncWithAppleReminders()
@@ -112,6 +125,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startReinstallWatchdog()
 
         print("[AppDelegate] OneBoard 启动完成")
+    }
+
+    // MARK: - 小组件后台刷新
+
+    /// 睡眠唤醒和应用激活时补一次小组件重载。WidgetKit 的前台重载通常不计入后台预算，
+    /// 可立即反映休眠期间积压的最后一次快照变化。
+    private func setupWidgetRefreshObservers() {
+        workspaceWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                await DeviceBatteryMonitor.shared.refreshNow()
+                WidgetSnapshotPublisher.shared.publishQuotas()
+                WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
+            }
+        }
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
+            }
+        }
     }
 
     // MARK: - 重装后版本漂移监控
@@ -188,6 +228,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }
+        if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
+        if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
+        if let backgroundActivity { ProcessInfo.processInfo.endActivity(backgroundActivity) }
         PasteboardMonitor.shared.stop()
         DragDetector.shared.stop()
         print("[AppDelegate] OneBoard 已退出")

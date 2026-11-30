@@ -282,7 +282,9 @@ final class WorkBuddyAccountViewModel: ObservableObject {
     private func runDailyAutoCheckinLoop() async {
         try? await Task.sleep(for: .seconds(5))
         while !Task.isCancelled {
+            // 保持原有签到时机，再刷新签到/额度状态；小组件依赖这次刷新写入最新额度快照。
             await runDailyAutoCheckinIfNeeded()
+            await refreshAllStatuses()
             try? await Task.sleep(for: .seconds(3600))
         }
     }

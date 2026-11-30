@@ -113,12 +113,17 @@ final class DeviceBatteryMonitor: ObservableObject {
     }
 
     /// 按设备类型与归一化名称合并多个来源的快照，实时/直连来源优先于 iCloud 缓存；
-    /// 对短暂轮询缺失的蓝牙（5 分钟内）或 USB/Wi-Fi（3 分钟内）设备保留上一次快照，避免卡片闪烁。
+    /// 对短暂轮询缺失的直连设备保留上一次快照，避免 iPad 等 Wi-Fi 设备休眠/锁屏时卡片闪烁。
+    /// 保留值会按 `updatedAt` 计算新鲜度并由界面降级标注，不能当作实时数据。
     nonisolated static func mergeDevices(
         _ snapshots: [DeviceBatterySnapshot],
         previous: [DeviceBatterySnapshot] = [],
         now: Date = Date()
     ) -> [DeviceBatterySnapshot] {
+        // 蓝牙/USB/Wi-Fi 设备在休眠或离开网络后会短暂消失；保留 2 小时供界面显示最后已知电量。
+        // iCloud 快照本身由快捷指令低频更新，保留 24 小时与 `isStale` 的阈值一致。
+        let directRetention: TimeInterval = 2 * 3600
+        let cloudRetention: TimeInterval = 24 * 3600
         var bestByKey: [String: DeviceBatterySnapshot] = [:]
         for snapshot in snapshots {
             let normalizedName = snapshot.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -135,13 +140,16 @@ final class DeviceBatteryMonitor: ObservableObject {
             let normalizedName = prev.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let key = "\(prev.kind.rawValue):\(normalizedName)"
             guard bestByKey[key] == nil else { continue }
-            let graceInterval: TimeInterval
+            let retention: TimeInterval
             switch prev.source {
-            case .bluetooth: graceInterval = 300
-            case .usb, .wifi: graceInterval = 180
-            case .localMac, .iCloud: continue
+            case .localMac:
+                continue
+            case .iCloud:
+                retention = cloudRetention
+            case .usb, .wifi, .bluetooth:
+                retention = directRetention
             }
-            if now.timeIntervalSince(prev.updatedAt) <= graceInterval {
+            if now.timeIntervalSince(prev.updatedAt) <= retention {
                 bestByKey[key] = prev
             }
         }

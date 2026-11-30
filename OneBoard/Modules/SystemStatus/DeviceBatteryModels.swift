@@ -113,16 +113,39 @@ struct DeviceBatterySnapshot: Identifiable, Codable, Equatable, Sendable {
         self.airPods = airPods
     }
 
+    /// 直连设备在短暂断连后保留快照，但超过 5 分钟即视为缓存值：
+    /// 界面降级显示，低电量提醒也不会基于过期数据触发。
     func isStale(relativeTo now: Date = Date()) -> Bool {
-        source == .iCloud && now.timeIntervalSince(updatedAt) > 24 * 3600
+        let elapsed = max(0, now.timeIntervalSince(updatedAt))
+        switch source {
+        case .localMac:
+            return false
+        case .iCloud:
+            return elapsed > 24 * 3600
+        case .usb, .wifi, .bluetooth:
+            return elapsed > 5 * 60
+        }
     }
 
     func freshnessLabel(relativeTo now: Date = Date()) -> String {
-        if source != .iCloud {
-            return source.shortLabel
-        }
         let elapsed = max(0, now.timeIntervalSince(updatedAt))
-        if elapsed < 120 { return L10n.tr("实时") }
+        switch source {
+        case .localMac:
+            return source.shortLabel
+        case .iCloud:
+            return ageText(elapsed) ?? L10n.tr("实时")
+        case .usb, .wifi:
+            guard let age = ageText(elapsed) else { return source.shortLabel }
+            return "\(source.shortLabel) · \(age)"
+        case .bluetooth:
+            guard let age = ageText(elapsed) else { return source.shortLabel }
+            return "\(L10n.tr("蓝牙")) · \(age)"
+        }
+    }
+
+    /// 两分钟内仍视为当前值；超过一天统一显示“超过 1 天”，避免出现无意义的超大数字。
+    private func ageText(_ elapsed: TimeInterval) -> String? {
+        guard elapsed >= 120 else { return nil }
         if elapsed < 3600 {
             let mins = max(1, Int(elapsed / 60))
             return L10n.format("%@ 分钟前", String(describing: mins))

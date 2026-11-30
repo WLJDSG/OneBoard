@@ -1,11 +1,28 @@
 import Foundation
 import WidgetKit
 
+/// WidgetKit 的每日预算通常为 40–70 次重载；这里按 20 分钟节流，
+/// 把有限预算留给真正的内容变化，避免高频请求被系统静默丢弃。
+private let widgetReloadMinimumInterval: TimeInterval = 20 * 60
+
 @MainActor
 final class WidgetSnapshotPublisher {
     static let shared = WidgetSnapshotPublisher()
 
+    private static let batteryKind = "OneBoardDeviceBatteryWidget"
+    private static let quotaKind = "OneBoardAIQuotaWidget"
+
     private var pendingQuotaPublish: Task<Void, Never>?
+    private var batteryReloadTask: Task<Void, Never>?
+    private var quotaReloadTask: Task<Void, Never>?
+
+    private var lastBatterySignature: String?
+    private var reloadedBatterySignature: String?
+    private var lastBatteryReloadAt = Date.distantPast
+
+    private var lastQuotaSignature: String?
+    private var reloadedQuotaSignature: String?
+    private var lastQuotaReloadAt = Date.distantPast
 
     private init() {}
 
@@ -32,8 +49,51 @@ final class WidgetSnapshotPublisher {
             uptimeText: MacStatusModel.uptimeText(ProcessInfo.processInfo.systemUptime),
             updatedAt: Date()
         )
+        // 快照仍然每次轮询都写盘；WidgetKit 重载只在绘制内容变化时发起。
         WidgetSnapshotStore.saveBattery(snapshot)
-        WidgetCenter.shared.reloadTimelines(ofKind: "OneBoardDeviceBatteryWidget")
+        let signature = snapshot.displaySignature
+        guard signature != lastBatterySignature else { return }
+        lastBatterySignature = signature
+        requestBatteryReloadIfNeeded()
+    }
+
+    /// 距离下一次允许请求重载的间隔；调用方用同一个节流窗口避免耗尽快照预算。
+    nonisolated static func reloadDelay(since lastReload: Date, now: Date = Date()) -> TimeInterval {
+        max(0, widgetReloadMinimumInterval - now.timeIntervalSince(lastReload))
+    }
+
+    /// 主应用被唤醒或激活时补一次重载：前台请求通常不计入后台预算，
+    /// 可把休眠期间排队的最后一次变化立即反映到小组件。
+    func reloadWidgetsIfNeeded() {
+        if lastBatterySignature != reloadedBatterySignature {
+            performBatteryReload()
+        }
+        if lastQuotaSignature != reloadedQuotaSignature {
+            performQuotaReload()
+        }
+    }
+
+    private func requestBatteryReloadIfNeeded() {
+        guard lastBatterySignature != reloadedBatterySignature else { return }
+        let delay = Self.reloadDelay(since: lastBatteryReloadAt)
+        guard delay > 0 else {
+            performBatteryReload()
+            return
+        }
+        guard batteryReloadTask == nil else { return }
+        batteryReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.batteryReloadTask = nil
+            guard self.lastBatterySignature != self.reloadedBatterySignature else { return }
+            self.performBatteryReload()
+        }
+    }
+
+    private func performBatteryReload() {
+        lastBatteryReloadAt = Date()
+        reloadedBatterySignature = lastBatterySignature
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.batteryKind)
     }
 
     /// 异步防抖发布额度快照，且直接读取 Store，避免 ViewModel.shared 初始化期 dispatch_once 死锁。
@@ -41,12 +101,44 @@ final class WidgetSnapshotPublisher {
         pendingQuotaPublish?.cancel()
         pendingQuotaPublish = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, self != nil else { return }
-            Self.writeQuotaSnapshotNow()
+            guard !Task.isCancelled, let self else { return }
+            self.writeQuotaSnapshotNow()
         }
     }
 
-    private static func writeQuotaSnapshotNow() {
+    private func writeQuotaSnapshotNow() {
+        let snapshot = Self.makeQuotaSnapshot()
+        WidgetSnapshotStore.saveQuota(snapshot)
+        let signature = snapshot.displaySignature
+        guard signature != lastQuotaSignature else { return }
+        lastQuotaSignature = signature
+        requestQuotaReloadIfNeeded()
+    }
+
+    private func requestQuotaReloadIfNeeded() {
+        guard lastQuotaSignature != reloadedQuotaSignature else { return }
+        let delay = Self.reloadDelay(since: lastQuotaReloadAt)
+        guard delay > 0 else {
+            performQuotaReload()
+            return
+        }
+        guard quotaReloadTask == nil else { return }
+        quotaReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.quotaReloadTask = nil
+            guard self.lastQuotaSignature != self.reloadedQuotaSignature else { return }
+            self.performQuotaReload()
+        }
+    }
+
+    private func performQuotaReload() {
+        lastQuotaReloadAt = Date()
+        reloadedQuotaSignature = lastQuotaSignature
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.quotaKind)
+    }
+
+    private static func makeQuotaSnapshot() -> WidgetQuotaSnapshot {
         var items: [WidgetQuotaVendorItem] = []
 
         // OpenAI / Codex
@@ -156,8 +248,7 @@ final class WidgetSnapshotPublisher {
             ))
         }
 
-        WidgetSnapshotStore.saveQuota(WidgetQuotaSnapshot(items: items, updatedAt: Date()))
-        WidgetCenter.shared.reloadTimelines(ofKind: "OneBoardAIQuotaWidget")
+        return WidgetQuotaSnapshot(items: items, updatedAt: Date())
     }
 
     private static func shortReset(_ date: Date) -> String {

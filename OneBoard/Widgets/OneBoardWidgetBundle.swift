@@ -29,7 +29,8 @@ struct DeviceBatteryProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<DeviceBatteryEntry>) -> Void) {
         let snapshot = WidgetSnapshotStore.loadBattery() ?? WidgetBatterySnapshot(devices: [], uptimeText: "", updatedAt: Date())
         let entry = DeviceBatteryEntry(date: Date(), snapshot: snapshot)
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        // 主应用会按需重载；这里只做 30 分钟兜底重读，避免时间线本身耗尽 WidgetKit 每日预算。
+        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
         completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
     }
 
@@ -226,7 +227,8 @@ struct AIQuotaProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<AIQuotaEntry>) -> Void) {
         let snapshot = WidgetSnapshotStore.loadQuota() ?? WidgetQuotaSnapshot(items: [], updatedAt: Date())
         let entry = AIQuotaEntry(date: Date(), snapshot: snapshot)
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        // 主应用会按需重载；这里只做 30 分钟兜底重读，避免时间线本身耗尽 WidgetKit 每日预算。
+        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
         completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
     }
 

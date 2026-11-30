@@ -2,7 +2,7 @@ import Foundation
 
 @MainActor
 final class DeepSeekAccountViewModel: ObservableObject {
-    static let shared = DeepSeekAccountViewModel()
+    static let shared = DeepSeekAccountViewModel(startsAutomaticStatusRefresh: true)
 
     @Published private(set) var profiles: [DeepSeekAccountProfile] = []
     @Published private(set) var refreshingAccountIDs: Set<UUID> = []
@@ -14,21 +14,33 @@ final class DeepSeekAccountViewModel: ObservableObject {
     private let balanceService: DeepSeekBalanceProviding
     private let importableKeys: @MainActor () -> [(title: String, key: String)]
     private var backgroundTask: Task<Void, Never>?
+    private var statusRefreshTask: Task<Void, Never>?
 
     init(
         store: DeepSeekAccountStoring? = nil,
         vault: DeepSeekCredentialVaulting = SQLiteDeepSeekCredentialVault(),
         balanceService: DeepSeekBalanceProviding = DeepSeekBalanceService(),
-        importableKeys: (@MainActor () -> [(title: String, key: String)])? = nil
+        importableKeys: (@MainActor () -> [(title: String, key: String)])? = nil,
+        startsAutomaticStatusRefresh: Bool = false
     ) {
         self.store = store ?? DeepSeekAccountStore.shared
         self.vault = vault
         self.balanceService = balanceService
         self.importableKeys = importableKeys ?? Self.aiModelDeepSeekKeys
         profiles = self.store.profiles
+        if startsAutomaticStatusRefresh {
+            statusRefreshTask = Task { [weak self] in
+                await self?.runAccountStatusRefreshLoop()
+            }
+        }
     }
 
-    func refreshState() { profiles = store.profiles }
+    func refreshState() {
+        profiles = store.profiles
+        if NSClassFromString("XCTestCase") == nil {
+            WidgetSnapshotPublisher.shared.publishQuotas()
+        }
+    }
 
     func apiKey(for id: UUID) -> String? {
         try? vault.load(for: id)
@@ -134,6 +146,20 @@ final class DeepSeekAccountViewModel: ObservableObject {
             await self?.refreshAllAccountStatuses()
             self?.backgroundTask = nil
         }
+    }
+
+    /// 余额变化后由 `refreshState` 写入小组件快照；应用启动后每 15 分钟自动刷新一次，
+    /// 不再依赖用户打开 DeepSeek 设置页。
+    private func runAccountStatusRefreshLoop() async {
+        while !Task.isCancelled {
+            await refreshAllAccountStatuses()
+            try? await Task.sleep(for: .seconds(900))
+        }
+    }
+
+    deinit {
+        statusRefreshTask?.cancel()
+        backgroundTask?.cancel()
     }
 
     // MARK: - 从 AI 模型导入

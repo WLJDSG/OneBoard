@@ -118,7 +118,7 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertEqual(relapsed.map(\.id), ["p1"])
     }
 
-    func testMergeDevicesRetainsMissingBluetoothBrieflyAndExpiresOldSnapshots() {
+    func testMergeDevicesRetainsDirectDevicesAndExpiresBeyondRetention() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let recentAirPods = DeviceBatterySnapshot(
             id: "bt-airpods",
@@ -128,13 +128,21 @@ final class DeviceBatteryTests: XCTestCase {
             source: .bluetooth,
             updatedAt: now.addingTimeInterval(-120)
         )
-        let staleAirPods = DeviceBatterySnapshot(
+        let expiredAirPods = DeviceBatterySnapshot(
             id: "bt-airpods-old",
             name: "AirPods Max",
             kind: .airpods,
             level: 50,
             source: .bluetooth,
-            updatedAt: now.addingTimeInterval(-360)
+            updatedAt: now.addingTimeInterval(-3 * 3600)
+        )
+        let sleepingIPad = DeviceBatterySnapshot(
+            id: "mobile-ipad",
+            name: "iPad Pro",
+            kind: .ipad,
+            level: 64,
+            source: .wifi,
+            updatedAt: now.addingTimeInterval(-10 * 60)
         )
         let mac = DeviceBatterySnapshot(
             id: "local-mac",
@@ -145,7 +153,53 @@ final class DeviceBatteryTests: XCTestCase {
             updatedAt: now
         )
 
-        let merged = DeviceBatteryMonitor.mergeDevices([mac], previous: [recentAirPods, staleAirPods], now: now)
-        XCTAssertEqual(merged.map(\.name), ["MacBook Pro", "AirPods Pro"])
+        let merged = DeviceBatteryMonitor.mergeDevices(
+            [mac],
+            previous: [recentAirPods, expiredAirPods, sleepingIPad],
+            now: now
+        )
+        // Wi-Fi iPad 休眠 10 分钟后仍保留最后已知电量，避免小组件/卡片时有时无。
+        XCTAssertEqual(merged.map(\.name), ["MacBook Pro", "iPad Pro", "AirPods Pro"])
+        XCTAssertEqual(merged[1].level, 64)
+        XCTAssertTrue(merged[1].isStale(relativeTo: now))
+    }
+
+    func testDirectDeviceFreshnessLabelsAndStaleness() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let freshWiFi = DeviceBatterySnapshot(
+            id: "wifi-fresh", name: "iPhone", kind: .iphone, level: 80,
+            source: .wifi, updatedAt: now.addingTimeInterval(-30)
+        )
+        let cachedWiFi = DeviceBatterySnapshot(
+            id: "wifi-cached", name: "iPad", kind: .ipad, level: 70,
+            source: .wifi, updatedAt: now.addingTimeInterval(-6 * 60)
+        )
+        let cachedBluetooth = DeviceBatterySnapshot(
+            id: "bt-cached", name: "AirPods", kind: .airpods, level: 60,
+            source: .bluetooth, updatedAt: now.addingTimeInterval(-6 * 60)
+        )
+        let oldCloud = DeviceBatterySnapshot(
+            id: "cloud-old", name: "iPhone", kind: .iphone, level: 50,
+            source: .iCloud, updatedAt: now.addingTimeInterval(-25 * 3600)
+        )
+        let mac = DeviceBatterySnapshot(
+            id: "local-mac", name: "MacBook Pro", kind: .mac, level: 90,
+            source: .localMac, updatedAt: now.addingTimeInterval(-3600)
+        )
+
+        XCTAssertFalse(freshWiFi.isStale(relativeTo: now))
+        XCTAssertEqual(freshWiFi.freshnessLabel(relativeTo: now), DeviceBatterySource.wifi.shortLabel)
+
+        XCTAssertTrue(cachedWiFi.isStale(relativeTo: now))
+        XCTAssertEqual(cachedWiFi.freshnessLabel(relativeTo: now), "\(DeviceBatterySource.wifi.shortLabel) · \(L10n.format("%@ 分钟前", "6"))")
+
+        XCTAssertTrue(cachedBluetooth.isStale(relativeTo: now))
+        XCTAssertEqual(cachedBluetooth.freshnessLabel(relativeTo: now), "\(L10n.tr("蓝牙")) · \(L10n.format("%@ 分钟前", "6"))")
+
+        XCTAssertTrue(oldCloud.isStale(relativeTo: now))
+        XCTAssertEqual(oldCloud.freshnessLabel(relativeTo: now), L10n.tr("超过 1 天"))
+
+        XCTAssertFalse(mac.isStale(relativeTo: now))
+        XCTAssertEqual(mac.freshnessLabel(relativeTo: now), "实时")
     }
 }
