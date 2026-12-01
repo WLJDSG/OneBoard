@@ -333,10 +333,6 @@ struct AIModelSettingsView: View {
     private var antigravityClientView: some View {
         let hasActiveCustom = viewModel.activeID(for: .antigravity) != nil
         let officialAccounts = geminiViewModel.profiles
-        let columns = [
-            GridItem(.flexible(minimum: 240), spacing: 12),
-            GridItem(.flexible(minimum: 240), spacing: 12),
-        ]
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -367,25 +363,31 @@ struct AIModelSettingsView: View {
                             .padding(16)
                         }
                     } else {
-                        LazyVGrid(columns: columns, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 10) {
                             ForEach(officialAccounts) { account in
-                                    AntigravityOfficialAccountCard(
-                                        account: account,
-                                        isActive: !hasActiveCustom && geminiViewModel.activeAccountID == account.id,
-                                        isSwitching: geminiViewModel.isSwitching,
-                                        onSwitch: {
-                                            Task {
-                                                let message = await geminiViewModel.switchAccount(id: account.id)
-                                                showSwitchResultToast(message)
-                                            }
-                                        },
-                                        onRelogin: {
-                                            Task {
-                                                let ok = await geminiViewModel.reloginAccount(id: account.id)
-                                                showSwitchToast(ok ? L10n.tr("已重新登录，额度已更新") : L10n.tr("重新登录未完成"))
-                                            }
+                                AntigravityOfficialAccountCard(
+                                    account: account,
+                                    isActive: !hasActiveCustom && geminiViewModel.activeAccountID == account.id,
+                                    isSwitching: geminiViewModel.isSwitching,
+                                    isRefreshing: geminiViewModel.refreshingAccountIDs.contains(account.id),
+                                    onSwitch: {
+                                        Task {
+                                            let message = await geminiViewModel.switchAccount(id: account.id)
+                                            showSwitchResultToast(message)
                                         }
-                                    )
+                                    },
+                                    onRefresh: {
+                                        Task {
+                                            await geminiViewModel.refreshAccountStatus(id: account.id)
+                                        }
+                                    },
+                                    onRelogin: {
+                                        Task {
+                                            let ok = await geminiViewModel.reloginAccount(id: account.id)
+                                            showSwitchToast(ok ? L10n.tr("已重新登录，额度已更新") : L10n.tr("重新登录未完成"))
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -1973,7 +1975,9 @@ private struct AntigravityOfficialAccountCard: View {
     let account: GeminiAccountProfile
     let isActive: Bool
     let isSwitching: Bool
+    let isRefreshing: Bool
     let onSwitch: () -> Void
+    let onRefresh: () -> Void
     let onRelogin: () -> Void
 
     @State private var hovered = false
@@ -1985,14 +1989,37 @@ private struct AntigravityOfficialAccountCard: View {
         account.status?.antigravityBuckets ?? []
     }
 
+    private var visibleError: String? {
+        guard let error = account.statusError?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !error.isEmpty,
+              !error.contains("UNSUPPORTED_CLIENT"),
+              !error.contains("HTTP 403") else {
+            return nil
+        }
+        return error
+    }
+
+    private var subtitleText: String? {
+        var parts: [String] = []
+        if !account.email.isEmpty,
+           account.email.caseInsensitiveCompare(account.primaryDisplayTitle) != .orderedSame {
+            parts.append(account.email)
+        }
+        if let fetchedAt = account.status?.fetchedAt {
+            let prefix = visibleError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")
+            parts.append("\(prefix) \(fetchedAt.formatted(date: .omitted, time: .shortened))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         let geminiBuckets = buckets.filter { $0.groupName == "Gemini Models" }
         let codexClaudeBuckets = buckets.filter { $0.groupName == "Claude and GPT models" }
 
         return SettingsCard {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    AIVendorBadgeView(brand: .antigravity, size: 36)
+                HStack(spacing: 12) {
+                    AIVendorBadgeView(brand: .antigravity, size: 38)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(account.primaryDisplayTitle)
@@ -2007,77 +2034,85 @@ private struct AntigravityOfficialAccountCard: View {
                                     .padding(.vertical, 2)
                                     .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
                             }
-                            Spacer(minLength: 4)
                             if isActive {
                                 Text(L10n.tr("使用中"))
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(SettingsPalette.teal)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
                                     .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
-                            } else {
-                                Button {
-                                    onSwitch()
-                                } label: {
-                                    Text(L10n.tr("切换账号"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(SettingsPalette.accent)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(SettingsPalette.accent.opacity(0.10), in: Capsule())
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSwitching)
-                                .help(L10n.format("切换到 %@", account.primaryDisplayTitle))
-                            }
-                            if account.agyHomePath != nil {
-                                Button {
-                                    onRelogin()
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(SettingsPalette.muted)
-                                        .frame(width: 24, height: 24)
-                                        .background(Color.primary.opacity(0.05), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSwitching)
-                                .help(L10n.tr("重新登录此账号"))
                             }
                         }
-                        if !account.email.isEmpty,
-                           account.email.caseInsensitiveCompare(account.primaryDisplayTitle) != .orderedSame {
-                            Text(account.email)
+                        if let subtitleText {
+                            Text(subtitleText)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        onRefresh()
+                    } label: {
+                        if isRefreshing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12))
+                        }
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(isRefreshing || isSwitching)
+                    .help(L10n.tr("刷新额度"))
+
+                    if account.agyHomePath != nil {
+                        Button(L10n.tr("重新登录")) {
+                            onRelogin()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .disabled(isSwitching)
+                        .help(L10n.tr("重新登录此账号"))
+                    }
+
+                    if !isActive {
+                        Button(L10n.tr("切换账号")) {
+                            onSwitch()
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        .disabled(isSwitching)
+                        .help(L10n.format("切换到 %@", account.primaryDisplayTitle))
+                    }
                 }
 
                 if !geminiBuckets.isEmpty || !codexClaudeBuckets.isEmpty {
-                    quotaSection(
-                        title: L10n.tr("Gemini 模型（5 小时 / 7 天）"),
-                        symbol: "sparkles",
-                        buckets: geminiBuckets,
-                        tint: SettingsPalette.accent
-                    )
-                    quotaSection(
-                        title: L10n.tr("Codex / Claude 模型（5 小时 / 7 天）"),
-                        symbol: "cpu",
-                        buckets: codexClaudeBuckets,
-                        tint: Color.purple
-                    )
-                } else if let error = account.statusError, !error.isEmpty {
-                    Text(error)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        quotaSection(
+                            title: L10n.tr("Gemini 模型（5 小时 / 7 天）"),
+                            symbol: "sparkles",
+                            buckets: geminiBuckets,
+                            tint: SettingsPalette.accent
+                        )
+                        quotaSection(
+                            title: L10n.tr("Codex / Claude 模型（5 小时 / 7 天）"),
+                            symbol: "cpu",
+                            buckets: codexClaudeBuckets,
+                            tint: Color.purple
+                        )
+                    }
+                } else if visibleError == nil {
                     Text(L10n.tr("暂无该账号的实时额度，请刷新"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                }
+
+                if let error = visibleError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(OneBoardColors.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             }
             .padding(16)
@@ -2114,7 +2149,7 @@ private struct AntigravityOfficialAccountCard: View {
                             .foregroundStyle(tint)
                         Text(title)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(tint)
+                            .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 12) {
                         ForEach(buckets) { bucket in
@@ -2126,12 +2161,11 @@ private struct AntigravityOfficialAccountCard: View {
                                 isDisabled: bucket.isDisabled,
                                 tint: bucket.isDisabled || bucket.remainingPercent == 0 ? .secondary : tint
                             )
+                            .padding(12)
+                            .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
                 }
-                .padding(10)
-                .background(tint.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.12)))
             }
         }
     }

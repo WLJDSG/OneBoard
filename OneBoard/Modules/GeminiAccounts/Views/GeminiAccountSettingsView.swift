@@ -234,13 +234,14 @@ struct GeminiAccountSettingsView: View {
                 }
                 .padding(12)
                 .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            }
 
-                if let error = visibleAccountError(for: profile) {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundColor(OneBoardColors.warning)
-                        .textSelection(.enabled)
-                }
+            if let error = visibleAccountError(for: profile) {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(OneBoardColors.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
     }
