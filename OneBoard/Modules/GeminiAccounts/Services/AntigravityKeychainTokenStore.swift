@@ -122,6 +122,7 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
 /// 串行闸门：钥匙串 token 是全局单例，并行的"覆写→查询→还原"会互相踩踏。
 /// 用它把整个临界区（含 await）串行化。
 actor AntigravityCLIExecutionGate {
+    static let shared = AntigravityCLIExecutionGate()
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 

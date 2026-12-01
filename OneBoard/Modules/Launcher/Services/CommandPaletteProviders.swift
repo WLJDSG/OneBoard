@@ -1,0 +1,673 @@
+import AppKit
+import Foundation
+
+/// 聚合命令面板的所有数据源：内联工具、待办快建、本机应用、OneBoard 动作、剪贴板、AI 账号、网关与自然文本兜底动作。
+@MainActor
+final class CommandPaletteProviders {
+    private struct IndexedClipboardItem {
+        let entry: ClipboardEntry
+        let preview: String
+        let singleLine: String
+        let searchEntry: SearchIndexEntry
+    }
+
+    private struct IndexedTemplateItem {
+        let template: ClipboardTemplate
+        let singleLineContent: String
+        let titleEntry: SearchIndexEntry
+        let contentEntry: SearchIndexEntry
+    }
+
+    private struct IndexedToolItem {
+        let id: String
+        let title: String
+        let symbol: String
+        let titleEntry: SearchIndexEntry
+        let idEntry: SearchIndexEntry
+    }
+
+    private let appIndex: InstalledAppIndex
+    private let store: LauncherStore
+    private let clipboardRepository: ClipboardRepository
+    private let templateStore: ClipboardTemplateStore
+    private var cachedClipboardItems: [IndexedClipboardItem] = []
+    private var cachedTemplateItems: [IndexedTemplateItem] = []
+    private var cachedToolItems: [IndexedToolItem] = []
+    private var lastClipboardRefresh: Date = .distantPast
+
+    init(
+        appIndex: InstalledAppIndex = .shared,
+        store: LauncherStore = .shared,
+        clipboardRepository: ClipboardRepository = ClipboardRepository(),
+        templateStore: ClipboardTemplateStore = ClipboardTemplateStore()
+    ) {
+        self.appIndex = appIndex
+        self.store = store
+        self.clipboardRepository = clipboardRepository
+        self.templateStore = templateStore
+
+        var allTools = QuickLaunchBindings.tools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
+        allTools.append(("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"))
+        allTools.append(("settings", L10n.tr("OneBoard 设置"), "gearshape.fill"))
+        self.cachedToolItems = allTools.map { id, title, symbol in
+            IndexedToolItem(
+                id: id,
+                title: title,
+                symbol: symbol,
+                titleEntry: SearchIndexEntry(text: title),
+                idEntry: SearchIndexEntry(text: id)
+            )
+        }
+    }
+
+    func refreshVolatileCachesIfNeeded() async {
+        guard Date().timeIntervalSince(lastClipboardRefresh) > 1.5 else { return }
+        lastClipboardRefresh = Date()
+        async let entriesTask = try? clipboardRepository.fetchAll(limit: 40)
+        async let templatesTask = try? templateStore.all()
+        let rawEntries = (await entriesTask) ?? []
+        let rawTemplates = (await templatesTask) ?? []
+
+        let (indexedEntries, indexedTemplates) = await Task.detached(priority: .utility) {
+            let entries: [IndexedClipboardItem] = rawEntries.compactMap { entry in
+                let preview = (entry.plainText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !preview.isEmpty else { return nil }
+                let singleLine = preview.replacingOccurrences(of: "\n", with: " ")
+                return IndexedClipboardItem(
+                    entry: entry,
+                    preview: preview,
+                    singleLine: singleLine,
+                    searchEntry: SearchIndexEntry(text: preview)
+                )
+            }
+            let templates: [IndexedTemplateItem] = rawTemplates.map { template in
+                IndexedTemplateItem(
+                    template: template,
+                    singleLineContent: template.content.replacingOccurrences(of: "\n", with: " "),
+                    titleEntry: SearchIndexEntry(text: template.title),
+                    contentEntry: SearchIndexEntry(text: template.content)
+                )
+            }
+            return (entries, templates)
+        }.value
+
+        cachedClipboardItems = indexedEntries
+        cachedTemplateItems = indexedTemplates
+    }
+
+    func search(
+        query rawQuery: String,
+        previousFrontmostApp: NSRunningApplication?,
+        dismissPalette: @escaping @MainActor () -> Void,
+        openLaunchpad: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usage = store.usageMap()
+
+        if trimmed.isEmpty {
+            return buildEmptyStateItems(usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad)
+        }
+
+        var items: [CommandPaletteItem] = []
+
+        // 1. 内联即时工具（计算器 / 时间戳 / UUID / Base64 / URL / JWT）
+        for inline in InlineToolEvaluator.evaluate(trimmed) {
+            items.append(CommandPaletteItem(
+                id: inline.id,
+                kind: .inlineTool,
+                title: inline.title,
+                subtitle: inline.subtitle,
+                badge: CommandPaletteItemKind.inlineTool.badgeTitle,
+                icon: .symbol(name: inline.symbol, colorHex: inline.colorHex),
+                score: 1_000,
+                appURL: nil,
+                execute: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(inline.copyValue, forType: .string)
+                    dismissPalette()
+                }
+            ))
+        }
+
+        // 2. todo / 待办 快速创建
+        if let todoText = extractTodoPrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "todo.quick.\(todoText)",
+                kind: .todoCreate,
+                title: L10n.format("创建待办：「%@」", todoText),
+                subtitle: L10n.tr("立即写入 OneBoard 待办列表"),
+                badge: CommandPaletteItemKind.todoCreate.badgeTitle,
+                icon: .symbol(name: "checkmark.circle.fill", colorHex: 0x16A34A),
+                score: 950,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: "action:todo")
+                    TodoListViewModel.shared.addTodo(text: todoText, showsFeedback: true)
+                    dismissPalette()
+                }
+            ))
+        }
+
+        // 3. 本机应用（使用原生图标，不展示运行状态）
+        let appItems = buildAppItems(query: trimmed, usage: usage, dismissPalette: dismissPalette)
+        items.append(contentsOf: appItems)
+
+        // 4. OneBoard 工具动作
+        items.append(contentsOf: buildOneBoardActionItems(query: trimmed, usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad))
+
+        // 5. 剪贴板历史与收藏模板
+        items.append(contentsOf: buildClipboardItems(query: trimmed, previousFrontmostApp: previousFrontmostApp, dismissPalette: dismissPalette))
+
+        // 6. AI 账号 / 供应商切换
+        items.append(contentsOf: buildAIItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+
+        // 7. 网关方案切换
+        items.append(contentsOf: buildGatewayItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+
+        items.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+
+        // 过滤空标题并按 id 去重，避免 SwiftUI 列表出现空白占位行。
+        var seenIDs: Set<String> = []
+        items = items.filter { item in
+            let hasTitle = !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard hasTitle else { return false }
+            return seenIDs.insert(item.id).inserted
+        }
+
+        // 8. 自然文本兜底快捷动作：当没有高置信度本地命中时，自动追加 4 项兜底动作（翻译 -> AI 润色 -> 添加待办 -> 浏览器搜索）
+        let hasStrongMatch = items.contains { $0.score >= 85 }
+        if !hasStrongMatch {
+            items.append(contentsOf: buildFallbackItems(query: trimmed, dismissPalette: dismissPalette))
+        }
+
+        return Array(items.prefix(24))
+    }
+
+    // MARK: - Empty State (Top 6–8 Frecency Items)
+
+    private func buildEmptyStateItems(
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void,
+        openLaunchpad: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        var candidates: [CommandPaletteItem] = []
+
+        for app in appIndex.apps {
+            let itemID = "app:\(app.bundleID)"
+            let stat = usage[itemID]
+            let bonus = FuzzyPinyinMatcher.frecencyBonus(useCount: stat?.useCount ?? 0, lastUsedAt: stat?.lastUsedAt)
+            guard bonus > 0 else { continue }
+            let icon = appIndex.icon(for: app.appURL)
+            candidates.append(CommandPaletteItem(
+                id: itemID,
+                kind: .app,
+                title: app.localizedName,
+                subtitle: app.englishName == app.localizedName ? "" : app.englishName,
+                badge: CommandPaletteItemKind.app.badgeTitle,
+                icon: .appIcon(icon),
+                score: 50 + bonus,
+                appURL: app.appURL,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    NSWorkspace.shared.open(app.appURL)
+                }
+            ))
+        }
+
+        let defaultActions: [(id: String, title: String, symbol: String, color: UInt32, baseScore: Double)] = [
+            ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill", 0x4F46E5, 48),
+            ("screenshot", L10n.tr("截图"), "viewfinder", 0x2563EB, 46),
+            ("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard.fill", 0x4F46E5, 44),
+            ("translate", L10n.tr("翻译"), "character.bubble.fill", 0x0D9488, 42),
+            ("todo", L10n.tr("日程"), "calendar.badge.clock", 0x16A34A, 40),
+            ("gateway", L10n.tr("网关"), "network", 0x0891B2, 38),
+            ("textTools", L10n.tr("文本与开发工具"), "wrench.and.screwdriver.fill", 0x2563EB, 36),
+            ("screenRecording", L10n.tr("录屏"), "record.circle.fill", 0xDC2626, 34),
+        ]
+
+        for action in defaultActions {
+            let itemID = "action:\(action.id)"
+            let stat = usage[itemID]
+            let bonus = FuzzyPinyinMatcher.frecencyBonus(useCount: stat?.useCount ?? 0, lastUsedAt: stat?.lastUsedAt)
+            candidates.append(CommandPaletteItem(
+                id: itemID,
+                kind: .oneboardAction,
+                title: action.title,
+                subtitle: "OneBoard",
+                badge: CommandPaletteItemKind.oneboardAction.badgeTitle,
+                icon: .symbol(name: action.symbol, colorHex: action.color),
+                score: action.baseScore + bonus,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    if action.id == "launchpad" {
+                        openLaunchpad()
+                    } else {
+                        QuickLaunchBindings.run(QuickLaunchBinding(kind: "tool", target: action.id, title: action.title))
+                    }
+                }
+            ))
+        }
+
+        candidates.sort { $0.score > $1.score }
+        return Array(candidates.prefix(8))
+    }
+
+    // MARK: - Providers
+
+    private func buildAppItems(
+        query: String,
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        var results: [CommandPaletteItem] = []
+        for app in appIndex.apps {
+            let rawScore = FuzzyPinyinMatcher.matchScore(query: query, against: [app.searchEntry, app.englishSearchEntry])
+            guard rawScore > 0 else { continue }
+            let itemID = "app:\(app.bundleID)"
+            let stat = usage[itemID]
+            let score = FuzzyPinyinMatcher.combinedScore(
+                matchScore: rawScore,
+                useCount: stat?.useCount ?? 0,
+                lastUsedAt: stat?.lastUsedAt
+            )
+            let icon = appIndex.icon(for: app.appURL)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .app,
+                title: app.localizedName,
+                subtitle: app.englishName == app.localizedName ? "" : app.englishName,
+                badge: CommandPaletteItemKind.app.badgeTitle,
+                icon: .appIcon(icon),
+                score: score,
+                appURL: app.appURL,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    NSWorkspace.shared.open(app.appURL)
+                }
+            ))
+        }
+        return results
+    }
+
+    private func buildOneBoardActionItems(
+        query: String,
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void,
+        openLaunchpad: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        var results: [CommandPaletteItem] = []
+        for tool in cachedToolItems {
+            let rawScore = FuzzyPinyinMatcher.matchScore(query: query, against: [tool.titleEntry, tool.idEntry])
+            guard rawScore > 0 else { continue }
+            let itemID = "action:\(tool.id)"
+            let stat = usage[itemID]
+            let score = FuzzyPinyinMatcher.combinedScore(
+                matchScore: rawScore,
+                useCount: stat?.useCount ?? 0,
+                lastUsedAt: stat?.lastUsedAt
+            )
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .oneboardAction,
+                title: tool.title,
+                subtitle: "OneBoard",
+                badge: CommandPaletteItemKind.oneboardAction.badgeTitle,
+                icon: .symbol(name: tool.symbol, colorHex: 0x385CE0),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    if tool.id == "launchpad" {
+                        openLaunchpad()
+                    } else if tool.id == "settings" {
+                        SettingsWindowManager.shared.show()
+                    } else {
+                        QuickLaunchBindings.run(QuickLaunchBinding(kind: "tool", target: tool.id, title: tool.title))
+                    }
+                }
+            ))
+        }
+        return results
+    }
+
+    private func buildClipboardItems(
+        query: String,
+        previousFrontmostApp: NSRunningApplication?,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let lower = query.lowercased()
+        let isPrefix = lower.hasPrefix("cb ") || lower == "cb"
+        let effectiveQuery = isPrefix ? String(query.dropFirst(min(query.count, 3))).trimmingCharacters(in: .whitespacesAndNewlines) : query
+
+        var results: [CommandPaletteItem] = []
+        for item in cachedTemplateItems.prefix(15) {
+            let template = item.template
+            let score: Double
+            if isPrefix && effectiveQuery.isEmpty {
+                score = 86
+            } else {
+                let raw = FuzzyPinyinMatcher.matchScore(
+                    query: effectiveQuery,
+                    against: [item.titleEntry, item.contentEntry]
+                )
+                guard raw > 0 else { continue }
+                score = isPrefix ? raw + 25 : raw * 0.85
+            }
+            results.append(CommandPaletteItem(
+                id: "tpl:\(template.id)",
+                kind: .clipboard,
+                title: template.title,
+                subtitle: item.singleLineContent,
+                badge: L10n.tr("模板"),
+                icon: .symbol(name: "star.fill", colorHex: 0xD97706),
+                score: score,
+                appURL: nil,
+                execute: {
+                    let rendered = (try? template.render(values: [:])) ?? template.content
+                    dismissPalette()
+                    Self.pasteText(rendered, into: previousFrontmostApp)
+                }
+            ))
+        }
+
+        for item in cachedClipboardItems.prefix(30) {
+            let score: Double
+            if isPrefix && effectiveQuery.isEmpty {
+                score = 84
+            } else {
+                let raw = FuzzyPinyinMatcher.matchScore(query: effectiveQuery, against: [item.searchEntry])
+                guard raw > 0 else { continue }
+                score = isPrefix ? raw + 20 : raw * 0.8
+            }
+            results.append(CommandPaletteItem(
+                id: "clip:\(item.entry.id ?? 0):\(item.singleLine.prefix(20))",
+                kind: .clipboard,
+                title: String(item.singleLine.prefix(80)),
+                subtitle: L10n.tr("回车粘贴到原应用"),
+                badge: CommandPaletteItemKind.clipboard.badgeTitle,
+                icon: .symbol(name: "doc.on.clipboard.fill", colorHex: 0x4F46E5),
+                score: score,
+                appURL: nil,
+                execute: {
+                    dismissPalette()
+                    Self.pasteText(item.preview, into: previousFrontmostApp)
+                }
+            ))
+        }
+        return results
+    }
+
+    private func buildAIItems(
+        query: String,
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let lower = query.lowercased()
+        let isPrefix = lower == "ai" || lower.hasPrefix("ai ")
+        let effectiveQuery = isPrefix ? String(query.dropFirst(min(query.count, 3))).trimmingCharacters(in: .whitespacesAndNewlines) : query
+
+        var results: [CommandPaletteItem] = []
+
+        func match(_ texts: [String]) -> Double? {
+            if isPrefix && effectiveQuery.isEmpty { return 88 }
+            let raw = FuzzyPinyinMatcher.matchScore(query: effectiveQuery, against: texts.map { SearchIndexEntry(text: $0) })
+            guard raw > 0 else { return nil }
+            return isPrefix ? raw + 20 : raw
+        }
+
+        for profile in AIModelSwitcherViewModel.shared.profiles {
+            guard let raw = match([profile.title, profile.client.title, profile.model, "ai", "model"]) else { continue }
+            let itemID = "ai.profile:\(profile.id.uuidString)"
+            let score = FuzzyPinyinMatcher.combinedScore(matchScore: raw, useCount: usage[itemID]?.useCount ?? 0, lastUsedAt: usage[itemID]?.lastUsedAt)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .aiAccount,
+                title: L10n.format("切换 AI 供应商：%@", profile.title),
+                subtitle: "\(profile.client.title) · \(profile.model)",
+                badge: CommandPaletteItemKind.aiAccount.badgeTitle,
+                icon: .symbol(name: "sparkles", colorHex: 0x059669),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    Task { @MainActor in _ = await AIModelSwitcherViewModel.shared.switchProfile(id: profile.id) }
+                }
+            ))
+        }
+
+        for account in CodexAccountViewModel.shared.profiles {
+            let activeTag = CodexAccountViewModel.shared.activeAccountID == account.id ? L10n.tr("当前使用中") : L10n.tr("点击切换")
+            let accountEmail = account.email ?? account.title
+            guard let raw = match([account.title, accountEmail, "codex", "chatgpt", "ai"]) else { continue }
+            let itemID = "ai.codex:\(account.id.uuidString)"
+            let score = FuzzyPinyinMatcher.combinedScore(matchScore: raw, useCount: usage[itemID]?.useCount ?? 0, lastUsedAt: usage[itemID]?.lastUsedAt)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .aiAccount,
+                title: "Codex · \(accountEmail)",
+                subtitle: activeTag,
+                badge: "Codex",
+                icon: .symbol(name: "terminal.fill", colorHex: 0x10B981),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    Task { @MainActor in _ = await CodexAccountViewModel.shared.requestSwitch(id: account.id) }
+                }
+            ))
+        }
+
+        for account in GeminiAccountViewModel.shared.profiles {
+            let activeTag = GeminiAccountViewModel.shared.activeAccountID == account.id ? L10n.tr("当前使用中") : L10n.tr("点击切换")
+            guard let raw = match([account.title, account.email, "gemini", "antigravity", "agy", "ai"]) else { continue }
+            let itemID = "ai.gemini:\(account.id.uuidString)"
+            let score = FuzzyPinyinMatcher.combinedScore(matchScore: raw, useCount: usage[itemID]?.useCount ?? 0, lastUsedAt: usage[itemID]?.lastUsedAt)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .aiAccount,
+                title: "Antigravity / Gemini · \(account.email.isEmpty ? account.title : account.email)",
+                subtitle: activeTag,
+                badge: "Gemini",
+                icon: .symbol(name: "sparkles", colorHex: 0x2563EB),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    Task { @MainActor in _ = await GeminiAccountViewModel.shared.switchAccount(id: account.id) }
+                }
+            ))
+        }
+
+        for account in WorkBuddyAccountViewModel.shared.profiles {
+            let activeTag = WorkBuddyAccountViewModel.shared.activeAccountID == account.id ? L10n.tr("当前使用中") : L10n.tr("点击切换")
+            guard let raw = match([account.title, account.email ?? "", account.uid ?? "", "workbuddy", "ai"]) else { continue }
+            let itemID = "ai.workbuddy:\(account.id.uuidString)"
+            let score = FuzzyPinyinMatcher.combinedScore(matchScore: raw, useCount: usage[itemID]?.useCount ?? 0, lastUsedAt: usage[itemID]?.lastUsedAt)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .aiAccount,
+                title: "WorkBuddy · \(account.title)",
+                subtitle: activeTag,
+                badge: "WorkBuddy",
+                icon: .symbol(name: "person.crop.circle.fill", colorHex: 0x0D9488),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    Task { @MainActor in _ = await WorkBuddyAccountViewModel.shared.switchAccount(id: account.id) }
+                }
+            ))
+        }
+
+        return results
+    }
+
+    private func buildGatewayItems(
+        query: String,
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let lower = query.lowercased()
+        let isPrefix = lower == "gw" || lower.hasPrefix("gw ")
+        let effectiveQuery = isPrefix ? String(query.dropFirst(min(query.count, 3))).trimmingCharacters(in: .whitespacesAndNewlines) : query
+
+        var results: [CommandPaletteItem] = []
+        let activeID = GatewayViewModel.shared.activeProfile?.id
+        for profile in GatewayViewModel.shared.profiles {
+            let rawScore: Double
+            if isPrefix && effectiveQuery.isEmpty {
+                rawScore = 88
+            } else {
+                let raw = FuzzyPinyinMatcher.matchScore(
+                    query: effectiveQuery,
+                    against: [SearchIndexEntry(text: profile.title), SearchIndexEntry(text: "网关 gateway \(profile.gateway)")]
+                )
+                guard raw > 0 else { continue }
+                rawScore = isPrefix ? raw + 20 : raw
+            }
+            let itemID = "gw:\(profile.id.uuidString)"
+            let score = FuzzyPinyinMatcher.combinedScore(matchScore: rawScore, useCount: usage[itemID]?.useCount ?? 0, lastUsedAt: usage[itemID]?.lastUsedAt)
+            let isCurrent = profile.id == activeID
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .gateway,
+                title: L10n.format("切换网关：%@", profile.title),
+                subtitle: isCurrent ? L10n.tr("当前已激活") : (profile.gateway.isEmpty ? L10n.tr("系统默认 DHCP") : profile.gateway),
+                badge: CommandPaletteItemKind.gateway.badgeTitle,
+                icon: .symbol(name: "network", colorHex: 0x0891B2),
+                score: score,
+                appURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    GatewayViewModel.shared.switchGateway(to: profile)
+                }
+            ))
+        }
+        return results
+    }
+
+    // MARK: - Fallback Actions（翻译 → 用 AI 润色/问答 → 添加到待办 → 浏览器搜索）
+
+    private func buildFallbackItems(
+        query: String,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        [
+            CommandPaletteItem(
+                id: "fallback.translate",
+                kind: .fallback,
+                title: L10n.format("翻译「%@」", query),
+                subtitle: L10n.tr("使用 OneBoard 翻译"),
+                badge: L10n.tr("翻译"),
+                icon: .symbol(name: "character.bubble.fill", colorHex: 0x0D9488),
+                score: 40,
+                appURL: nil,
+                execute: {
+                    dismissPalette()
+                    TranslationPanelWindowManager.shared.show(sourceText: query)
+                }
+            ),
+            CommandPaletteItem(
+                id: "fallback.ai",
+                kind: .fallback,
+                title: L10n.format("用 AI 润色 / 问答「%@」", query),
+                subtitle: L10n.tr("发送到 OneBoard 文本工具"),
+                badge: "AI",
+                icon: .symbol(name: "wand.and.stars", colorHex: 0x6366F1),
+                score: 30,
+                appURL: nil,
+                execute: {
+                    dismissPalette()
+                    TextToolsWindowManager.shared.show(tool: .polish, text: query, autoRun: true)
+                }
+            ),
+            CommandPaletteItem(
+                id: "fallback.todo",
+                kind: .fallback,
+                title: L10n.format("添加到待办「%@」", query),
+                subtitle: L10n.tr("立即记为新待办"),
+                badge: L10n.tr("待办"),
+                icon: .symbol(name: "plus.circle.fill", colorHex: 0x16A34A),
+                score: 20,
+                appURL: nil,
+                execute: {
+                    TodoListViewModel.shared.addTodo(text: query, showsFeedback: true)
+                    dismissPalette()
+                }
+            ),
+            CommandPaletteItem(
+                id: "fallback.web",
+                kind: .fallback,
+                title: L10n.format("使用默认浏览器搜索「%@」", query),
+                subtitle: L10n.tr("调用系统默认搜索引擎"),
+                badge: L10n.tr("网页搜索"),
+                icon: .symbol(name: "safari.fill", colorHex: 0x2563EB),
+                score: 10,
+                appURL: nil,
+                execute: {
+                    dismissPalette()
+                    Self.performSystemWebSearch(query)
+                }
+            ),
+        ]
+    }
+
+    private static func performSystemWebSearch(_ query: String) {
+        let pb = NSPasteboard.withUniqueName()
+        pb.declareTypes([.string], owner: nil)
+        pb.setString(query, forType: .string)
+        if NSPerformService("Search With %WebSearchProvider@", pb) {
+            return
+        }
+        if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func extractTodoPrefix(_ query: String) -> String? {
+        let lower = query.lowercased()
+        if lower.hasPrefix("todo ") {
+            let text = String(query.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        if query.hasPrefix("待办 ") {
+            let text = String(query.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return nil
+    }
+
+    private static func pasteText(_ text: String, into targetApp: NSRunningApplication?) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+
+        guard let targetApp, !targetApp.isTerminated else { return }
+        targetApp.activate()
+        guard PermissionManager.shared.hasAccessibilityPermission else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            let source = CGEventSource(stateID: .combinedSessionState)
+            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
+            keyDown?.flags = .maskCommand
+            keyDown?.post(tap: .cghidEventTap)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
+                keyUp?.flags = .maskCommand
+                keyUp?.post(tap: .cghidEventTap)
+            }
+        }
+    }
+}

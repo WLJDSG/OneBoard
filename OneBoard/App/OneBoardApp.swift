@@ -28,6 +28,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case calendar
     case mouseScrolling
     case macStatus
+    case launcher
     case iCloud
     case about
 
@@ -70,6 +71,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .mouseScrolling: return L10n.tr("鼠标滚动")
         case .calendar: return L10n.tr("日历")
         case .macStatus: return L10n.tr("Mac 状态")
+        case .launcher: return L10n.tr("启动器")
         case .iCloud: return L10n.tr("iCloud 同步")
         case .about: return L10n.tr("关于")
         }
@@ -98,6 +100,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
+        case .launcher: return L10n.tr("配置快捷搜索、全屏启动台与触控板捏合手势。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
         }
@@ -126,6 +129,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .mouseScrolling: return "computermouse.fill"
         case .calendar: return "calendar"
         case .macStatus: return "cpu.fill"
+        case .launcher: return "square.grid.3x3.fill"
         case .iCloud: return "icloud.fill"
         case .about: return "info.circle.fill"
         }
@@ -144,6 +148,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .files: return .orange
         case .mouseScrolling: return .blue
         case .macStatus: return .purple
+        case .launcher: return .indigo
         case .gateway: return .cyan
         case .aiModels: return .indigo
         case .aiAccounts: return .blue
@@ -255,7 +260,7 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
-                        navigationGroup(L10n.tr("系统增强"), tabs: [.mouseScrolling, .macStatus, .gateway])
+                        navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
                     }
@@ -345,6 +350,8 @@ struct SettingsView: View {
             MouseScrollSettingsView()
         case .macStatus:
             MacStatusSettingsView()
+        case .launcher:
+            LauncherSettingsView()
         case .iCloud:
             CloudSyncSettingsView()
         case .about:
@@ -361,6 +368,7 @@ struct SettingsView: View {
                 permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
                 permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
                 systemCapabilityRow(.fullDiskAccess, iconColor: .gray)
+                systemCapabilityRow(.appManagement, iconColor: .teal)
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {

@@ -273,7 +273,7 @@ final class ScreenRecordingEngine: ObservableObject {
                 scConfig.captureMicrophone = config.captureMicrophone
             }
 
-            let fileURL = makeDesktopRecordingURL()
+            let fileURL = makeTempRecordingURL()
             let coordinator = try ScreenRecordingWriterCoordinator(
                 outputURL: fileURL,
                 pixelWidth: pixelW,
@@ -368,6 +368,7 @@ final class ScreenRecordingEngine: ObservableObject {
                 pixelWidth: recordingPixelSize.width,
                 pixelHeight: recordingPixelSize.height
             ) {
+                try? FileManager.default.removeItem(at: fileURL)
                 RecordingPreviewWindowManager.shared.show(record: record)
             }
         }
@@ -382,13 +383,9 @@ final class ScreenRecordingEngine: ObservableObject {
         state = .idle
     }
 
-    private func makeDesktopRecordingURL() -> URL {
-        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "OneBoard 录屏 \(formatter.string(from: Date())).mp4"
-        return desktop.appendingPathComponent(name)
+    private func makeTempRecordingURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("OneBoard-Recording-\(UUID().uuidString).mp4")
     }
 
     private func generateThumbnail(for url: URL) async -> NSImage? {

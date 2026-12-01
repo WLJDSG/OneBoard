@@ -363,12 +363,16 @@ final class ScreenshotViewModel: ObservableObject {
 
         let updateToolbarSize: () -> Void = { [weak self, weak toolbarHosting, weak toolbarPanel, weak imageWindow] in
             guard let self, let toolbarHosting, let toolbarPanel, let imageWindow else { return }
+            toolbarHosting.layoutSubtreeIfNeeded()
             let newFitting = toolbarHosting.fittingSize
             let targetSize = CGSize(width: max(newFitting.width, imageWinWidth), height: max(44, newFitting.height))
             if abs(toolbarPanel.frame.width - targetSize.width) > 1 || abs(toolbarPanel.frame.height - targetSize.height) > 1 {
-                toolbarPanel.setContentSize(targetSize)
-                let sf = imageWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-                self.positionToolbar(toolbarPanel, below: imageWindow, gap: toolbarGap, screenFrame: sf)
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0
+                    toolbarPanel.setContentSize(targetSize)
+                    let sf = imageWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+                    self.positionToolbar(toolbarPanel, below: imageWindow, gap: toolbarGap, screenFrame: sf)
+                }
             }
         }
         toolbarResizeObserver = annotationService.objectWillChange

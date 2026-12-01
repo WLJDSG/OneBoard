@@ -102,6 +102,7 @@ final class ScreenshotOverlayContentView: NSView {
     var onCancel: (() -> Void)?
     var onPointerRefresh: (() -> Void)?
     private(set) var isPointerPressed = false
+    var suppressesHint = false
     var hasCompletedSelection: Bool { selectionModel.rect != nil && !isPointerPressed && selectionModel.phase != .selecting }
     var hoveredWindowRectForTesting: CGRect? { hoveredWindowRect }
 
@@ -129,7 +130,7 @@ final class ScreenshotOverlayContentView: NSView {
         outlineTask?.cancel()
         outlineTask = nil
         outlineRect = rect; windowOutline = nil
-        guard let target else { return }
+        guard let target, !target.isScreenFallback, !target.blocksOcclusion else { return }
         if let cached = resolvedOutlines[target.windowID] { windowOutline = cached; return }
         guard let outlineProvider else { return }
         outlineTask = Task { [weak self] in
@@ -193,13 +194,20 @@ final class ScreenshotOverlayContentView: NSView {
     private var magnifierDismissed = false
     private var magnifierUsesHex = false
     private var shiftWasPressed = false
-    var isMagnifierVisible: Bool { !magnifierDismissed && !hasFinished && magnifierPoint.map { bounds.contains($0) } == true }
+    var isMagnifierVisible: Bool { !magnifierDismissed && !hasFinished && magnifierPoint.map { ScreenshotWindowCandidate.containsInclusive(bounds, point: $0) } == true }
     var magnifierColorText: String? {
         guard isMagnifierVisible, let point = magnifierPoint, let sample = magnifierSurface?.sample(at: point) else { return nil }
         return magnifierUsesHex ? sample.hexText : sample.text
     }
 
     private var selectionToolbarView: NSHostingView<AnnotationToolbarView>?
+    private var anchoredPrimaryOrigin: CGPoint?
+    private var anchoredPrimaryWidth: CGFloat = 0
+    private var anchoredPrimaryHeight: CGFloat = 44
+    private var toolbarStyleBarAbove = false
+    private var isToolbarManuallyPositioned = false
+    private var lastToolbarSelectionRect: CGRect?
+    private var dragStartPrimaryOrigin: CGPoint?
     private var longCaptureButton: NSButton?
     private var isToolbarMouseInteraction = false
     private var hasFinished = false
@@ -322,12 +330,13 @@ final class ScreenshotOverlayContentView: NSView {
 
     private func windowTarget(at point: CGPoint) -> ScreenshotWindowTarget? {
         windowCandidates.first { target in
-            target.rect.contains(point) && (resolvedOutlines[target.windowID]?.contains(point) ?? true)
+            ScreenshotWindowCandidate.containsInclusive(target.rect, point: point)
+                && (resolvedOutlines[target.windowID]?.contains(point) ?? true)
         }
     }
 
     func updatePointer(at point: CGPoint?, allowsHover: Bool = true) {
-        guard let point, bounds.contains(point) else {
+        guard let point, ScreenshotWindowCandidate.containsInclusive(bounds, point: point) else {
             magnifierPoint = nil
             hoverPoint = nil
             if selectionModel.rect == nil && windowClickAnchor == nil {
@@ -348,7 +357,7 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     private func updateWindowHover(at point: CGPoint) {
-        guard bounds.contains(point) else { updatePointer(at: nil); return }
+        guard ScreenshotWindowCandidate.containsInclusive(bounds, point: point) else { updatePointer(at: nil); return }
         if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
         guard !hasFinished, !isAnnotationLocked, selectionModel.rect == nil, windowClickAnchor == nil else { return }
         hoverPoint = point
@@ -388,14 +397,20 @@ final class ScreenshotOverlayContentView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard !hasFinished, !isAnnotationLocked else { return }
         window?.makeKey()
-        let point = convert(event.locationInWindow, from: nil)
+        let rawPoint = convert(event.locationInWindow, from: nil)
+        let point = CGPoint(
+            x: min(max(rawPoint.x, bounds.minX), bounds.maxX),
+            y: min(max(rawPoint.y, bounds.minY), bounds.maxY)
+        )
         // SwiftUI 未消费的工具栏事件也不能交给框选状态机。
         isToolbarMouseInteraction = selectionToolbarView.map { !$0.isHidden && $0.frame.contains(point) } ?? false
         guard !isToolbarMouseInteraction else { return }
+        dragStartPrimaryOrigin = nil
         if shouldBeginAnnotation(at: point) {
             beginInlineAnnotation(firstEvent: event)
             return
         }
+        isToolbarManuallyPositioned = false
         isPointerPressed = true
         if selectionModel.rect == nil, let candidate = windowTarget(at: point) {
             // 按下时仍是窗口预选；超过阈值才从原始按下位置开始自定义框选。
@@ -411,6 +426,7 @@ final class ScreenshotOverlayContentView: NSView {
         if selectionRect == nil { snappedRect = nil; requestOutline(for: nil) }
         selectionModel.begin(at: point, bounds: bounds)
         needsDisplay = true
+        onPointerRefresh?()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -495,7 +511,7 @@ final class ScreenshotOverlayContentView: NSView {
                 if selectionRect != nil { drawResizeHandles(for: rect) }
                 drawSizeLabel(for: rect)
             }
-        } else {
+        } else if !suppressesHint {
             drawHint()
         }
         if isMagnifierVisible, let surface = magnifierSurface, let point = magnifierPoint {
@@ -646,41 +662,96 @@ final class ScreenshotOverlayContentView: NSView {
         updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: effectiveRect)
     }
 
+    private func toolbarVisibleBottom() -> CGFloat {
+        let gap: CGFloat = 12
+        let screen = window?.screen
+        let visible = toolbarVisibleFrame ?? screen.map { $0.visibleFrame.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? bounds
+        return max(bounds.minY, visible.minY) + gap
+    }
+
+    private func anchoredToolbarFrame(toolbarSize: CGSize) -> CGRect? {
+        guard let primaryOrigin = anchoredPrimaryOrigin else { return nil }
+        let width = min(toolbarSize.width, bounds.width - 24)
+        let height = toolbarSize.height
+        let centerX = anchoredPrimaryWidth > 0 ? (primaryOrigin.x + anchoredPrimaryWidth / 2) : (primaryOrigin.x + width / 2)
+        let x = centerX - width / 2
+        let y = toolbarStyleBarAbove ? primaryOrigin.y : (primaryOrigin.y + anchoredPrimaryHeight - height)
+        return clampedToolbarFrame(origin: CGPoint(x: x, y: y), size: CGSize(width: width, height: height))
+    }
+
     private func updateToolbar(
         service: AnnotationService,
         viewModel: AnnotationViewModel,
         image: NSImage,
         selectionRect: CGRect
     ) {
-        let rootView = AnnotationToolbarView(
-            annotationService: service,
-            viewModel: viewModel,
-            onToolSelected: { [weak self] tool in
-                self?.handleAnnotationToolSelection(tool)
-            },
-            onComplete: { [weak self] image in self?.finishToolbarOutput(image, action: .copy) },
-            onSave: { [weak self] image in self?.finishToolbarOutput(image, action: .save) },
-            onPin: { [weak self] image in self?.finishToolbarOutput(image, action: .pin) },
-            onOCR: { [weak self] image in self?.finishToolbarOutput(image, action: .ocr) },
-            onTranslate: { [weak self] image in self?.finishToolbarOutput(image, action: .translate) },
-            onLongCapture: { [weak self] in self?.finishSelection(.longCapture) },
-            onClose: { [weak self] in self?.finishCancel() },
-            baseImage: image,
-            displaySize: selectionRect.size
-        )
+        let isFreshPlacement = anchoredPrimaryOrigin == nil || (!isToolbarManuallyPositioned && lastToolbarSelectionRect != selectionRect)
+        let makeRootView: (Bool) -> AnnotationToolbarView = { styleBarAbove in
+            AnnotationToolbarView(
+                annotationService: service,
+                viewModel: viewModel,
+                onToolSelected: { [weak self] tool in
+                    self?.handleAnnotationToolSelection(tool)
+                },
+                onComplete: { [weak self] image in self?.finishToolbarOutput(image, action: .copy) },
+                onSave: { [weak self] image in self?.finishToolbarOutput(image, action: .save) },
+                onPin: { [weak self] image in self?.finishToolbarOutput(image, action: .pin) },
+                onOCR: { [weak self] image in self?.finishToolbarOutput(image, action: .ocr) },
+                onTranslate: { [weak self] image in self?.finishToolbarOutput(image, action: .translate) },
+                onLongCapture: { [weak self] in self?.finishSelection(.longCapture) },
+                onClose: { [weak self] in self?.finishCancel() },
+                onDragOffset: { [weak self] translation in
+                    self?.moveToolbar(by: translation)
+                },
+                onDragEnded: { [weak self] in
+                    self?.dragStartPrimaryOrigin = nil
+                },
+                styleBarAbove: styleBarAbove,
+                baseImage: image,
+                displaySize: selectionRect.size
+            )
+        }
 
         let hostingView: NSHostingView<AnnotationToolbarView>
         if let existing = selectionToolbarView {
-            existing.rootView = rootView
+            existing.rootView = makeRootView(toolbarStyleBarAbove)
             hostingView = existing
         } else {
-            hostingView = ScreenshotToolbarHostingView(rootView: rootView)
+            hostingView = ScreenshotToolbarHostingView(rootView: makeRootView(toolbarStyleBarAbove))
             hostingView.wantsLayer = true
             addSubview(hostingView)
             selectionToolbarView = hostingView
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
-        hostingView.frame = inlineToolbarFrame(selectionRect: selectionRect, toolbarSize: fittingSize)
+        if isFreshPlacement {
+            let initialFrame = inlineToolbarFrame(selectionRect: selectionRect, toolbarSize: fittingSize)
+            let showsStyle = AnnotationToolbarView.showsInlineStyleControls(for: service.selectedTool) || viewModel.selectedLayerID != nil
+            if !showsStyle {
+                anchoredPrimaryWidth = fittingSize.width
+                anchoredPrimaryHeight = fittingSize.height
+            } else if anchoredPrimaryWidth <= 0 {
+                anchoredPrimaryWidth = fittingSize.width
+            }
+            let primaryOriginY = showsStyle
+                ? (toolbarStyleBarAbove ? initialFrame.minY : initialFrame.maxY - anchoredPrimaryHeight)
+                : initialFrame.minY
+            let nextStyleBarAbove = (primaryOriginY - 52 < toolbarVisibleBottom())
+            anchoredPrimaryOrigin = CGPoint(x: initialFrame.minX, y: primaryOriginY)
+            lastToolbarSelectionRect = selectionRect
+            if nextStyleBarAbove != toolbarStyleBarAbove {
+                toolbarStyleBarAbove = nextStyleBarAbove
+                hostingView.rootView = makeRootView(toolbarStyleBarAbove)
+                hostingView.layoutSubtreeIfNeeded()
+            }
+            hostingView.frame = anchoredToolbarFrame(toolbarSize: hostingView.fittingSize) ?? initialFrame
+        } else {
+            hostingView.frame = anchoredToolbarFrame(toolbarSize: fittingSize) ?? inlineToolbarFrame(selectionRect: selectionRect, toolbarSize: fittingSize)
+        }
         hostingView.isHidden = false
         longCaptureButton?.isHidden = true
 
@@ -695,10 +766,42 @@ final class ScreenshotOverlayContentView: NSView {
 
     private func resizeSelectionToolbarIfNeeded() {
         guard let hostingView = selectionToolbarView, !hostingView.isHidden, let rect = selectionRect else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        hostingView.layoutSubtreeIfNeeded()
         let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: outline(for: rect))
-        let fittingSize = hostingView.fittingSize
-        let nextFrame = inlineToolbarFrame(selectionRect: effectiveRect, toolbarSize: fittingSize)
-        if abs(hostingView.frame.width - nextFrame.width) > 1 || abs(hostingView.frame.height - nextFrame.height) > 1 {
+        var fittingSize = hostingView.fittingSize
+        if let primaryOrigin = anchoredPrimaryOrigin,
+           !toolbarStyleBarAbove,
+           primaryOrigin.y + anchoredPrimaryHeight - fittingSize.height < toolbarVisibleBottom() {
+            toolbarStyleBarAbove = true
+            hostingView.rootView = AnnotationToolbarView(
+                annotationService: annotationService!,
+                viewModel: annotationViewModel!,
+                onToolSelected: { [weak self] tool in self?.handleAnnotationToolSelection(tool) },
+                onComplete: { [weak self] image in self?.finishToolbarOutput(image, action: .copy) },
+                onSave: { [weak self] image in self?.finishToolbarOutput(image, action: .save) },
+                onPin: { [weak self] image in self?.finishToolbarOutput(image, action: .pin) },
+                onOCR: { [weak self] image in self?.finishToolbarOutput(image, action: .ocr) },
+                onTranslate: { [weak self] image in self?.finishToolbarOutput(image, action: .translate) },
+                onLongCapture: { [weak self] in self?.finishSelection(.longCapture) },
+                onClose: { [weak self] in self?.finishCancel() },
+                onDragOffset: { [weak self] translation in self?.moveToolbar(by: translation) },
+                onDragEnded: { [weak self] in self?.dragStartPrimaryOrigin = nil },
+                styleBarAbove: true,
+                baseImage: hostingView.rootView.baseImage,
+                displaySize: hostingView.rootView.displaySize
+            )
+            hostingView.layoutSubtreeIfNeeded()
+            fittingSize = hostingView.fittingSize
+        }
+        let nextFrame = anchoredToolbarFrame(toolbarSize: fittingSize) ?? inlineToolbarFrame(selectionRect: effectiveRect, toolbarSize: fittingSize)
+        if abs(hostingView.frame.minX - nextFrame.minX) > 0.5
+            || abs(hostingView.frame.width - nextFrame.width) > 0.5
+            || abs(hostingView.frame.height - nextFrame.height) > 0.5
+            || abs(hostingView.frame.minY - nextFrame.minY) > 0.5 {
             hostingView.frame = nextFrame
         }
     }
@@ -756,6 +859,11 @@ final class ScreenshotOverlayContentView: NSView {
     private func hideSelectionToolbar() {
         selectionToolbarView?.isHidden = true
         longCaptureButton?.isHidden = true
+        anchoredPrimaryOrigin = nil
+        isToolbarManuallyPositioned = false
+        lastToolbarSelectionRect = nil
+        dragStartPrimaryOrigin = nil
+        toolbarStyleBarAbove = false
     }
 
     func inlineToolbarFrame(selectionRect: CGRect, toolbarSize: CGSize) -> CGRect {
@@ -783,6 +891,42 @@ final class ScreenshotOverlayContentView: NSView {
             bounds.maxX - width - horizontalInset
         )
         return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func moveToolbar(by translation: CGSize) {
+        guard let hostingView = selectionToolbarView else { return }
+        if dragStartPrimaryOrigin == nil {
+            dragStartPrimaryOrigin = anchoredPrimaryOrigin ?? CGPoint(
+                x: hostingView.frame.minX,
+                y: toolbarStyleBarAbove ? hostingView.frame.minY : hostingView.frame.maxY - anchoredPrimaryHeight
+            )
+        }
+        guard let start = dragStartPrimaryOrigin else { return }
+        let proposedPrimary = CGPoint(x: start.x + translation.width, y: start.y - translation.height)
+        let hostingOriginY = toolbarStyleBarAbove
+            ? proposedPrimary.y
+            : (proposedPrimary.y + anchoredPrimaryHeight - hostingView.frame.height)
+        let clamped = clampedToolbarFrame(
+            origin: CGPoint(x: proposedPrimary.x, y: hostingOriginY),
+            size: hostingView.frame.size
+        )
+        isToolbarManuallyPositioned = true
+        anchoredPrimaryOrigin = CGPoint(
+            x: clamped.minX,
+            y: toolbarStyleBarAbove ? clamped.minY : clamped.maxY - anchoredPrimaryHeight
+        )
+        hostingView.frame = clamped
+    }
+
+    private func clampedToolbarFrame(origin: CGPoint, size: CGSize) -> CGRect {
+        let inset: CGFloat = 8
+        let minX = bounds.minX + inset
+        let maxX = max(minX, bounds.maxX - size.width - inset)
+        let minY = bounds.minY + inset
+        let maxY = max(minY, bounds.maxY - size.height - inset)
+        let clampedX = min(max(origin.x, minX), maxX)
+        let clampedY = min(max(origin.y, minY), maxY)
+        return CGRect(origin: CGPoint(x: clampedX, y: clampedY), size: size)
     }
 
     private func drawResizeHandles(for rect: CGRect) {

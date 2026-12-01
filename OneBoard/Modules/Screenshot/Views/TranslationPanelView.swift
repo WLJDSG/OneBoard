@@ -97,9 +97,11 @@ struct TranslationPanelView: View {
                 AIConfiguredModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
                     Task { await viewModel.selectProvider(value) }
                 }))
+                .controlSize(.small)
                 .frame(maxWidth: 210)
             }
         }
+        .frame(height: 32)
         .controlSize(.regular)
         .disabled(viewModel.isTranslating)
     }

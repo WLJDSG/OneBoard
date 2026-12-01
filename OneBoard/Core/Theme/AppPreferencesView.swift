@@ -54,8 +54,6 @@ struct AppPreferencesView: View {
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(SettingsPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
-            } footer: {
-                Text(L10n.tr("语言更改将在下次启动 OneBoard 时生效。不会修改翻译目标语言或用户内容。"))
             }
             Section {
                 Toggle(
@@ -67,8 +65,6 @@ struct AppPreferencesView: View {
                 )
             } header: {
                 Text(L10n.tr("启动"))
-            } footer: {
-                Text(L10n.tr("登录 macOS 后自动启动 OneBoard 并恢复菜单栏入口。"))
             }
         }
         .alert(selectedText("重启后切换语言"), isPresented: $showsLanguageNotice) {

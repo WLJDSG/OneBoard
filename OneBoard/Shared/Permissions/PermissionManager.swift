@@ -56,6 +56,11 @@ final class PermissionManager {
         switch kind {
         case .fullDiskAccess:
             openFullDiskAccessSettings()
+        case .appManagement:
+            if let url = kind.settingsURL {
+                NSWorkspace.shared.open(url)
+                returnToSettingsWhenSystemSettingsCloses()
+            }
         case .finderExtension:
             openFinderExtensionSetting()
             returnToSettingsWhenSystemSettingsCloses()
@@ -320,6 +325,7 @@ extension Notification.Name {
 
 enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
     case fullDiskAccess
+    case appManagement
     case finderExtension
     case folderPreview
 
@@ -328,6 +334,7 @@ enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .fullDiskAccess: return "完全磁盘访问权限"
+        case .appManagement: return "App 管理"
         case .finderExtension: return "Finder 扩展"
         case .folderPreview: return "文件夹预览"
         }
@@ -336,6 +343,7 @@ enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .fullDiskAccess: return "internaldrive"
+        case .appManagement: return "app.badge.checkmark"
         case .finderExtension: return "doc.badge.plus"
         case .folderPreview: return "folder"
         }
@@ -344,6 +352,7 @@ enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .fullDiskAccess: return ""
+        case .appManagement: return "彻底卸载与更新应用"
         case .finderExtension: return "右键新建文件"
         case .folderPreview: return "空格预览文件夹"
         }
@@ -353,6 +362,8 @@ enum OneBoardSystemManagedCapability: String, CaseIterable, Identifiable {
         switch self {
         case .fullDiskAccess:
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        case .appManagement:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")
         case .finderExtension:
             return nil
         case .folderPreview:

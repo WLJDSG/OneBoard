@@ -398,10 +398,12 @@ final class GeminiAccountViewModel: ObservableObject {
         }
         do {
             let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
+            let shouldRestoreOriginal = (activeAccountID != nil && activeAccountID != id)
             let snapshot = try await antigravityCLI.loginWithBrowser(
                 homeDirectory: resolvedHome,
                 clearKeychainBeforeLogin: true,
-                expectedEmail: profile.email
+                expectedEmail: profile.email,
+                restoreOriginalKeychainAfterSuccess: shouldRestoreOriginal
             ) { [weak self] url in
                 Task { @MainActor [weak self] in
                     self?.antigravityAuthorizationURL = url
@@ -535,7 +537,10 @@ final class GeminiAccountViewModel: ObservableObject {
            let agyHomePath = profile.agyHomePath {
             do {
                 let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
-                var snapshot = try await antigravityCLI.fetchUsage(homeDirectory: resolvedHome)
+                var snapshot = try await antigravityCLI.fetchUsage(
+                    homeDirectory: resolvedHome,
+                    expectedEmail: profile.email.isEmpty ? nil : profile.email
+                )
                 // 身份校验：AGY CLI 从共享系统钥匙串读取登录态，可能返回另一个账号的额度。
                 // 若快照邮箱与目标账号不符，拒绝把这份串号额度写入该账号，并给出明确提示。
                 if let returnedEmail = GeminiAccountProfile.clean(snapshot.accountEmail),
@@ -566,6 +571,20 @@ final class GeminiAccountViewModel: ObservableObject {
             } catch let error as AntigravityCLIError where error == .authenticationRequired {
                 antigravityAuthRequired = true
                 service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: error.localizedDescription)
+            } catch let error as AntigravityCLIError {
+                if case let .sessionAccountMismatch(expected, actual) = error {
+                    service.updateAntigravityAccountStatus(
+                        id: id,
+                        snapshot: nil,
+                        error: L10n.format(
+                            "本地隔离凭据已串号（当前为 %@，应为 %@），请点击该账号的“重新登录”以重新保存该账号的凭据。",
+                            actual,
+                            expected
+                        )
+                    )
+                } else {
+                    service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: error.localizedDescription)
+                }
             } catch is CancellationError {
                 return
             } catch {

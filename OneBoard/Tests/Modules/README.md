@@ -10,6 +10,7 @@
 - [FileStaging](FileStaging/) — 拖动检测、顶部/刘海暂存区、Finder 拖放与缩略图队列。
 - [Gateway](Gateway/) — 网络方案解析、Helper 能力与授权、网关/DNS 切换。
 - [GeminiAccounts](GeminiAccounts/) — Gemini CLI 凭据、OAuth、Antigravity 隔离账号与额度。
+- [Launcher](Launcher/) — 拼音模糊匹配、内联即时工具与启动台布局持久化。
 - [MenuBarOrganizer](MenuBarOrganizer/) — 引擎宿主迁移、启动恢复与偏好写入。
 - [MouseScrolling](MouseScrolling/) — 滚轮平滑动画、事件投递与参数持久化。
 - [NetworkCapture](NetworkCapture/) — 抓包请求表格、脱敏、HAR/curl 导入与重放。

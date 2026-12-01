@@ -31,6 +31,13 @@ enum ConfigurationSnapshotCodec {
         Constants.UserDefaultsKeys.calendarWeekStart,
         Constants.UserDefaultsKeys.calendarShowInMenuBar,
         Constants.UserDefaultsKeys.macStatusShowInMenuBar,
+        LauncherDefaultsKeys.commandPaletteEnabled,
+        LauncherDefaultsKeys.launchpadEnabled,
+        LauncherDefaultsKeys.columns,
+        LauncherDefaultsKeys.rows,
+        LauncherDefaultsKeys.pinchEnabled,
+        LauncherDefaultsKeys.replaceSpotlight,
+        LauncherDefaultsKeys.searchEngine,
     ]
 
     static let sharedKeys = [Constants.UserDefaultsKeys.enabledFileTypes]

@@ -86,7 +86,11 @@ final class MenuBarSubmenuCoordinator: ObservableObject {
 
         let rootView = MenuBarLevel2SubmenuView(kind: kind)
         let panel = makeSubmenuPanel(rootView: rootView, width: 220)
-        position(panel: panel, nextTo: anchor, preferRight: true)
+        if kind == .maintenance {
+            positionBelowAnchor(panel: panel, anchor: anchor)
+        } else {
+            position(panel: panel, nextTo: anchor, preferRight: true)
+        }
         panel.orderFrontRegardless()
         level2Panel?.close()
         level2Panel = panel
@@ -158,6 +162,25 @@ final class MenuBarSubmenuCoordinator: ObservableObject {
             y = screenFrame.maxY - size.height - 8
         }
 
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func positionBelowAnchor(panel: NSPanel, anchor: NSView) {
+        guard let anchorWindow = anchor.window else { return }
+        let anchorRect = anchor.convert(anchor.bounds, to: nil)
+        let screenRect = anchorWindow.convertToScreen(anchorRect)
+        let parentFrame = anchorWindow.frame
+        let screenFrame = anchorWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        let size = panel.frame.size
+        let gap: CGFloat = 6
+
+        var x = screenRect.maxX - size.width
+        x = min(max(screenFrame.minX + 8, x), screenFrame.maxX - size.width - 8)
+
+        var y = parentFrame.minY - size.height - gap
+        if y < screenFrame.minY + 8 {
+            y = min(screenFrame.maxY - size.height - 8, screenRect.maxY + gap)
+        }
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }

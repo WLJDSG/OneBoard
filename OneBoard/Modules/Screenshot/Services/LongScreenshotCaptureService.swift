@@ -89,7 +89,7 @@ private struct LongCaptureCornerGuide: Shape {
     }
 }
 
-/// 用户手动滚动；控制窗口不激活应用，选区内部完全透传鼠标。
+/// 用户手动滚动；使用 SCStream 高帧率采集 + 轻量条带队列，避免每帧全量拷贝导致卡顿。
 @MainActor
 final class LongScreenshotCaptureService: ObservableObject {
     @Published var message = "在框内向下缓慢滚动，完成后点击完成"
@@ -101,11 +101,10 @@ final class LongScreenshotCaptureService: ObservableObject {
 
     private var finished = false
     private var cancelled = false
-    private var pendingUndoRequest = false
-    private var historyFrames: [(output: NSImage, previousFrame: NSImage)] = []
+    private var coordinator: LongCaptureStreamCoordinator?
 
     func capture(initial: NSImage, selectionRect: CGRect) async -> NSImage? {
-        finished = false; cancelled = false; count = 1; pendingUndoRequest = false; historyFrames.removeAll()
+        finished = false; cancelled = false; count = 1
         canUndoLastFrame = false; isWarningStatus = false
         totalPixelSize = AnnotationService.pixelSize(for: initial)
         guard let screenIndex = NSScreen.screens.firstIndex(where: { $0.frame.intersects(selectionRect) }) else { return initial }
@@ -135,7 +134,6 @@ final class LongScreenshotCaptureService: ObservableObject {
         previewPanel.hidesOnDeactivate = false
         previewPanel.contentView = NSHostingView(rootView: LongCapturePreview(model: self))
         previewPanel.orderFrontRegardless()
-        // 每屏一个无边线、无阴影、鼠标透传的暗罩；选区挖空，捕获过滤器排除自身。
         let masks = NSScreen.screens.map { display -> NSPanel in
             let mask = NSPanel(contentRect: display.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             mask.isOpaque = false; mask.backgroundColor = .clear; mask.hasShadow = false
@@ -148,7 +146,7 @@ final class LongScreenshotCaptureService: ObservableObject {
         }
         border.orderFrontRegardless(); controls.orderFrontRegardless(); previewPanel.orderFrontRegardless()
         defer { masks.forEach { $0.close() }; border.close(); controls.close(); previewPanel.close() }
-        // 捕获过滤器只建立一次，永久排除本应用窗口；不再隐藏边框和控件。
+
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
               let display = content.displays.first(where: { $0.displayID == screenID }) else { return nil }
@@ -158,78 +156,250 @@ final class LongScreenshotCaptureService: ObservableObject {
         configuration.sourceRect = CGRect(x: selectionRect.minX - screen.frame.minX, y: screen.frame.maxY - selectionRect.maxY, width: selectionRect.width, height: selectionRect.height)
         configuration.width = Int(selectionRect.width * screen.backingScaleFactor)
         configuration.height = Int(selectionRect.height * screen.backingScaleFactor)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 24)
+        configuration.queueDepth = 3
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = false
-        configuration.captureResolution = .best
-        // 首帧和后续帧必须经过相同的采集/色彩/像素尺寸路径。
-        guard let first = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) else { return nil }
-        var output = NSImage(cgImage: first, size: selectionRect.size)
-        var previous = output
-        preview = output
-        totalPixelSize = AnnotationService.pixelSize(for: output)
-        while !finished && !Task.isCancelled {
-            if pendingUndoRequest, let snapshot = historyFrames.popLast() {
-                pendingUndoRequest = false
-                output = snapshot.output
-                previous = snapshot.previousFrame
-                preview = output
-                count = max(1, count - 1)
-                canUndoLastFrame = !historyFrames.isEmpty
-                totalPixelSize = AnnotationService.pixelSize(for: output)
-                isWarningStatus = false
-                message = "已撤销上一帧 · 继续缓慢向下滚动或完成"
-            }
-            try? await Task.sleep(nanoseconds: 40_000_000)
-            if finished || Task.isCancelled { break }
-            let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-            let frame = cg.map { NSImage(cgImage: $0, size: selectionRect.size) }
-            guard let frame else {
-                isWarningStatus = true
-                message = "抓取失败，请检查屏幕录制权限"
-                continue
-            }
-            let prior = previous
-            let shift = await Task.detached(priority: .userInitiated) { LongScreenshotStitcher.verticalShift(prior, frame) }.value
-            if finished || Task.isCancelled { break }
-            guard let shift else {
-                isWarningStatus = true
-                message = "未找到重叠，请向上回滚一些，再缓慢向下滚动"
-                continue
-            }
-            guard shift > 0 else {
-                if isWarningStatus {
-                    isWarningStatus = false
-                    message = count == 1
-                        ? "在框内向下缓慢滚动，完成后点击完成"
-                        : "已拼接 \(count) 帧 · 继续向下滚动或完成"
-                }
-                continue
-            }
-            guard output.size.height + shift < 24000 else {
-                isWarningStatus = true
-                message = "已达到长度上限，请点击完成"
-                continue
-            }
-            historyFrames.append((output: output, previousFrame: previous))
-            if historyFrames.count > 20 { historyFrames.removeFirst() }
-            output = LongScreenshotStitcher.append(output, frame: frame, height: shift)
-            previous = frame
-            preview = output
-            count += 1
-            canUndoLastFrame = !historyFrames.isEmpty
-            totalPixelSize = AnnotationService.pixelSize(for: output)
-            isWarningStatus = false
-            message = "已拼接 \(count) 帧 · 继续向下滚动或完成"
+        if #available(macOS 15.0, *) {
+            configuration.captureResolution = .best
         }
-        return cancelled || Task.isCancelled ? nil : output
+
+        guard let first = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) else { return nil }
+        let coordinator = LongCaptureStreamCoordinator(
+            initialFrame: first,
+            logicalSize: selectionRect.size,
+            onStateUpdate: { [weak self] update in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.finished else { return }
+                    self.count = update.count
+                    self.totalPixelSize = update.totalPixelSize
+                    self.canUndoLastFrame = update.canUndo
+                    self.isWarningStatus = update.isWarning
+                    self.message = update.message
+                    if let preview = update.preview {
+                        self.preview = preview
+                    }
+                }
+            }
+        )
+        self.coordinator = coordinator
+
+        if let previewImg = await Task.detached(priority: .userInitiated, operation: {
+            coordinator.buildPreviewImage()
+        }).value {
+            self.preview = previewImg
+        }
+
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: coordinator)
+        var streamStarted = false
+        do {
+            try stream.addStreamOutput(coordinator, type: .screen, sampleHandlerQueue: coordinator.processingQueue)
+            try await stream.startCapture()
+            streamStarted = true
+        } catch {
+            streamStarted = false
+        }
+
+        while !finished && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 35_000_000)
+            if !streamStarted && !finished && !Task.isCancelled {
+                if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) {
+                    coordinator.processCapturedCGImage(cg)
+                }
+            }
+        }
+
+        if streamStarted {
+            try? await stream.stopCapture()
+        }
+        self.coordinator = nil
+
+        guard !cancelled && !Task.isCancelled else { return nil }
+        let segments = coordinator.snapshotSegments()
+        return await Task.detached(priority: .userInitiated) {
+            LongScreenshotStitcher.compose(segments: segments, logicalWidth: selectionRect.width)
+        }.value
     }
 
     func undoLastFrame() {
         guard canUndoLastFrame else { return }
-        pendingUndoRequest = true
+        coordinator?.undoLastSegment()
     }
 
     func finish() { finished = true }
     func cancel() { cancelled = true; finished = true }
+}
+
+private struct LongCaptureUIUpdate: @unchecked Sendable {
+    let count: Int
+    let totalPixelSize: CGSize
+    let canUndo: Bool
+    let isWarning: Bool
+    let message: String
+    let preview: NSImage?
+}
+
+struct LongCaptureSegment: @unchecked Sendable {
+    let image: CGImage
+    let addedPixels: Int
+}
+
+private final class LongCaptureStreamCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    let processingQueue = DispatchQueue(label: "com.oneboard.longcapture.stitcher", qos: .userInitiated)
+    private let lock = NSLock()
+    private var segments: [LongCaptureSegment]
+    private let logicalSize: CGSize
+    private var totalPixelHeight: Int
+    private var isProcessingFrame = false
+    private var lastPreviewBuildTime: TimeInterval = 0
+    private let onStateUpdate: @Sendable (LongCaptureUIUpdate) -> Void
+
+    init(initialFrame: CGImage, logicalSize: CGSize, onStateUpdate: @escaping @Sendable (LongCaptureUIUpdate) -> Void) {
+        self.segments = [LongCaptureSegment(image: initialFrame, addedPixels: initialFrame.height)]
+        self.logicalSize = logicalSize
+        self.totalPixelHeight = initialFrame.height
+        self.onStateUpdate = onStateUpdate
+        super.init()
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lock.lock()
+        if isProcessingFrame {
+            lock.unlock()
+            return
+        }
+        isProcessingFrame = true
+        lock.unlock()
+
+        defer {
+            lock.lock()
+            isProcessingFrame = false
+            lock.unlock()
+        }
+
+        let ciImage = CIImage(cvPixelBuffer: imageBuffer)
+        let context = Self.sharedCIContext
+        guard let cgImage = context.createCGImage(ciImage, from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(imageBuffer), height: CVPixelBufferGetHeight(imageBuffer))) else {
+            return
+        }
+        processFrameOnQueue(cgImage)
+    }
+
+    func processCapturedCGImage(_ cgImage: CGImage) {
+        processingQueue.async { [weak self] in
+            self?.processFrameOnQueue(cgImage)
+        }
+    }
+
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    private func processFrameOnQueue(_ frame: CGImage) {
+        lock.lock()
+        guard let previous = segments.last?.image else { lock.unlock(); return }
+        let currentHeight = totalPixelHeight
+        let currentCount = segments.count
+        lock.unlock()
+
+        let scale = logicalSize.height > 0 ? CGFloat(frame.height) / logicalSize.height : 1
+        guard let shiftLogical = LongScreenshotStitcher.verticalShiftCG(previous, frame, logicalHeight: logicalSize.height) else {
+            onStateUpdate(LongCaptureUIUpdate(
+                count: currentCount,
+                totalPixelSize: CGSize(width: CGFloat(frame.width), height: CGFloat(currentHeight)),
+                canUndo: currentCount > 1,
+                isWarning: true,
+                message: "未找到重叠，请向上回滚一些，再继续滚动",
+                preview: nil
+            ))
+            return
+        }
+
+        guard shiftLogical > 0 else {
+            onStateUpdate(LongCaptureUIUpdate(
+                count: currentCount,
+                totalPixelSize: CGSize(width: CGFloat(frame.width), height: CGFloat(currentHeight)),
+                canUndo: currentCount > 1,
+                isWarning: false,
+                message: currentCount == 1 ? "在框内向下缓慢滚动，完成后点击完成" : "已拼接 \(currentCount) 帧 · 继续向下滚动或完成",
+                preview: nil
+            ))
+            return
+        }
+
+        let addedPixels = min(frame.height, max(0, Int((shiftLogical * scale).rounded())))
+        guard addedPixels > 0 else { return }
+
+        guard CGFloat(currentHeight + addedPixels) / max(1, scale) < 24000 else {
+            onStateUpdate(LongCaptureUIUpdate(
+                count: currentCount,
+                totalPixelSize: CGSize(width: CGFloat(frame.width), height: CGFloat(currentHeight)),
+                canUndo: currentCount > 1,
+                isWarning: true,
+                message: "已达到长度上限，请点击完成",
+                preview: nil
+            ))
+            return
+        }
+
+        lock.lock()
+        segments.append(LongCaptureSegment(image: frame, addedPixels: addedPixels))
+        totalPixelHeight += addedPixels
+        let nextCount = segments.count
+        let nextHeight = totalPixelHeight
+        let now = CFAbsoluteTimeGetCurrent()
+        let shouldRebuildPreview = (now - lastPreviewBuildTime) > 0.14
+        if shouldRebuildPreview { lastPreviewBuildTime = now }
+        lock.unlock()
+
+        let preview = shouldRebuildPreview ? buildPreviewImage() : nil
+        onStateUpdate(LongCaptureUIUpdate(
+            count: nextCount,
+            totalPixelSize: CGSize(width: CGFloat(frame.width), height: CGFloat(nextHeight)),
+            canUndo: nextCount > 1,
+            isWarning: false,
+            message: "已拼接 \(nextCount) 帧 · 继续向下滚动或完成",
+            preview: preview
+        ))
+    }
+
+    func undoLastSegment() {
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.segments.count > 1 else { self.lock.unlock(); return }
+            let removed = self.segments.removeLast()
+            self.totalPixelHeight = max(self.segments[0].image.height, self.totalPixelHeight - removed.addedPixels)
+            let nextCount = self.segments.count
+            let nextHeight = self.totalPixelHeight
+            let width = self.segments[0].image.width
+            self.lock.unlock()
+
+            let preview = self.buildPreviewImage()
+            self.onStateUpdate(LongCaptureUIUpdate(
+                count: nextCount,
+                totalPixelSize: CGSize(width: CGFloat(width), height: CGFloat(nextHeight)),
+                canUndo: nextCount > 1,
+                isWarning: false,
+                message: "已撤销上一帧 · 继续滚动或完成",
+                preview: preview
+            ))
+        }
+    }
+
+    func snapshotSegments() -> [LongCaptureSegment] {
+        lock.lock()
+        defer { lock.unlock() }
+        return segments
+    }
+
+    func buildPreviewImage() -> NSImage? {
+        let snap = snapshotSegments()
+        guard let first = snap.first?.image, first.width > 0 else { return nil }
+        let thumbWidth = min(320, first.width)
+        let scale = CGFloat(thumbWidth) / CGFloat(first.width)
+        return LongScreenshotStitcher.compose(segments: snap, logicalWidth: CGFloat(thumbWidth), outputScale: scale)
+    }
 }
 
 private struct LongCaptureControls: View {
@@ -326,43 +496,89 @@ private struct LongCapturePreview: View {
 }
 
 extension LongScreenshotStitcher {
-    /// 对齐相邻帧的内容；使用 2 段粗精搜索与 Trimmed MAE 抗噪匹配，支持大位移快速滚动并拒绝无重叠画面。
-    static func verticalShift(_ previous: NSImage, _ next: NSImage) -> CGFloat? {
-        guard let a = bitmap(previous), let b = bitmap(next), a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return nil }
-        let h = a.pixelsHigh, w = a.pixelsWide
-        guard h > 32, w > 16 else { return nil }
-        let columns = Array(stride(from: w / 8, to: w * 7 / 8, by: max(1, w / 28)))
-        let n = columns.count
-        func samples(_ bitmap: NSBitmapImageRep) -> [Double] {
-            var result = [Double](repeating: 0, count: h * n)
-            guard let cg = bitmap.cgImage else { return result }
+    static func compose(segments: [LongCaptureSegment], logicalWidth: CGFloat, outputScale: CGFloat = 1) -> NSImage? {
+        guard let first = segments.first?.image, first.width > 0, first.height > 0 else { return nil }
+        let pixelTotalHeight = first.height + segments.dropFirst().reduce(0) { $0 + $1.addedPixels }
+        let outW = max(1, Int((CGFloat(first.width) * outputScale).rounded()))
+        let outH = max(1, Int((CGFloat(pixelTotalHeight) * outputScale).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = outputScale < 1 ? .medium : .none
+
+        var cursorY = outH
+        for idx in segments.indices {
+            let seg = segments[idx]
+            let img = seg.image
+            let topTrim = idx == 0 ? 0 : (img.height - seg.addedPixels) / 2
+            let bottomTrim: Int
+            if idx + 1 < segments.count {
+                let next = segments[idx + 1]
+                let nextOverlap = next.image.height - next.addedPixels
+                bottomTrim = nextOverlap - nextOverlap / 2
+            } else {
+                bottomTrim = 0
+            }
+            let cropHeight = img.height - topTrim - bottomTrim
+            guard cropHeight > 0,
+                  let cropped = img.cropping(to: CGRect(x: 0, y: topTrim, width: img.width, height: cropHeight)) else { continue }
+            let drawH = max(1, Int((CGFloat(cropHeight) * outputScale).rounded()))
+            cursorY -= drawH
+            context.draw(cropped, in: CGRect(x: 0, y: max(0, cursorY), width: outW, height: drawH))
+        }
+        guard let result = context.makeImage() else { return nil }
+        let logicalHeight = logicalWidth * CGFloat(pixelTotalHeight) / CGFloat(first.width)
+        return NSImage(cgImage: result, size: CGSize(width: logicalWidth, height: logicalHeight))
+    }
+
+    static func verticalShiftCG(_ previous: CGImage, _ next: CGImage, logicalHeight: CGFloat) -> CGFloat? {
+        guard previous.width == next.width, previous.height == next.height else { return nil }
+        let origH = previous.height, origW = previous.width
+        guard origH > 32, origW > 16 else { return nil }
+
+        // 降采样到 480×720 以内做极速无模糊采样，兼顾 Retina 细字清晰度与高速滚动对齐。
+        let h = min(origH, 720)
+        let w = min(origW, 480)
+        let n = min(28, max(12, w / 8))
+        let columns = Array(stride(from: w / 8, to: w * 7 / 8, by: max(1, (w * 3 / 4) / n)))
+        let colCount = columns.count
+
+        func samples(_ cg: CGImage) -> [Double] {
+            var result = [Double](repeating: 0, count: h * colCount)
             var gray = [UInt8](repeating: 0, count: w * h)
             gray.withUnsafeMutableBytes { bytes in
                 guard let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+                context.interpolationQuality = .none
                 context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
                 for y in 0..<h {
                     for (i, x) in columns.enumerated() {
-                        result[y * n + i] = Double(bytes[y * w + x]) / 255
+                        result[y * colCount + i] = Double(bytes[y * w + x]) / 255
                     }
                 }
             }
             return result
         }
-        let left = samples(a), right = samples(b)
-        let maxShift = min(h - 24, Int(Double(h) * 0.80))
+
+        let left = samples(previous), right = samples(next)
+        let maxShift = min(h - 20, Int(Double(h) * 0.88))
         guard maxShift >= 0 else { return nil }
 
-        // 预先识别包含文字/边框纹理的信息行，避免暗色/纯色背景行在截尾均值时把文字行当成“高误差”丢弃。
         var rowHasDetail = [Bool](repeating: false, count: h)
         for y in 0..<h {
             var sum = 0.0
             var sq = 0.0
-            for i in 0..<n {
-                let v = left[y * n + i]
+            for i in 0..<colCount {
+                let v = left[y * colCount + i]
                 sum += v
                 sq += v * v
             }
-            let rowVar = sq / Double(n) - pow(sum / Double(n), 2)
+            let rowVar = sq / Double(colCount) - pow(sum / Double(colCount), 2)
             rowHasDetail[y] = rowVar > 0.0005
         }
 
@@ -379,24 +595,24 @@ extension LongScreenshotStitcher {
             var count = 0
             for y in stride(from: startY, to: endY, by: yStep) {
                 var rowErr = 0.0
-                for i in 0..<n {
-                    let l = left[(y + shift) * n + i]
-                    let r = right[y * n + i]
+                for i in 0..<colCount {
+                    let l = left[(y + shift) * colCount + i]
+                    let r = right[y * colCount + i]
                     rowErr += abs(l - r)
                     contrast += l * l
                     total += l
                     count += 1
                 }
-                let meanErr = rowErr / Double(n)
+                let meanErr = rowErr / Double(colCount)
                 allErrors.append(meanErr)
                 if rowHasDetail[y + shift] {
                     detailErrors.append(meanErr)
                 }
             }
-            guard count > 40, !allErrors.isEmpty else { return nil }
+            guard count > 30, !allErrors.isEmpty else { return nil }
             let variance = contrast / Double(count) - pow(total / Double(count), 2)
             guard variance > 0.0008 else { return nil }
-            var target = detailErrors.count >= 8 ? detailErrors : allErrors
+            var target = detailErrors.count >= 6 ? detailErrors : allErrors
             target.sort()
             let keepCount = max(1, Int(Double(target.count) * 0.92))
             let trimmedSum = target.prefix(keepCount).reduce(0, +)
@@ -424,12 +640,19 @@ extension LongScreenshotStitcher {
             }
         }
 
-        guard best < 0.032 else { return nil }
+        guard best < 0.036 else { return nil }
         if bestShift == 0 { return 0 }
         let tolerance = max(12, Int(Double(h) * 0.025))
         if let runner = scores.filter({ abs($0.0 - bestShift) > tolerance }).map(\.1).min(), runner < best + 0.004 { return nil }
-        if let stationary = scores.first(where: { $0.0 == 0 })?.1, best > stationary * 0.80 { return nil }
-        return CGFloat(bestShift) * previous.size.height / CGFloat(h)
+        if let stationary = scores.first(where: { $0.0 == 0 })?.1, best > stationary * 0.82 { return nil }
+        return CGFloat(bestShift) * logicalHeight / CGFloat(h)
+    }
+
+    /// 对齐相邻帧的内容；使用 2 段粗精搜索与 Trimmed MAE 抗噪匹配，支持大位移快速滚动并拒绝无重叠画面。
+    static func verticalShift(_ previous: NSImage, _ next: NSImage) -> CGFloat? {
+        guard let a = previous.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let b = next.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return verticalShiftCG(a, b, logicalHeight: previous.size.height)
     }
 
     static func append(_ output: NSImage, frame: NSImage, height: CGFloat) -> NSImage {

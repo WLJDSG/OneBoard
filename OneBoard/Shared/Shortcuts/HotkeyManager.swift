@@ -24,6 +24,8 @@ final class HotkeyManager {
 
     /// 统一由可视化键位注册，避免旧快捷键重复触发。
     static func registerAll() {
-        Task { @MainActor in QuickLaunchBindings.register() }
+        Task { @MainActor in
+            QuickLaunchBindings.register()
+        }
     }
 }

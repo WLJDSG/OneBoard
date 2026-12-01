@@ -27,12 +27,12 @@ struct FeaturePanelHeader<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(FeaturePalette.accent)
-                .frame(width: 24, height: 30)
-            VStack(alignment: .leading, spacing: 4) {
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.tr(title)).font(.system(size: 15, weight: .semibold))
                 if !subtitle.isEmpty {
                     Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)

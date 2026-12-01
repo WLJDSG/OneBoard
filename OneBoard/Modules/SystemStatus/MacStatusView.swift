@@ -9,18 +9,52 @@ final class MacStatusWindowManager {
 struct MacStatusView: View {
     @ObservedObject private var model = MacStatusModel.shared
     @ObservedObject private var batteryMonitor = DeviceBatteryMonitor.shared
+    @State private var sortBySpeed = true
+    @State private var showAllApps = false
+    @State private var copiedIP = false
     private func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .memory) }
+    private func compactRate(_ value: Double) -> String {
+        if value < 1024 { return "\(Int(value.rounded())) B/s" }
+        return ByteCountFormatter.string(fromByteCount: Int64(value.rounded()), countStyle: .memory) + "/s"
+    }
     // 磁盘使用十进制容量；内存保留二进制格式。
     static func diskBytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
 
     var body: some View {
         VStack(spacing: 0) {
             FeaturePanelHeader(title: L10n.tr("Mac 状态"), subtitle: "", icon: "desktopcomputer") {
-                Label(L10n.tr("实时"), systemImage: "circle.fill").font(.system(size: 11)).foregroundStyle(.green)
+                EmptyView()
             }
             VStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack { Text(L10n.tr("实时网速")).font(.headline); Spacer(); Text(L10n.tr("近 60 次采样")).font(.caption).foregroundStyle(.secondary) }
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("实时网速")).font(.headline)
+                        Spacer()
+                        if let ip = model.localIPAddress, !ip.isEmpty {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(ip, forType: .string)
+                                copiedIP = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedIP = false }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(Color.green)
+                                        .frame(width: 6, height: 6)
+                                    Text(copiedIP ? L10n.tr("已复制 IP") : "\(model.networkInterfaceLabel) · \(ip)")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.tr("点击复制局域网 IP"))
+                        } else {
+                            Text(L10n.tr("近 60 次采样")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
                         Label(bytes(Int64(model.upload)) + "/s", systemImage: "arrow.up").foregroundStyle(.orange)
                         Spacer()
@@ -36,17 +70,52 @@ struct MacStatusView: View {
                                 }
                             }.stroke(line == 0 ? Color.orange : FeaturePalette.accent, lineWidth: 2)
                         }
-                    }.frame(height: 40)
+                    }.frame(height: 36)
                     Divider()
-                    Text(L10n.tr("应用与进程网络用量")).font(.system(size: 12, weight: .semibold))
-                    ForEach(Array(model.apps.prefix(3))) { app in
-                        HStack {
-                            Image(nsImage: appIcon(app)).resizable().frame(width: 20, height: 20)
-                            Text(app.name).lineLimit(1); Spacer(); Text(bytes(Int64(app.total))).monospacedDigit()
-                        }.font(.system(size: 12))
+                    HStack {
+                        Text(L10n.tr("应用网络流量")).font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        HStack(spacing: 2) {
+                            networkSortButton(title: L10n.tr("实时速率"), active: sortBySpeed) { sortBySpeed = true }
+                            networkSortButton(title: L10n.tr("累计用量"), active: !sortBySpeed) { sortBySpeed = false }
+                        }
+                        .padding(2)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                     }
-                    if model.apps.isEmpty { Text(L10n.tr("等待应用产生网络流量")).font(.caption).foregroundStyle(.secondary) }
-                    Text(model.networkStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                    let sortedApps = sortedNetworkApps
+                    let visibleApps = Array(sortedApps.prefix(showAllApps ? 8 : 3))
+                    let maxMetric = max(1.0, sortedApps.map { sortBySpeed ? $0.totalRate : Double($0.total) }.max() ?? 1.0)
+                    if visibleApps.isEmpty {
+                        Text(L10n.tr("等待应用产生网络流量")).font(.caption).foregroundStyle(.secondary)
+                    } else if showAllApps && visibleApps.count > 3 {
+                        ScrollView {
+                            VStack(spacing: 6) {
+                                ForEach(visibleApps) { app in
+                                    appNetworkRow(app, maxMetric: maxMetric)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 150)
+                        .scrollIndicators(.hidden)
+                    } else {
+                        VStack(spacing: 6) {
+                            ForEach(visibleApps) { app in
+                                appNetworkRow(app, maxMetric: maxMetric)
+                            }
+                        }
+                    }
+                    HStack {
+                        Text(model.networkStatus).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        Spacer()
+                        if sortedApps.count > 3 {
+                            Button(showAllApps ? L10n.tr("收起") : L10n.format("展开更多 (%@)", String(min(sortedApps.count, 8)))) {
+                                withAnimation(.easeInOut(duration: 0.16)) { showAllApps.toggle() }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(FeaturePalette.accent)
+                        }
+                    }
                 }.padding(12).featureCardStyle()
 
                 HStack(spacing: 8) {
@@ -148,7 +217,97 @@ struct MacStatusView: View {
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private var sortedNetworkApps: [AppNetworkUsage] {
+        if sortBySpeed {
+            return model.apps.sorted {
+                if $0.totalRate != $1.totalRate { return $0.totalRate > $1.totalRate }
+                return $0.total > $1.total
+            }
+        }
+        return model.apps.sorted { $0.total > $1.total }
+    }
+
+    private func networkSortButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? .primary : .secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(active ? FeaturePalette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+    }
+
+    private func appNetworkRow(_ app: AppNetworkUsage, maxMetric: Double) -> some View {
+        let metric = sortBySpeed ? app.totalRate : Double(app.total)
+        let ratio = min(1, max(0.03, metric / maxMetric))
+        return HStack(spacing: 8) {
+            appIconView(app)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(app.name)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if sortBySpeed {
+                        HStack(spacing: 6) {
+                            Text("↑ \(compactRate(app.uploadRate))")
+                                .foregroundStyle(.orange)
+                            Text("↓ \(compactRate(app.downloadRate))")
+                                .foregroundStyle(FeaturePalette.accent)
+                                .fontWeight(.semibold)
+                        }
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                    } else {
+                        Text(bytes(Int64(app.total)))
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                }
+                HStack(spacing: 6) {
+                    GeometryReader { geo in
+                        Capsule().fill(Color.primary.opacity(0.07))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(FeaturePalette.accent.opacity(0.65))
+                                    .frame(width: geo.size.width * ratio)
+                            }
+                    }
+                    .frame(height: 3.5)
+                    Text(sortBySpeed
+                         ? L10n.format("累计 %@", bytes(Int64(app.total)))
+                         : "↑ \(compactRate(app.uploadRate)) · ↓ \(compactRate(app.downloadRate))")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func appIconView(_ app: AppNetworkUsage) -> some View {
+        if let appURL = app.appURL {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 20, height: 20)
+        } else if app.isSystemService {
+            Image(systemName: "gearshape.2.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+        } else {
+            Image(nsImage: appIcon(app))
+                .resizable()
+                .frame(width: 20, height: 20)
+        }
+    }
+
     private func appIcon(_ app: AppNetworkUsage) -> NSImage {
+        if let appURL = app.appURL {
+            return NSWorkspace.shared.icon(forFile: appURL.path)
+        }
         let pid = app.id.split(separator: ".").last.flatMap { Int32($0) }
         return pid.flatMap { NSRunningApplication(processIdentifier: $0)?.icon }
             ?? NSImage(systemSymbolName: "app", accessibilityDescription: app.name)!

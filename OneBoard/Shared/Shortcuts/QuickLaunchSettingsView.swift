@@ -22,6 +22,7 @@ enum QuickLaunchBindings {
         Array("QWERTYUIOP").map(String.init),
         Array("ASDFGHJKL").map(String.init),
         Array("ZXCVBNM").map(String.init),
+        ["Space"],
     ]
     static let allKeyIDs: [String] = rows.flatMap { $0 }
     static let storageKey = "quickLaunch.bindings"
@@ -36,6 +37,7 @@ enum QuickLaunchBindings {
         .q, .w, .e, .r, .t, .y, .u, .i, .o, .p,
         .a, .s, .d, .f, .g, .h, .j, .k, .l,
         .z, .x, .c, .v, .b, .n, .m,
+        .space,
     ]
     static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
     static let tools: [(String, String, String)] = [
@@ -62,10 +64,12 @@ enum QuickLaunchBindings {
         ("jwt", "JWT", "key.fill"),
         ("timestamp", L10n.tr("时间戳转换"), "clock.fill"),
         ("crypto", L10n.tr("加解密与编码"), "lock.fill"),
+        ("commandPalette", L10n.tr("快捷搜索"), "magnifyingglass"),
+        ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
     ]
 
     static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "shelf"]
-    static let efficiencyAndSystemIDs: [String] = ["translate", "todo", "addTodo", "calendar", "status", "gateway"]
+    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "calendar", "status", "gateway"]
     static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError"]
 
@@ -119,6 +123,8 @@ enum QuickLaunchBindings {
         case "jwt": return ("key.fill", .purple)
         case "timestamp": return ("clock.fill", .cyan)
         case "crypto": return ("lock.fill", .gray)
+        case "commandPalette": return ("magnifyingglass", .blue)
+        case "launchpad": return ("square.grid.3x3.fill", .indigo)
         default: return ("square.grid.2x2.fill", SettingsPalette.accent)
         }
     }
@@ -170,10 +176,10 @@ enum QuickLaunchBindings {
         for (index, legacy) in legacyNames.enumerated() {
             let target = tools[index]
             guard !bindings.values.contains(where: { $0.kind == "tool" && $0.target == target.0 }) else { continue }
-            let oldKey = KeyboardShortcuts.getShortcut(for: legacy)?.key
+            let oldKey = (KeyboardShortcuts.getShortcut(for: legacy) ?? legacy.defaultShortcut)?.key
             let oldLetter = oldKey.flatMap { keys.firstIndex(of: $0) }.map { allKeyIDs[$0] }
             let preferredKey = index < preferred.count ? preferred[index] : nil
-            let candidates = [oldLetter, preferredKey].compactMap { $0 } + (preferredKey == nil ? [] : letters)
+            let candidates = [oldLetter, preferredKey].compactMap { $0 } + letters
             if let slot = candidates.first(where: { bindings[$0] == nil }) {
                 bindings[slot] = QuickLaunchBinding(kind: "tool", target: target.0, title: target.1)
             }
@@ -335,6 +341,24 @@ enum QuickLaunchBindings {
         }
     }
 
+    static func migrateLauncherDefaults(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.launcherDefaultsV1") else { return }
+        var bindings = load(defaults: defaults)
+        var changed = false
+        if bindings["Space"] == nil && !bindings.values.contains(where: { $0.kind == "tool" && $0.target == "commandPalette" }) {
+            bindings["Space"] = QuickLaunchBinding(kind: "tool", target: "commandPalette", title: L10n.tr("快捷搜索"))
+            changed = true
+        }
+        if bindings["L"] == nil && !bindings.values.contains(where: { $0.kind == "tool" && $0.target == "launchpad" }) {
+            bindings["L"] = QuickLaunchBinding(kind: "tool", target: "launchpad", title: L10n.tr("启动台"))
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(bindings) {
+            defaults.set(data, forKey: storageKey)
+        }
+        defaults.set(true, forKey: "quickLaunch.launcherDefaultsV1")
+    }
+
     static func register() {
         defer {
             let screenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
@@ -345,13 +369,20 @@ enum QuickLaunchBindings {
         OptionHoldBindingsPanel.shared.start()
         migrate()
         migrateUnbindBNDefaults()
+        migrateLauncherDefaults()
         migrateScreenshotHistoryDefault()
         migrateScreenRecordingDefault()
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
         let bindings = load()
+        let replaceSpotlight = LauncherDefaultsKeys.isFeatureEnabled(LauncherDefaultsKeys.commandPaletteEnabled)
+            && UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight)
         for (index, key) in allKeyIDs.enumerated() {
-            KeyboardShortcuts.setShortcut(bindings[key] == nil ? nil : .init(keys[index], modifiers: [.option]), for: name(key))
+            let shouldSkipSpace = (key == "Space" && replaceSpotlight && bindings[key]?.target == "commandPalette")
+            KeyboardShortcuts.setShortcut(
+                (bindings[key] == nil || shouldSkipSpace) ? nil : .init(keys[index], modifiers: [.option]),
+                for: name(key)
+            )
         }
         guard !handlersRegistered else { return }
         handlersRegistered = true
@@ -402,6 +433,8 @@ enum QuickLaunchBindings {
             case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
             case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }
             case "translate": Task { await ScreenshotViewModel.shared.translateSelectedText() }
+            case "commandPalette": LauncherCoordinator.shared.toggleCommandPalette()
+            case "launchpad": LauncherCoordinator.shared.toggleLaunchpad()
             default: break
             }
         default: break
@@ -453,18 +486,20 @@ struct QuickLaunchSettingsView: View {
             VStack(spacing: 6) {
                 ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
                     let isFunctionRow = row == 0
+                    let isSpaceRow = QuickLaunchBindings.rows[row] == ["Space"]
                     HStack(spacing: 5) {
                         ForEach(QuickLaunchBindings.rows[row], id: \.self) { key in
                             keycapButton(for: key, compact: isFunctionRow)
                         }
                     }
-                    .padding(.horizontal, isFunctionRow ? 0 : CGFloat(row - 1) * 16)
+                    .padding(.horizontal, isFunctionRow ? 0 : (isSpaceRow ? 140 : CGFloat(row - 1) * 16))
                 }
             }
         }
         .padding(.vertical, 10)
         .onAppear {
             QuickLaunchBindings.migrate()
+            QuickLaunchBindings.migrateLauncherDefaults()
             bindings = QuickLaunchBindings.load()
         }
         .onChange(of: editingKey) { _, next in
@@ -1228,32 +1263,52 @@ private struct QuickLaunchKeycapButton: View {
     let compact: Bool
     let action: () -> Void
 
+    @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var shortcutDisplay: String {
+        if key == "Space", replaceSpotlight, binding?.target == "commandPalette" {
+            return "⌘Space"
+        }
+        return "⌥" + key
+    }
 
     var body: some View {
         Button(action: action) {
             Group {
                 if let binding {
-                    VStack(spacing: compact ? 3 : 5) {
-                        keyBindingIcon(binding, size: compact ? 22 : 30)
-                        if !compact {
-                            Text("⌥" + key)
-                                .font(.system(size: 9, weight: .medium))
+                    if key == "Space" {
+                        HStack(spacing: 8) {
+                            keyBindingIcon(binding, size: 22)
+                            Text(shortcutDisplay)
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                            Text(binding.displayTitle)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
                         }
-                        Text(binding.displayTitle)
-                            .font(.system(size: compact ? 8.5 : 9.5, weight: .medium))
-                            .lineLimit(1)
+                    } else {
+                        VStack(spacing: compact ? 3 : 5) {
+                            keyBindingIcon(binding, size: compact ? 22 : 30)
+                            if !compact {
+                                Text(shortcutDisplay)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(binding.displayTitle)
+                                .font(.system(size: compact ? 8.5 : 9.5, weight: .medium))
+                                .lineLimit(1)
+                        }
                     }
                 } else {
                     Text(key)
-                        .font(.system(size: compact ? 13 : 18, weight: .semibold))
+                        .font(.system(size: compact ? 13 : (key == "Space" ? 14 : 18), weight: .semibold))
                         .foregroundStyle(.primary)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: compact ? 60 : 76)
+            .frame(height: compact ? 60 : (key == "Space" ? 48 : 76))
             .background(
                 binding == nil
                     ? Color.primary.opacity(hovered ? 0.065 : 0.03)

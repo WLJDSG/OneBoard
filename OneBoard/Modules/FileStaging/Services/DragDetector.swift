@@ -9,6 +9,7 @@ final class DragDetector {
     private var pollTimer: Timer?
     private var isDragConfirmed: Bool = false  // 当前拖拽已确认是文件拖拽
     private var didNotifyCurrentDrag = false
+    private var wasMouseDown = false
 
     private var idlePasteboardChangeCount: Int
     private let pasteboard: NSPasteboard
@@ -43,12 +44,17 @@ final class DragDetector {
 
     private func startPolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
             guard let self else { return }
-            guard self.isLeftMouseButtonDown else {
-                self.finishCurrentDrag()
+            let mouseDown = self.isLeftMouseButtonDown
+            if !mouseDown {
+                if self.wasMouseDown {
+                    self.wasMouseDown = false
+                    self.finishCurrentDrag()
+                }
                 return
             }
+            self.wasMouseDown = true
             guard self.isDraggingSupportedContent else {
                 return
             }

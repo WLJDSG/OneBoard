@@ -24,19 +24,6 @@ struct MacStatusSettingsView: View {
                         SettingsPickerOption("memory", L10n.tr("内存使用率")),
                     ]
                 )
-                HStack {
-                    Text(L10n.tr("菜单栏预览"))
-                    Spacer()
-                    Image(nsImage: previewImage)
-                        .renderingMode(.template)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                        .opacity(showInMenuBar ? 1 : 0.4)
-                        .id(mode)
-                        .transition(reduceMotion ? .identity : .opacity)
-                }
                 .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: mode)
                 .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: showInMenuBar)
             }
@@ -86,17 +73,6 @@ struct MacStatusSettingsView: View {
         }
         .sheet(isPresented: $showingShortcutsGuide) {
             DeviceBatteryShortcutsGuideSheet()
-        }
-    }
-
-    private var previewImage: NSImage {
-        switch mode {
-        case "cpu":
-            return MenuBarManager.macStatusMetricImage(symbolName: "cpu", text: "24%", reservedTemplate: "100%")
-        case "memory":
-            return MenuBarManager.macStatusMetricImage(symbolName: "memorychip", text: "58%", reservedTemplate: "100%")
-        default:
-            return MenuBarManager.networkImage(upload: 128_000, download: 2_400_000)
         }
     }
 }

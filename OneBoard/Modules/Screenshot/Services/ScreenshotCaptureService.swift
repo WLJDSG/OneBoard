@@ -65,7 +65,7 @@ final class ScreenshotCaptureService: NSObject {
                     let overlayView = ScreenshotOverlayContentView(
                         screenshot: capture.image,
                         eventManager: eventManager,
-                        windowTargets: ScreenshotWindowCandidate.localTargets(windowFrames, screenFrame: capture.plan.screenFrame),
+                        windowTargets: ScreenshotWindowCandidate.localTargets(windowFrames, screenFrame: capture.plan.screenFrame, includeScreenFallback: true),
                         toolbarVisibleFrame: capture.screen.visibleFrame.offsetBy(dx: -capture.plan.screenFrame.minX, dy: -capture.plan.screenFrame.minY)
                     )
                     overlayView.onPointerRefresh = { [weak self] in self?.refreshPointer() }
@@ -90,7 +90,7 @@ final class ScreenshotCaptureService: NSObject {
                         backing: .buffered,
                         defer: false
                     )
-                    window.level = .screenSaver
+                    window.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
                     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
                     window.isOpaque = true
                     window.backgroundColor = .black
@@ -111,7 +111,7 @@ final class ScreenshotCaptureService: NSObject {
                     return event
                 }
                 let mouseLocation = NSEvent.mouseLocation
-                let activeWindow = self.overlayWindows.first { $0.frame.contains(mouseLocation) }
+                let activeWindow = self.overlayWindows.first { ScreenshotWindowCandidate.containsInclusive($0.frame, point: mouseLocation) }
                     ?? self.overlayWindows.first
                 NSApp.activate(ignoringOtherApps: true)
                 activeWindow?.makeKeyAndOrderFront(nil)
@@ -133,9 +133,14 @@ final class ScreenshotCaptureService: NSObject {
         let views = windows.compactMap { $0.contentView as? ScreenshotOverlayContentView }
         let isDragging = views.contains { $0.isPointerPressed }
         let hasSelection = views.contains { $0.hasCompletedSelection }
+        let anyActiveOrSelected = isDragging || hasSelection
         for window in windows {
             guard let view = window.contentView as? ScreenshotOverlayContentView else { continue }
-            if window.frame.contains(point) && !hasSelection {
+            if view.suppressesHint != anyActiveOrSelected {
+                view.suppressesHint = anyActiveOrSelected
+                view.needsDisplay = true
+            }
+            if ScreenshotWindowCandidate.containsInclusive(window.frame, point: point) && !hasSelection {
                 view.updatePointer(at: view.convert(window.convertPoint(fromScreen: point), from: nil), allowsHover: !isDragging)
                 if !isDragging && !window.isKeyWindow { window.makeKey(); window.makeFirstResponder(view) }
             } else {

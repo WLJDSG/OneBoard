@@ -36,4 +36,10 @@ final class MacStatusTests: XCTestCase {
         XCTAssertTrue((0...1).contains(model.cpu))
         XCTAssertTrue((0...1).contains(model.memory))
     }
+
+    func testEnclosingAppBundleExtractionResolvesHelperSubprocesses() {
+        let helperPath = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+        XCTAssertEqual(MacStatusModel.enclosingAppBundleURL(fromExecutablePath: helperPath)?.path, "/Applications/Google Chrome.app")
+        XCTAssertNil(MacStatusModel.enclosingAppBundleURL(fromExecutablePath: "/usr/libexec/nsurlsessiond"))
+    }
 }

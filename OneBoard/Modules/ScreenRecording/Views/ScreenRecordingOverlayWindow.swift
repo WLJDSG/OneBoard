@@ -86,30 +86,42 @@ final class ScreenRecordingOverlayController {
         }
     }
 
-    static func visibleWindowCandidates(on screen: NSScreen, excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> [RecordingWindowCandidate] {
+    static func visibleWindowCandidates(on screen: NSScreen, excludingWindowIDs: Set<CGWindowID> = []) -> [RecordingWindowCandidate] {
         guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
+            return [RecordingWindowCandidate(windowID: 0, frame: screen.frame)]
         }
+        let dockPIDs = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
+        let screenFrames = NSScreen.screens.map(\.frame)
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
         var result: [RecordingWindowCandidate] = []
         for info in rawList {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != excludingPID else { continue }
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+            if let pid = info[kCGWindowOwnerPID as String] as? pid_t, dockPIDs.contains(pid) { continue }
+            let wid = (info[kCGWindowNumber as String] as? CGWindowID) ?? 0
+            if wid != 0 && excludingWindowIDs.contains(wid) { continue }
+            guard let layer = info[kCGWindowLayer as String] as? Int,
+                  layer >= 0, layer <= NSWindow.Level.screenSaver.rawValue else { continue }
+            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
             guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                   let cgRect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                  cgRect.width >= 60, cgRect.height >= 60 else { continue }
+                  cgRect.width >= 40, cgRect.height >= 40 else { continue }
             let appKitY = primaryMaxY - cgRect.maxY
             let appKitRect = CGRect(x: cgRect.minX, y: appKitY, width: cgRect.width, height: cgRect.height)
+            if (layer == NSWindow.Level.statusBar.rawValue || layer == NSWindow.Level.mainMenu.rawValue),
+               screenFrames.contains(where: { appKitRect.maxY >= $0.maxY - 1 && appKitRect.minY >= $0.maxY - 64 }) {
+                continue
+            }
             let clipped = appKitRect.intersection(screen.frame)
-            guard !clipped.isNull, clipped.width >= 60, clipped.height >= 60 else { continue }
-            let wid = (info[kCGWindowNumber as String] as? CGWindowID) ?? 0
+            guard !clipped.isNull, clipped.width >= 40, clipped.height >= 40 else { continue }
             result.append(RecordingWindowCandidate(windowID: wid, frame: clipped))
+        }
+        if result.last?.frame != screen.frame {
+            result.append(RecordingWindowCandidate(windowID: 0, frame: screen.frame))
         }
         return result
     }
 
     static func hitWindowCandidate(at globalPoint: CGPoint, in candidates: [RecordingWindowCandidate]) -> RecordingWindowCandidate? {
-        candidates.first { $0.frame.contains(globalPoint) }
+        candidates.first { ScreenshotWindowCandidate.containsInclusive($0.frame, point: globalPoint) }
     }
 
     func beginSelection() {
@@ -129,7 +141,7 @@ final class ScreenRecordingOverlayController {
             backing: .buffered,
             defer: false
         )
-        panel.level = .screenSaver
+        panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -217,7 +229,7 @@ final class ScreenRecordingOverlayController {
             backing: .buffered,
             defer: false
         )
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.backgroundColor = .clear
         panel.isOpaque = false

@@ -268,7 +268,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             layers: [],
             mediaType: .recording,
             durationSeconds: max(0, durationSeconds),
-            videoPath: videoURL.path
+            videoPath: localCopyURL.path
         )
 
         let encoder = JSONEncoder()

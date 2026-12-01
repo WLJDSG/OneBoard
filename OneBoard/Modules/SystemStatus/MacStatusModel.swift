@@ -1,13 +1,47 @@
 import AppKit
 import IOKit.ps
 import Darwin
+import SystemConfiguration
 
-struct AppNetworkUsage: Identifiable {
+struct AppNetworkUsage: Identifiable, Equatable {
     let id: String
     let name: String
+    let appURL: URL?
     let received: UInt64
     let sent: UInt64
+    let downloadRate: Double
+    let uploadRate: Double
+    let isSystemService: Bool
+
     var total: UInt64 { received + sent }
+    var totalRate: Double { downloadRate + uploadRate }
+
+    init(
+        id: String,
+        name: String,
+        appURL: URL? = nil,
+        received: UInt64,
+        sent: UInt64,
+        downloadRate: Double = 0,
+        uploadRate: Double = 0,
+        isSystemService: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.appURL = appURL
+        self.received = received
+        self.sent = sent
+        self.downloadRate = downloadRate
+        self.uploadRate = uploadRate
+        self.isSystemService = isSystemService
+    }
+}
+
+struct ResolvedNetworkApp: Sendable, Equatable {
+    let id: String
+    let name: String
+    let appURL: URL?
+    let isSystemService: Bool
 }
 
 /// 可用容量包含系统预计可回收的空间；无可靠估算时保留真实空闲口径。
@@ -50,6 +84,8 @@ final class MacStatusModel: ObservableObject {
     @Published var history: [(Double, Double)] = []
     @Published var apps: [AppNetworkUsage] = []
     @Published var networkStatus = "正在采样"
+    @Published var networkInterfaceLabel = ""
+    @Published var localIPAddress: String?
     @Published var freeDisk: Int64 = 0
     @Published var totalDisk: Int64 = 0
     @Published var diskLabel = "空闲"
@@ -57,17 +93,24 @@ final class MacStatusModel: ObservableObject {
     private var ticks: [UInt64]?
     private var network: (UInt64, UInt64, Date)?
     private var baselines: [String: (UInt64, UInt64)] = [:]
+    private var previousAppTotals: [String: (received: UInt64, sent: UInt64)] = [:]
+    private var lastAppSampleDate: Date?
+    private var pidAppCache: [Int32: ResolvedNetworkApp] = [:]
+    private var interfaceTypeCache: [String: String] = [:]
     private var task: Task<Void, Never>?
     private var appUsageTask: Task<Void, Never>?
     private var samplingGeneration: UInt64 = 0
     private(set) var periodicObservations = 0
     var isSamplingAppUsage: Bool { appUsageTask != nil }
     private let appUsageProvider: @Sendable () async -> String
+    private let pidResolver: @Sendable (Int32) -> ResolvedNetworkApp
     private let samplingInterval: UInt64
     private let appSamplingEvery: Int
     init(appUsageProvider: @escaping @Sendable () async -> String = { await MacStatusModel.readAppUsage() },
+         pidResolver: @escaping @Sendable (Int32) -> ResolvedNetworkApp = { MacStatusModel.resolveApp(forPID: $0) },
          samplingInterval: TimeInterval = 1, appSamplingEvery: Int = 5) {
         self.appUsageProvider = appUsageProvider
+        self.pidResolver = pidResolver
         self.samplingInterval = UInt64(max(0.01, samplingInterval) * 1_000_000_000)
         self.appSamplingEvery = max(1, appSamplingEvery)
         sample()
@@ -148,16 +191,38 @@ final class MacStatusModel: ObservableObject {
         let networkResult = getifaddrs(&addresses)
         if networkResult == 0 {
             var incoming: UInt64 = 0; var outgoing: UInt64 = 0
+            var activeIPv4: (name: String, ip: String)?
             var pointer = addresses
             while let item = pointer {
                 let value = item.pointee
-                if value.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), String(cString: value.ifa_name).hasPrefix("en"), let data = value.ifa_data {
+                let ifName = String(cString: value.ifa_name)
+                if value.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), ifName.hasPrefix("en"), let data = value.ifa_data {
                     let counters = data.assumingMemoryBound(to: if_data.self).pointee
                     incoming += UInt64(counters.ifi_ibytes); outgoing += UInt64(counters.ifi_obytes)
+                } else if value.ifa_addr?.pointee.sa_family == UInt8(AF_INET),
+                          ifName.hasPrefix("en"),
+                          (Int32(value.ifa_flags) & IFF_UP) != 0,
+                          (Int32(value.ifa_flags) & IFF_LOOPBACK) == 0,
+                          let addr = value.ifa_addr {
+                    var addrIn = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                    var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    if inet_ntop(AF_INET, &addrIn, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil {
+                        let ip = String(cString: buffer)
+                        if activeIPv4 == nil || ifName == "en0" {
+                            activeIPv4 = (ifName, ip)
+                        }
+                    }
                 }
                 pointer = value.ifa_next
             }
             freeifaddrs(addresses)
+            if let activeIPv4 {
+                networkInterfaceLabel = interfaceDisplayLabel(forBSDName: activeIPv4.name)
+                localIPAddress = activeIPv4.ip
+            } else {
+                networkInterfaceLabel = ""
+                localIPAddress = nil
+            }
             let now = Date()
             if let (oldIn, oldOut, date) = network {
                 let elapsed = max(0.1, now.timeIntervalSince(date))
@@ -202,16 +267,135 @@ final class MacStatusModel: ObservableObject {
         }
     }
     private func publishAppUsage(_ output: String) {
-        var values: [AppNetworkUsage] = []
+        let now = Date()
+        let elapsed = lastAppSampleDate.map { max(0.5, now.timeIntervalSince($0)) }
+
+        struct AggregatedBucket {
+            let resolved: ResolvedNetworkApp
+            var received: UInt64 = 0
+            var sent: UInt64 = 0
+        }
+
+        var buckets: [String: AggregatedBucket] = [:]
         for line in output.split(separator: "\n") {
             let fields = line.split(separator: ",", omittingEmptySubsequences: false)
             guard fields.count >= 3, let received = UInt64(fields[1]), let sent = UInt64(fields[2]) else { continue }
-            let id = String(fields[0]); let old = baselines[id] ?? (received, sent)
-            baselines[id] = old
-            let name = id.split(separator: ".").dropLast().joined(separator: ".")
-            values.append(AppNetworkUsage(id: id, name: name, received: received >= old.0 ? received - old.0 : 0, sent: sent >= old.1 ? sent - old.1 : 0))
+            let rawID = String(fields[0])
+            let old = baselines[rawID] ?? (received, sent)
+            baselines[rawID] = old
+            let deltaReceived = received >= old.0 ? received - old.0 : 0
+            let deltaSent = sent >= old.1 ? sent - old.1 : 0
+
+            let resolved: ResolvedNetworkApp
+            if let pid = rawID.split(separator: ".").last.flatMap({ Int32($0) }) {
+                if let cached = pidAppCache[pid] {
+                    resolved = cached
+                } else {
+                    let computed = pidResolver(pid)
+                    if pidAppCache.count > 512 { pidAppCache.removeAll(keepingCapacity: true) }
+                    pidAppCache[pid] = computed
+                    resolved = computed
+                }
+            } else {
+                let name = rawID.split(separator: ".").dropLast().joined(separator: ".")
+                resolved = ResolvedNetworkApp(id: rawID, name: name.isEmpty ? rawID : name, appURL: nil, isSystemService: true)
+            }
+
+            var bucket = buckets[resolved.id] ?? AggregatedBucket(resolved: resolved)
+            bucket.received &+= deltaReceived
+            bucket.sent &+= deltaSent
+            buckets[resolved.id] = bucket
         }
-        apps = values.filter { $0.total > 0 }.sorted { $0.total > $1.total }
-        networkStatus = output.isEmpty ? "应用用量暂不可用" : "本次采样累计 · 每 5 秒更新"
+
+        var nextTotals: [String: (received: UInt64, sent: UInt64)] = [:]
+        var values: [AppNetworkUsage] = []
+        for (id, bucket) in buckets {
+            nextTotals[id] = (bucket.received, bucket.sent)
+            let dlRate: Double
+            let ulRate: Double
+            if let elapsed, let prev = previousAppTotals[id] {
+                dlRate = Double(bucket.received >= prev.received ? bucket.received - prev.received : 0) / elapsed
+                ulRate = Double(bucket.sent >= prev.sent ? bucket.sent - prev.sent : 0) / elapsed
+            } else {
+                dlRate = 0
+                ulRate = 0
+            }
+            values.append(AppNetworkUsage(
+                id: id,
+                name: bucket.resolved.name,
+                appURL: bucket.resolved.appURL,
+                received: bucket.received,
+                sent: bucket.sent,
+                downloadRate: dlRate,
+                uploadRate: ulRate,
+                isSystemService: bucket.resolved.isSystemService
+            ))
+        }
+        previousAppTotals = nextTotals
+        lastAppSampleDate = now
+        apps = values.filter { $0.total > 0 || $0.totalRate > 0 }
+            .sorted { $0.total > $1.total }
+        networkStatus = output.isEmpty ? "应用用量暂不可用" : "按应用归并 · 每 5 秒更新"
+    }
+
+    private func interfaceDisplayLabel(forBSDName bsdName: String) -> String {
+        if let cached = interfaceTypeCache[bsdName] { return cached }
+        if interfaceTypeCache.isEmpty,
+           let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] {
+            for iface in interfaces {
+                if let name = SCNetworkInterfaceGetBSDName(iface) as String?,
+                   let type = SCNetworkInterfaceGetInterfaceType(iface) as String? {
+                    if type == (kSCNetworkInterfaceTypeIEEE80211 as String) {
+                        interfaceTypeCache[name] = "Wi-Fi"
+                    } else if type == (kSCNetworkInterfaceTypeEthernet as String) {
+                        interfaceTypeCache[name] = "有线"
+                    }
+                }
+            }
+        }
+        return interfaceTypeCache[bsdName] ?? (bsdName == "en0" ? "Wi-Fi" : "有线")
+    }
+
+    nonisolated static func resolveApp(forPID pid: Int32) -> ResolvedNetworkApp {
+        var current = pid
+        for _ in 0..<6 {
+            guard current > 1 else { break }
+            if let path = executablePath(forPID: current),
+               let appURL = enclosingAppBundleURL(fromExecutablePath: path) {
+                return resolvedApp(fromAppURL: appURL)
+            }
+            var bsdInfo = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+            let read = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &bsdInfo, size)
+            guard read == size, Int32(bsdInfo.pbi_ppid) != current else { break }
+            current = Int32(bsdInfo.pbi_ppid)
+        }
+        return ResolvedNetworkApp(id: "system.services", name: "系统服务", appURL: nil, isSystemService: true)
+    }
+
+    nonisolated static func enclosingAppBundleURL(fromExecutablePath path: String) -> URL? {
+        let components = (path as NSString).pathComponents
+        for idx in components.indices {
+            if components[idx].hasSuffix(".app") {
+                let appPath = NSString.path(withComponents: Array(components[...idx]))
+                return URL(fileURLWithPath: appPath)
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func executablePath(forPID pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    nonisolated private static func resolvedApp(fromAppURL appURL: URL) -> ResolvedNetworkApp {
+        let bundle = Bundle(url: appURL)
+        let id = bundle?.bundleIdentifier ?? appURL.path
+        let rawName = FileManager.default.displayName(atPath: appURL.path)
+        let name = rawName.hasSuffix(".app") ? String(rawName.dropLast(4)) : rawName
+        return ResolvedNetworkApp(id: id, name: name, appURL: appURL, isSystemService: false)
     }
 }

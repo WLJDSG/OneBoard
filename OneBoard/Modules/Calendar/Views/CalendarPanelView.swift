@@ -53,13 +53,41 @@ private enum ScheduleComposeKind {
     case todo
 }
 
+@MainActor
+private final class CalendarVerticalScrollDriver: ObservableObject {
+    @Published var offsetY: CGFloat = 0
+}
+
+private struct CalendarVerticalMonthViewport<PageContent: View>: View {
+    @ObservedObject var driver: CalendarVerticalScrollDriver
+    let pageHeight: CGFloat
+    let width: CGFloat
+    let prevPage: PageContent
+    let currentPage: PageContent
+    let nextPage: PageContent
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            prevPage
+                .offset(y: -pageHeight + driver.offsetY)
+            currentPage
+                .offset(y: driver.offsetY)
+            nextPage
+                .offset(y: pageHeight + driver.offsetY)
+        }
+        .frame(width: width, height: pageHeight, alignment: .top)
+    }
+}
+
 struct CalendarPanelView: View {
     @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
     @AppStorage("calendar.countdowns") private var countdownData = Data()
     @State private var month = Date()
     @State private var selected = Date()
     @State private var composeKind: ScheduleComposeKind = .todo
-    @State private var monthTransitionDirection: Int = 1
+    @State private var scrollDriver = CalendarVerticalScrollDriver()
+    @State private var monthViewportHeight: CGFloat = 372
+    @State private var isAnimatingMonthSlide = false
     @State private var deletingSystemEvent: AppleCalendarEventItem?
     @State private var selectedGroupKey: String? = nil
     @ObservedObject private var card = CalendarPanelWindowManager.shared.card
@@ -86,7 +114,8 @@ struct CalendarPanelView: View {
         let dayItems = fullSnapshot.items(on: selected)
         let groups = TodoListGroupSummary.extract(from: dayItems + fullSnapshot.unscheduled)
         let activeGroupKey = groups.contains(where: { $0.key == selectedGroupKey }) ? selectedGroupKey : nil
-        let monthDays = grid.days(containing: month)
+        let prevMonth = grid.calendar.date(byAdding: .month, value: -1, to: month) ?? month
+        let nextMonth = grid.calendar.date(byAdding: .month, value: 1, to: month) ?? month
         HStack(spacing: 0) {
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
@@ -96,7 +125,7 @@ struct CalendarPanelView: View {
                         FeaturePanelIconButton(icon: "chevron.right", title: L10n.tr("下个月")) { move(1) }
                     }
                     Button {
-                        monthTransitionDirection = 0
+                        scrollDriver.offsetY = 0
                         withAnimation(.easeInOut(duration: 0.2)) { month = Date(); selected = Date() }
                     } label: { Label(L10n.tr("今天"), systemImage: "calendar.badge.clock") }.buttonStyle(SettingsActionStyle())
                     Spacer(minLength: 0)
@@ -110,25 +139,43 @@ struct CalendarPanelView: View {
                 }.font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(height: 30)
                 Divider()
                 GeometryReader { geometry in
-                    VStack(spacing: 0) {
-                        ForEach(0..<6, id: \.self) { row in
-                            HStack(spacing: 3) {
-                                Text("\(grid.calendar.component(.weekOfYear, from: monthDays[row * 7].date))")
-                                    .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 22)
-                                ForEach(Array(monthDays[(row * 7)..<(row * 7 + 7)])) { day in
-                                    dayCell(day, count: fullSnapshot.items(on: day.date).count).frame(maxWidth: .infinity)
-                                }
-                            }.frame(height: geometry.size.height / 6)
-                        }
+                    let pageHeight = max(1, geometry.size.height)
+                    CalendarVerticalMonthViewport(
+                        driver: scrollDriver,
+                        pageHeight: pageHeight,
+                        width: geometry.size.width,
+                        prevPage: monthGridPage(for: prevMonth, snapshot: fullSnapshot, size: geometry.size).drawingGroup(opaque: false),
+                        currentPage: monthGridPage(for: month, snapshot: fullSnapshot, size: geometry.size).drawingGroup(opaque: false),
+                        nextPage: monthGridPage(for: nextMonth, snapshot: fullSnapshot, size: geometry.size).drawingGroup(opaque: false)
+                    )
+                    .onAppear { monthViewportHeight = pageHeight }
+                    .onChange(of: geometry.size.height) { _, newHeight in
+                        monthViewportHeight = max(1, newHeight)
                     }
                 }
-                .id(month)
-                .transition(.asymmetric(
-                    insertion: .move(edge: monthTransitionDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                    removal: .move(edge: monthTransitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
-                ))
+                .clipped()
             }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14).frame(minWidth: 530, maxWidth: .infinity)
-                .background(CalendarMonthScrollView(onMove: move))
+                .background(
+                    CalendarMonthScrollView(
+                        onMove: move,
+                        onDragChanged: { offset in
+                            isAnimatingMonthSlide = false
+                            scrollDriver.offsetY = offset
+                        },
+                        onDragEnded: { offset in
+                            let threshold = max(44, monthViewportHeight * 0.14)
+                            if offset <= -threshold {
+                                animateVerticalSlide(direction: 1)
+                            } else if offset >= threshold {
+                                animateVerticalSlide(direction: -1)
+                            } else {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                    scrollDriver.offsetY = 0
+                                }
+                            }
+                        }
+                    )
+                )
             Divider().padding(.vertical, 16)
             sidebar(snapshot: fullSnapshot, groups: groups, activeGroupKey: activeGroupKey).frame(width: 320).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
         }
@@ -209,8 +256,7 @@ struct CalendarPanelView: View {
         return Button {
             selected = day.date
             if !day.isInDisplayedMonth {
-                monthTransitionDirection = day.date > month ? 1 : -1
-                withAnimation(.easeInOut(duration: 0.2)) { month = day.date }
+                move(day.date > month ? 1 : -1)
             }
         } label: {
             VStack(spacing: 1) {
@@ -525,11 +571,46 @@ struct CalendarPanelView: View {
         }
         return result.sorted { $0.date < $1.date }
     }
+    private func monthGridPage(for targetMonth: Date, snapshot: CalendarTodoSnapshot, size: CGSize) -> some View {
+        let days = grid.days(containing: targetMonth)
+        return VStack(spacing: 0) {
+            ForEach(0..<6, id: \.self) { row in
+                HStack(spacing: 3) {
+                    Text("\(grid.calendar.component(.weekOfYear, from: days[row * 7].date))")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 22)
+                    ForEach(Array(days[(row * 7)..<(row * 7 + 7)])) { day in
+                        dayCell(day, count: snapshot.items(on: day.date).count).frame(maxWidth: .infinity)
+                    }
+                }.frame(height: size.height / 6)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
     private func move(_ offset: Int) {
-        let first = Calendar.current.dateInterval(of: .month, for: month)!.start
-        let next = Calendar.current.date(byAdding: .month, value: offset, to: first)!
-        monthTransitionDirection = offset
-        withAnimation(.easeInOut(duration: 0.2)) { month = next }
+        guard offset != 0 else { return }
+        animateVerticalSlide(direction: offset > 0 ? 1 : -1)
+    }
+
+    private func animateVerticalSlide(direction: Int) {
+        let first = grid.calendar.dateInterval(of: .month, for: month)?.start ?? month
+        let targetMonth = grid.calendar.date(byAdding: .month, value: direction, to: first) ?? month
+        let targetOffset = direction > 0 ? -monthViewportHeight : monthViewportHeight
+        isAnimatingMonthSlide = true
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.90)) {
+            scrollDriver.offsetY = targetOffset
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 230_000_000)
+            guard isAnimatingMonthSlide else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                month = targetMonth
+                scrollDriver.offsetY = 0
+                isAnimatingMonthSlide = false
+            }
+        }
     }
     private func save(_ items: [CalendarCountdown]) { countdownData = (try? JSONEncoder().encode(items)) ?? Data() }
 }

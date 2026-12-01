@@ -63,6 +63,9 @@ final class DatabaseManager {
         migrator.registerMigration(V11_AddTodoListMetadata.identifier) { db in
             try V11_AddTodoListMetadata.migrate(db)
         }
+        migrator.registerMigration("v12_launcher_state") { db in
+            try LauncherStore.migrate(db)
+        }
         try migrator.migrate(queue)
         try secureDatabaseFiles(at: dbPath)
         self.dbQueue = queue

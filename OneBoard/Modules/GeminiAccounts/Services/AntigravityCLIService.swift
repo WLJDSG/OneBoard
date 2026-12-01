@@ -127,6 +127,7 @@ protocol AntigravityCLIProviding: Sendable {
     func locateBinary() -> String?
     func installCLI() async throws -> String
     func fetchUsage(homeDirectory: String?) async throws -> AntigravityQuotaSnapshot
+    func fetchUsage(homeDirectory: String?, expectedEmail: String?) async throws -> AntigravityQuotaSnapshot
     func loginWithBrowser(
         homeDirectory: String?,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
@@ -135,6 +136,13 @@ protocol AntigravityCLIProviding: Sendable {
         homeDirectory: String?,
         clearKeychainBeforeLogin: Bool,
         expectedEmail: String?,
+        onAuthorizationURL: @escaping @Sendable (URL) -> Void
+    ) async throws -> AntigravityQuotaSnapshot
+    func loginWithBrowser(
+        homeDirectory: String?,
+        clearKeychainBeforeLogin: Bool,
+        expectedEmail: String?,
+        restoreOriginalKeychainAfterSuccess: Bool,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot
     func submitAuthorizationCode(_ code: String)
@@ -152,6 +160,10 @@ extension AntigravityCLIProviding {
         try await fetchUsage(homeDirectory: nil)
     }
 
+    func fetchUsage(homeDirectory: String?, expectedEmail: String?) async throws -> AntigravityQuotaSnapshot {
+        try await fetchUsage(homeDirectory: homeDirectory)
+    }
+
     func loginWithBrowser(
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot {
@@ -165,6 +177,21 @@ extension AntigravityCLIProviding {
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot {
         try await loginWithBrowser(homeDirectory: homeDirectory, onAuthorizationURL: onAuthorizationURL)
+    }
+
+    func loginWithBrowser(
+        homeDirectory: String?,
+        clearKeychainBeforeLogin: Bool,
+        expectedEmail: String?,
+        restoreOriginalKeychainAfterSuccess: Bool,
+        onAuthorizationURL: @escaping @Sendable (URL) -> Void
+    ) async throws -> AntigravityQuotaSnapshot {
+        try await loginWithBrowser(
+            homeDirectory: homeDirectory,
+            clearKeychainBeforeLogin: clearKeychainBeforeLogin,
+            expectedEmail: expectedEmail,
+            onAuthorizationURL: onAuthorizationURL
+        )
     }
 
     func captureCurrentTokenIntoAccount(homeDirectory: String) throws {}
@@ -319,7 +346,8 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     private let fileManager: FileManager
     private let extraSearchPaths: [String]
     private let keychainTokens: AntigravityKeychainTokenStoring
-    private let executionGate = AntigravityCLIExecutionGate()
+    private let executionGate: AntigravityCLIExecutionGate
+    private let usageRunner: (@Sendable (_ binaryPath: String, _ homeDirectory: String?, _ terminateOnAuthPrompt: Bool) async throws -> UsageCommandResult)?
     private let lock = NSLock()
     private var activeLoginSession: ActiveLoginSession?
 
@@ -364,11 +392,15 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         fileManager: FileManager = .default,
         extraSearchPaths: [String] = [],
         keychainTokens: AntigravityKeychainTokenStoring = AntigravityKeychainTokenStore(),
+        executionGate: AntigravityCLIExecutionGate = .shared,
+        usageRunner: (@Sendable (_ binaryPath: String, _ homeDirectory: String?, _ terminateOnAuthPrompt: Bool) async throws -> UsageCommandResult)? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.fileManager = fileManager
         self.extraSearchPaths = extraSearchPaths
         self.keychainTokens = keychainTokens
+        self.executionGate = executionGate
+        self.usageRunner = usageRunner
         self.now = now
     }
 
@@ -411,9 +443,16 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     }
 
     func fetchUsage(homeDirectory: String? = nil) async throws -> AntigravityQuotaSnapshot {
+        try await fetchUsage(homeDirectory: homeDirectory, expectedEmail: nil)
+    }
+
+    func fetchUsage(homeDirectory: String? = nil, expectedEmail: String? = nil) async throws -> AntigravityQuotaSnapshot {
         guard let binaryPath = locateBinary() else {
             throw AntigravityCLIError.notInstalled
         }
+        let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedExpected = (expected?.isEmpty == false) ? expected : nil
+
         // 钥匙串 token 是全局单例：覆写→查询→回读→还原必须串行，否则并发查询会串号。
         return try await executionGate.withLock { [self] in
             // 自动刷新只允许读取已有登录态；没有凭据时必须直接失败，不能启动 agy 的登录流程。
@@ -424,6 +463,13 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             var appliedAccountToken: String?
             if let homeDirectory, !homeDirectory.isEmpty {
                 appliedAccountToken = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager)
+            }
+            if let appliedAccountToken,
+               let normalizedExpected,
+               let storedEmail = keychainTokens.email(from: appliedAccountToken),
+               storedEmail.caseInsensitiveCompare(normalizedExpected) != .orderedSame {
+                // 账号专属 keychain-token 已被污染成其他账号时，绝不将其写入系统钥匙串，直接报错提示重新登录。
+                throw AntigravityCLIError.sessionAccountMismatch(expected: normalizedExpected, actual: storedEmail)
             }
             // 目标账号有自己的 token 时，覆写钥匙串让 CLI 以该账号身份查询。
             if let appliedAccountToken {
@@ -436,14 +482,19 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                 }
             }
 
-            let result = try await runUsageCommand(
-                binaryPath: binaryPath,
-                homeDirectory: homeDirectory,
-                timeout: 20,
-                terminateOnAuthPrompt: true,
-                onAuthorizationURL: nil,
-                registerLoginSession: false
-            )
+            let result: UsageCommandResult
+            if let usageRunner {
+                result = try await usageRunner(binaryPath, homeDirectory, true)
+            } else {
+                result = try await runUsageCommand(
+                    binaryPath: binaryPath,
+                    homeDirectory: homeDirectory,
+                    timeout: 20,
+                    terminateOnAuthPrompt: true,
+                    onAuthorizationURL: nil,
+                    registerLoginSession: false
+                )
+            }
             if result.authRequired {
                 throw AntigravityCLIError.authenticationRequired
             }
@@ -456,12 +507,22 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                 throw AntigravityCLIError.commandFailed(detail)
             }
 
-            // CLI 可能自动刷新 token 并写回钥匙串：回读后保存回该账号文件。
+            // CLI 可能自动刷新 token 并写回钥匙串：只有回读到的邮箱与目标账号一致时才回写专属文件，
+            // 防止并发桌面端切换导致把另一个账号的 token 覆写进当前账号目录。
+            let targetEmail = normalizedExpected ?? appliedAccountToken.flatMap { keychainTokens.email(from: $0) }
             var refreshedEmail: String?
             if appliedAccountToken != nil, let homeDirectory, !homeDirectory.isEmpty,
-               let refreshed = try? keychainTokens.currentToken() {
-                try? Self.writeKeychainToken(refreshed, homeDirectory: homeDirectory, fileManager: fileManager)
-                refreshedEmail = keychainTokens.email(from: refreshed)
+               let refreshed = try? keychainTokens.currentToken(),
+               let currentEmail = keychainTokens.email(from: refreshed) {
+                if let targetEmail {
+                    if currentEmail.caseInsensitiveCompare(targetEmail) == .orderedSame {
+                        try? Self.writeKeychainToken(refreshed, homeDirectory: homeDirectory, fileManager: fileManager)
+                        refreshedEmail = currentEmail
+                    }
+                } else {
+                    try? Self.writeKeychainToken(refreshed, homeDirectory: homeDirectory, fileManager: fileManager)
+                    refreshedEmail = currentEmail
+                }
             }
             var snapshot = try Self.parseUsageJSON(result.stdoutData, now: now())
             let email = refreshedEmail ?? readAuthenticatedEmail(homeDirectory: homeDirectory)
@@ -483,6 +544,8 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         try await loginWithBrowser(
             homeDirectory: homeDirectory,
             clearKeychainBeforeLogin: false,
+            expectedEmail: nil,
+            restoreOriginalKeychainAfterSuccess: false,
             onAuthorizationURL: onAuthorizationURL
         )
     }
@@ -491,6 +554,22 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         homeDirectory: String? = nil,
         clearKeychainBeforeLogin: Bool,
         expectedEmail: String? = nil,
+        onAuthorizationURL: @escaping @Sendable (URL) -> Void
+    ) async throws -> AntigravityQuotaSnapshot {
+        try await loginWithBrowser(
+            homeDirectory: homeDirectory,
+            clearKeychainBeforeLogin: clearKeychainBeforeLogin,
+            expectedEmail: expectedEmail,
+            restoreOriginalKeychainAfterSuccess: false,
+            onAuthorizationURL: onAuthorizationURL
+        )
+    }
+
+    func loginWithBrowser(
+        homeDirectory: String? = nil,
+        clearKeychainBeforeLogin: Bool,
+        expectedEmail: String? = nil,
+        restoreOriginalKeychainAfterSuccess: Bool = false,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
     ) async throws -> AntigravityQuotaSnapshot {
         guard let binaryPath = locateBinary() else {
@@ -505,19 +584,24 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             }
             var didSucceed = false
             defer {
-                if clearKeychainBeforeLogin, !didSucceed, let originalToken {
+                if clearKeychainBeforeLogin, (!didSucceed || restoreOriginalKeychainAfterSuccess), let originalToken {
                     try? keychainTokens.applyToken(originalToken)
                 }
             }
 
-            let result = try await runUsageCommand(
-                binaryPath: binaryPath,
-                homeDirectory: homeDirectory,
-                timeout: 90,
-                terminateOnAuthPrompt: false,
-                onAuthorizationURL: onAuthorizationURL,
-                registerLoginSession: true
-            )
+            let result: UsageCommandResult
+            if let usageRunner {
+                result = try await usageRunner(binaryPath, homeDirectory, false)
+            } else {
+                result = try await runUsageCommand(
+                    binaryPath: binaryPath,
+                    homeDirectory: homeDirectory,
+                    timeout: 90,
+                    terminateOnAuthPrompt: false,
+                    onAuthorizationURL: onAuthorizationURL,
+                    registerLoginSession: true
+                )
+            }
             if result.cancelled {
                 throw AntigravityCLIError.loginCancelled
             }
@@ -624,7 +708,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
 
     // MARK: - Subprocess Execution
 
-    private struct UsageCommandResult {
+    struct UsageCommandResult: Sendable {
         let exitCode: Int32
         let stdoutData: Data
         let stderrData: Data

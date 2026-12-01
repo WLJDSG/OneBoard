@@ -121,6 +121,28 @@ extension ScreenshotExperienceRegressionTests {
         XCTAssertEqual(appPanel.count, 1)
     }
 
+    func testInclusiveBoundsAndScreenFallbackCoverScreenEdgesAndEmptyDesktop() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        XCTAssertTrue(ScreenshotWindowCandidate.containsInclusive(screen, point: CGPoint(x: 1440, y: 900)))
+        XCTAssertTrue(ScreenshotWindowCandidate.containsInclusive(screen, point: CGPoint(x: 0, y: 0)))
+        XCTAssertFalse(ScreenshotWindowCandidate.containsInclusive(screen, point: CGPoint(x: 1441, y: 450)))
+
+        let targets = ScreenshotWindowCandidate.localTargets([], screenFrame: screen, includeScreenFallback: true)
+        XCTAssertEqual(targets.count, 1)
+        XCTAssertTrue(targets[0].isScreenFallback)
+        XCTAssertEqual(targets[0].rect, screen)
+
+        let launchpadInfo: [String: Any] = [
+            kCGWindowNumber as String: 99,
+            kCGWindowBounds as String: screen.dictionaryRepresentation,
+            kCGWindowLayer as String: NSWindow.Level.screenSaver.rawValue,
+            kCGWindowAlpha as String: 1.0
+        ]
+        let occludedTargets = ScreenshotWindowCandidate.targets(from: [launchpadInfo], primaryScreenHeight: screen.height, screenFrames: [screen])
+        XCTAssertEqual(occludedTargets.count, 1)
+        XCTAssertTrue(occludedTargets[0].blocksOcclusion)
+    }
+
     func testAppendPreservesEveryRowWithoutDuplicatingOverlap() throws {
         func frame(offset: Int) -> NSImage {
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 32, bitsPerPixel: 32)!

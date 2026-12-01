@@ -575,26 +575,39 @@ private struct RecordingPreviewPopupView: View {
     let record: ScreenshotHistoryRecord
     let videoURL: URL
     let onClose: () -> Void
+    @State private var savedToDesktop = false
+    @State private var copiedFile = false
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(Color.red).frame(width: 8, height: 8)
                     Text("\(L10n.tr("录屏预览")) · \(record.formattedDuration)")
                         .font(.system(size: 13, weight: .semibold))
                 }
                 Spacer()
-                Button(L10n.tr("保存到桌面")) {
+                Button(savedToDesktop ? L10n.tr("已保存到桌面") : L10n.tr("保存到桌面")) {
                     if let exported = ScreenshotHistoryStore.shared.exportRecordingToDesktop(for: record) {
+                        savedToDesktop = true
                         NSWorkspace.shared.activateFileViewerSelecting([exported])
                     }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button(copiedFile ? L10n.tr("已复制") : L10n.tr("复制文件")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([videoURL as NSURL])
+                    copiedFile = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedFile = false }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button(L10n.tr("在访达中显示")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([videoURL])
+                Button(L10n.tr("删除"), role: .destructive) {
+                    ScreenshotHistoryStore.shared.delete(id: record.id)
+                    onClose()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

@@ -42,6 +42,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         MouseScrollService.shared.start()
         HotkeyManager.registerAll()
+        LauncherCoordinator.shared.startIfNeeded()
         TodoServiceProvider.register()
         PasteboardMonitor.shared.start()
         setupPasteboardObserver()
@@ -78,6 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 MenuBarManager.shared.updateCalendarStatusItemVisibility()
                 MenuBarManager.shared.updateMacStatusItemVisibility()
                 QuickLaunchBindings.register()
+                LauncherCoordinator.shared.reloadFromSync()
                 TodoReminderService.shared.cancelDisabledTodoReminders()
                 await TodoListViewModel.shared.rescheduleActiveReminders()
             }

@@ -45,6 +45,30 @@ struct MainMenuPopoverView: View {
                 }
                 .onHover { if $0 { submenu.closeAll() } }
 
+                if LauncherCoordinator.shared.isCommandPaletteEnabled {
+                    PopoverActionRow(
+                        title: L10n.tr("快捷搜索"),
+                        icon: "magnifyingglass",
+                        detail: nil,
+                        shortcut: UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight) ? "⌘Space" : "⌥Space"
+                    ) {
+                        MenuBarManager.shared.openCommandPaletteFromPopover()
+                    }
+                    .onHover { if $0 { submenu.closeAll() } }
+                }
+
+                if LauncherCoordinator.shared.isLaunchpadEnabled {
+                    PopoverActionRow(
+                        title: L10n.tr("启动台"),
+                        icon: "square.grid.3x3.fill",
+                        detail: nil,
+                        shortcut: "⌥L"
+                    ) {
+                        MenuBarManager.shared.openLaunchpadFromPopover()
+                    }
+                    .onHover { if $0 { submenu.closeAll() } }
+                }
+
                 PopoverActionRow(
                     title: L10n.tr("网关切换"),
                     icon: "network",

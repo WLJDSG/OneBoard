@@ -128,4 +128,21 @@ final class LongScreenshotOverlayRegressionTests: XCTestCase {
         let shift = try XCTUnwrap(LongScreenshotStitcher.verticalShift(retinaFrame(offset: 0), retinaFrame(offset: 90)))
         XCTAssertEqual(shift, 45, accuracy: 1.5)
     }
+
+    func testDeferredSegmentComposeMatchesTotalPixelHeight() throws {
+        func cgFrame(height: Int) -> CGImage {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 320, bitsPerPixel: 32)!
+            return rep.cgImage!
+        }
+        let segs = [
+            LongCaptureSegment(image: cgFrame(height: 200), addedPixels: 200),
+            LongCaptureSegment(image: cgFrame(height: 200), addedPixels: 80),
+            LongCaptureSegment(image: cgFrame(height: 200), addedPixels: 90),
+        ]
+        let composed = try XCTUnwrap(LongScreenshotStitcher.compose(segments: segs, logicalWidth: 80))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(composed.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        XCTAssertEqual(bitmap.pixelsHigh, 370)
+    }
 }

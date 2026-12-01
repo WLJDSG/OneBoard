@@ -115,27 +115,39 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             return
         }
 
-        let hostingView = NSHostingView(rootView: MainMenuPopoverView())
-        hostingView.wantsLayer = true
-        hostingView.layer?.cornerRadius = InterfaceMetrics.panelRadius
-        hostingView.layer?.masksToBounds = true
-        let fittingSize = hostingView.fittingSize
-        let panelSize = CGSize(width: MainMenuPopoverLayout.size.width, height: max(280, fittingSize.height))
+        let panel: NSPanel
+        let panelSize: CGSize
+        if let existing = mainMenuPanel, let hostingView = existing.contentView as? NSHostingView<MainMenuPopoverView> {
+            hostingView.rootView = MainMenuPopoverView()
+            let fittingSize = hostingView.fittingSize
+            panelSize = CGSize(width: MainMenuPopoverLayout.size.width, height: max(280, fittingSize.height))
+            existing.setContentSize(panelSize)
+            panel = existing
+        } else {
+            let hostingView = NSHostingView(rootView: MainMenuPopoverView())
+            hostingView.wantsLayer = true
+            hostingView.layer?.cornerRadius = InterfaceMetrics.panelRadius
+            hostingView.layer?.masksToBounds = true
+            let fittingSize = hostingView.fittingSize
+            panelSize = CGSize(width: MainMenuPopoverLayout.size.width, height: max(280, fittingSize.height))
 
-        let panel = ClipboardPanel(
-            contentRect: NSRect(origin: .zero, size: panelSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.contentView = hostingView
+            let created = ClipboardPanel(
+                contentRect: NSRect(origin: .zero, size: panelSize),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            created.level = .floating
+            created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            created.isFloatingPanel = true
+            created.hidesOnDeactivate = false
+            created.backgroundColor = .clear
+            created.isOpaque = false
+            created.hasShadow = true
+            created.contentView = hostingView
+            panel = created
+            mainMenuPanel = created
+        }
 
         if let anchor, let anchorWindow = anchor.window {
             let anchorRect = anchor.convert(anchor.bounds, to: nil)
@@ -150,26 +162,29 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        mainMenuPanel = panel
 
-        mainMenuAppDeactivateObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard self?.activeMenu == nil else { return }
-                self?.closeMainMenuPanel()
+        if mainMenuAppDeactivateObserver == nil {
+            mainMenuAppDeactivateObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard self?.activeMenu == nil else { return }
+                    self?.closeMainMenuPanel()
+                }
             }
         }
 
-        mainMenuGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, let panel = self.mainMenuPanel, panel.isVisible, self.activeMenu == nil else { return }
-                let mouse = NSEvent.mouseLocation
-                if !NSPointInRect(mouse, panel.frame),
-                   !MenuBarSubmenuCoordinator.shared.isMouseInsideAnyPanel(point: mouse) {
-                    self.closeMainMenuPanel()
+        if mainMenuGlobalMouseMonitor == nil {
+            mainMenuGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let panel = self.mainMenuPanel, panel.isVisible, self.activeMenu == nil else { return }
+                    let mouse = NSEvent.mouseLocation
+                    if !NSPointInRect(mouse, panel.frame),
+                       !MenuBarSubmenuCoordinator.shared.isMouseInsideAnyPanel(point: mouse) {
+                        self.closeMainMenuPanel()
+                    }
                 }
             }
         }
@@ -177,8 +192,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @MainActor func closeMainMenuPanel() {
         MenuBarSubmenuCoordinator.shared.closeAll()
-        mainMenuPanel?.close()
-        mainMenuPanel = nil
+        mainMenuPanel?.orderOut(nil)
         if let monitor = mainMenuGlobalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             mainMenuGlobalMouseMonitor = nil
@@ -194,6 +208,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func openTextToolsFromPopover() { closeMainMenuPanel(); openTextTools() }
     @MainActor func openNetworkCaptureFromPopover() { closeMainMenuPanel(); openNetworkCapture() }
     @MainActor func openGatewayFromPopover() { closeMainMenuPanel(); openGatewaySwitcher() }
+    @MainActor func openCommandPaletteFromPopover() { closeMainMenuPanel(); LauncherCoordinator.shared.openCommandPalette() }
+    @MainActor func openLaunchpadFromPopover() { closeMainMenuPanel(); LauncherCoordinator.shared.openLaunchpad() }
     @MainActor func openScreenshotHistoryFromPopover() { closeMainMenuPanel(); ScreenshotHistoryTimelineWindowManager.shared.show() }
     @MainActor func openScreenRecordingFromPopover() { closeMainMenuPanel(); ScreenRecordingOverlayController.shared.toggleOrStart() }
     @MainActor func openSettingsFromPopover() { closeMainMenuPanel(); openSettings() }
@@ -697,7 +713,20 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             "com.oneboard.mac.dev-LaunchAtLoginHelper"
             "com.oneboard.mac.dev2-LaunchAtLoginHelper"
         )
-        TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent PostEvent SystemPolicyAllFiles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder SystemPolicyRemovableVolumes SystemPolicyNetworkVolumes AppleEvents UserNotifications)
+        TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent PostEvent SystemPolicyAllFiles SystemPolicyAppBundles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder SystemPolicyRemovableVolumes SystemPolicyNetworkVolumes AppleEvents UserNotifications Microphone Camera Calendar Reminders)
+
+        # 恢复触控板四指/五指捏合系统原生手势
+        /usr/bin/defaults write com.apple.dock showLaunchpadGestureEnabled -bool true >/dev/null 2>&1
+        /usr/bin/defaults write com.apple.AppleMultitouchTrackpad TrackpadFourFingerPinchGesture -int 2 >/dev/null 2>&1
+        /usr/bin/defaults write com.apple.AppleMultitouchTrackpad TrackpadFiveFingerPinchGesture -int 2 >/dev/null 2>&1
+        /usr/bin/defaults write com.apple.driver.AppleBluetoothMultitouch.trackpad TrackpadFourFingerPinchGesture -int 2 >/dev/null 2>&1
+        /usr/bin/defaults write com.apple.driver.AppleBluetoothMultitouch.trackpad TrackpadFiveFingerPinchGesture -int 2 >/dev/null 2>&1
+        /usr/bin/defaults -currentHost write -g com.apple.trackpad.fourFingerPinchSwipeGesture -int 2 >/dev/null 2>&1
+        /usr/bin/defaults -currentHost write -g com.apple.trackpad.fiveFingerPinchSwipeGesture -int 2 >/dev/null 2>&1
+        if [ -x /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings ]; then
+            /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u >/dev/null 2>&1
+        fi
+        /usr/bin/killall Dock >/dev/null 2>&1
 
         # 每个 Codex 账号对应一个同服务名的通用密码项；限制循环次数避免异常状态下无限重试。
         for ((INDEX=0; INDEX<100; INDEX++)); do
@@ -834,34 +863,32 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     static func oneBoardMenuBarIcon() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            NSColor.black.setFill()
             NSColor.black.setStroke()
-
-            let topDiamond = CGMutablePath()
-            topDiamond.move(to: CGPoint(x: 5.75, y: 14.0))
-            topDiamond.addArc(tangent1End: CGPoint(x: 9.0, y: 15.8), tangent2End: CGPoint(x: 15.5, y: 12.2), radius: 1.0)
-            topDiamond.addArc(tangent1End: CGPoint(x: 15.5, y: 12.2), tangent2End: CGPoint(x: 9.0, y: 8.6), radius: 1.0)
-            topDiamond.addArc(tangent1End: CGPoint(x: 9.0, y: 8.6), tangent2End: CGPoint(x: 2.5, y: 12.2), radius: 1.0)
-            topDiamond.addArc(tangent1End: CGPoint(x: 2.5, y: 12.2), tangent2End: CGPoint(x: 9.0, y: 15.8), radius: 1.0)
-            topDiamond.closeSubpath()
-            ctx.addPath(topDiamond)
-            ctx.fillPath()
-
-            ctx.setLineWidth(1.45)
+            ctx.setLineWidth(1.4)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
 
+            // Lucide layers 风格：干净细腻的等距叠层线条
+            let topDiamond = CGMutablePath()
+            topDiamond.move(to: CGPoint(x: 9.0, y: 15.6))
+            topDiamond.addLine(to: CGPoint(x: 15.4, y: 12.2))
+            topDiamond.addLine(to: CGPoint(x: 9.0, y: 8.8))
+            topDiamond.addLine(to: CGPoint(x: 2.6, y: 12.2))
+            topDiamond.closeSubpath()
+            ctx.addPath(topDiamond)
+            ctx.strokePath()
+
             let midChevron = CGMutablePath()
-            midChevron.move(to: CGPoint(x: 2.8, y: 8.7))
-            midChevron.addLine(to: CGPoint(x: 9.0, y: 5.4))
-            midChevron.addLine(to: CGPoint(x: 15.2, y: 8.7))
+            midChevron.move(to: CGPoint(x: 2.6, y: 9.0))
+            midChevron.addLine(to: CGPoint(x: 9.0, y: 5.6))
+            midChevron.addLine(to: CGPoint(x: 15.4, y: 9.0))
             ctx.addPath(midChevron)
             ctx.strokePath()
 
             let bottomChevron = CGMutablePath()
-            bottomChevron.move(to: CGPoint(x: 2.8, y: 5.5))
-            bottomChevron.addLine(to: CGPoint(x: 9.0, y: 2.2))
-            bottomChevron.addLine(to: CGPoint(x: 15.2, y: 5.5))
+            bottomChevron.move(to: CGPoint(x: 2.6, y: 5.8))
+            bottomChevron.addLine(to: CGPoint(x: 9.0, y: 2.4))
+            bottomChevron.addLine(to: CGPoint(x: 15.4, y: 5.8))
             ctx.addPath(bottomChevron)
             ctx.strokePath()
             return true
@@ -873,30 +900,33 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     static func calendarIcon(for date: Date = Date()) -> NSImage {
         let dayText = "\(Calendar.current.component(.day, from: date))"
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-            let bodyRect = NSRect(x: 1.7, y: 1.4, width: 14.6, height: 14.0)
-            let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 3.0, yRadius: 3.0)
-
-            NSGraphicsContext.saveGraphicsState()
-            bodyPath.addClip()
-            NSColor.black.setFill()
-            NSRect(x: bodyRect.minX, y: bodyRect.maxY - 3.4, width: bodyRect.width, height: 3.4).fill()
-            NSGraphicsContext.restoreGraphicsState()
-
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             NSColor.black.setStroke()
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Tabler / Lucide calendar 风格：细线轮廓 + 顶部装订针 + 分割线
+            let bodyRect = NSRect(x: 2.2, y: 1.8, width: 13.6, height: 12.6)
+            let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 2.8, yRadius: 2.8)
             bodyPath.lineWidth = 1.35
             bodyPath.stroke()
 
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: NSRect(x: 4.9, y: 14.2, width: 1.4, height: 2.6), xRadius: 0.7, yRadius: 0.7).fill()
-            NSBezierPath(roundedRect: NSRect(x: 11.7, y: 14.2, width: 1.4, height: 2.6), xRadius: 0.7, yRadius: 0.7).fill()
+            ctx.setLineWidth(1.25)
+            ctx.move(to: CGPoint(x: bodyRect.minX + 0.5, y: 11.1))
+            ctx.addLine(to: CGPoint(x: bodyRect.maxX - 0.5, y: 11.1))
+            ctx.move(to: CGPoint(x: 6.0, y: 13.5))
+            ctx.addLine(to: CGPoint(x: 6.0, y: 16.0))
+            ctx.move(to: CGPoint(x: 12.0, y: 13.5))
+            ctx.addLine(to: CGPoint(x: 12.0, y: 16.0))
+            ctx.strokePath()
 
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 8.8, weight: .bold),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 8.4, weight: .semibold),
                 .foregroundColor: NSColor.black,
             ]
             let attr = NSAttributedString(string: dayText, attributes: attributes)
             let size = attr.size()
-            let lowerHeight: CGFloat = 10.6
+            let lowerHeight: CGFloat = 9.3
             attr.draw(at: NSPoint(x: (18.0 - size.width) / 2.0, y: bodyRect.minY + (lowerHeight - size.height) / 2.0))
             return true
         }
@@ -986,30 +1016,34 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
         let lines = [speed(upload), speed(download)]
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.6, weight: .medium),
             .foregroundColor: NSColor.black,
         ]
-        let width: CGFloat = 52
-        let rightEdge: CGFloat = 49.5
+        let width: CGFloat = 53
+        let rightEdge: CGFloat = 50.5
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
-            // 两行固定在与图标相同的 18pt 画布内，避免 NSButton 多行标题基线偏移。
             if let ctx = NSGraphicsContext.current?.cgContext {
-                ctx.setFillColor(NSColor.black.withAlphaComponent(0.85).cgColor)
-                // Up triangle (top row)
-                ctx.move(to: CGPoint(x: 2.5, y: 11.2))
-                ctx.addLine(to: CGPoint(x: 6.5, y: 11.2))
-                ctx.addLine(to: CGPoint(x: 4.5, y: 14.6))
-                ctx.closePath()
-                // Down triangle (bottom row)
-                ctx.move(to: CGPoint(x: 2.5, y: 6.6))
-                ctx.addLine(to: CGPoint(x: 6.5, y: 6.6))
-                ctx.addLine(to: CGPoint(x: 4.5, y: 3.2))
-                ctx.closePath()
-                ctx.fillPath()
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.88).cgColor)
+                ctx.setLineWidth(1.2)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                // Sleek Lucide-style up arrow (top row)
+                ctx.move(to: CGPoint(x: 4.5, y: 10.6))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 15.2))
+                ctx.move(to: CGPoint(x: 2.7, y: 13.4))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 15.2))
+                ctx.addLine(to: CGPoint(x: 6.3, y: 13.4))
+                // Sleek Lucide-style down arrow (bottom row)
+                ctx.move(to: CGPoint(x: 4.5, y: 7.4))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 2.8))
+                ctx.move(to: CGPoint(x: 2.7, y: 4.6))
+                ctx.addLine(to: CGPoint(x: 4.5, y: 2.8))
+                ctx.addLine(to: CGPoint(x: 6.3, y: 4.6))
+                ctx.strokePath()
             }
             for (index, line) in lines.enumerated() {
                 let textWidth = (line as NSString).size(withAttributes: attributes).width
-                let x = max(9.0, rightEdge - textWidth)
+                let x = max(9.5, rightEdge - textWidth)
                 (line as NSString).draw(at: NSPoint(x: x, y: index == 0 ? 8.8 : 0.0), withAttributes: attributes)
             }
             return true
