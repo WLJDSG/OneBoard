@@ -13,7 +13,7 @@ enum AnnotationTool: String, CaseIterable, Codable {
     case callout
 
     static let toolbarTools: [AnnotationTool] = [
-        .cursor, .rectangle, .ellipse, .arrow, .line, .text, .number, .mosaic
+        .rectangle, .ellipse, .arrow, .line, .text, .number, .mosaic
     ]
 
     var displayName: String {

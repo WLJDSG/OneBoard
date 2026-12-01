@@ -14,6 +14,9 @@ struct AnnotationToolbarView: View {
     let onTranslate: (NSImage) -> Void
     var onLongCapture: (() -> Void)? = nil
     let onClose: () -> Void
+    var onDragOffset: ((CGSize) -> Void)? = nil
+    var onDragEnded: (() -> Void)? = nil
+    var styleBarAbove: Bool = false
     let baseImage: NSImage
     let displaySize: CGSize
 
@@ -41,14 +44,19 @@ struct AnnotationToolbarView: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            if styleBarAbove, showsStyleBar {
+                secondaryStyleBar
+                    .fixedSize(horizontal: true, vertical: true)
+            }
             primaryBar
                 .fixedSize(horizontal: true, vertical: true)
-            if showsStyleBar {
+            if !styleBarAbove, showsStyleBar {
                 secondaryStyleBar
                     .fixedSize(horizontal: true, vertical: true)
             }
         }
         .fixedSize(horizontal: true, vertical: true)
+        .transaction { $0.animation = nil }
         .tint(FeaturePalette.accent)
     }
 
@@ -62,8 +70,25 @@ struct AnnotationToolbarView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius))
-        .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius).strokeBorder(FeaturePalette.border))
+        .background(
+            RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius)
+                .fill(SettingsPalette.canvas)
+                .gesture(
+                    DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                        .onChanged { value in
+                            onDragOffset?(value.translation)
+                        }
+                        .onEnded { _ in
+                            onDragEnded?()
+                        },
+                    including: onDragOffset == nil ? .none : .all
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: InterfaceMetrics.panelRadius)
+                .strokeBorder(FeaturePalette.border)
+                .allowsHitTesting(false)
+        )
         .shadow(color: OneBoardShadow.lg.color, radius: OneBoardShadow.lg.radius, x: 0, y: OneBoardShadow.lg.y)
     }
 
@@ -91,12 +116,6 @@ struct AnnotationToolbarView: View {
 
             colorPickerButton
 
-            iconActionButton(L10n.tr("吸取屏幕颜色"), icon: .eyedropper) {
-                ScreenshotColorSampler.shared.begin { color in
-                    annotationService.selectedColor = color
-                }
-            }
-
             Divider().frame(height: 16)
 
             thicknessPresets
@@ -118,13 +137,6 @@ struct AnnotationToolbarView: View {
             }
             .padding(.horizontal, 4).frame(height: 30)
             .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-
-            Divider().frame(height: 16)
-
-            iconActionButton(L10n.tr("将当前颜色与粗细应用到全部标注"), icon: .applyAll) {
-                annotationService.applyCurrentStyleToAllLayers()
-            }
-            .disabled(annotationService.layers.isEmpty)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -348,8 +360,12 @@ struct AnnotationToolbarView: View {
 
     private func toolButton(_ tool: AnnotationTool) -> some View {
         Button(action: {
-            annotationService.selectedTool = tool
-            onToolSelected?(tool)
+            let nextTool: AnnotationTool = (annotationService.selectedTool == tool && tool != .cursor) ? .cursor : tool
+            if let onToolSelected {
+                onToolSelected(nextTool)
+            } else {
+                annotationService.selectedTool = nextTool
+            }
         }) {
             AnnotationVectorIcon(kind: tool.vectorIconKind, size: 15)
                 .frame(width: 28, height: 28)
