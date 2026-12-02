@@ -106,10 +106,11 @@ struct AnnotationToolbarView: View {
                                 Circle()
                                     .stroke(annotationService.selectedColor.isEqual(color) ? Color.primary : Color.white.opacity(0.85), lineWidth: annotationService.selectedColor.isEqual(color) ? 2 : 1.2)
                             )
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .contentShape(Circle())
                     .help(L10n.tr("快速切换颜色"))
                 }
             }
@@ -174,8 +175,10 @@ struct AnnotationToolbarView: View {
                 .padding(.horizontal, 7)
                 .frame(height: 24)
                 .background(isSelected ? SettingsPalette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 5))
     }
 
     private func isPresetActive(level: Int) -> Bool {
@@ -280,10 +283,12 @@ struct AnnotationToolbarView: View {
                     }
                 }
                 .padding(.horizontal, 5)
-                .frame(height: 28)
+                .frame(height: 30)
                 .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
             }
             .buttonStyle(.plain)
+            .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
+            .modifier(ToolbarIconHoverHighlight(cornerRadius: OneBoardRadius.sm))
             .foregroundColor(Color.primary.opacity(annotationService.layers.isEmpty ? 0.35 : 0.85))
             .disabled(annotationService.layers.isEmpty)
             .help(L10n.tr("清空全部标注"))
@@ -329,10 +334,12 @@ struct AnnotationToolbarView: View {
                         .fixedSize(horizontal: true, vertical: true)
                 }
                 .padding(.horizontal, 6)
-                .frame(height: 28)
+                .frame(height: 30)
                 .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
             }
             .buttonStyle(.plain)
+            .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
+            .modifier(ToolbarIconHoverHighlight(cornerRadius: OneBoardRadius.sm))
             .help(L10n.tr("识别选区文字并翻译"))
 
             iconActionButton(L10n.tr("完成 Enter"), icon: .check, prominent: true) {
@@ -359,8 +366,9 @@ struct AnnotationToolbarView: View {
     // MARK: - 工具按钮
 
     private func toolButton(_ tool: AnnotationTool) -> some View {
-        Button(action: {
-            let nextTool: AnnotationTool = (annotationService.selectedTool == tool && tool != .cursor) ? .cursor : tool
+        let isSelected = annotationService.selectedTool == tool
+        return Button(action: {
+            let nextTool: AnnotationTool = (isSelected && tool != .cursor) ? .cursor : tool
             if let onToolSelected {
                 onToolSelected(nextTool)
             } else {
@@ -368,20 +376,23 @@ struct AnnotationToolbarView: View {
             }
         }) {
             AnnotationVectorIcon(kind: tool.vectorIconKind, size: 15)
-                .frame(width: 28, height: 28)
+                .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: OneBoardRadius.sm).fill(
-                        annotationService.selectedTool == tool
+                        isSelected
                             ? OneBoardColors.accent.opacity(0.15)
                             : Color.clear
                     )
                 )
-                .overlay(RoundedRectangle(cornerRadius: OneBoardRadius.sm).strokeBorder(annotationService.selectedTool == tool ? OneBoardColors.accent.opacity(0.55) : .clear))
+                .overlay(RoundedRectangle(cornerRadius: OneBoardRadius.sm).strokeBorder(isSelected ? OneBoardColors.accent.opacity(0.55) : .clear))
                 .foregroundColor(
-                    annotationService.selectedTool == tool ? FeaturePalette.accent : Color.primary
+                    isSelected ? FeaturePalette.accent : Color.primary
                 )
+                .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
+        .modifier(ToolbarIconHoverHighlight(cornerRadius: OneBoardRadius.sm, active: !isSelected))
         .help("\(tool.displayName) \(toolShortcuts[tool] ?? "")")
     }
 
@@ -396,8 +407,10 @@ struct AnnotationToolbarView: View {
                     Circle().stroke(Color.white, lineWidth: 1.5)
                 )
                 .frame(width: 28, height: 28, alignment: .center)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .help(L10n.tr("选择颜色"))
         .popover(isPresented: $showColorPicker, arrowEdge: .bottom) { colorPickerPopover }
     }
@@ -473,16 +486,20 @@ struct AnnotationToolbarView: View {
         muted: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let radius = prominent ? OneBoardRadius.lg : OneBoardRadius.sm
+        return Button(action: action) {
             AnnotationVectorIcon(kind: icon, size: prominent ? 15 : 14)
-                .frame(width: prominent ? 34 : 28, height: 28)
+                .frame(width: prominent ? 36 : 30, height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: OneBoardRadius.lg)
+                    RoundedRectangle(cornerRadius: radius)
                         .fill(buttonBackgroundColor(prominent: prominent, muted: muted))
                 )
                 .foregroundColor(prominent ? SettingsPalette.onAccent : Color.primary.opacity(muted ? 0.55 : 0.85))
+                .contentShape(RoundedRectangle(cornerRadius: radius))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: radius))
+        .modifier(ToolbarIconHoverHighlight(cornerRadius: radius, active: !prominent))
         .help(label)
     }
 
@@ -491,6 +508,23 @@ struct AnnotationToolbarView: View {
             return FeaturePalette.accent
         }
         return Color.clear
+    }
+}
+
+private struct ToolbarIconHoverHighlight: ViewModifier {
+    let cornerRadius: CGFloat
+    var active: Bool = true
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .fill(active && isEnabled && isHovered ? Color.primary.opacity(0.07) : Color.clear)
+            )
+            .onHover { isHovered = $0 }
     }
 }
 

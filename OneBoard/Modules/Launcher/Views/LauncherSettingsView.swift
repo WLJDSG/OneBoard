@@ -70,11 +70,13 @@ struct LauncherSettingsView: View {
                         }
 
                         if fileSearchEnabled {
-                            Picker(L10n.tr("搜索范围"), selection: $fileSearchScopeModeRaw) {
-                                ForEach(FileSearchScopeMode.allCases) { mode in
-                                    Text(mode.title).tag(mode.rawValue)
-                                }
-                            }
+                            Divider()
+                            SettingsDropdownPicker(
+                                title: L10n.tr("搜索范围"),
+                                selection: $fileSearchScopeModeRaw,
+                                options: FileSearchScopeMode.allCases.map { SettingsPickerOption($0.rawValue, $0.title) },
+                                width: 172
+                            )
 
                             if fileSearchScopeModeRaw == FileSearchScopeMode.custom.rawValue {
                                 VStack(alignment: .leading, spacing: 6) {

@@ -35,6 +35,63 @@ enum ScreenshotPresentationLayout {
     }
 }
 
+enum FloatingAnnotationToolbarLayout {
+    static func placement(
+        imageFrame: CGRect,
+        panelSize: CGSize,
+        primaryHeight: CGFloat,
+        secondaryBarSpace: CGFloat = 52,
+        gap: CGFloat = 19,
+        visibleFrame: CGRect,
+        shadowPadding: CGFloat = 16
+    ) -> (frame: CGRect, styleBarAbove: Bool) {
+        var x = imageFrame.midX - panelSize.width / 2
+        if panelSize.width + 16 <= visibleFrame.width {
+            x = min(max(x, visibleFrame.minX + 8), visibleFrame.maxX - panelSize.width - 8)
+        } else {
+            x = visibleFrame.minX
+        }
+
+        let primaryBelowY = imageFrame.minY - gap - primaryHeight
+        let styleBarAbove: Bool
+        let y: CGFloat
+        if primaryBelowY - secondaryBarSpace >= visibleFrame.minY {
+            styleBarAbove = false
+            y = (imageFrame.minY - gap + shadowPadding) - panelSize.height
+        } else if primaryBelowY >= visibleFrame.minY {
+            styleBarAbove = true
+            y = primaryBelowY - shadowPadding
+        } else if imageFrame.maxY + gap + primaryHeight + secondaryBarSpace <= visibleFrame.maxY {
+            styleBarAbove = true
+            y = imageFrame.maxY + gap - shadowPadding
+        } else {
+            styleBarAbove = true
+            y = visibleFrame.minY + 12 - shadowPadding
+        }
+
+        return (CGRect(origin: CGPoint(x: x, y: y), size: panelSize), styleBarAbove)
+    }
+}
+
+private struct FloatingAnnotationToolbarContainer: View {
+    let styleBarAbove: Bool
+    let innerHeight: CGFloat
+    let shadowPadding: CGFloat
+    let content: AnnotationToolbarView
+
+    var body: some View {
+        content
+            .frame(
+                maxWidth: .infinity,
+                minHeight: innerHeight,
+                maxHeight: innerHeight,
+                alignment: styleBarAbove ? .bottom : .top
+            )
+            .padding(.vertical, shadowPadding)
+            .transaction { $0.animation = nil }
+    }
+}
+
 /// 截图模块 ViewModel
 @MainActor
 final class ScreenshotViewModel: ObservableObject {
@@ -55,8 +112,6 @@ final class ScreenshotViewModel: ObservableObject {
     private var toolbarPanel: NSPanel?
     /// 工具栏跟随用的 frame 观察
     private var windowFrameObserver: NSKeyValueObservation?
-    /// 工具栏内容尺寸变化观察（用于双层工具栏高度动态自适应）
-    private var toolbarResizeObserver: AnyCancellable?
     /// 当前会话是否正在编辑某条历史截图
     private var editingHistoryRecordID: UUID?
     private var activeBaseImage: NSImage?
@@ -123,8 +178,7 @@ final class ScreenshotViewModel: ObservableObject {
                 sourceAction: "贴图"
             )
         case .ocr:
-            await performOCR(on: result.image)
-            LiveTextOCRWindowManager.shared.show(image: result.image, relativeTo: result.selectionRect, fallbackText: ocrResult)
+            presentOCR(image: result.image, relativeTo: result.selectionRect)
         case .translate:
             await performTranslation(on: result.image)
         case .longCapture:
@@ -187,7 +241,7 @@ final class ScreenshotViewModel: ObservableObject {
         annotationService.selectedColor = .systemRed
         annotationService.selectedTool = initialTool
         if !result.layers.isEmpty {
-            annotationService.layers = result.layers
+            annotationService.restoreLayersWithUndoHistory(result.layers)
         }
         let viewModel = AnnotationViewModel(annotationService: annotationService)
 
@@ -246,10 +300,7 @@ final class ScreenshotViewModel: ObservableObject {
                     guard let self else { return }
                     let frame = self.annotationWindow?.frame
                     self.closeActiveScreenshotSession()
-                    Task {
-                        await self.performOCR(on: img)
-                        LiveTextOCRWindowManager.shared.show(image: img, relativeTo: frame, fallbackText: self.ocrResult)
-                    }
+                    self.presentOCR(image: img, relativeTo: frame)
                 },
                 onTranslate: { [weak self] img in
                     Task { await self?.performTranslation(on: img) }
@@ -294,11 +345,14 @@ final class ScreenshotViewModel: ObservableObject {
 
         self.annotationWindow = imageWindow
 
-        // 工具栏独立悬浮窗
-        let toolbarHosting = NSHostingView(
-            rootView: AnnotationToolbarView(
+        // 工具栏独立悬浮窗：固定外框高度，仅在内部锚定主工具栏，避免点击标注切换样式条时窗口抖动闪烁
+        let shadowPadding: CGFloat = 16
+        let secondaryBarSpace: CGFloat = 52
+        let makeToolbarView: (Bool) -> AnnotationToolbarView = { styleBarAbove in
+            AnnotationToolbarView(
                 annotationService: annotationService,
                 viewModel: viewModel,
+                onToolSelected: nil,
                 onComplete: { [weak self] img in
                     self?.copyToClipboard(img)
                     completeAndRecord(img, "复制")
@@ -316,10 +370,7 @@ final class ScreenshotViewModel: ObservableObject {
                     guard let self else { return }
                     let frame = self.annotationWindow?.frame
                     self.closeActiveScreenshotSession()
-                    Task {
-                        await self.performOCR(on: img)
-                        LiveTextOCRWindowManager.shared.show(image: img, relativeTo: frame, fallbackText: self.ocrResult)
-                    }
+                    self.presentOCR(image: img, relativeTo: frame)
                 },
                 onTranslate: { [weak self] img in
                     Task { await self?.performTranslation(on: img) }
@@ -327,18 +378,58 @@ final class ScreenshotViewModel: ObservableObject {
                 onClose: { [weak self] in
                     self?.closeActiveScreenshotSession()
                 },
+                styleBarAbove: styleBarAbove,
+                baseImage: image,
+                displaySize: displaySize
+            )
+        }
+
+        let measureService = AnnotationService(baseImage: image)
+        let measureHosting = NSHostingView(
+            rootView: AnnotationToolbarView(
+                annotationService: measureService,
+                viewModel: AnnotationViewModel(annotationService: measureService),
+                onComplete: { _ in },
+                onSave: { _ in },
+                onPin: { _ in },
+                onOCR: { _ in },
+                onTranslate: { _ in },
+                onClose: {},
                 baseImage: image,
                 displaySize: displaySize
             )
         )
+        measureHosting.layoutSubtreeIfNeeded()
+        let primarySize = measureHosting.fittingSize
+        let primaryHeight = max(44, primarySize.height)
+        let innerHeight = primaryHeight + secondaryBarSpace
+        let panelSize = CGSize(
+            width: max(primarySize.width + 32, imageWinWidth),
+            height: innerHeight + shadowPadding * 2
+        )
 
-        // 工具栏自适应宽高（支持双层样式条动态展开/收起）
-        let fittingSize = toolbarHosting.fittingSize
-        let toolbarWidth = max(fittingSize.width, imageWinWidth)
-        let toolbarHeight = max(44, fittingSize.height)
+        let initialPlacement = FloatingAnnotationToolbarLayout.placement(
+            imageFrame: imageWindow.frame,
+            panelSize: panelSize,
+            primaryHeight: primaryHeight,
+            secondaryBarSpace: secondaryBarSpace,
+            gap: toolbarGap,
+            visibleFrame: visibleFrame,
+            shadowPadding: shadowPadding
+        )
+        var currentStyleBarAbove = initialPlacement.styleBarAbove
+
+        let toolbarHosting = NSHostingView(
+            rootView: FloatingAnnotationToolbarContainer(
+                styleBarAbove: currentStyleBarAbove,
+                innerHeight: innerHeight,
+                shadowPadding: shadowPadding,
+                content: makeToolbarView(currentStyleBarAbove)
+            )
+        )
 
         let toolbarPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: toolbarWidth, height: toolbarHeight),
+            contentRect: initialPlacement.frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -352,43 +443,40 @@ final class ScreenshotViewModel: ObservableObject {
         toolbarPanel.isOpaque = false
         toolbarPanel.hasShadow = false
         toolbarPanel.contentView = toolbarHosting
-
-        // 定位工具栏在图片窗口下方 0.5cm
-        positionToolbar(toolbarPanel, below: imageWindow, gap: toolbarGap, screenFrame: screenFrame)
+        toolbarPanel.setFrame(initialPlacement.frame, display: true)
 
         toolbarPanel.orderFront(nil)
         // 确保工具栏在图片窗口之上（nonactivatingPanel 无法 makeKey，用 orderFrontRegardless）
         toolbarPanel.orderFrontRegardless()
         self.toolbarPanel = toolbarPanel
 
-        let updateToolbarSize: () -> Void = { [weak self, weak toolbarHosting, weak toolbarPanel, weak imageWindow] in
-            guard let self, let toolbarHosting, let toolbarPanel, let imageWindow else { return }
-            toolbarHosting.layoutSubtreeIfNeeded()
-            let newFitting = toolbarHosting.fittingSize
-            let targetSize = CGSize(width: max(newFitting.width, imageWinWidth), height: max(44, newFitting.height))
-            if abs(toolbarPanel.frame.width - targetSize.width) > 1 || abs(toolbarPanel.frame.height - targetSize.height) > 1 {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0
-                    toolbarPanel.setContentSize(targetSize)
-                    let sf = imageWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-                    self.positionToolbar(toolbarPanel, below: imageWindow, gap: toolbarGap, screenFrame: sf)
-                }
-            }
-        }
-        toolbarResizeObserver = annotationService.objectWillChange
-            .merge(with: viewModel.objectWillChange)
-            .sink { _ in
-                DispatchQueue.main.async {
-                    updateToolbarSize()
-                }
-            }
-
         // 监听图片窗口移动 → 工具栏跟随
         windowFrameObserver = imageWindow.observe(\.frame, options: [.new]) { [weak self] window, _ in
             Task { @MainActor [weak self] in
                 guard let self, let toolbar = self.toolbarPanel else { return }
-                let sf = NSScreen.main?.visibleFrame ?? .zero
-                self.positionToolbar(toolbar, below: window, gap: toolbarGap, screenFrame: sf)
+                let sf = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+                let nextPlacement = FloatingAnnotationToolbarLayout.placement(
+                    imageFrame: window.frame,
+                    panelSize: panelSize,
+                    primaryHeight: primaryHeight,
+                    secondaryBarSpace: secondaryBarSpace,
+                    gap: toolbarGap,
+                    visibleFrame: sf,
+                    shadowPadding: shadowPadding
+                )
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                defer { CATransaction.commit() }
+                if nextPlacement.styleBarAbove != currentStyleBarAbove {
+                    currentStyleBarAbove = nextPlacement.styleBarAbove
+                    toolbarHosting.rootView = FloatingAnnotationToolbarContainer(
+                        styleBarAbove: currentStyleBarAbove,
+                        innerHeight: innerHeight,
+                        shadowPadding: shadowPadding,
+                        content: makeToolbarView(currentStyleBarAbove)
+                    )
+                }
+                toolbar.setFrame(nextPlacement.frame, display: true)
             }
         }
     }
@@ -413,34 +501,7 @@ final class ScreenshotViewModel: ObservableObject {
         )
     }
 
-    /// 将工具栏定位在图片窗口下方，超出屏幕时自动偏移
-    private func positionToolbar(_ toolbar: NSPanel, below imageWindow: NSWindow, gap: CGFloat, screenFrame: CGRect) {
-        let imageFrame = imageWindow.frame
-        let toolbarWidth = toolbar.frame.width
-        let toolbarHeight = toolbar.frame.height
-
-        // 默认：居中对齐图片窗口，下方 gap 处
-        var toolbarX = imageFrame.midX - toolbarWidth / 2
-        var toolbarY = imageFrame.minY - toolbarHeight - gap
-
-        // 如果工具栏右侧超出屏幕，向左偏移
-        if toolbarX + toolbarWidth > screenFrame.maxX {
-            toolbarX = screenFrame.maxX - toolbarWidth - 8
-        }
-        // 如果左侧超出
-        if toolbarX < screenFrame.minX {
-            toolbarX = screenFrame.minX + 8
-        }
-        // 如果下方超出屏幕，放到图片上方
-        if toolbarY < screenFrame.minY {
-            toolbarY = imageFrame.maxY + gap
-        }
-
-        toolbar.setFrameOrigin(NSPoint(x: toolbarX, y: toolbarY))
-    }
-
     private func closeAnnotationWindows() {
-        toolbarResizeObserver = nil
         windowFrameObserver?.invalidate()
         windowFrameObserver = nil
         editingHistoryRecordID = nil
@@ -545,6 +606,26 @@ final class ScreenshotViewModel: ObservableObject {
     }
 
     // MARK: - OCR
+
+    @MainActor
+    private func presentOCR(image: NSImage, relativeTo frame: NSRect?) {
+        if LiveTextOCRWindowManager.supportsLiveText {
+            let sessionID = LiveTextOCRWindowManager.shared.show(image: image, relativeTo: frame)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.performOCR(on: image)
+                if let sessionID {
+                    LiveTextOCRWindowManager.shared.updateFallbackText(self.ocrResult, sessionID: sessionID)
+                }
+            }
+        } else {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.performOCR(on: image)
+                LiveTextOCRWindowManager.shared.show(image: image, relativeTo: frame, fallbackText: self.ocrResult)
+            }
+        }
+    }
 
     func performOCR(on image: NSImage) async {
         isProcessing = true

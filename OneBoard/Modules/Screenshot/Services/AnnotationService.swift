@@ -251,6 +251,13 @@ final class AnnotationService: ObservableObject {
         redoSnapshots.removeAll()
     }
 
+    /// 恢复历史标注图层并按图层顺序重建撤销栈，使重编辑历史截图时可直接逐步撤销已有标注。
+    func restoreLayersWithUndoHistory(_ restoredLayers: [AnnotationLayer]) {
+        redoSnapshots.removeAll()
+        undoSnapshots = (0..<restoredLayers.count).map { Array(restoredLayers.prefix($0)) }
+        layers = restoredLayers
+    }
+
     /// 清空全部标注并保留撤销快照，方便用户随时 Cmd+Z 恢复。
     func clearAllWithUndo() {
         guard !layers.isEmpty else { return }

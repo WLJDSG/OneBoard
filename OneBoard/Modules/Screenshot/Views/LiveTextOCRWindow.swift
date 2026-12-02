@@ -7,25 +7,43 @@ private final class LiveTextPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
+@MainActor
+private final class LiveTextOCRState: ObservableObject {
+    @Published var fallbackText: String
+
+    init(fallbackText: String) {
+        self.fallbackText = fallbackText
+    }
+}
+
 /// 原图实景选字（Live Text）浮窗管理器：直接在截图原图上启用可拖拽选字。
 @MainActor
 final class LiveTextOCRWindowManager {
     static let shared = LiveTextOCRWindowManager()
+    static var supportsLiveText: Bool { ImageAnalyzer.isSupported }
 
     private var panel: NSPanel?
+    private var state: LiveTextOCRState?
+    private var sessionID: UUID?
     private weak var overlayView: ImageAnalysisOverlayView?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
 
     private init() {}
 
-    func show(image: NSImage, relativeTo sourceFrame: NSRect?, fallbackText: String? = nil) {
+    @discardableResult
+    func show(image: NSImage, relativeTo sourceFrame: NSRect?, fallbackText: String? = nil) -> UUID? {
         close()
 
         guard ImageAnalyzer.isSupported else {
             OCRBubbleWindowManager.shared.show(text: fallbackText ?? "", relativeTo: sourceFrame)
-            return
+            return nil
         }
+
+        let currentSessionID = UUID()
+        let ocrState = LiveTextOCRState(fallbackText: fallbackText ?? "")
+        self.sessionID = currentSessionID
+        self.state = ocrState
 
         let screen = sourceFrame.flatMap { rect in
             NSScreen.screens.first(where: { $0.frame.intersects(rect) })
@@ -44,7 +62,7 @@ final class LiveTextOCRWindowManager {
             rootView: LiveTextOCRView(
                 image: image,
                 imageSize: CGSize(width: imgW, height: imgH),
-                fallbackText: fallbackText,
+                state: ocrState,
                 onOverlayReady: { [weak self] overlay in
                     self?.overlayView = overlay
                 },
@@ -64,6 +82,7 @@ final class LiveTextOCRWindowManager {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true
@@ -81,38 +100,12 @@ final class LiveTextOCRWindowManager {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
+        return currentSessionID
+    }
 
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.panel else { return event }
-            if event.keyCode == 53 {
-                self.close()
-                return nil
-            }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c" {
-                let beforeCount = NSPasteboard.general.changeCount
-                // 沿第一响应者链分发 copy:，确保 VisionKit 内部选区视图响应复制
-                NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-                if NSPasteboard.general.changeCount == beforeCount,
-                   let overlay = self.overlayView {
-                    let selected = overlay.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !selected.isEmpty {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(selected, forType: .string)
-                    }
-                }
-                return nil
-            }
-            return event
-        }
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, let panel = self.panel, panel.isVisible else { return }
-                if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
-                    self.close()
-                }
-            }
-        }
+    func updateFallbackText(_ text: String, sessionID: UUID) {
+        guard self.sessionID == sessionID else { return }
+        state?.fallbackText = text
     }
 
     func close() {
@@ -125,6 +118,8 @@ final class LiveTextOCRWindowManager {
             self.globalClickMonitor = nil
         }
         overlayView = nil
+        sessionID = nil
+        state = nil
         panel?.close()
         panel = nil
     }
@@ -133,7 +128,7 @@ final class LiveTextOCRWindowManager {
 private struct LiveTextOCRView: View {
     let image: NSImage
     let imageSize: CGSize
-    let fallbackText: String?
+    @ObservedObject var state: LiveTextOCRState
     let onOverlayReady: (ImageAnalysisOverlayView) -> Void
     let onClose: () -> Void
 
@@ -144,7 +139,7 @@ private struct LiveTextOCRView: View {
     private var resolvedText: String {
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        return (fallbackText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return state.fallbackText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {

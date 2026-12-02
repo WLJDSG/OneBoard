@@ -123,4 +123,37 @@ final class AnnotationViewModelTests: XCTestCase {
         XCTAssertEqual(service.layers.last?.tool, .number)
         XCTAssertEqual(service.layers.last?.numberValue, 1)
     }
+
+    func testRestoreLayersWithUndoHistoryEnablesStepByStepUndoAndRedo() {
+        let service = AnnotationService()
+        let viewModel = AnnotationViewModel(annotationService: service)
+        let layer1 = AnnotationLayer(tool: .rectangle, rect: CGRect(x: 10, y: 10, width: 80, height: 40), color: .systemRed)
+        let layer2 = AnnotationLayer(tool: .ellipse, rect: CGRect(x: 100, y: 20, width: 60, height: 60), color: .systemBlue)
+
+        service.restoreLayersWithUndoHistory([layer1, layer2])
+
+        XCTAssertTrue(service.canUndo)
+        XCTAssertFalse(service.canRedo)
+        XCTAssertEqual(service.layers.map(\.id), [layer1.id, layer2.id])
+
+        viewModel.selectedLayerID = layer2.id
+        viewModel.undo()
+
+        XCTAssertEqual(service.layers.map(\.id), [layer1.id])
+        XCTAssertNil(viewModel.selectedLayerID)
+        XCTAssertTrue(service.canUndo)
+        XCTAssertTrue(service.canRedo)
+
+        viewModel.undo()
+
+        XCTAssertTrue(service.layers.isEmpty)
+        XCTAssertFalse(service.canUndo)
+        XCTAssertTrue(service.canRedo)
+
+        viewModel.redo()
+        XCTAssertEqual(service.layers.map(\.id), [layer1.id])
+
+        viewModel.redo()
+        XCTAssertEqual(service.layers.map(\.id), [layer1.id, layer2.id])
+    }
 }

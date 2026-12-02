@@ -42,6 +42,35 @@ final class Batch9FeatureTests: XCTestCase {
         XCTAssertEqual(QuickLaunchBindings.load(defaults: defaults)["B"]?.kind, "app")
     }
 
+    func testQuickLaunchRemovesShelfShortcutAndPreservesCustomDBindings() throws {
+        let suiteName = "QuickLaunchShelfRemovalTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Failed to allocate isolated UserDefaults")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initial: [String: QuickLaunchBinding] = [
+            "D": QuickLaunchBinding(kind: "tool", target: "shelf", title: "暂存区"),
+            "V": QuickLaunchBinding(kind: "tool", target: "clipboard", title: "剪贴板"),
+        ]
+        defaults.set(try JSONEncoder().encode(initial), forKey: "quickLaunch.bindings")
+
+        QuickLaunchBindings.migrateRemoveShelfShortcut(defaults: defaults)
+        let migrated = QuickLaunchBindings.load(defaults: defaults)
+        XCTAssertNil(migrated["D"])
+        XCTAssertEqual(migrated["V"]?.target, "clipboard")
+
+        // Custom user bindings on D should not be cleared if user rebinds D later.
+        var rebound = migrated
+        rebound["D"] = QuickLaunchBinding(kind: "app", target: "/Applications/Safari.app", title: "Safari")
+        defaults.set(try JSONEncoder().encode(rebound), forKey: "quickLaunch.bindings")
+        QuickLaunchBindings.migrateRemoveShelfShortcut(defaults: defaults)
+        XCTAssertEqual(QuickLaunchBindings.load(defaults: defaults)["D"]?.kind, "app")
+
+        XCTAssertFalse(QuickLaunchBindings.tools.contains(where: { $0.0 == "shelf" }))
+        XCTAssertFalse(QuickLaunchBindings.captureAndHistoryIDs.contains("shelf"))
+    }
+
     func testQuickLaunchAppDisplayInfoOmitsFolderSubtitleAndUsesBundleDescription() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("Batch9Apps-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)

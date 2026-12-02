@@ -604,10 +604,29 @@ final class AnnotationViewModel: ObservableObject {
 
     func undo() {
         annotationService.undo()
+        syncSelectionAfterHistoryChange()
     }
 
     func redo() {
         annotationService.redo()
+        syncSelectionAfterHistoryChange()
+    }
+
+    private func syncSelectionAfterHistoryChange() {
+        let validIDs = Set(annotationService.layers.map(\.id))
+        if let id = selectedLayerID, !validIDs.contains(id) {
+            selectedLayerID = nil
+        }
+        if let id = selectedTextLayerID, !validIDs.contains(id) {
+            selectedTextLayerID = nil
+        }
+        if let id = editingTextLayerID, !validIDs.contains(id) {
+            editingTextLayerID = nil
+            isTextInput = false
+        }
+        if let id = editingNumberLayerID, !validIDs.contains(id) {
+            editingNumberLayerID = nil
+        }
     }
 
     func selectTool(forNumberKey key: UInt16) -> Bool {

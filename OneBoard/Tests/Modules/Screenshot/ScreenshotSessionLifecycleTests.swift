@@ -130,4 +130,71 @@ extension ScreenshotSessionLifecycleTests {
         XCTAssertEqual(model.translatedText, "已有译文")
         XCTAssertTrue(model.isTranslating, "截图清理不能取消翻译请求")
     }
+
+    func testFloatingAnnotationToolbarLayoutAnchorsPrimaryBarWithoutResizing() {
+        let visibleFrame = CGRect(x: 0, y: 40, width: 1440, height: 860)
+        let primaryHeight: CGFloat = 44
+        let secondaryBarSpace: CGFloat = 52
+        let shadowPadding: CGFloat = 16
+        let gap: CGFloat = 19
+        let panelSize = CGSize(width: 720, height: primaryHeight + secondaryBarSpace + shadowPadding * 2)
+
+        // 1. Below normal: enough room for primary + secondary below image
+        let normalImage = CGRect(x: 360, y: 260, width: 640, height: 400)
+        let normalPlacement = FloatingAnnotationToolbarLayout.placement(
+            imageFrame: normalImage,
+            panelSize: panelSize,
+            primaryHeight: primaryHeight,
+            secondaryBarSpace: secondaryBarSpace,
+            gap: gap,
+            visibleFrame: visibleFrame,
+            shadowPadding: shadowPadding
+        )
+        XCTAssertFalse(normalPlacement.styleBarAbove)
+        XCTAssertEqual(normalPlacement.frame.size, panelSize)
+        XCTAssertEqual(normalPlacement.frame.maxY - shadowPadding, normalImage.minY - gap, accuracy: 0.001)
+
+        // 2. Below tight: room for primary below image, but not secondary -> styleBarAbove = true, primary anchored at primaryBelowY
+        let tightImage = CGRect(x: 360, y: 120, width: 640, height: 400)
+        let tightPlacement = FloatingAnnotationToolbarLayout.placement(
+            imageFrame: tightImage,
+            panelSize: panelSize,
+            primaryHeight: primaryHeight,
+            secondaryBarSpace: secondaryBarSpace,
+            gap: gap,
+            visibleFrame: visibleFrame,
+            shadowPadding: shadowPadding
+        )
+        XCTAssertTrue(tightPlacement.styleBarAbove)
+        XCTAssertEqual(tightPlacement.frame.size, panelSize)
+        XCTAssertEqual(tightPlacement.frame.minY + shadowPadding, tightImage.minY - gap - primaryHeight, accuracy: 0.001)
+
+        // 3. Above image: no room below image, room above image
+        let lowImage = CGRect(x: 360, y: 60, width: 640, height: 400)
+        let abovePlacement = FloatingAnnotationToolbarLayout.placement(
+            imageFrame: lowImage,
+            panelSize: panelSize,
+            primaryHeight: primaryHeight,
+            secondaryBarSpace: secondaryBarSpace,
+            gap: gap,
+            visibleFrame: visibleFrame,
+            shadowPadding: shadowPadding
+        )
+        XCTAssertTrue(abovePlacement.styleBarAbove)
+        XCTAssertEqual(abovePlacement.frame.minY + shadowPadding, lowImage.maxY + gap, accuracy: 0.001)
+
+        // 4. Full-height fallback: no room below or above -> 12pt above visibleFrame.minY
+        let tallImage = CGRect(x: 360, y: 50, width: 640, height: 820)
+        let fallbackPlacement = FloatingAnnotationToolbarLayout.placement(
+            imageFrame: tallImage,
+            panelSize: panelSize,
+            primaryHeight: primaryHeight,
+            secondaryBarSpace: secondaryBarSpace,
+            gap: gap,
+            visibleFrame: visibleFrame,
+            shadowPadding: shadowPadding
+        )
+        XCTAssertTrue(fallbackPlacement.styleBarAbove)
+        XCTAssertEqual(fallbackPlacement.frame.minY + shadowPadding, visibleFrame.minY + 12, accuracy: 0.001)
+    }
 }

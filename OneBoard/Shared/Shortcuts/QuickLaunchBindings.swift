@@ -153,7 +153,6 @@ enum QuickLaunchBindings {
         ("screenshotHistory", L10n.tr("截图历史"), "clock.arrow.circlepath"),
         ("screenRecording", L10n.tr("录屏"), "record.circle.fill"),
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
-        ("shelf", L10n.tr("暂存区"), "tray.full.fill"),
         ("gateway", L10n.tr("网关"), "network"),
         ("todo", L10n.tr("日程"), "calendar.badge.clock"),
         ("addTodo", L10n.tr("选文到待办"), "plus.circle.fill"),
@@ -175,7 +174,7 @@ enum QuickLaunchBindings {
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
     ]
 
-    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "shelf"]
+    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard"]
     static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "calendar", "status", "gateway"]
     static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError"]
@@ -212,7 +211,6 @@ enum QuickLaunchBindings {
         case "screenshotHistory": return ("clock.arrow.circlepath", .indigo)
         case "screenRecording": return ("record.circle.fill", .red)
         case "translate": return ("character.bubble.fill", .teal)
-        case "shelf": return ("tray.full.fill", .orange)
         case "gateway": return ("network", .cyan)
         case "todo": return ("calendar.badge.clock", .green)
         case "addTodo": return ("plus.circle.fill", .mint)
@@ -272,7 +270,14 @@ enum QuickLaunchBindings {
     static func migrate(defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: "quickLaunch.optionMigration") else { return }
         var bindings = load(defaults: defaults)
-        let preferred = ["V", "A", "T", "D", "G"]
+        let legacyTargets: [(KeyboardShortcuts.Name, String, String, String?)] = [
+            (.showClipboard, "clipboard", L10n.tr("剪贴板"), "V"),
+            (.captureScreenshot, "screenshot", L10n.tr("截图"), "A"),
+            (.translateSelectedText, "translate", L10n.tr("翻译"), "T"),
+            (.showGatewaySwitcher, "gateway", L10n.tr("网关"), "G"),
+            (.toggleTodoPanel, "todo", L10n.tr("日程"), nil),
+            (.addSelectedTextToTodo, "addTodo", L10n.tr("选文到待办"), nil),
+        ]
         let letters = rows.dropFirst().flatMap { $0 }
         for symbol in ["-", "="] {
             if let binding = bindings[symbol], let slot = letters.first(where: { bindings[$0] == nil }) {
@@ -280,19 +285,28 @@ enum QuickLaunchBindings {
                 bindings.removeValue(forKey: symbol)
             }
         }
-        for (index, legacy) in legacyNames.enumerated() {
-            let target = tools[index]
-            guard !bindings.values.contains(where: { $0.kind == "tool" && $0.target == target.0 }) else { continue }
+        for (legacy, targetID, targetTitle, preferredKey) in legacyTargets {
+            guard !bindings.values.contains(where: { $0.kind == "tool" && $0.target == targetID }) else { continue }
             let oldKey = (KeyboardShortcuts.getShortcut(for: legacy) ?? legacy.defaultShortcut)?.key
             let oldLetter = oldKey.flatMap { keys.firstIndex(of: $0) }.map { allKeyIDs[$0] }
-            let preferredKey = index < preferred.count ? preferred[index] : nil
             let candidates = [oldLetter, preferredKey].compactMap { $0 } + letters
             if let slot = candidates.first(where: { bindings[$0] == nil }) {
-                bindings[slot] = QuickLaunchBinding(kind: "tool", target: target.0, title: target.1)
+                bindings[slot] = QuickLaunchBinding(kind: "tool", target: targetID, title: targetTitle)
             }
         }
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: storageKey) }
         defaults.set(true, forKey: "quickLaunch.optionMigration")
+    }
+
+    static func migrateRemoveShelfShortcut(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.removeShelfShortcutV1") else { return }
+        var bindings = load(defaults: defaults)
+        let originalCount = bindings.count
+        bindings = bindings.filter { !($0.value.kind == "tool" && $0.value.target == "shelf") }
+        if bindings.count != originalCount, let data = try? JSONEncoder().encode(bindings) {
+            defaults.set(data, forKey: storageKey)
+        }
+        defaults.set(true, forKey: "quickLaunch.removeShelfShortcutV1")
     }
 
     static func migrateUnbindBNDefaults(defaults: UserDefaults = .standard) {
@@ -463,6 +477,7 @@ enum QuickLaunchBindings {
         OptionHoldBindingsPanel.shared.start()
         migrate()
         migrateUnbindBNDefaults()
+        migrateRemoveShelfShortcut()
         migrateLauncherDefaults()
         migrateScreenshotHistoryDefault()
         migrateScreenRecordingDefault()
@@ -518,7 +533,6 @@ enum QuickLaunchBindings {
             case "clipboard": MenuBarManager.shared.showClipboardAsFloatingWindow()
             case "calendar": CalendarPanelWindowManager.shared.show()
             case "status": MacStatusWindowManager.shared.card.toggle()
-            case "shelf": FileStagingViewModel.shared.toggleFloatingShelf()
             case "todo": CalendarPanelWindowManager.shared.show()
             case "screenshot": BasicInteractionHost.shared.capture()
             case "screenshotHistory": ScreenshotHistoryTimelineWindowManager.shared.toggle()

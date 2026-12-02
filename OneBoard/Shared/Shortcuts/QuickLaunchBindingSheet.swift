@@ -570,7 +570,6 @@ struct QuickLaunchBindingSheet: View {
         case "screenshotHistory": return L10n.tr("浏览与回看历史截图和录屏")
         case "screenRecording": return L10n.tr("框选屏幕区域并录制视频")
         case "translate": return L10n.tr("即时翻译当前选中文字")
-        case "shelf": return L10n.tr("展开或收起文件暂存区")
         case "gateway": return L10n.tr("快速切换网络网关配置")
         case "todo": return L10n.tr("打开日程面板")
         case "addTodo": return L10n.tr("把当前选中文字加入待办")
