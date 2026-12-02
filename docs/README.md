@@ -15,7 +15,6 @@
 | [设计规范](设计规范/README.md) | 界面与交互要求 |
 | [开发步骤](开发步骤/README.md) | 实施与验证流程 |
 | [打包与修复流程](打包与修复流程/README.md) | 构建、安装包与诊断 |
-| [菜单栏管理](菜单栏管理/README.md) | Thaw 集成和使用说明 |
 | [文本与开发工具](文本与开发工具/README.md) | 工具能力及协议范围 |
 | [开发日志](开发日志/README.md) | 按月保存的变更、验收和截图 |
 
@@ -28,7 +27,6 @@
 | 路径 | 职责 |
 | --- | --- |
 | `OneBoard/` | SwiftPM 工程、应用模块、资源和测试 |
-| `OneBoard/Modules/MenuBarOrganizer/Engine/` | 菜单栏引擎源码、资源、服务及独立构建工程 |
 | `OneBoard/Modules/AIModels/ProxyRuntime/` | Rust 代理及锁定依赖 |
 | `script/` | 构建、打包、诊断、卸载与验证入口 |
 | `docs/` | 产品、开发、专题资料与日志 |

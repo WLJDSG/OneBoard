@@ -4,15 +4,15 @@
 
 目录与模块职责统一见[工程结构](../../OneBoard/README.md)，各模块 README 维护主要文件和协作边界。本页不重复源码目录树。
 
-- OneBoard 可执行程序保持极简，OneBoardKit 组装 App、Core、Shared 与功能模块。
-- CryptoBridge 是独立 C target；菜单栏引擎、Finder 扩展和 Rust 代理通过发布脚本构建为各自产物。
+- OneBoard 可执行程序保持极简，`OneBoardCore` 提供底层基础设施，`OneBoardKit` 组装 App、Core、Shared 与功能模块。
+- CryptoBridge 是独立 C target；Finder 扩展、文件夹预览扩展、小组件和 Rust 代理通过发布脚本构建为各自产物。
 - 数据库及迁移集中在 Core/Database，业务通过对应 Repository/Store 访问；保持既有事务与兼容边界。
 - View 负责展示，ViewModel 协调状态，Service 负责执行和外部接口。小模块可平铺，不为层级而增加空目录或抽象。
 - 异步任务应校验当前会话或配置身份，避免过期结果覆盖新状态；具体取消和持久化要求按专题约束执行。
 
 ## 按任务查阅
 
-[工程约束索引](../工程约束/README.md) 是具体功能规则的唯一维护位置。菜单栏接入见[集成说明](../菜单栏管理/README.md)，协议和算法范围见[文本与开发工具](../文本与开发工具/README.md)。
+[工程约束索引](../工程约束/README.md) 是具体功能规则的唯一维护位置，协议和算法范围见[文本与开发工具](../文本与开发工具/README.md)。
 
 [UI 组件库与图标库参考](UI图标与组件库.md)汇总可复用的组件、动效与图标资源；[截图开源参考](截图开源参考.md)和[鼠标滚动开源参考](鼠标滚动开源参考.md)是选型资料，均不替代当前实现与验收结果。
 

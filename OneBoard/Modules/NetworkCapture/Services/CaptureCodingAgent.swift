@@ -83,18 +83,18 @@ final class CaptureCodingAgent {
                 FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
                 let log = try FileHandle(forWritingTo: logURL)
                 let drained = DispatchSemaphore(value: 0)
-                output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                output.fileHandleForReading.readabilityHandler = { handle in
                     let data = handle.availableData
                     guard !data.isEmpty else { handle.readabilityHandler = nil; drained.signal(); return }
                     let text = buffer.append(data, log: log)
-                    Task { @MainActor [weak self] in if self?.process === p { update(text) } }
+                    Task { @MainActor in if self.process === p { update(text) } }
                 }
                 update("正在独立工作区实现：\(worktree.path)\n分支：\(branch)\n")
                 try p.run(); process = p
-                timeout = Task { [weak self] in
+                timeout = Task {
                     try? await Task.sleep(for: .seconds(1800))
                     guard !Task.isCancelled else { return }
-                    self?.cancel()
+                    self.cancel()
                 }
                 let bytes = Data(instructions.utf8)
                 DispatchQueue.global().async { try? input.fileHandleForWriting.write(contentsOf: bytes); try? input.fileHandleForWriting.close() }

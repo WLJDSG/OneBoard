@@ -7,7 +7,7 @@
 | 截图、OCR、翻译 | Screenshot | 分屏捕获、标注、手动长截图与独立翻译会话 |
 | 剪贴板、文件暂存 | Clipboard、FileStaging | 历史、收藏、模板、预览与文件拖放 |
 | 日历、待办、状态 | Calendar、Todo、SystemStatus | 共用任务快照，独立状态项与浮窗生命周期 |
-| 菜单栏、滚轮 | MenuBarOrganizer、MouseScrolling | 系统增强开关及原生交互 |
+| 鼠标滚轮 | MouseScrolling | 系统增强开关及原生交互 |
 | 账号与模型 | AIModels、CodexAccounts | 供应商配置、工作区身份、代理、额度与用量 |
 | 工具箱 | TextTools | 独立草稿、本地运算及显式 AI 请求 |
 | 网络与备份 | Gateway、CloudSync | 受控网络变更、目录授权与配置恢复 |

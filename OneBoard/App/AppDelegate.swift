@@ -276,7 +276,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stopInputAndMenuBarHooks() {
-        MenuBarOrganizerHost.shared.stop()
         LauncherCoordinator.shared.stop()
         MouseScrollService.shared.stop()
         BasicInteractionHost.shared.stopAll()

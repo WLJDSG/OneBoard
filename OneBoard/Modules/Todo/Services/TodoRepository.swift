@@ -15,7 +15,6 @@ final class TodoRepository {
     func insert(_ item: TodoItem) async throws -> Int64 {
         let queue = try dbManager.queue
         return try await queue.write { db in
-            var item = item
             // 新项 sortOrder = 0，将其他项全部 +1
             if item.sortOrder == 0 {
                 try db.execute(

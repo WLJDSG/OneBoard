@@ -91,7 +91,7 @@ final class ScreenshotColorSampler {
                 panel.isOpaque = true; panel.hasShadow = false
                 panel.isReleasedWhenClosed = false
                 panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-                let view = ColorSamplerView(surface: surface, finish: { [weak self] in self?.finish($0) })
+                let view = ColorSamplerView(surface: surface, finish: { self.finish($0) })
                 panel.contentView = view
                 panel.acceptsMouseMovedEvents = true
                 panels.append(panel)

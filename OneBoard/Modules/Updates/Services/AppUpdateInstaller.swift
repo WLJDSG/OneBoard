@@ -60,6 +60,18 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         super.init()
     }
 
+    private func setActiveDownloader(_ downloader: DMGDownloader) {
+        lock.lock()
+        activeDownloader = downloader
+        lock.unlock()
+    }
+
+    private func clearActiveDownloader(_ downloader: DMGDownloader) {
+        lock.lock()
+        if activeDownloader === downloader { activeDownloader = nil }
+        lock.unlock()
+    }
+
     public func cancelCurrentDownload() {
         lock.lock()
         let downloader = activeDownloader
@@ -82,14 +94,8 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         // 1. 下载 DMG
         onStage(.downloading(progress: 0, downloadedBytes: 0, totalBytes: max(dmgAsset.size, 0)))
         let downloader = DMGDownloader(expectedTotalBytes: dmgAsset.size)
-        lock.lock()
-        activeDownloader = downloader
-        lock.unlock()
-        defer {
-            lock.lock()
-            if activeDownloader === downloader { activeDownloader = nil }
-            lock.unlock()
-        }
+        setActiveDownloader(downloader)
+        defer { clearActiveDownloader(downloader) }
 
         try await downloader.download(from: dmgAsset.downloadURL, to: destinationDMG) { progress, received, total in
             onStage(.downloading(progress: progress, downloadedBytes: received, totalBytes: total))
@@ -142,7 +148,7 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
             if FileManager.default.fileExists(atPath: stagedApp.path) {
                 try FileManager.default.removeItem(at: stagedApp)
             }
-            try await Task.detached(priority: .userInitiated) {
+            _ = try await Task.detached(priority: .userInitiated) {
                 try Self.runProcess("/usr/bin/ditto", arguments: [candidateApp.path, stagedApp.path])
             }.value
 

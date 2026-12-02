@@ -7,7 +7,6 @@
 | 脚本 | 用途 |
 | --- | --- |
 | `build_crypto_library.sh` | 下载并校验 OpenSSL 源码，准备 CryptoBridge 静态密码库 |
-| `build_thaw_engine.sh` | 构建并签名第三方菜单栏引擎（Thaw）及 XPC 服务 |
 | `build_capture_runtime.sh` | 下载并校验锁定版本的 mitmproxy 抓包运行时 |
 | `build_folder_preview.sh` | 构建并签名文件夹 Quick Look 预览扩展 |
 | `build_app_bundle.sh` | 编译宿主、Finder/预览/小组件扩展与 Helper，组装并签名 App |
@@ -24,6 +23,7 @@
 | `dmg_bookmark.swift` | 生成 Finder 背景书签 |
 | `dmg-requirements.txt` | DMG 构建所需的 Python 依赖 |
 | `uninstall.sh` | 用户主动卸载与数据清理，不是构建前置步骤 |
+| `clean_workspace.sh` | 清理本地过时构建残留与 `.DS_Store`（`--caches` 可选清重型编译缓存） |
 
 ## 文档与结构
 
@@ -44,10 +44,6 @@
 
 | 脚本 | 用途 |
 | --- | --- |
-| `check_menu_bar_flow.py` | 菜单栏换行布局回归 |
-| `check_menu_bar_glyphs.py` | 菜单栏图标字形回归 |
-| `check_menu_bar_saved_order.py` | 已保存布局加载顺序回归 |
-| `check_spacing_confirmation.py` | 菜单栏间距确认窗口回归 |
 | `check_mouse_scroll_async.py` | 跨进程目标校验的异步行为 |
 | `check_mouse_scroll_cadence.py` | 持续滚轮输入节奏与真实 `NSScrollView` |
 | `check_mouse_scroll_delivery.py` | 滚轮事件投递到真实 AppKit 窗口 |

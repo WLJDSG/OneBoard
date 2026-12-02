@@ -34,8 +34,8 @@ struct TodoSlidePanelView: View {
         }
         .frame(width: TodoSlidePanelWindowManager.panelSize.width, height: TodoSlidePanelWindowManager.panelSize.height)
         .featurePanelStyle()
-        .onChange(of: viewModel.manualAddRequestID) { _ in beginAddingTodo() }
-        .onChange(of: showHistory) { shown in
+        .onChange(of: viewModel.manualAddRequestID) { _, _ in beginAddingTodo() }
+        .onChange(of: showHistory) { _, shown in
             TodoSlidePanelWindowManager.shared.shouldSuppressRetract = shown
             if !shown { TodoSlidePanelWindowManager.shared.scheduleRetract() }
         }
@@ -73,7 +73,7 @@ struct TodoSlidePanelView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(L10n.tr("搜索待办"), text: $viewModel.searchQuery)
                 .textFieldStyle(.plain).font(.system(size: 12))
-                .onChange(of: viewModel.searchQuery) { _ in viewModel.performSearch() }
+                .onChange(of: viewModel.searchQuery) { _, _ in viewModel.performSearch() }
             if !viewModel.searchQuery.isEmpty {
                 Button { viewModel.searchQuery = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 24, height: 24)

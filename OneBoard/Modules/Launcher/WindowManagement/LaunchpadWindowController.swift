@@ -299,7 +299,7 @@ final class LaunchpadWindowController {
                 return event
             }
             if self.viewModel.openedFolderID != nil,
-               let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+               let _ = NSApp.keyWindow?.firstResponder as? NSTextView,
                event.keyCode != 53 {
                 return event
             }

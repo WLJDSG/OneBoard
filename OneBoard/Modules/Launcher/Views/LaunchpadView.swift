@@ -1189,7 +1189,7 @@ struct LaunchpadView: View {
                     overlay.shadowOpacity = 0
                 }
                 dragCoordinator.scheduleLandingCompletion(after: 155_000_000) {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    _ = withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         viewModel.mergeIntoFolder(draggedAppID: draggedItem.id, targetItemID: mergeID)
                     }
                     overlay.isLanding = false

@@ -88,22 +88,28 @@ final class SpotlightFileSearchService {
 
         let homePath = FileManager.default.homeDirectoryForCurrentUser.path
         let nameQuery = parsed.nameTerms.joined(separator: " ")
+        final class SendableQueryBox: @unchecked Sendable {
+            let query: NSMetadataQuery
+            init(_ query: NSMetadataQuery) { self.query = query }
+        }
+        let queryBox = SendableQueryBox(query)
 
         let observer = NotificationCenter.default.addObserver(
             forName: .NSMetadataQueryDidFinishGathering,
             object: query,
             queue: queryQueue
         ) { [weak self] _ in
-            query.disableUpdates()
-            query.stop()
+            let q = queryBox.query
+            q.disableUpdates()
+            q.stop()
 
-            let rawCount = min(query.resultCount, 80)
+            let rawCount = min(q.resultCount, 80)
             var candidates: [(entry: SpotlightFileEntry, score: Double)] = []
             candidates.reserveCapacity(min(rawCount, limit))
 
             let now = Date()
             for index in 0..<rawCount {
-                guard let item = query.result(at: index) as? NSMetadataItem,
+                guard let item = q.result(at: index) as? NSMetadataItem,
                       let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else {
                     continue
                 }
@@ -154,7 +160,7 @@ final class SpotlightFileSearchService {
         activeQuery = query
         activeObserver = observer
         queryQueue.addOperation {
-            query.start()
+            queryBox.query.start()
         }
     }
 
@@ -182,9 +188,10 @@ final class SpotlightFileSearchService {
         }
         if let query = activeQuery {
             activeQuery = nil
+            nonisolated(unsafe) let detachedQuery = query
             queryQueue.addOperation {
-                if query.isStarted {
-                    query.stop()
+                if detachedQuery.isStarted {
+                    detachedQuery.stop()
                 }
             }
         }

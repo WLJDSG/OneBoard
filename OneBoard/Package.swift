@@ -37,7 +37,6 @@ func documentation(in roots: [String], skipping prefixes: [String] = []) -> [Str
 let hostDocumentation = documentation(
     in: ["App", "Core", "Modules", "Shared"],
     skipping: [
-        "Modules/MenuBarOrganizer/Engine/",
         "Modules/AIModels/ProxyRuntime/",
         "Modules/NetworkCapture/Runtime/",
     ]
@@ -97,7 +96,7 @@ let package = Package(
             ],
             path: ".",
             // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
-            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
             sources: ["App", "Core", "Modules", "Shared"],
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),

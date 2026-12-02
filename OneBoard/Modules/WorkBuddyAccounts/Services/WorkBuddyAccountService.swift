@@ -268,8 +268,9 @@ final class WorkBuddyAccountService {
         }
         do {
             let enterpriseId = profile.enterpriseId
-            async let statusTask = checkinService.fetchCheckinStatus(credential: credential)
-            async let quotaTask = try? quotaService.fetchQuota(credential: credential, enterpriseId: enterpriseId)
+            let activeCredential = credential
+            async let statusTask = checkinService.fetchCheckinStatus(credential: activeCredential)
+            async let quotaTask = try? quotaService.fetchQuota(credential: activeCredential, enterpriseId: enterpriseId)
             let status = try await statusTask
             let quota = await quotaTask
             profile.checkinStatus = status

@@ -690,24 +690,24 @@ final class ScreenshotOverlayContentView: NSView {
         selectionRect: CGRect
     ) {
         let isFreshPlacement = anchoredPrimaryOrigin == nil || (!isToolbarManuallyPositioned && lastToolbarSelectionRect != selectionRect)
-        let makeRootView: (Bool) -> AnnotationToolbarView = { styleBarAbove in
+        let makeRootView: (Bool) -> AnnotationToolbarView = { [weak self] styleBarAbove in
             AnnotationToolbarView(
                 annotationService: service,
                 viewModel: viewModel,
-                onToolSelected: { [weak self] tool in
+                onToolSelected: { tool in
                     self?.handleAnnotationToolSelection(tool)
                 },
-                onComplete: { [weak self] image in self?.finishToolbarOutput(image, action: .copy) },
-                onSave: { [weak self] image in self?.finishToolbarOutput(image, action: .save) },
-                onPin: { [weak self] image in self?.finishToolbarOutput(image, action: .pin) },
-                onOCR: { [weak self] image in self?.finishToolbarOutput(image, action: .ocr) },
-                onTranslate: { [weak self] image in self?.finishToolbarOutput(image, action: .translate) },
-                onLongCapture: { [weak self] in self?.finishSelection(.longCapture) },
-                onClose: { [weak self] in self?.finishCancel() },
-                onDragOffset: { [weak self] translation in
+                onComplete: { image in self?.finishToolbarOutput(image, action: .copy) },
+                onSave: { image in self?.finishToolbarOutput(image, action: .save) },
+                onPin: { image in self?.finishToolbarOutput(image, action: .pin) },
+                onOCR: { image in self?.finishToolbarOutput(image, action: .ocr) },
+                onTranslate: { image in self?.finishToolbarOutput(image, action: .translate) },
+                onLongCapture: { self?.finishSelection(.longCapture) },
+                onClose: { self?.finishCancel() },
+                onDragOffset: { translation in
                     self?.moveToolbar(by: translation)
                 },
-                onDragEnded: { [weak self] in
+                onDragEnded: {
                     self?.dragStartPrimaryOrigin = nil
                 },
                 styleBarAbove: styleBarAbove,

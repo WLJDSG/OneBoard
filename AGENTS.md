@@ -6,7 +6,7 @@
 - 沿用 SwiftUI/AppKit、SwiftPM、GRDB 和现有命名；UI 遵循 `@MainActor`，数据库沿用异步接口与事务，保留迁移和协议兼容。
 - 生产代码日志统一使用 `AppLogger`（不新增裸 `print()`）；常驻 `Timer` 必须按需启停并设置 `tolerance`，禁止在主线程执行同步文件读取或子进程 `waitUntilExit`，外部子进程优先使用带超时保护的 `ProcessRunner`。
 - SwiftPM 根目录为 `OneBoard/`，正式 Bundle ID 为 `com.oneboard.mac`。主目标 macOS 15，资源仍有 14 声明，不能据此宣称兼容 14。
-- `App_minimal` 只持有状态项并启动应用；业务在 OneBoardKit。菜单栏 Engine 由 Xcode、模型代理 ProxyRuntime 由 Cargo 独立构建，不合并其入口。
+- `App_minimal` 只持有状态项并启动应用；业务在 OneBoardKit。模型代理 ProxyRuntime 由 Cargo 独立构建，不合并其入口。
 - 自有代码按功能命名，保留第三方源码版权与 LICENSE，以及必要的外部协议、历史存储键和模块标识。
 - 可逆且已授权的常规选择自行推进；无法确定的业务语义、数据安全或外部影响只暂停相关步骤。禁止把卸载或清空配置作为常规验证前置。
 - 修改本项目 UI 或页面布局前，先提供效果图（优先交互式预览）供用户确认，且生成后直接内联展示（如 `<agent-embed>`）或立即打开呈现给用户，无需用户手动点开；用户不确定视觉或布局方向时，主动给出多个方案效果图供选择，确认后再改动源码。
@@ -28,7 +28,7 @@
 - 每个自有目录（含子目录）都必须有 `README.md`：一句话说明目录职责，并列出其中的文件、子目录及用途；新增、移动或删除文件后同步更新对应 README。
 - 目录 README 只描述本目录内容；模块职责留在模块 `README.md`，全局规则只维护在本文件，不重复抄写。
 - `.agents/` 放随代码维护的 agent 技能，`.planning/` 放历史任务计划与进度（不代表当前实现），`.workbuddy/` 是本地会话记忆且不入库；三者不要互相复制内容。
-- 例外：`*.xcassets`、`*.imageset`、`*.colorset`、`*.appiconset`、`*.xcworkspace`、`*.xcodeproj` 等资源或工程容器，以及 `Modules/MenuBarOrganizer/Engine/{.github,Fuzzing,Thaw*}` 等保留上游结构的第三方目录，不额外添加 README。
+- 例外：`*.xcassets`、`*.imageset`、`*.colorset`、`*.appiconset`、`*.xcworkspace`、`*.xcodeproj` 等资源或工程容器不额外添加 README。
 
 ## 测试组织
 

@@ -92,7 +92,7 @@ struct TodoRowView: View {
         .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
         .onHover { hovered = $0 }
         .popover(isPresented: $showDueDatePicker) { dueDatePicker }
-        .onChange(of: showDueDatePicker) { onEditingChange?($0) }
+        .onChange(of: showDueDatePicker) { _, newValue in onEditingChange?(newValue) }
         .onDisappear { if showDueDatePicker { onEditingChange?(false) } }
     }
 

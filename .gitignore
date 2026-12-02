@@ -49,10 +49,6 @@ dist/
 # Local agent notes (not part of project source)
 .workbuddy/
 
-# Vendored Thaw build recipe is part of corresponding source.
-!OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/
-!OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/**
-OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj/**/xcuserdata/
-
 # Intermediate build work; build/ contains the final DMG only.
 .build-work/
+OneBoard/Modules/AIModels/ProxyRuntime/target/

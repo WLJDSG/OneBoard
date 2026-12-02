@@ -28,11 +28,7 @@ SKIP_DIRS = {
     "Pods",
 }
 # 保留上游结构的第三方目录，不要求逐级 README。
-VENDOR_PREFIXES = (
-    "OneBoard/Modules/MenuBarOrganizer/Engine/.github",
-    "OneBoard/Modules/MenuBarOrganizer/Engine/Fuzzing",
-    "OneBoard/Modules/MenuBarOrganizer/Engine/Thaw",
-)
+VENDOR_PREFIXES: tuple[str, ...] = ()
 # 资源与 Xcode 工程容器不要求 README。
 ASSET_SUFFIXES = (
     ".xcassets",
@@ -97,7 +93,7 @@ def check_readme_coverage(files: list[Path], problems: list[str]) -> int:
             parent = parent.parent
     missing = 0
     for directory in sorted(directories):
-        if is_excluded(directory):
+        if is_excluded(directory) or not (ROOT / directory).exists():
             continue
         if not (ROOT / directory / "README.md").is_file():
             problems.append(f"缺少目录 README：{directory}/README.md")
@@ -120,7 +116,7 @@ def strip_code_fences(text: str) -> str:
 def check_links(files: list[Path], problems: list[str]) -> int:
     checked = 0
     for file in files:
-        if file.suffix.lower() != ".md" or is_excluded(file):
+        if file.suffix.lower() != ".md" or is_excluded(file) or not (ROOT / file).exists():
             continue
         checked += 1
         text = strip_code_fences((ROOT / file).read_text(encoding="utf-8", errors="replace"))

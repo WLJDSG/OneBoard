@@ -14,7 +14,6 @@
 | [Gateway · 网关与网络配置](Gateway/README.md) | 保存网络方案、检查网络状态，通过受控 Helper 切换网关与 DNS。 |
 | [GeminiAccounts · Gemini 账号](GeminiAccounts/README.md) | 负责 Google 官方 OAuth、本机 Gemini CLI 凭据同步切换及模型额度查询。 |
 | [Launcher · 命令面板与启动台](Launcher/README.md) | 提供全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势。 |
-| [MenuBarOrganizer · 菜单栏管理](MenuBarOrganizer/README.md) | 负责菜单栏引擎的宿主接入、启停、状态项连接和设置桥接。 |
 | [MouseScrolling · 鼠标滚动](MouseScrolling/README.md) | 配置普通鼠标滚轮的平滑、方向、速度与缓动，管理事件接管生命周期。 |
 | [NetworkCapture · 网络抓包](NetworkCapture/README.md) | 管理抓包引擎、系统代理恢复、请求检查与重放、收藏会话及 AI 工程交付。 |
 | [ScreenRecording · 屏幕录制](ScreenRecording/README.md) | 框选区域或吸附窗口录制，支持系统声音、麦克风、暂停与录制中标注，输出 H.264 MP4。 |
