@@ -114,6 +114,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             mainMenuPanel.makeKeyAndOrderFront(nil)
             return
         }
+        Task { @MainActor in
+            _ = await GeminiAccountViewModel.shared.syncExternalAntigravityAccount()
+        }
 
         let panel: NSPanel
         let panelSize: CGSize

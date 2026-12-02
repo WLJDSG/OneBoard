@@ -169,6 +169,7 @@ struct AIAccountsHubView: View {
         .onAppear {
             usageViewModel.loadLocal(aiModels.profiles)
             Task { await deepseek.syncFromAIModelsIfNeeded() }
+            Task { await gemini.syncExternalAntigravityAccount() }
         }
         .task {
             await usageViewModel.refresh(aiModels.profiles)

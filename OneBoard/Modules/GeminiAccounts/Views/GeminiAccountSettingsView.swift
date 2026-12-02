@@ -48,6 +48,7 @@ struct GeminiAccountSettingsView: View {
         )
         .onAppear {
             viewModel.refreshState()
+            Task { await viewModel.syncExternalAntigravityAccount() }
             if !viewModel.profiles.isEmpty {
                 viewModel.refreshStatusesInBackground()
             }

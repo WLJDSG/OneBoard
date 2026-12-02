@@ -98,4 +98,12 @@ final class LauncherCoordinator: ObservableObject {
         LaunchpadViewModel.shared.reloadLayout()
         applyPreferences()
     }
+
+    func stop() {
+        started = false
+        TrackpadPinchMonitor.shared.stop()
+        SpotlightOverrideMonitor.shared.stop()
+        LaunchpadWindowController.shared.hide()
+        CommandPaletteWindowController.shared.hide()
+    }
 }

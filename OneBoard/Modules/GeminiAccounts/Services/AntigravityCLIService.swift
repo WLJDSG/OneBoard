@@ -123,6 +123,11 @@ enum AntigravityCLIError: LocalizedError, Equatable {
     }
 }
 
+struct AntigravityKeychainSession: Equatable, Sendable {
+    let email: String
+    let token: String
+}
+
 protocol AntigravityCLIProviding: Sendable {
     func locateBinary() -> String?
     func installCLI() async throws -> String
@@ -155,6 +160,7 @@ protocol AntigravityCLIProviding: Sendable {
     /// 账号目录缺少 token 时，若当前共享钥匙串恰好属于该账号，把它补写为账号独立凭据。
     @discardableResult
     func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool
+    func currentKeychainSession() async -> AntigravityKeychainSession?
 }
 
 extension AntigravityCLIProviding {
@@ -209,6 +215,10 @@ extension AntigravityCLIProviding {
     @discardableResult
     func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool {
         false
+    }
+
+    func currentKeychainSession() async -> AntigravityKeychainSession? {
+        nil
     }
 }
 
@@ -733,6 +743,22 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         } catch {
             return false
         }
+    }
+
+    /// 串行读取当前系统钥匙串中的 Antigravity 登录会话，避免在 `fetchUsage` / `loginWithBrowser`
+    /// 临时覆写全局钥匙串期间读到中间态。
+    func currentKeychainSession() async -> AntigravityKeychainSession? {
+        (try? await executionGate.withLock { [self] in
+            await Task.detached(priority: .utility) { [self] () -> AntigravityKeychainSession? in
+                guard let token = try? keychainTokens.currentToken(),
+                      let rawEmail = keychainTokens.email(from: token) else {
+                    return nil
+                }
+                let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !email.isEmpty else { return nil }
+                return AntigravityKeychainSession(email: email, token: token)
+            }.value
+        }) ?? nil
     }
 
     func submitAuthorizationCode(_ code: String) {

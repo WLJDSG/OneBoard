@@ -284,33 +284,57 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         return nil
     }
 
+    static func makeReplaceAndRelaunchScript() -> String {
+        """
+        PID="$1"
+        TARGET="$2"
+        STAGED="$3"
+        BACKUP="$4"
+        i=0
+        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 40 ]; do
+            sleep 0.25
+            i=$((i + 1))
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+            kill -TERM "$PID" 2>/dev/null || true
+            i=0
+            while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 12 ]; do
+                sleep 0.25
+                i=$((i + 1))
+            done
+        fi
+        if kill -0 "$PID" 2>/dev/null; then
+            kill -KILL "$PID" 2>/dev/null || true
+            i=0
+            while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 8 ]; do
+                sleep 0.25
+                i=$((i + 1))
+            done
+        fi
+        if kill -0 "$PID" 2>/dev/null; then
+            rm -rf "$STAGED"
+            exit 1
+        fi
+        if [ -d "$TARGET" ]; then
+            mv "$TARGET" "$BACKUP" || exit 1
+        fi
+        if mv "$STAGED" "$TARGET"; then
+            rm -rf "$BACKUP"
+            /usr/bin/open "$TARGET"
+        else
+            [ -d "$BACKUP" ] && mv "$BACKUP" "$TARGET"
+            exit 1
+        fi
+        """
+    }
+
     private static func launchReplaceAndRelaunchScript(
         currentPID: Int32,
         targetAppPath: String,
         stagedAppPath: String,
         backupAppPath: String
     ) throws {
-        let script = """
-        PID="$1"
-        TARGET="$2"
-        STAGED="$3"
-        BACKUP="$4"
-        i=0
-        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 60 ]; do
-            sleep 0.25
-            i=$((i + 1))
-        done
-        if [ -d "$TARGET" ]; then
-            mv "$TARGET" "$BACKUP" || exit 1
-        fi
-        if mv "$STAGED" "$TARGET"; then
-            rm -rf "$BACKUP"
-            /usr/bin/open -n "$TARGET"
-        else
-            [ -d "$BACKUP" ] && mv "$BACKUP" "$TARGET"
-            exit 1
-        fi
-        """
+        let script = makeReplaceAndRelaunchScript()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", script, "oneboard-self-update", "\(currentPID)", targetAppPath, stagedAppPath, backupAppPath]

@@ -232,8 +232,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         AntigravityGeminiProxyServer.shared.stop()
-        BasicInteractionHost.shared.stopAll()
-        MouseScrollService.shared.stop()
+        stopInputAndMenuBarHooks()
         CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }
@@ -241,14 +240,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
         if let backgroundActivity { ProcessInfo.processInfo.endActivity(backgroundActivity) }
         PasteboardMonitor.shared.stop()
-        DragDetector.shared.stop()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
         print("[AppDelegate] OneBoard 已退出")
     }
 
     public func requestTermination() {
         prepareForUserTermination()
-        NSApp.terminate(nil)
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func stopInputAndMenuBarHooks() {
+        MenuBarOrganizerHost.shared.stop()
+        LauncherCoordinator.shared.stop()
+        MouseScrollService.shared.stop()
+        BasicInteractionHost.shared.stopAll()
+        DragDetector.shared.stop()
     }
 
     func prepareForUserTermination() {
@@ -263,13 +273,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating else { return .terminateLater }
         isTerminating = true
+        stopInputAndMenuBarHooks()
+
         let relaunch = shouldRelaunchAfterTermination
+        if CaptureWindowManager.shared.model == nil && !AIProxyCoordinator.shared.isRunning {
+            if relaunch { scheduleRelaunch() }
+            return .terminateNow
+        }
+
+        let coordinator = TerminationReplyCoordinator {
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    if relaunch { self.scheduleRelaunch() }
+                    sender.reply(toApplicationShouldTerminate: true)
+                }
+            }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
+            coordinator.finishOnce()
+        }
+
         // 代理的请求排空和尾部计数不能阻塞主线程；完成后交还系统退出流程。
         Task { @MainActor in
             await CaptureWindowManager.shared.shutdown()
             await Task.detached(priority: .userInitiated) { AIProxyCoordinator.shared.stop() }.value
-            if relaunch { scheduleRelaunch() }
-            sender.reply(toApplicationShouldTerminate: true)
+            coordinator.finishOnce()
         }
         return .terminateLater
     }
@@ -365,5 +394,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if defaults.object(forKey: keys.todoShowNotifications) == nil { defaults.set(true, forKey: keys.todoShowNotifications) }
         if defaults.object(forKey: keys.calendarWeekStart) == nil { defaults.set(CalendarWeekStart.monday.rawValue, forKey: keys.calendarWeekStart) }
         if defaults.object(forKey: keys.calendarShowInMenuBar) == nil { defaults.set(true, forKey: keys.calendarShowInMenuBar) }
+    }
+}
+
+private final class TerminationReplyCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var replied = false
+    private let onFinish: @Sendable () -> Void
+
+    init(onFinish: @escaping @Sendable () -> Void) {
+        self.onFinish = onFinish
+    }
+
+    func finishOnce() {
+        let shouldFinish = lock.withLock {
+            guard !replied else { return false }
+            replied = true
+            return true
+        }
+        if shouldFinish {
+            onFinish()
+        }
     }
 }

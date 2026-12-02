@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 @MainActor
@@ -35,6 +36,13 @@ final class GeminiAccountViewModel: ObservableObject {
     private var pageStatusRefreshTask: Task<Void, Never>?
     private var statusRefreshTask: Task<Void, Never>?
     private var authCodeAutoFillTask: Task<Void, Never>?
+    private var isSyncingExternalAntigravity = false
+    private var lastExternalSyncAt: Date = .distantPast
+    private var lastSyncedExternalSession: AntigravityKeychainSession?
+    private var suppressedAutoImportEmail: String?
+    private var suppressedAutoImportToken: String?
+    private var appActivationObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init(
         service: GeminiAccountService? = nil,
@@ -53,6 +61,10 @@ final class GeminiAccountViewModel: ObservableObject {
         self.antigravityAccountsRoot = antigravityAccountsRoot
         refreshState()
         if startsAutomaticStatusRefresh {
+            setupExternalSyncObservers()
+            Task { @MainActor [weak self] in
+                _ = await self?.syncExternalAntigravityAccount(force: true)
+            }
             statusRefreshTask = Task { [weak self] in
                 await self?.runAccountStatusRefreshLoop()
             }
@@ -90,6 +102,8 @@ final class GeminiAccountViewModel: ObservableObject {
                 requestedEmail: trimmedEmail.isEmpty ? nil : trimmedEmail,
                 result: result
             )
+            suppressedAutoImportEmail = nil
+            suppressedAutoImportToken = nil
             lastAuthorizedAccountID = profile.id
             authorizationURL = nil
             statusMessage = L10n.format("已授权并保存 %@", profile.title)
@@ -181,6 +195,18 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     func deleteAccount(id: UUID) {
+        if let target = profiles.first(where: { $0.id == id }) {
+            let email = target.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !email.isEmpty {
+                suppressedAutoImportEmail = email
+                if let lastSession = lastSyncedExternalSession,
+                   lastSession.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email {
+                    suppressedAutoImportToken = lastSession.token
+                } else {
+                    suppressedAutoImportToken = nil
+                }
+            }
+        }
         do {
             try service.deleteAccount(id: id)
             if service.profiles.isEmpty {
@@ -200,6 +226,68 @@ final class GeminiAccountViewModel: ObservableObject {
         refreshState()
     }
 
+    /// 同步系统钥匙串中 Antigravity 当前实际登录账号：
+    /// 命中已有账号时更新其独立凭据并切换为当前；未命中时自动纳入并刷新额度。
+    @discardableResult
+    func syncExternalAntigravityAccount(force: Bool = false) async -> ExternalAntigravitySyncResult {
+        guard !isSwitching, !isLoggingInAntigravityCLI, !isSyncingExternalAntigravity else {
+            return .unchanged
+        }
+        if !force, Date().timeIntervalSince(lastExternalSyncAt) < 2 {
+            return .unchanged
+        }
+        isSyncingExternalAntigravity = true
+        defer { isSyncingExternalAntigravity = false }
+
+        guard let session = await antigravityCLI.currentKeychainSession() else {
+            lastExternalSyncAt = Date()
+            return .unchanged
+        }
+        lastExternalSyncAt = Date()
+        guard !isSwitching, !isLoggingInAntigravityCLI else {
+            return .unchanged
+        }
+
+        let normalizedEmail = session.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let suppressedEmail = suppressedAutoImportEmail,
+           suppressedEmail == normalizedEmail {
+            if let suppressedToken = suppressedAutoImportToken {
+                if suppressedToken == session.token {
+                    return .unchanged
+                }
+                suppressedAutoImportEmail = nil
+                suppressedAutoImportToken = nil
+            } else {
+                suppressedAutoImportToken = session.token
+                return .unchanged
+            }
+        } else if suppressedAutoImportEmail != nil {
+            suppressedAutoImportEmail = nil
+            suppressedAutoImportToken = nil
+        }
+
+        lastSyncedExternalSession = session
+        let result = service.syncExternalAntigravitySession(session, customRoot: antigravityAccountsRoot?())
+        switch result {
+        case .unchanged:
+            break
+        case .activatedExisting(let id, let tokenUpdated):
+            refreshState()
+            let profile = profiles.first(where: { $0.id == id })
+            if tokenUpdated || profile?.status == nil || profile?.statusError != nil {
+                Task { @MainActor [weak self] in
+                    await self?.refreshAccountStatus(id: id)
+                }
+            }
+        case .importedNew(let id):
+            refreshState()
+            Task { @MainActor [weak self] in
+                await self?.refreshAccountStatus(id: id)
+            }
+        }
+        return result
+    }
+
     /// 任务由账号模型持有，切换设置页不取消网络请求。
     func refreshStatusesInBackground() {
         guard pageStatusRefreshTask == nil else { return }
@@ -211,6 +299,7 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     func refreshAllAccountStatuses() async {
+        await syncExternalAntigravityAccount(force: true)
         guard refreshingAccountIDs.isEmpty else { return }
         for profile in profiles {
             guard !Task.isCancelled else { break }
@@ -318,6 +407,8 @@ final class GeminiAccountViewModel: ObservableObject {
             if profile.id != accountID {
                 try? FileManager.default.removeItem(at: accountDir)
             }
+            suppressedAutoImportEmail = nil
+            suppressedAutoImportToken = nil
             lastAuthorizedAccountID = profile.id
             antigravityAuthRequired = false
             antigravityAuthorizationURL = nil
@@ -362,6 +453,8 @@ final class GeminiAccountViewModel: ObservableObject {
                 agyHomePath: "",
                 snapshot: snapshot
             )
+            suppressedAutoImportEmail = nil
+            suppressedAutoImportToken = nil
             lastAuthorizedAccountID = profile.id
             antigravityAuthRequired = false
             antigravityStatusError = nil
@@ -637,8 +730,45 @@ final class GeminiAccountViewModel: ObservableObject {
         }
     }
 
+    private func setupExternalSyncObservers() {
+        appActivationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                _ = await self?.syncExternalAntigravityAccount()
+            }
+        }
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didDeactivateApplicationNotification,
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ]
+        workspaceObservers = names.map { name in
+            wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.bundleIdentifier == Constants.antigravityDesktopBundleIdentifier else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    _ = await self?.syncExternalAntigravityAccount(force: true)
+                }
+            }
+        }
+    }
+
     deinit {
         statusRefreshTask?.cancel()
         pageStatusRefreshTask?.cancel()
+        if let appActivationObserver {
+            NotificationCenter.default.removeObserver(appActivationObserver)
+        }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            wsCenter.removeObserver(observer)
+        }
     }
 }

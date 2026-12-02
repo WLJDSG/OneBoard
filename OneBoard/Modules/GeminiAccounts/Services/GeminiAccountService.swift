@@ -1,5 +1,11 @@
 import Foundation
 
+enum ExternalAntigravitySyncResult: Equatable {
+    case unchanged
+    case activatedExisting(UUID, tokenUpdated: Bool)
+    case importedNew(UUID)
+}
+
 @MainActor
 final class GeminiAccountService {
     private let store: GeminiAccountStore
@@ -377,6 +383,88 @@ final class GeminiAccountService {
 
     private static func isPlaceholderTitle(_ title: String) -> Bool {
         GeminiAccountProfile.isPlaceholderTitle(title)
+    }
+
+    @discardableResult
+    func syncExternalAntigravitySession(
+        _ session: AntigravityKeychainSession,
+        customRoot: URL? = nil
+    ) -> ExternalAntigravitySyncResult {
+        guard let email = GeminiAccountProfile.clean(session.email),
+              email.contains("@") else {
+            return .unchanged
+        }
+
+        let emailMatches = profiles.filter {
+            !$0.email.isEmpty && $0.email.caseInsensitiveCompare(email) == .orderedSame
+        }
+        if var existing = emailMatches.first(where: { $0.agyHomePath != nil }) ?? emailMatches.first {
+            var tokenUpdated = false
+            if let home = existing.agyHomePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !home.isEmpty {
+                let stored = AntigravityCLIService.readKeychainToken(homeDirectory: home)
+                if stored != session.token,
+                   (try? AntigravityCLIService.writeKeychainToken(session.token, homeDirectory: home)) != nil {
+                    tokenUpdated = true
+                }
+            } else if existing.agyHomePath == nil {
+                if let accountDir = try? AntigravityCLIService.prepareAccountDirectory(
+                    accountID: existing.id,
+                    customRoot: customRoot
+                ),
+                   (try? AntigravityCLIService.writeKeychainToken(session.token, homeDirectory: accountDir.path)) != nil {
+                    existing.agyHomePath = accountDir.path
+                    tokenUpdated = true
+                }
+            }
+
+            let activeChanged = store.activeAccountID != existing.id
+            if activeChanged {
+                store.activeAccountID = existing.id
+            }
+            if tokenUpdated {
+                existing.updatedAt = now()
+                existing.statusError = nil
+                store.update(existing)
+            }
+            if activeChanged || tokenUpdated {
+                if let tokenData = AntigravityCLIService.readOAuthTokenData(homeDirectory: nil) {
+                    try? antigravityTokenVault.save(tokenData, for: existing.id)
+                }
+                return .activatedExisting(existing.id, tokenUpdated: tokenUpdated)
+            }
+            return .unchanged
+        }
+
+        let accountID = UUID()
+        guard let accountDir = try? AntigravityCLIService.prepareAccountDirectory(
+            accountID: accountID,
+            customRoot: customRoot
+        ) else {
+            return .unchanged
+        }
+        do {
+            try AntigravityCLIService.writeKeychainToken(session.token, homeDirectory: accountDir.path)
+        } catch {
+            try? FileManager.default.removeItem(at: accountDir)
+            return .unchanged
+        }
+        if let tokenData = AntigravityCLIService.readOAuthTokenData(homeDirectory: nil) {
+            try? antigravityTokenVault.save(tokenData, for: accountID)
+        }
+        let timestamp = now()
+        let profile = GeminiAccountProfile(
+            id: accountID,
+            title: email,
+            email: email,
+            status: nil,
+            agyHomePath: accountDir.path,
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        store.add(profile)
+        store.activeAccountID = profile.id
+        return .importedNew(profile.id)
     }
 
     func deleteAccount(id: UUID) throws {

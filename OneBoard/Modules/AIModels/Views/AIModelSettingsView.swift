@@ -175,6 +175,7 @@ struct AIModelSettingsView: View {
         .onAppear {
             codexAccountViewModel.refreshState()
             geminiViewModel.refreshState()
+            Task { await geminiViewModel.syncExternalAntigravityAccount() }
             geminiViewModel.refreshStatusesInBackground()
         }
         .onChange(of: viewModel.statusMessage) { _, message in

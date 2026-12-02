@@ -29,6 +29,10 @@ final class AIProxyCoordinator: AIProxyCoordinating, @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
 
+    var isRunning: Bool {
+        lock.withLock { process?.isRunning == true }
+    }
+
     init(processURL: URL = AIProxyCoordinator.defaultProcessURL()) {
         self.processURL = processURL
     }

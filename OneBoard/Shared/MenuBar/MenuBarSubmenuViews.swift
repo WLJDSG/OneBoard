@@ -263,7 +263,7 @@ private struct MenuBarLevel3SubmenuView: View {
     @ObservedObject private var coordinator = MenuBarSubmenuCoordinator.shared
     private let aiStore = AIProviderStore.shared
     private let codexStore = CodexAccountStore.shared
-    private let geminiStore = GeminiAccountStore.shared
+    @ObservedObject private var geminiViewModel = GeminiAccountViewModel.shared
 
     var body: some View {
         VStack(spacing: 4) {
@@ -310,13 +310,13 @@ private struct MenuBarLevel3SubmenuView: View {
                 }
 
             case .geminiAccounts:
-                if geminiStore.profiles.isEmpty {
+                if geminiViewModel.profiles.isEmpty {
                     emptyRow(L10n.tr("暂无已保存账号"))
                 } else {
-                    ForEach(geminiStore.profiles) { profile in
+                    ForEach(geminiViewModel.profiles) { profile in
                         GeminiDualQuotaAccountCard(
                             profile: profile,
-                            isActive: geminiStore.activeAccountID == profile.id
+                            isActive: geminiViewModel.activeAccountID == profile.id
                         ) {
                             MenuBarManager.shared.switchGeminiAccountFromPopover(id: profile.id)
                         }
@@ -331,6 +331,11 @@ private struct MenuBarLevel3SubmenuView: View {
         .padding(7)
         .frame(width: kind == .geminiAccounts ? 296 : 244)
         .featurePanelStyle()
+        .task(id: kind) {
+            if case .geminiAccounts = kind {
+                await geminiViewModel.syncExternalAntigravityAccount()
+            }
+        }
         .onHover { hovering in
             if hovering {
                 coordinator.cancelScheduledClose()
