@@ -2,11 +2,11 @@ import AppKit
 import QuickLookThumbnailing
 
 /// 文件图标/缩略图提供器
-enum FileIconProvider {
+public enum FileIconProvider {
 
     /// 异步生成可持久化的缩略图；失败时由文件视图继续显示系统图标。
     @MainActor
-    static func thumbnailData(for url: URL, size: NSSize = NSSize(width: 96, height: 96),
+    public static func thumbnailData(for url: URL, size: NSSize = NSSize(width: 96, height: 96),
                               scale: CGFloat = 2) async -> Data? {
         guard !Task.isCancelled else { return nil }
         let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: scale,
@@ -55,12 +55,12 @@ enum FileIconProvider {
     }
 
     /// 获取文件的 Finder 图标（降级方案）
-    static func workspaceIcon(for url: URL) -> NSImage {
+    public static func workspaceIcon(for url: URL) -> NSImage {
         NSWorkspace.shared.icon(forFile: url.path)
     }
 
     /// 格式化文件大小
-    static func formatFileSize(_ bytes: Int64) -> String {
+    public static func formatFileSize(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
@@ -69,8 +69,8 @@ enum FileIconProvider {
 
 /// 每个暂存模型共享两个预览槽位；删除文件会移除排队项并取消已开始的请求。
 @MainActor
-final class FileThumbnailQueue {
-    typealias Producer = @MainActor (URL, CGFloat) async -> Data?
+public final class FileThumbnailQueue {
+    public typealias Producer = @MainActor (URL, CGFloat) async -> Data?
     private struct Job {
         let id: Int64
         let url: URL
@@ -80,25 +80,25 @@ final class FileThumbnailQueue {
     private let producer: Producer
     private var pending: [Job] = []
     private var active: [Int64: (UUID, Task<Void, Never>)] = [:]
-    var isIdle: Bool { pending.isEmpty && active.isEmpty }
+    public var isIdle: Bool { pending.isEmpty && active.isEmpty }
 
-    init(producer: @escaping Producer = { await FileIconProvider.thumbnailData(for: $0, scale: $1) }) {
+    public init(producer: @escaping Producer = { await FileIconProvider.thumbnailData(for: $0, scale: $1) }) {
         self.producer = producer
     }
 
-    func enqueue(id: Int64, url: URL, scale: CGFloat, completion: @escaping @MainActor (Data) async -> Void) {
+    public func enqueue(id: Int64, url: URL, scale: CGFloat, completion: @escaping @MainActor (Data) async -> Void) {
         guard active[id] == nil, !pending.contains(where: { $0.id == id }) else { return }
         pending.append(Job(id: id, url: url, scale: scale, completion: completion))
         startNext()
     }
 
-    func cancel(id: Int64) {
+    public func cancel(id: Int64) {
         pending.removeAll { $0.id == id }
         // 请求实际返回前仍占用槽位，避免系统取消延迟时超过并发上限。
         active[id]?.1.cancel()
     }
 
-    func cancelAll() {
+    public func cancelAll() {
         pending.removeAll()
         active.values.forEach { $0.1.cancel() }
     }

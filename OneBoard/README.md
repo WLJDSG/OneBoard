@@ -20,7 +20,7 @@
 
 ## 编译与运行关系
 
-`App_minimal` 编译为 OneBoard 可执行程序；`App`、`Core`、`Shared` 与功能模块中的 Swift 代码编译为 OneBoardKit，密码 C 接口单独编译为 CryptoBridge。
+`App_minimal` 编译为 OneBoard 可执行程序；`Core/Localization`、`Core/Extensions` 与 `Core/Utilities` 编译为底层基础库 `OneBoardCore`；`App`、`Core/Database`、`Core/Theme`、`Shared` 与功能模块中的 Swift 代码编译为 `OneBoardKit`，密码 C 接口单独编译为 `CryptoBridge`。
 
 两项实现直接归属对应功能，但保留各自构建方式：
 

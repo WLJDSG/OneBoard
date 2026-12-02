@@ -40,7 +40,6 @@ final class ClipboardRepository {
     func insert(_ entry: ClipboardEntry) async throws -> Int64 {
         let queue = try dbManager.queue
         return try await queue.write { db in
-            var entry = entry
             try entry.insert(db)
             return db.lastInsertedRowID
         }

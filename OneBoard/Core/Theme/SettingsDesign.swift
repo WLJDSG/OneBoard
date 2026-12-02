@@ -366,7 +366,7 @@ struct SettingsDropdownPicker<Value: Hashable>: View {
             menu.addItem(item)
         }
 
-        withExtendedLifetime(target) {
+        _ = withExtendedLifetime(target) {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
         }
     }

@@ -68,8 +68,27 @@ let package = Package(
             sources: ["App_minimal"]
         ),
         .target(
+            name: "OneBoardCore",
+            path: "Core",
+            exclude: [
+                "README.md",
+                "Database",
+                "Theme",
+                "OneBoardCoreExports.swift",
+                "Localization/README.md",
+                "Extensions/README.md",
+                "Utilities/README.md",
+            ],
+            sources: ["Localization", "Extensions", "Utilities"],
+            linkerSettings: [
+                .linkedFramework("LocalAuthentication"),
+                .linkedFramework("QuickLookThumbnailing"),
+            ]
+        ),
+        .target(
             name: "OneBoardKit",
             dependencies: [
+                "OneBoardCore",
                 "CryptoBridge",
                 .product(name: "LunarSwift", package: "lunar-swift"),
                 .product(name: "GRDB", package: "GRDB.swift"),
@@ -78,7 +97,7 @@ let package = Package(
             ],
             path: ".",
             // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
-            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/MenuBarOrganizer/Engine", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
             sources: ["App", "Core", "Modules", "Shared"],
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),
@@ -95,7 +114,7 @@ let package = Package(
         ),
         .testTarget(
             name: "OneBoardTests",
-            dependencies: ["OneBoardKit"],
+            dependencies: ["OneBoardKit", "OneBoardCore"],
             path: "Tests",
             exclude: testDocumentation
         )

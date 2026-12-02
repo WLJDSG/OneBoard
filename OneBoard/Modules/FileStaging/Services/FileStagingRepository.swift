@@ -14,7 +14,6 @@ final class FileStagingRepository {
     func insert(_ file: StagedFile) async throws -> Int64 {
         let queue = try dbManager.queue
         return try await queue.write { db in
-            var file = file
             try file.insert(db)
             return db.lastInsertedRowID
         }

@@ -421,7 +421,7 @@ struct CalendarPanelView: View {
                     Button(L10n.tr("删除"), role: .destructive) {
                         appleCalendar.deleteEvent(
                             identifier: target.calendarEventIdentifier,
-                            deleteSeries: target.recurrence != nil && target.recurrence != .none
+                            deleteSeries: target.recurrence != nil && target.recurrence != CalendarRecurrence.none
                         )
                         CalendarCountdownReminderScheduler.cancel(id: id)
                         save(countdowns.filter { $0.id != id })

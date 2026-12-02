@@ -1,23 +1,23 @@
 import Foundation
 
-struct ProcessRunResult: Sendable {
-    let exitCode: Int32
-    let stdoutData: Data
-    let stderrData: Data
-    let timedOut: Bool
+public struct ProcessRunResult: Sendable {
+    public let exitCode: Int32
+    public let stdoutData: Data
+    public let stderrData: Data
+    public let timedOut: Bool
 
-    var stdoutString: String {
+    public var stdoutString: String {
         String(data: stdoutData, encoding: .utf8) ?? ""
     }
 
-    var stderrString: String {
+    public var stderrString: String {
         String(data: stderrData, encoding: .utf8) ?? ""
     }
 }
 
 /// 统一外部子进程执行器：异步排空管道避免死锁，并在超时后自动终止子进程。
-enum ProcessRunner {
-    static func run(
+public enum ProcessRunner {
+    public static func run(
         executablePath: String,
         arguments: [String] = [],
         environment: [String: String]? = nil,

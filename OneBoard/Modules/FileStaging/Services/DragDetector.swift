@@ -7,6 +7,7 @@ final class DragDetector {
 
     private var localMonitor: Any?
     private var pollTimer: Timer?
+    private var currentPollInterval: TimeInterval = 0.25
     private var isDragConfirmed: Bool = false  // 当前拖拽已确认是文件拖拽
     private var didNotifyCurrentDrag = false
     private var wasMouseDown = false
@@ -42,9 +43,10 @@ final class DragDetector {
 
     // MARK: - 轮询
 
-    private func startPolling() {
+    private func startPolling(interval: TimeInterval = 0.25) {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
+        currentPollInterval = interval
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
             let mouseDown = self.isLeftMouseButtonDown
             if !mouseDown {
@@ -52,7 +54,13 @@ final class DragDetector {
                     self.wasMouseDown = false
                     self.finishCurrentDrag()
                 }
+                if self.currentPollInterval < 0.20 {
+                    self.startPolling(interval: 0.25)
+                }
                 return
+            }
+            if self.currentPollInterval > 0.15 {
+                self.startPolling(interval: 0.10)
             }
             self.wasMouseDown = true
             guard self.isDraggingSupportedContent else {
@@ -60,7 +68,7 @@ final class DragDetector {
             }
             self.handleDrag()
         }
-        pollTimer?.tolerance = 0.05
+        pollTimer?.tolerance = interval >= 0.20 ? 0.08 : 0.03
         RunLoop.main.add(pollTimer!, forMode: .common)
     }
 

@@ -1,12 +1,13 @@
 import Foundation
 import LocalAuthentication
 
-protocol SensitiveOperationAuthorizing: Sendable {
+public protocol SensitiveOperationAuthorizing: Sendable {
     func authorize(reason: String) async throws
 }
 
-struct SensitiveOperationAuthorizer: SensitiveOperationAuthorizing {
-    func authorize(reason: String) async throws {
+public struct SensitiveOperationAuthorizer: SensitiveOperationAuthorizing {
+    public init() {}
+    public func authorize(reason: String) async throws {
         let context = LAContext()
         context.localizedCancelTitle = "取消"
 
@@ -25,11 +26,11 @@ struct SensitiveOperationAuthorizer: SensitiveOperationAuthorizing {
     }
 }
 
-enum SensitiveOperationAuthorizationError: LocalizedError, Equatable, Sendable {
+public enum SensitiveOperationAuthorizationError: LocalizedError, Equatable, Sendable {
     case unavailable(String)
     case failed(String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unavailable(let message):
             return "无法使用 Touch ID 或登录密码验证身份：\(message)"

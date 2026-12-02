@@ -35,7 +35,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         do {
             try DatabaseManager.shared.initialize()
-            AppLogger.app.info("[AppDelegate] 数据库初始化成功")
+            AppLogger.app.notice("[AppDelegate] 数据库初始化成功")
         } catch {
             AppLogger.app.error("[AppDelegate] 数据库初始化失败: \(error)")
         }
@@ -124,7 +124,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startReinstallWatchdog()
         AppUpdateCoordinator.shared.startBackgroundScheduler()
 
-        AppLogger.app.info("[AppDelegate] OneBoard 启动完成")
+        AppLogger.app.notice("[AppDelegate] OneBoard 启动完成")
     }
 
     // MARK: - 小组件后台刷新
@@ -180,23 +180,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isTerminating, !didPromptReinstallRestart, !userRequestedTermination else { return }
         guard let launched = launchedBundleVersion else { return }
         let bundlePath = Bundle.main.bundlePath
-        Task.detached(priority: .utility) { [weak self] in
-            guard let current = Self.onDiskBundleVersion(bundlePath: bundlePath),
-                  current != launched
+        Task { @MainActor [weak self] in
+            let current = await Task.detached(priority: .utility) {
+                Self.onDiskBundleVersion(bundlePath: bundlePath)
+            }.value
+            guard let self,
+                  let current,
+                  current != launched,
+                  !self.isTerminating,
+                  !self.didPromptReinstallRestart,
+                  !self.userRequestedTermination
             else { return }
-            await MainActor.run {
-                guard let self, !self.isTerminating, !self.didPromptReinstallRestart, !self.userRequestedTermination else { return }
-                self.didPromptReinstallRestart = true
-                let alert = NSAlert()
-                alert.messageText = L10n.tr("OneBoard 已更新")
-                alert.informativeText = L10n.tr("检测到应用已被替换为新版本。重启 OneBoard 后，菜单栏图标和新功能才会生效。")
-                alert.alertStyle = .informational
-                alert.addButton(withTitle: L10n.tr("立即重启"))
-                alert.addButton(withTitle: L10n.tr("稍后"))
-                if alert.runModal() == .alertFirstButtonReturn {
-                    self.scheduleRelaunch()
-                    self.requestTermination()
-                }
+            self.didPromptReinstallRestart = true
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("OneBoard 已更新")
+            alert.informativeText = L10n.tr("检测到应用已被替换为新版本。重启 OneBoard 后，菜单栏图标和新功能才会生效。")
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.tr("立即重启"))
+            alert.addButton(withTitle: L10n.tr("稍后"))
+            if alert.runModal() == .alertFirstButtonReturn {
+                self.scheduleRelaunch()
+                self.requestTermination()
             }
         }
     }
@@ -246,7 +250,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         updateBackgroundActivityAssertion(enabled: false)
         PasteboardMonitor.shared.stop()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
-        AppLogger.app.info("[AppDelegate] OneBoard 已退出")
+        AppLogger.app.notice("[AppDelegate] OneBoard 已退出")
     }
 
     private func updateBackgroundActivityAssertion(enabled: Bool) {

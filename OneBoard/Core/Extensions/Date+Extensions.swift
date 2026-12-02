@@ -1,6 +1,6 @@
 import Foundation
 
-extension Date {
+public extension Date {
     /// 相对时间描述（例如 "2 分钟前"、"1 小时前"）
     var timeAgoDescription: String {
         let now = Date()

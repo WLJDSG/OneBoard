@@ -2,19 +2,20 @@ import AppKit
 import Foundation
 
 /// 导出近期 OneBoard 系统诊断日志（基于 os.Logger `subsystem == "com.oneboard.mac"`）到桌面。
-enum DiagnosticLogExporter {
-    struct ExportResult: Sendable {
-        let fileURL: URL
-        let lineCount: Int
+public enum DiagnosticLogExporter {
+    public struct ExportResult: Sendable {
+        public let fileURL: URL
+        public let lineCount: Int
     }
 
-    static func exportRecentLogs(lastDuration: String = "1h") async throws -> ExportResult {
+    public static func exportRecentLogs(lastDuration: String = "1h") async throws -> ExportResult {
         try await Task.detached(priority: .userInitiated) {
             let result = ProcessRunner.run(
                 executablePath: "/usr/bin/log",
                 arguments: [
                     "show",
-                    "--predicate", "subsystem == \"com.oneboard.mac\"",
+                    "--info",
+                    "--predicate", "subsystem == \"com.oneboard.mac\" AND process == \"OneBoard\"",
                     "--last", lastDuration,
                     "--style", "compact",
                 ],

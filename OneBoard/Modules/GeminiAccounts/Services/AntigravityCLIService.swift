@@ -665,7 +665,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             didSucceed = true
             // 登录成功后，CLI 已把新 token 写入钥匙串：立即捕获到该账号专属文件，
             // 之后查询该账号额度时即可覆写钥匙串、以正确身份读取。
-            var loginEmail = actualEmail
+            let loginEmail = actualEmail
             if let homeDirectory, !homeDirectory.isEmpty, let token = freshToken {
                 try? Self.writeKeychainToken(token, homeDirectory: homeDirectory, fileManager: fileManager)
             }

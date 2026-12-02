@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-extension NSImage {
+public extension NSImage {
     /// 将 NSImage 转换为 PNG 数据（优先保留原图 CGImage 色彩空间，避免 Gamma/透明通道漂移导致发白）
     var pngData: Data? {
         if let cgImage = self.cgImage(forProposedRect: nil, context: nil, hints: nil) {

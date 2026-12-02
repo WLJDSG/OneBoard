@@ -2,17 +2,17 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// NSPasteboard 类型映射工具
-enum PasteboardTypeMapper {
+public enum PasteboardTypeMapper {
 
     /// 剪贴板内容类型
-    enum ContentType: String, CaseIterable {
+    public enum ContentType: String, CaseIterable {
         case text
         case rtf
         case html
         case image
         case fileURL
 
-        var displayName: String {
+        public var displayName: String {
             switch self {
             case .text: return "文本"
             case .rtf: return "富文本"
@@ -22,7 +22,7 @@ enum PasteboardTypeMapper {
             }
         }
 
-        var iconName: String {
+        public var iconName: String {
             switch self {
             case .text: return "text.alignleft"
             case .rtf: return "doc.richtext"
@@ -35,7 +35,7 @@ enum PasteboardTypeMapper {
 
     /// 从 NSPasteboardItem 推断内容类型
     /// 优先级：fileURL > image > html > rtf > text
-    static func inferContentType(from item: NSPasteboardItem) -> ContentType? {
+    public static func inferContentType(from item: NSPasteboardItem) -> ContentType? {
         let types = item.types
 
         if types.contains(.fileURL) || types.contains(.fileContents) {
@@ -57,7 +57,7 @@ enum PasteboardTypeMapper {
     }
 
     /// 从剪贴板读取纯文本
-    static func readPlainText(from item: NSPasteboardItem) -> String? {
+    public static func readPlainText(from item: NSPasteboardItem) -> String? {
         if let text = item.string(forType: .string) {
             return text
         }
@@ -77,7 +77,7 @@ enum PasteboardTypeMapper {
     ///   - item: 剪贴板项
     ///   - contentType: 内容类型
     ///   - pasteboard: 当前剪贴板（用于读取完整 URL 对象，解析文件引用 URL）
-    static func readRawData(from item: NSPasteboardItem, contentType: ContentType, pasteboard: NSPasteboard? = nil) -> Data? {
+    public static func readRawData(from item: NSPasteboardItem, contentType: ContentType, pasteboard: NSPasteboard? = nil) -> Data? {
         switch contentType {
         case .text:
             if let text = item.string(forType: .string) {
@@ -131,7 +131,7 @@ enum PasteboardTypeMapper {
     }
 
     /// 只记录普通文件、普通文件夹和压缩包等常见文件；过滤 .app 等应用包。
-    static func isSupportedFileURL(_ url: URL) -> Bool {
+    public static func isSupportedFileURL(_ url: URL) -> Bool {
         let standardized = url.standardizedFileURL
         let path = standardized.path
         guard path != Bundle.main.bundleURL.standardizedFileURL.path else { return false }

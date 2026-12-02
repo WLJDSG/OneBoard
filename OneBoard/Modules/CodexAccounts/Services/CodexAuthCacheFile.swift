@@ -63,9 +63,7 @@ final class CodexAuthCacheFile: CodexAuthCacheFileHandling {
     }
 
     private func validatePath() throws {
-        guard exists else { return }
-        let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey])
-        if values.isSymbolicLink == true {
+        if FilePathSafety.isSymbolicLink(atPath: url.path, fileManager: fileManager) {
             throw CodexAccountError.unsafeAuthCachePath
         }
     }

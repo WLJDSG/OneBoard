@@ -56,10 +56,10 @@ final class CodexAuthCredentialStore: CodexAuthCacheFileHandling {
 
     private func enforceFileStorage() throws {
         let existing: String
+        if FilePathSafety.isSymbolicLink(atPath: configURL.path, fileManager: fileManager) {
+            throw CodexAccountError.unsafeAuthCachePath
+        }
         if fileManager.fileExists(atPath: configURL.path) {
-            if try configURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
-                throw CodexAccountError.unsafeAuthCachePath
-            }
             existing = try String(contentsOf: configURL, encoding: .utf8)
         } else {
             existing = ""

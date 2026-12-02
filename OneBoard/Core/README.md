@@ -6,9 +6,10 @@
 
 - [Database/DatabaseManager.swift](Database/DatabaseManager.swift)
 - [Theme/SettingsDesign.swift](Theme/SettingsDesign.swift)
+- [OneBoardCoreExports.swift](OneBoardCoreExports.swift) — 导出独立 SwiftPM 基础 target `OneBoardCore`
 
 ## 归属边界
 
-Database 管理持久化和迁移；Theme 管理公共视觉；Localization 管理界面语言；Utilities 和 Extensions 提供基础能力。具体功能流程留在 Modules。
+Database 管理持久化和迁移；Theme 管理公共视觉；Localization、Utilities 和 Extensions 编译为独立底层 target `OneBoardCore`，由 `OneBoardKit` 依赖并自动再导出。具体功能流程留在 Modules。
 
 [返回工程结构](../README.md)
