@@ -4,8 +4,13 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="${1:?usage: build_thaw_engine.sh app-directory signing-identity}"
 SIGNING_IDENTITY="${2:?missing signing identity}"
 DERIVED_DIR="$ROOT_DIR/.build-work/thaw-derived"
-xcodebuild -project "$ROOT_DIR/OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj" -scheme Thaw \
+DEFAULT_JOBS="$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 8) / 2 ))"
+[ "$DEFAULT_JOBS" -ge 1 ] || DEFAULT_JOBS=1
+BUILD_JOBS="${ONEBOARD_BUILD_JOBS:-$DEFAULT_JOBS}"
+BUILD_NICE="${ONEBOARD_BUILD_NICE:-10}"
+nice -n "$BUILD_NICE" xcodebuild -project "$ROOT_DIR/OneBoard/Modules/MenuBarOrganizer/Engine/Thaw.xcodeproj" -scheme Thaw \
     -configuration Release -derivedDataPath "$DERIVED_DIR" \
+    -jobs "$BUILD_JOBS" \
     -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 PRODUCTS="$DERIVED_DIR/Build/Products/Release"
 mkdir -p "$APP_DIR/Contents/PlugIns" "$APP_DIR/Contents/XPCServices" "$APP_DIR/Contents/Frameworks"

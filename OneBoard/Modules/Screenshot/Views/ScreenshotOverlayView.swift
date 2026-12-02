@@ -233,9 +233,10 @@ final class ScreenshotOverlayContentView: NSView {
                   toolbarVisibleFrame: toolbarVisibleFrame)
     }
 
-    init(screenshot: NSImage, eventManager: OverlayEventManager, windowTargets: [ScreenshotWindowTarget], toolbarVisibleFrame: CGRect? = nil) {
+    init(screenshot: NSImage, eventManager: OverlayEventManager, windowTargets: [ScreenshotWindowTarget], toolbarVisibleFrame: CGRect? = nil, precomputedOutlines: [CGWindowID: CGPath] = [:]) {
         self.toolbarVisibleFrame = toolbarVisibleFrame
         self.windowCandidates = windowTargets
+        self.resolvedOutlines = precomputedOutlines
         self.screenshot = screenshot
         self.eventManager = eventManager
         // 安全获取 CGImage：NSImage.cgImage 在部分显示器配置下可能崩溃
@@ -330,8 +331,11 @@ final class ScreenshotOverlayContentView: NSView {
 
     private func windowTarget(at point: CGPoint) -> ScreenshotWindowTarget? {
         windowCandidates.first { target in
-            ScreenshotWindowCandidate.containsInclusive(target.rect, point: point)
-                && (resolvedOutlines[target.windowID]?.contains(point) ?? true)
+            guard ScreenshotWindowCandidate.containsInclusive(target.rect, point: point) else { return false }
+            if let outline = resolvedOutlines[target.windowID] {
+                return outline.contains(point)
+            }
+            return !target.requiresOutlineForHitTest
         }
     }
 

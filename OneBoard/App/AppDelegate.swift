@@ -78,7 +78,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 GeminiAccountViewModel.shared.refreshState()
                 MenuBarManager.shared.updateCalendarStatusItemVisibility()
                 MenuBarManager.shared.updateMacStatusItemVisibility()
-                QuickLaunchBindings.register()
+                QuickLaunchBindings.register(forceScreenshotSync: true)
                 LauncherCoordinator.shared.reloadFromSync()
                 TodoReminderService.shared.cancelDisabledTodoReminders()
                 await TodoListViewModel.shared.rescheduleActiveReminders()
@@ -125,6 +125,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         startReinstallWatchdog()
+        AppUpdateCoordinator.shared.startBackgroundScheduler()
 
         print("[AppDelegate] OneBoard 启动完成")
     }
@@ -195,6 +196,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    public func suppressReinstallWatchdogForSelfUpdate() {
+        didPromptReinstallRestart = true
+        reinstallWatchdogTimer?.invalidate()
+        reinstallWatchdogTimer = nil
+    }
+
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // 即使系统暂时不显示主图标，用户重新打开应用仍可进入设置。
         SettingsWindowManager.shared.show()
@@ -235,6 +242,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let backgroundActivity { ProcessInfo.processInfo.endActivity(backgroundActivity) }
         PasteboardMonitor.shared.stop()
         DragDetector.shared.stop()
+        AppUpdateCoordinator.shared.stopBackgroundScheduler()
         print("[AppDelegate] OneBoard 已退出")
     }
 

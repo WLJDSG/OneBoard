@@ -57,6 +57,26 @@ final class BasicInteractionRuntimeTests: XCTestCase {
         try input.fileHandleForWriting.close()
         XCTAssertEqual(exited.wait(timeout: .now() + 3), .success, "宿主退出关闭管道后不能遗留基础功能进程")
     }
+
+    @MainActor func testScreenshotRuntimeHotkeyRegistrationDoesNotMutateUserDefaults() {
+        let key = "KeyboardShortcuts_basicScreenshot.A"
+        let previousValue = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        defer {
+            QuickLaunchBindings.registerScreenshotRuntime(keys: [])
+            if let previousValue {
+                UserDefaults.standard.set(previousValue, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        QuickLaunchBindings.registerScreenshotRuntime(keys: ["A"]) {}
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+
+        QuickLaunchBindings.registerScreenshotRuntime(keys: [])
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+    }
 }
 
 private final class RuntimeProbe: @unchecked Sendable {

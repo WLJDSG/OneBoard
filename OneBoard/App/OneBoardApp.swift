@@ -249,6 +249,8 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @StateObject private var gatewayViewModel = GatewayViewModel.shared
+    @StateObject private var updateCoordinator = AppUpdateCoordinator.shared
+    @State private var showingChangelogSheet = false
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -453,21 +455,106 @@ struct SettingsView: View {
     }
 
     private var aboutView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                SettingsCard {
-                    VStack(spacing: 16) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                            .resizable()
-                            .frame(width: 84, height: 84)
-                        Text(Constants.appName).font(.system(size: 30, weight: .bold))
-                        Text(L10n.format("版本 %@", String(describing: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(SettingsPalette.accent)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(SettingsPalette.accent.opacity(0.07), in: Capsule())
-                    }.frame(maxWidth: .infinity).padding(.vertical, 40)
+        SettingsForm {
+            Section {
+                VStack(spacing: 12) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                        .resizable()
+                        .frame(width: 76, height: 76)
+
+                    Text(Constants.appName)
+                        .font(.system(size: 26, weight: .bold))
+
+                    HStack(spacing: 8) {
+                        Text(updateCoordinator.currentVersion.displayString)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(SettingsPalette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
+
+                        aboutUpdateStatusBadge
+                    }
+
+                    if case .failed(let message) = updateCoordinator.state {
+                        Text(message)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button(aboutUpdateActionTitle) {
+                            if updateCoordinator.availableRelease != nil {
+                                UpdatePromptWindowController.shared.show(coordinator: updateCoordinator)
+                            } else {
+                                Task { await updateCoordinator.checkForUpdates(manual: true) }
+                            }
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        .disabled(updateCoordinator.state.isBusy)
+
+                        Button(L10n.tr("更新日志")) {
+                            showingChangelogSheet = true
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                    .padding(.top, 8)
                 }
-            }.padding(.horizontal, 28).padding(.bottom, 28)
-        }.scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+
+                Toggle(
+                    L10n.tr("自动检查更新"),
+                    isOn: $updateCoordinator.autoCheckEnabled
+                )
+            }
+        }
+        .sheet(isPresented: $showingChangelogSheet) {
+            ChangelogSheetView(coordinator: updateCoordinator)
+        }
+    }
+
+    @ViewBuilder
+    private var aboutUpdateStatusBadge: some View {
+        switch updateCoordinator.state {
+        case .checking:
+            statusPill(L10n.tr("正在检查…"), color: .secondary)
+        case .upToDate:
+            statusPill(L10n.tr("已是最新版本"), color: .green)
+        case .updateAvailable(let latest, _):
+            statusPill(L10n.format("发现新版本 %@", latest.version.displayString), color: SettingsPalette.accent)
+        case .downloading(_, let progress, _, _):
+            statusPill(L10n.format("下载中 %@%", String(Int((progress * 100).rounded()))), color: SettingsPalette.accent)
+        case .verifying:
+            statusPill(L10n.tr("校验中…"), color: SettingsPalette.accent)
+        case .installing:
+            statusPill(L10n.tr("安装中…"), color: SettingsPalette.accent)
+        case .failed:
+            statusPill(L10n.tr("检查失败"), color: .orange)
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private func statusPill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private var aboutUpdateActionTitle: String {
+        switch updateCoordinator.state {
+        case .checking:
+            return L10n.tr("检查中…")
+        case .updateAvailable:
+            return L10n.tr("立即更新")
+        default:
+            return L10n.tr("检查更新")
+        }
     }
 }

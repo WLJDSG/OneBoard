@@ -231,10 +231,10 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         }
     }
 
-    func configureScreenshotKeys(_ keys: [String]) {
+    func configureScreenshotKeys(_ keys: [String], force: Bool = false) {
         screenshotKeys = keys.sorted()
         start(.screenshot)
-        if let child = children[.screenshot], child.ready, child.keys != screenshotKeys {
+        if let child = children[.screenshot], child.ready, (force || child.keys != screenshotKeys) {
             child.keys = screenshotKeys
             send(.init(command: "keys", screenshotKeys: screenshotKeys), to: .screenshot)
         }

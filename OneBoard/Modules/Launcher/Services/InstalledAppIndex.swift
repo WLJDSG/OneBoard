@@ -133,6 +133,8 @@ final class InstalledAppIndex: ObservableObject {
             (userApps, false),
             (URL(fileURLWithPath: "/System/Applications", isDirectory: true), false),
             (URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true), true),
+            (URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications", isDirectory: true), false),
+            (URL(fileURLWithPath: "/System/Volumes/Preboot/Cryptexes/App/System/Applications", isDirectory: true), false),
         ]
 
         var seenBundleIDs = Set<String>()
@@ -157,6 +159,8 @@ final class InstalledAppIndex: ObservableObject {
                     || ((info["LSBackgroundOnly"] as? String)?.lowercased() == "true")
                     || (info["LSBackgroundOnly"] as? String == "1")
                 guard !isBackgroundOnly else { continue }
+                guard !isUnsupportedInCurrentRegion(info: info) else { continue }
+                guard !isHiddenSystemFeatureApp(info: info) else { continue }
 
                 let localizedInfo = bundle.localizedInfoDictionary ?? [:]
                 let displayName = fileManager.displayName(atPath: path)
@@ -233,5 +237,34 @@ final class InstalledAppIndex: ObservableObject {
             return true
         }
         return false
+    }
+
+    nonisolated static func isUnsupportedInCurrentRegion(
+        info: [String: Any],
+        currentRegionCode: String? = Locale.current.region?.identifier
+    ) -> Bool {
+        guard let regions = info["LSSupportedRegions"] as? [String],
+              !regions.isEmpty,
+              let rawRegion = currentRegionCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawRegion.isEmpty else {
+            return false
+        }
+        let normalizedCurrent = rawRegion.uppercased()
+        return !regions.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == normalizedCurrent
+        }
+    }
+
+    nonisolated static func isHiddenSystemFeatureApp(info: [String: Any]) -> Bool {
+        let isDefaultHidden = (info["LSDefaultSystemHidden"] as? Bool == true)
+            || ((info["LSDefaultSystemHidden"] as? NSNumber)?.boolValue == true)
+            || (info["LSDefaultSystemHidden"] as? String == "1")
+        let hasRequiredFeatureFlags: Bool = {
+            if let dict = info["LSRequiredFeatureFlags"] as? [String: Any] {
+                return !dict.isEmpty
+            }
+            return false
+        }()
+        return isDefaultHidden && hasRequiredFeatureFlags
     }
 }

@@ -66,7 +66,8 @@ final class ScreenshotCaptureService: NSObject {
                         screenshot: capture.image,
                         eventManager: eventManager,
                         windowTargets: ScreenshotWindowCandidate.localTargets(windowFrames, screenFrame: capture.plan.screenFrame, includeScreenFallback: true),
-                        toolbarVisibleFrame: capture.screen.visibleFrame.offsetBy(dx: -capture.plan.screenFrame.minX, dy: -capture.plan.screenFrame.minY)
+                        toolbarVisibleFrame: capture.screen.visibleFrame.offsetBy(dx: -capture.plan.screenFrame.minX, dy: -capture.plan.screenFrame.minY),
+                        precomputedOutlines: outlineSource?.cachedOutlines(for: capture.plan.screenFrame) ?? [:]
                     )
                     overlayView.onPointerRefresh = { [weak self] in self?.refreshPointer() }
                     overlayView.outlineProvider = { target in

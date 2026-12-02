@@ -18,6 +18,7 @@
 - [SystemStatus](SystemStatus/) — 磁盘/电池/蓝牙、应用用量采样与菜单栏指示宽度。
 - [TextTools](TextTools/) — 编码/加密/JWT/JSON/时间戳、密钥库与工具箱交互。
 - [Todo](Todo/) — 提醒调度、历史日期分组、Apple 提醒事项同步。
+- [Updates](Updates/) — 版本解析、GitHub Releases 拉取、增量日志合并与 6 小时检查调度。
 - [Widgets](Widgets/) — 电池与额度小组件快照的 Codable 往返。
 - [WorkBuddyAccounts](WorkBuddyAccounts/) — 模型配置写入、设备码登录、额度与每日签到。
 [返回 Tests](../README.md)

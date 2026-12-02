@@ -12,6 +12,9 @@
 | `build_folder_preview.sh` | 构建并签名文件夹 Quick Look 预览扩展 |
 | `build_app_bundle.sh` | 编译宿主、Finder/预览/小组件扩展与 Helper，组装并签名 App |
 | `package_app.sh` | 发布入口：组装 App、生成并校验最终 DMG |
+| `release_github.sh` | 提取更新日志、打包 DMG、生成 `releases.json` 与 SHA-256 并发布到 GitHub Releases |
+| `extract_changelog.py` | 从 `CHANGELOG.md` 提取指定版本的更新日志段落 |
+| `build_releases_manifest.py` | 从 `CHANGELOG.md` 与历史 Release 生成静态 `releases.json` 清单 |
 | `build_dmg.py` | 生成 DMG 窗口布局与可移植的 Finder 背景书签 |
 | `verify_dmg.sh` | 挂载并校验镜像内容、签名与结构 |
 | `bundle_resources.py` | 复制并校验 SwiftPM 依赖所需的资源 bundle |

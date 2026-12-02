@@ -150,6 +150,8 @@ protocol AntigravityCLIProviding: Sendable {
     func captureCurrentTokenIntoAccount(homeDirectory: String) throws
     @discardableResult
     func activateAccountToken(homeDirectory: String) -> Bool
+    @discardableResult
+    func activateAccountToken(homeDirectory: String, holdSeconds: TimeInterval) async -> Bool
     /// 账号目录缺少 token 时，若当前共享钥匙串恰好属于该账号，把它补写为账号独立凭据。
     @discardableResult
     func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool
@@ -198,6 +200,11 @@ extension AntigravityCLIProviding {
 
     @discardableResult
     func activateAccountToken(homeDirectory: String) -> Bool { false }
+
+    @discardableResult
+    func activateAccountToken(homeDirectory: String, holdSeconds: TimeInterval) async -> Bool {
+        activateAccountToken(homeDirectory: homeDirectory)
+    }
 
     @discardableResult
     func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool {
@@ -350,6 +357,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     private let usageRunner: (@Sendable (_ binaryPath: String, _ homeDirectory: String?, _ terminateOnAuthPrompt: Bool) async throws -> UsageCommandResult)?
     private let lock = NSLock()
     private var activeLoginSession: ActiveLoginSession?
+    private var activationEpoch: UInt64 = 0
 
     private final class ActiveLoginSession: @unchecked Sendable {
         let process: Process
@@ -453,12 +461,29 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedExpected = (expected?.isEmpty == false) ? expected : nil
 
+        // 若刚切换账号并重启桌面端，先等待保护窗口结束，再覆写全局钥匙串去查其他账号额度。
+        if let homeDirectory, !homeDirectory.isEmpty,
+           let targetToken = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager) {
+            let targetEmail = keychainTokens.email(from: targetToken)
+            let currentEmail = (try? keychainTokens.currentToken()).flatMap { keychainTokens.email(from: $0) }
+            let needsSwitch = targetEmail == nil || currentEmail == nil
+                || targetEmail?.caseInsensitiveCompare(currentEmail ?? "") != .orderedSame
+            if needsSwitch {
+                let wait = await executionGate.remainingKeychainProtection(now: now())
+                if wait > 0 {
+                    try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                }
+            }
+        }
+
         // 钥匙串 token 是全局单例：覆写→查询→回读→还原必须串行，否则并发查询会串号。
         return try await executionGate.withLock { [self] in
+            try Task.checkCancellation()
             // 自动刷新只允许读取已有登录态；没有凭据时必须直接失败，不能启动 agy 的登录流程。
             guard hasAvailableCredential(homeDirectory: homeDirectory) else {
                 throw AntigravityCLIError.authenticationRequired
             }
+            let startEpoch = lock.withLock { activationEpoch }
             let originalToken = try? keychainTokens.currentToken()
             var appliedAccountToken: String?
             if let homeDirectory, !homeDirectory.isEmpty {
@@ -477,7 +502,9 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             }
             defer {
                 // 查询后还原原本的登录态，避免影响 Antigravity 桌面端等共享该 item 的应用。
-                if let originalToken {
+                // 若期间发生了显式切换账号，绝不用旧 originalToken 覆盖回去。
+                let currentEpoch = lock.withLock { activationEpoch }
+                if currentEpoch == startEpoch, let originalToken {
                     try? keychainTokens.applyToken(originalToken)
                 }
             }
@@ -662,7 +689,28 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
         do {
             try keychainTokens.applyToken(token)
+            lock.withLock { activationEpoch &+= 1 }
             return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 串行覆写钥匙串 token 为目标账号的登录态，并在桌面端重启期间保护全局钥匙串不被后台刷新覆写。
+    @discardableResult
+    func activateAccountToken(homeDirectory: String, holdSeconds: TimeInterval) async -> Bool {
+        guard let token = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager) else {
+            return false
+        }
+        do {
+            return try await executionGate.withLock { [self] in
+                try keychainTokens.applyToken(token)
+                lock.withLock { activationEpoch &+= 1 }
+                if holdSeconds > 0 {
+                    await executionGate.protectKeychain(for: holdSeconds, now: now())
+                }
+                return true
+            }
         } catch {
             return false
         }
@@ -719,11 +767,14 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
 
     private final class UsageRunState: @unchecked Sendable {
         let lock = NSLock()
+        let process = Process()
         var stdoutData = Data()
         var stderrData = Data()
         var authRequired = false
         var timedOut = false
         var didEmitAuthURL = false
+        var started = false
+        var cancelledByTask = false
         var finished = false
     }
 
@@ -769,26 +820,27 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     ) async throws -> UsageCommandResult {
         let browserGuard = terminateOnAuthPrompt ? BrowserLaunchGuard(fileManager: fileManager) : nil
         defer { browserGuard?.cleanup() }
-        return try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: binaryPath)
-            process.arguments = ["--print", "/usage", "--output-format", "json"]
-            var env = Self.enrichedEnvironment(homeDirectory: homeDirectory)
-            if terminateOnAuthPrompt {
-                // 额度查询时禁止 agy 自动拉起默认浏览器打开登录页。
-                env["BROWSER"] = "/usr/bin/true"
-                if let guardDirectory = browserGuard?.directory {
-                    env["PATH"] = "\(guardDirectory.path):\(env["PATH"] ?? "")"
+        let state = UsageRunState()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let process = state.process
+                process.executableURL = URL(fileURLWithPath: binaryPath)
+                process.arguments = ["--print", "/usage", "--output-format", "json"]
+                var env = Self.enrichedEnvironment(homeDirectory: homeDirectory)
+                if terminateOnAuthPrompt {
+                    // 额度查询时禁止 agy 自动拉起默认浏览器打开登录页。
+                    env["BROWSER"] = "/usr/bin/true"
+                    if let guardDirectory = browserGuard?.directory {
+                        env["PATH"] = "\(guardDirectory.path):\(env["PATH"] ?? "")"
+                    }
                 }
-            }
-            process.environment = env
+                process.environment = env
 
-            let stdoutPipe = Pipe()
-            let stderrPipe = Pipe()
-            process.standardOutput = stdoutPipe
+                let stdoutPipe = Pipe()
+                let stderrPipe = Pipe()
+                process.standardOutput = stdoutPipe
 
-            let state = UsageRunState()
-            let ioQueue = DispatchQueue(label: "com.oneboard.antigravity-cli.io")
+                let ioQueue = DispatchQueue(label: "com.oneboard.antigravity-cli.io")
 
             func handleStderrChunk(_ chunk: Data) {
                 enum Action {
@@ -937,12 +989,12 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                             }
                         }
                     }
-                    let result = state.lock.withLock { () -> UsageCommandResult in
+                    let (result, cancelledByTask) = state.lock.withLock { () -> (UsageCommandResult, Bool) in
                         state.finished = true
                         state.stdoutData.append(remainingOut)
                         state.stderrData.append(remainingErr)
                         let cancelled = loginSession?.isCancelled ?? false
-                        return UsageCommandResult(
+                        let commandResult = UsageCommandResult(
                             exitCode: terminated.terminationStatus,
                             stdoutData: state.stdoutData,
                             stderrData: state.stderrData,
@@ -950,9 +1002,38 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                             timedOut: state.timedOut,
                             cancelled: cancelled
                         )
+                        return (commandResult, state.cancelledByTask)
                     }
-                    continuation.resume(returning: result)
+                    if cancelledByTask {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(returning: result)
+                    }
                 }
+            }
+
+            let cancelledBeforeStart = state.lock.withLock { () -> Bool in
+                if state.cancelledByTask {
+                    state.finished = true
+                    return true
+                }
+                state.started = true
+                return false
+            }
+            if cancelledBeforeStart {
+                stdoutPipe.fileHandleForReading.readabilityHandler = nil
+                stderrPipe.fileHandleForReading.readabilityHandler = nil
+                ptyReadSource?.cancel()
+                try? ptySlaveHandle?.close()
+                if let loginSession {
+                    lock.withLock {
+                        if activeLoginSession === loginSession {
+                            activeLoginSession = nil
+                        }
+                    }
+                }
+                continuation.resume(throwing: CancellationError())
+                return
             }
 
             do {
@@ -971,6 +1052,15 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                     }
                 }
                 continuation.resume(throwing: AntigravityCLIError.commandFailed(error.localizedDescription))
+            }
+        }
+        } onCancel: {
+            let shouldTerminate = state.lock.withLock { () -> Bool in
+                state.cancelledByTask = true
+                return state.started && !state.finished
+            }
+            if shouldTerminate, state.process.isRunning {
+                state.process.terminate()
             }
         }
     }

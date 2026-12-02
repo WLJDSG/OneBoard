@@ -4,6 +4,33 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_DIR="$ROOT_DIR/OneBoard"
 BUILD_DIR="$ROOT_DIR/.build-work"
+mkdir -p "$BUILD_DIR"
+touch "$BUILD_DIR/.metadata_never_index"
+
+if [ "${ONEBOARD_BUILD_LOCK_HELD:-0}" != "1" ]; then
+    LOCK_DIR="$BUILD_DIR/.build.lock"
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        LOCK_PID=""
+        [ -f "$LOCK_DIR/pid" ] && LOCK_PID="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+        if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null; then
+            echo "Error: another OneBoard build/package is already running (PID $LOCK_PID). Wait for it to finish instead of running concurrent builds." >&2
+            exit 1
+        fi
+        rm -rf "$LOCK_DIR"
+        if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+            echo "Error: failed to acquire build lock at $LOCK_DIR." >&2
+            exit 1
+        fi
+    fi
+    echo "$$" > "$LOCK_DIR/pid"
+    trap 'rm -rf "$LOCK_DIR"' EXIT
+fi
+
+DEFAULT_JOBS="$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 8) / 2 ))"
+[ "$DEFAULT_JOBS" -ge 1 ] || DEFAULT_JOBS=1
+BUILD_JOBS="${ONEBOARD_BUILD_JOBS:-$DEFAULT_JOBS}"
+BUILD_NICE="${ONEBOARD_BUILD_NICE:-10}"
+
 APP_DIR="$BUILD_DIR/OneBoard.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -21,7 +48,7 @@ if [ ! -x "$PROXY_BINARY" ] \
     || [ "$PROXY_MANIFEST" -nt "$PROXY_BINARY" ] \
     || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.lock" -nt "$PROXY_BINARY" ] \
     || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/src/main.rs" -nt "$PROXY_BINARY" ]; then
-    env -u ONEBOARD_CODESIGN_IDENTITY cargo build --release --locked --manifest-path "$PROXY_MANIFEST"
+    nice -n "$BUILD_NICE" env -u ONEBOARD_CODESIGN_IDENTITY cargo build -j "$BUILD_JOBS" --release --locked --manifest-path "$PROXY_MANIFEST"
 else
     echo "Using current embedded AI proxy binary."
 fi
@@ -141,9 +168,11 @@ if [ "$ONEBOARD_CODESIGN_IDENTITY" != "-" ]; then
     fi
     rm -f "$CERT_PROBE"
 fi
-HOME="$ONEBOARD_BUILD_HOME" \
-CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
-swift build -c release --disable-sandbox
+nice -n "$BUILD_NICE" env \
+    HOME="$ONEBOARD_BUILD_HOME" \
+    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
+    swift build -c release -j "$BUILD_JOBS" --disable-sandbox
+[ -d "$PROJECT_DIR/.build" ] && touch "$PROJECT_DIR/.build/.metadata_never_index"
 SWIFTPM_BIN_DIR="$(env HOME="$ONEBOARD_BUILD_HOME" CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
     swift build -c release --disable-sandbox --show-bin-path)"
 [ -x "$SWIFTPM_BIN_DIR/OneBoard" ] || { echo "Missing SwiftPM executable: $SWIFTPM_BIN_DIR/OneBoard" >&2; exit 1; }

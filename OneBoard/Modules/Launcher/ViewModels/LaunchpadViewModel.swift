@@ -7,6 +7,17 @@ enum LaunchpadNavigationDirection {
     case up, down, left, right
 }
 
+/// 连续手势合并文件夹时的暂存会话：保持背景网格静止不重排，直到用户松手落位或拖出取消。
+struct LaunchpadPendingFolderSession: Equatable {
+    let draggedAppID: String
+    let draggedBundleID: String
+    let targetItemID: String
+    let previewFolder: LaunchpadFolder
+    let anchor: CGPoint
+    let isExistingFolder: Bool
+    var isSettled: Bool = false
+}
+
 /// 全屏启动台状态管理：分页、拼音搜索过滤、拖拽排序、文件夹合并/改名/移出与隐藏应用管理。
 @MainActor
 final class LaunchpadViewModel: ObservableObject {
@@ -16,6 +27,9 @@ final class LaunchpadViewModel: ObservableObject {
     @Published var currentPage: Int = 0
     @Published var searchQuery: String = ""
     @Published var openedFolderID: UUID?
+    @Published var folderCurrentPage: Int = 0
+    @Published var pendingFolderSession: LaunchpadPendingFolderSession?
+    @Published var isClosingFolder = false
     @Published var folderSourceAnchor: CGPoint?
     @Published var draggingItemID: String?
     @Published var selectedItemID: String?
@@ -30,6 +44,7 @@ final class LaunchpadViewModel: ObservableObject {
     private let appIndex: InstalledAppIndex
     private let store: LauncherStore
     private var cancellables: Set<AnyCancellable> = []
+    private var runningBundleIDs: Set<String> = []
     private var folderOpenTask: Task<Void, Never>?
     private var folderCloseTask: Task<Void, Never>?
 
@@ -60,8 +75,17 @@ final class LaunchpadViewModel: ObservableObject {
         layoutState.clampedRows
     }
 
+    static let folderItemsPerPage = 12
+
     var pageCount: Int {
         max(1, layoutState.pages.count)
+    }
+
+    var folderPageCount: Int {
+        guard let folder = activeFolder else { return 1 }
+        let hasPendingSlot = pendingFolderSession.map { !$0.isSettled } ?? false
+        let total = folder.appBundleIDs.count + (hasPendingSlot ? 1 : 0)
+        return max(1, Int(ceil(Double(max(1, total)) / Double(Self.folderItemsPerPage))))
     }
 
     var filteredApps: [InstalledAppEntry] {
@@ -93,18 +117,38 @@ final class LaunchpadViewModel: ObservableObject {
         return nil
     }
 
+    var activeFolder: LaunchpadFolder? {
+        if let session = pendingFolderSession {
+            if session.isSettled {
+                var settled = session.previewFolder
+                if !settled.appBundleIDs.contains(session.draggedBundleID) {
+                    settled.appBundleIDs.append(session.draggedBundleID)
+                }
+                return settled
+            }
+            return session.previewFolder
+        }
+        return openedFolder
+    }
+
     var hiddenAppEntries: [InstalledAppEntry] {
         layoutState.hiddenBundleIDs.compactMap { appIndex.entry(for: $0) }
             .sorted { $0.localizedName.localizedCaseInsensitiveCompare($1.localizedName) == .orderedAscending }
     }
 
     func prepareForDisplay() {
+        if pendingFolderSession?.isSettled == true {
+            commitPendingFolderSession()
+        }
         folderOpenTask?.cancel()
         folderOpenTask = nil
         folderCloseTask?.cancel()
         folderCloseTask = nil
         searchQuery = ""
         openedFolderID = nil
+        folderCurrentPage = 0
+        pendingFolderSession = nil
+        isClosingFolder = false
         folderSourceAnchor = nil
         draggingItemID = nil
         selectedItemID = nil
@@ -112,11 +156,15 @@ final class LaunchpadViewModel: ObservableObject {
         motion.pageOffsetX = 0
         motion.isDraggingPage = false
         motion.pageSnapVelocity = 0
+        motion.folderPaging.pageOffsetX = 0
+        motion.folderPaging.isDraggingPage = false
         motion.folderProgress = 0
+        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         appIndex.prewarm()
         if layoutState.pages.isEmpty && !appIndex.apps.isEmpty {
             reconcileWithApps(appIndex.apps)
         }
+        pruneEmptyPages()
         if currentPage >= pageCount {
             currentPage = max(0, pageCount - 1)
         }
@@ -128,39 +176,169 @@ final class LaunchpadViewModel: ObservableObject {
         folderOpenTask = nil
         folderCloseTask?.cancel()
         folderCloseTask = nil
+        isClosingFolder = false
+        pendingFolderSession = nil
         folderSourceAnchor = anchor
         selectedFolderAppBundleID = nil
         openedFolderID = folder.id
+        folderCurrentPage = 0
+        motion.folderPaging.pageOffsetX = 0
+        motion.folderPaging.isDraggingPage = false
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             motion.folderProgress = 1
         } else {
             motion.folderProgress = 0
-            let targetID = folder.id
-            folderOpenTask = Task { @MainActor [weak self] in
-                await Task.yield()
-                guard !Task.isCancelled, let self, self.openedFolderID == targetID else { return }
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                    self.motion.folderProgress = 1
-                }
+        }
+    }
+
+    @discardableResult
+    func openPendingFolder(draggedAppID: String, targetItemID: String, anchor: CGPoint) -> Bool {
+        guard draggedAppID != targetItemID,
+              draggedAppID.hasPrefix("app:"),
+              let targetLoc = findItemLocation(id: targetItemID) else {
+            return false
+        }
+        let draggedBundleID = String(draggedAppID.dropFirst(4))
+        let targetItem = layoutState.pages[targetLoc.page][targetLoc.index]
+
+        let previewFolder: LaunchpadFolder
+        let isExistingFolder: Bool
+        switch targetItem {
+        case .app(let targetBundleID):
+            previewFolder = LaunchpadFolder(name: L10n.tr("新建文件夹"), appBundleIDs: [targetBundleID])
+            isExistingFolder = false
+        case .folder(let folder):
+            guard !folder.appBundleIDs.contains(draggedBundleID) else { return false }
+            previewFolder = folder
+            isExistingFolder = true
+        }
+
+        folderOpenTask?.cancel()
+        folderOpenTask = nil
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
+        isClosingFolder = false
+        openedFolderID = nil
+        selectedFolderAppBundleID = nil
+        folderSourceAnchor = anchor
+        folderCurrentPage = previewFolder.appBundleIDs.count / Self.folderItemsPerPage
+        motion.folderPaging.pageOffsetX = 0
+        motion.folderPaging.isDraggingPage = false
+        pendingFolderSession = LaunchpadPendingFolderSession(
+            draggedAppID: draggedAppID,
+            draggedBundleID: draggedBundleID,
+            targetItemID: targetItemID,
+            previewFolder: previewFolder,
+            anchor: anchor,
+            isExistingFolder: isExistingFolder
+        )
+        motion.folderProgress = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
+        return true
+    }
+
+    func triggerFolderOpenAnimationIfNeeded() {
+        guard activeFolder != nil, !isClosingFolder, motion.folderProgress < 0.99 else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            motion.folderProgress = 1
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                motion.folderProgress = 1
+            }
+        }
+    }
+
+    func settlePendingFolderSessionVisually() {
+        pendingFolderSession?.isSettled = true
+    }
+
+    func commitPendingFolderSession() {
+        guard let session = pendingFolderSession else { return }
+        folderOpenTask?.cancel()
+        folderOpenTask = nil
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
+        isClosingFolder = false
+
+        let animation: Animation? = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? nil
+            : .spring(response: 0.30, dampingFraction: 0.88)
+        withAnimation(animation) {
+            if let mergedFolder = mergeIntoFolder(
+                draggedAppID: session.draggedAppID,
+                targetItemID: session.targetItemID,
+                preferredFolderID: session.previewFolder.id
+            ) {
+                openedFolderID = mergedFolder.id
+            }
+            pendingFolderSession = nil
+            motion.folderProgress = 1
+        }
+    }
+
+    func cancelPendingFolderSession(immediate: Bool = false) {
+        folderOpenTask?.cancel()
+        folderOpenTask = nil
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
+        guard pendingFolderSession != nil else {
+            isClosingFolder = false
+            return
+        }
+        if immediate || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            motion.folderProgress = 0
+            pendingFolderSession = nil
+            folderCurrentPage = 0
+            motion.folderPaging.pageOffsetX = 0
+            motion.folderPaging.isDraggingPage = false
+            isClosingFolder = false
+            return
+        }
+        isClosingFolder = true
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
+            motion.folderProgress = 0
+        }
+        folderCloseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.motion.folderProgress < 0.05 {
+                self.pendingFolderSession = nil
+                self.folderCurrentPage = 0
+                self.motion.folderPaging.pageOffsetX = 0
+                self.motion.folderPaging.isDraggingPage = false
+                self.isClosingFolder = false
             }
         }
     }
 
     func requestCloseFolder(immediate: Bool = false) {
+        if let pending = pendingFolderSession {
+            if pending.isSettled {
+                commitPendingFolderSession()
+            } else {
+                cancelPendingFolderSession(immediate: immediate)
+                return
+            }
+        }
         folderOpenTask?.cancel()
         folderOpenTask = nil
         folderCloseTask?.cancel()
         folderCloseTask = nil
         guard openedFolderID != nil else {
             motion.folderProgress = 0
+            isClosingFolder = false
             return
         }
         if immediate || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             motion.folderProgress = 0
             openedFolderID = nil
+            folderCurrentPage = 0
+            motion.folderPaging.pageOffsetX = 0
+            motion.folderPaging.isDraggingPage = false
             selectedFolderAppBundleID = nil
+            isClosingFolder = false
             return
         }
+        isClosingFolder = true
         withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
             motion.folderProgress = 0
         }
@@ -169,7 +347,11 @@ final class LaunchpadViewModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             if self.motion.folderProgress < 0.05 {
                 self.openedFolderID = nil
+                self.folderCurrentPage = 0
+                self.motion.folderPaging.pageOffsetX = 0
+                self.motion.folderPaging.isDraggingPage = false
                 self.selectedFolderAppBundleID = nil
+                self.isClosingFolder = false
             }
         }
     }
@@ -206,10 +388,17 @@ final class LaunchpadViewModel: ObservableObject {
             guard let currentSelected = selectedFolderAppBundleID,
                   let currentIndex = items.firstIndex(of: currentSelected) else {
                 selectedFolderAppBundleID = items.first
+                setFolderPage(0)
                 return
             }
             let nextIndex = Self.nextGridIndex(current: currentIndex, count: items.count, columns: 4, direction: direction)
             selectedFolderAppBundleID = items[nextIndex]
+            let targetPage = nextIndex / Self.folderItemsPerPage
+            if targetPage != folderCurrentPage {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    setFolderPage(targetPage)
+                }
+            }
             return
         }
 
@@ -337,6 +526,10 @@ final class LaunchpadViewModel: ObservableObject {
         currentPage = min(max(0, page), pageCount - 1)
     }
 
+    func setFolderPage(_ page: Int) {
+        folderCurrentPage = min(max(0, page), folderPageCount - 1)
+    }
+
     func launchApp(bundleID: String) {
         guard let entry = appIndex.entry(for: bundleID) else { return }
         store.recordUsage(itemID: "app:\(bundleID)")
@@ -351,10 +544,11 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func isAppRunning(bundleID: String) -> Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+        runningBundleIDs.contains(bundleID)
     }
 
     func quitApp(bundleID: String) {
+        runningBundleIDs.remove(bundleID)
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
             app.terminate()
         }
@@ -386,6 +580,59 @@ final class LaunchpadViewModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    func moveAppInFolder(bundleID: String, folderID: UUID, toIndex targetIndex: Int, persist: Bool = true) -> Bool {
+        for pIdx in layoutState.pages.indices {
+            for iIdx in layoutState.pages[pIdx].indices {
+                if case .folder(var folder) = layoutState.pages[pIdx][iIdx], folder.id == folderID {
+                    guard let sourceIndex = folder.appBundleIDs.firstIndex(of: bundleID) else {
+                        return false
+                    }
+                    let maxIndex = max(0, folder.appBundleIDs.count - 1)
+                    let clampedTarget = min(max(0, targetIndex), maxIndex)
+                    guard clampedTarget != sourceIndex else { return false }
+                    let item = folder.appBundleIDs.remove(at: sourceIndex)
+                    folder.appBundleIDs.insert(item, at: clampedTarget)
+                    layoutState.pages[pIdx][iIdx] = .folder(folder)
+                    if persist {
+                        persistLayout()
+                    }
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @discardableResult
+    func moveItem(draggedID: String, toPage targetPage: Int, index targetIndex: Int, persist: Bool = true) -> Bool {
+        guard let sourceLoc = findItemLocation(id: draggedID),
+              layoutState.pages.indices.contains(targetPage) else {
+            return false
+        }
+
+        if sourceLoc.page == targetPage {
+            let maxIndex = max(0, layoutState.pages[targetPage].count - 1)
+            let clampedTarget = min(max(0, targetIndex), maxIndex)
+            guard clampedTarget != sourceLoc.index else { return false }
+            let item = layoutState.pages[targetPage].remove(at: sourceLoc.index)
+            layoutState.pages[targetPage].insert(item, at: clampedTarget)
+        } else {
+            let item = layoutState.pages[sourceLoc.page].remove(at: sourceLoc.index)
+            let clampedTarget = min(max(0, targetIndex), layoutState.pages[targetPage].count)
+            layoutState.pages[targetPage].insert(item, at: clampedTarget)
+            rebalancePagesAfterEdit()
+            if let updatedLoc = findItemLocation(id: draggedID) {
+                currentPage = updatedLoc.page
+            }
+        }
+
+        if persist {
+            persistLayout()
+        }
+        return true
+    }
+
     func moveItem(draggedID: String, before targetID: String, persist: Bool = true) {
         guard draggedID != targetID else { return }
         guard let sourceLoc = findItemLocation(id: draggedID),
@@ -402,11 +649,30 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func commitLayoutChanges() {
+        pruneEmptyPages()
         persistLayout()
     }
 
+    func appendEmptyPageForDrag() -> Int {
+        layoutState.pages.append([])
+        return layoutState.pages.count - 1
+    }
+
+    func pruneEmptyPages() {
+        var pages = layoutState.pages.filter { !$0.isEmpty }
+        if pages.isEmpty {
+            pages = [[]]
+        }
+        if pages != layoutState.pages {
+            layoutState.pages = pages
+        }
+        if currentPage >= pages.count {
+            currentPage = max(0, pages.count - 1)
+        }
+    }
+
     @discardableResult
-    func mergeIntoFolder(draggedAppID: String, targetItemID: String) -> LaunchpadFolder? {
+    func mergeIntoFolder(draggedAppID: String, targetItemID: String, preferredFolderID: UUID? = nil) -> LaunchpadFolder? {
         guard draggedAppID != targetItemID,
               draggedAppID.hasPrefix("app:") else { return nil }
         let draggedBundleID = String(draggedAppID.dropFirst(4))
@@ -418,7 +684,11 @@ final class LaunchpadViewModel: ObservableObject {
         let targetItem = layoutState.pages[targetLoc.page][targetLoc.index]
         switch targetItem {
         case .app(let targetBundleID):
-            let folder = LaunchpadFolder(name: L10n.tr("新建文件夹"), appBundleIDs: [targetBundleID, draggedBundleID])
+            let folder = LaunchpadFolder(
+                id: preferredFolderID ?? UUID(),
+                name: L10n.tr("新建文件夹"),
+                appBundleIDs: [targetBundleID, draggedBundleID]
+            )
             layoutState.pages[targetLoc.page][targetLoc.index] = .folder(folder)
             if sourceLoc.page == targetLoc.page {
                 let adjustedIndex = sourceLoc.index > targetLoc.index ? sourceLoc.index : sourceLoc.index
@@ -457,6 +727,7 @@ final class LaunchpadViewModel: ObservableObject {
                     let insertPage = min(pIdx, layoutState.pages.count - 1)
                     layoutState.pages[insertPage].append(.app(bundleID: bundleID))
                     rebalancePagesAfterEdit()
+                    folderCurrentPage = min(folderCurrentPage, max(0, folderPageCount - 1))
                     if persist {
                         persistLayout()
                     }
@@ -491,7 +762,7 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     private func persistLayout() {
-        try? store.saveLayout(layoutState)
+        store.saveLayoutAsync(layoutState)
     }
 
     private func savedGridValue(key: String, fallback: Int) -> Int {
@@ -529,6 +800,7 @@ final class LaunchpadViewModel: ObservableObject {
             }
         }
         rebalancePagesAfterEdit()
+        folderCurrentPage = min(folderCurrentPage, max(0, folderPageCount - 1))
     }
 
     private func rebalancePagesAfterEdit() {

@@ -38,6 +38,34 @@ final class CloudSyncAndCalendarTests: XCTestCase {
         XCTAssertNil(target.string(forKey: Constants.UserDefaultsKeys.selectedSettingsTab))
     }
 
+    func testConfigurationDefaultsIgnoresTransientScreenshotRuntimeShortcutKeys() throws {
+        let suite = "OneBoard.CloudSyncTests.\(UUID().uuidString)"
+        let source = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let target = try XCTUnwrap(UserDefaults(suiteName: suite + ".target"))
+        let cleanSource = try XCTUnwrap(UserDefaults(suiteName: suite + ".clean"))
+        defer {
+            source.removePersistentDomain(forName: suite)
+            target.removePersistentDomain(forName: suite + ".target")
+            cleanSource.removePersistentDomain(forName: suite + ".clean")
+        }
+
+        source.set("{\"carbonKeyCode\":0,\"carbonModifiers\":2048}", forKey: "KeyboardShortcuts_quickLaunch.A")
+        source.set("{\"carbonKeyCode\":0,\"carbonModifiers\":2048}", forKey: "KeyboardShortcuts_basicScreenshot.A")
+        target.set("local-runtime-value", forKey: "KeyboardShortcuts_basicScreenshot.A")
+
+        let data = try ConfigurationSnapshotCodec.encodeDefaults(source, keys: ConfigurationSnapshotCodec.standardKeys)
+        try ConfigurationSnapshotCodec.applyDefaults(data, to: target, keys: ConfigurationSnapshotCodec.standardKeys)
+
+        XCTAssertEqual(target.string(forKey: "KeyboardShortcuts_quickLaunch.A"), "{\"carbonKeyCode\":0,\"carbonModifiers\":2048}")
+        XCTAssertEqual(target.string(forKey: "KeyboardShortcuts_basicScreenshot.A"), "local-runtime-value")
+
+        let cleanData = try ConfigurationSnapshotCodec.encodeDefaults(cleanSource, keys: ConfigurationSnapshotCodec.standardKeys)
+        try ConfigurationSnapshotCodec.applyDefaults(cleanData, to: target, keys: ConfigurationSnapshotCodec.standardKeys)
+
+        XCTAssertNil(target.string(forKey: "KeyboardShortcuts_quickLaunch.A"))
+        XCTAssertEqual(target.string(forKey: "KeyboardShortcuts_basicScreenshot.A"), "local-runtime-value")
+    }
+
     func testLongScreenshotRouteReturnsToCaptureService() {
         XCTAssertEqual(ScreenshotLockedRoute.route(for: .longCapture), .longCapture)
     }

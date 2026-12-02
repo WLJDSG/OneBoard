@@ -2,12 +2,13 @@ import Foundation
 import GRDB
 
 /// 启动台布局与命令面板使用频次持久化，同时将布局同步镜像至 `PrivateDataRepository` 以便 iCloud 配置备份。
-final class LauncherStore {
+final class LauncherStore: @unchecked Sendable {
     static let shared = LauncherStore()
     static let cloudStateKey = "launcher.layout"
 
     private let dbManager: DatabaseManager
     private let privateRepository: PrivateDataRepository
+    private let persistQueue = DispatchQueue(label: "com.oneboard.launcher.persist", qos: .utility)
 
     init(
         dbManager: DatabaseManager = .shared,
@@ -66,6 +67,17 @@ final class LauncherStore {
         }
         if syncToCloud {
             try? privateRepository.saveState(data, key: Self.cloudStateKey)
+        }
+    }
+
+    func saveLayoutAsync(
+        _ layout: LaunchpadLayoutState,
+        syncToCloud: Bool = true,
+        completion: (@Sendable () -> Void)? = nil
+    ) {
+        persistQueue.async { [self] in
+            try? self.saveLayout(layout, syncToCloud: syncToCloud)
+            completion?()
         }
     }
 

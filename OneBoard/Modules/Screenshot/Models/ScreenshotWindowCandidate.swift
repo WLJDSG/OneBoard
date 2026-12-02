@@ -6,12 +6,23 @@ struct ScreenshotWindowTarget: Equatable {
     let rect: CGRect
     let isScreenFallback: Bool
     let blocksOcclusion: Bool
+    let requiresOutlineForHitTest: Bool
+    let shouldPrecomputeOutline: Bool
 
-    init(windowID: CGWindowID, rect: CGRect, isScreenFallback: Bool = false, blocksOcclusion: Bool = false) {
+    init(
+        windowID: CGWindowID,
+        rect: CGRect,
+        isScreenFallback: Bool = false,
+        blocksOcclusion: Bool = false,
+        requiresOutlineForHitTest: Bool = false,
+        shouldPrecomputeOutline: Bool = false
+    ) {
         self.windowID = windowID
         self.rect = rect
         self.isScreenFallback = isScreenFallback
         self.blocksOcclusion = blocksOcclusion
+        self.requiresOutlineForHitTest = requiresOutlineForHitTest
+        self.shouldPrecomputeOutline = shouldPrecomputeOutline
     }
 }
 
@@ -24,8 +35,9 @@ enum ScreenshotWindowCandidate {
         // Dock 的全屏桌面交互层也会出现在 excludeDesktopElements 结果中，且高于普通应用。
         // 按 Bundle ID 解析当前 PID，避免本地化名称以及 Dock 重启导致的误判。
         let dockPIDs = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return targets(from: windows, primaryScreenHeight: primary.frame.height, excludedOwnerPIDs: dockPIDs,
-                       screenFrames: NSScreen.screens.map(\.frame))
+                       screenFrames: NSScreen.screens.map(\.frame), frontmostOwnerPID: frontmostPID)
     }
 
     static func frames(from windows: [[String: Any]], primaryScreenHeight: CGFloat, excludedOwnerPIDs: Set<pid_t> = []) -> [CGRect] {
@@ -41,11 +53,23 @@ enum ScreenshotWindowCandidate {
     static func targets(from windows: [[String: Any]], primaryScreenHeight: CGFloat,
                         excludedOwnerPIDs: Set<pid_t> = [],
                         excludedWindowIDs: Set<CGWindowID> = [],
-                        screenFrames: [CGRect] = []) -> [ScreenshotWindowTarget] {
+                        screenFrames: [CGRect] = [],
+                        frontmostOwnerPID: pid_t? = nil) -> [ScreenshotWindowTarget] {
+        struct CandidateEntry {
+            let id: CGWindowID
+            let ownerPID: pid_t?
+            let layer: Int
+            let name: String
+            let frame: CGRect
+            let isFullScreen: Bool
+            let blocksOcclusion: Bool
+            let requiresOutlineForHitTest: Bool
+        }
+
         // WindowServer 返回前到后顺序；包含全屏启动台（screenSaver）等高层覆盖层，防止穿透命中被遮挡的下层窗口。
-        return windows.enumerated().compactMap { index, info in
-            if let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-               excludedOwnerPIDs.contains(pid) { return nil }
+        let entries: [CandidateEntry] = windows.enumerated().compactMap { index, info in
+            let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            if let pid = ownerPID, excludedOwnerPIDs.contains(pid) { return nil }
             let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? CGWindowID(index)
             if excludedWindowIDs.contains(id) { return nil }
             guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -60,9 +84,51 @@ enum ScreenshotWindowCandidate {
                screenFrames.contains(where: { frame.maxY >= $0.maxY - 1 && frame.minY >= $0.maxY - 64 }) {
                 return nil
             }
-            let isFullScreenOverlay = layer >= NSWindow.Level.screenSaver.rawValue
-                || screenFrames.contains(where: { frame.width >= $0.width * 0.95 && frame.height >= $0.height * 0.95 })
-            return ScreenshotWindowTarget(windowID: id, rect: frame, blocksOcclusion: isFullScreenOverlay)
+            let isFullScreen = screenFrames.contains(where: {
+                frame.width >= $0.width * 0.95 && frame.height >= $0.height * 0.95
+            })
+            // 仅屏保层（如全屏启动台）和普通层全屏窗口阻断穿透；
+            // 介于普通层与屏保层之间的全屏容器（如通知中心 layer 23）通常是透明承载层，需依赖轮廓命中。
+            let blocksOcclusion = layer >= NSWindow.Level.screenSaver.rawValue || (layer == 0 && isFullScreen)
+            let requiresOutlineForHitTest = layer > 0 && layer < NSWindow.Level.screenSaver.rawValue && isFullScreen
+            let name = (info[kCGWindowName as String] as? String) ?? ""
+            return CandidateEntry(
+                id: id,
+                ownerPID: ownerPID,
+                layer: layer,
+                name: name,
+                frame: frame,
+                isFullScreen: isFullScreen,
+                blocksOcclusion: blocksOcclusion,
+                requiresOutlineForHitTest: requiresOutlineForHitTest
+            )
+        }
+
+        return entries.enumerated().map { index, entry in
+            let behindEntries = entries[(index + 1)...]
+            let hasSamePIDWindowBehind = entry.ownerPID != nil && behindEntries.contains { $0.ownerPID == entry.ownerPID }
+            let entryArea = entry.frame.width * entry.frame.height
+            let intersectsLargerSamePIDWindowBehind = entry.ownerPID != nil && behindEntries.contains { other in
+                other.ownerPID == entry.ownerPID
+                    && entry.frame.intersects(other.frame)
+                    && entryArea < other.frame.width * other.frame.height
+            }
+            let isFrontmost = frontmostOwnerPID != nil && entry.ownerPID == frontmostOwnerPID
+            let isTransientLayerZeroChild = entry.layer == 0
+                && !entry.isFullScreen
+                && ((entry.name.isEmpty && (hasSamePIDWindowBehind || isFrontmost))
+                    || (isFrontmost && intersectsLargerSamePIDWindowBehind))
+            let shouldPrecomputeOutline = entry.requiresOutlineForHitTest
+                || (entry.layer > 0 && entry.layer <= NSWindow.Level.popUpMenu.rawValue)
+                || isTransientLayerZeroChild
+
+            return ScreenshotWindowTarget(
+                windowID: entry.id,
+                rect: entry.frame,
+                blocksOcclusion: entry.blocksOcclusion,
+                requiresOutlineForHitTest: entry.requiresOutlineForHitTest,
+                shouldPrecomputeOutline: shouldPrecomputeOutline
+            )
         }
     }
 
@@ -78,7 +144,9 @@ enum ScreenshotWindowCandidate {
                 windowID: target.windowID,
                 rect: rect,
                 isScreenFallback: target.isScreenFallback,
-                blocksOcclusion: target.blocksOcclusion
+                blocksOcclusion: target.blocksOcclusion,
+                requiresOutlineForHitTest: target.requiresOutlineForHitTest,
+                shouldPrecomputeOutline: target.shouldPrecomputeOutline
             )
         }
         if includeScreenFallback {

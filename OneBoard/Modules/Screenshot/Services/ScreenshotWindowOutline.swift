@@ -105,21 +105,45 @@ final class ScreenshotWindowOutlineSource {
         guard let screen = NSScreen.screens.first,
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
         let source = ScreenshotWindowOutlineSource(windows: content.windows, primaryHeight: screen.frame.height)
-        // 菜单在遮罩取得焦点后会消失，必须在截图会话激活之前缓存其真实轮廓。
-        for window in content.windows where window.windowLayer > 0 && window.windowLayer <= NSWindow.Level.popUpMenu.rawValue {
+        // 菜单和瞬态气泡弹窗在遮罩取得焦点后会消失，必须在截图会话激活之前缓存其真实轮廓。
+        let targetsByID = Dictionary(targets.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
+        for window in content.windows {
+            guard let matched = targetsByID[window.windowID],
+                  matched.shouldPrecomputeOutline
+                    || (window.windowLayer > 0 && window.windowLayer <= NSWindow.Level.popUpMenu.rawValue) else {
+                continue
+            }
             let rect = ScreenshotWindowCandidate.appKitRect(from: window.frame, primaryScreenHeight: screen.frame.height)
-            if targets.contains(where: { $0.windowID == window.windowID }) {
-                for display in NSScreen.screens {
-                    if let target = ScreenshotWindowCandidate.localTargets(
-                        [ScreenshotWindowTarget(windowID: window.windowID, rect: rect)], screenFrame: display.frame).first {
-                        _ = await source.outline(for: target, screenFrame: display.frame)
-                    }
+            let precomputeTarget = ScreenshotWindowTarget(
+                windowID: window.windowID,
+                rect: rect,
+                isScreenFallback: matched.isScreenFallback,
+                blocksOcclusion: matched.blocksOcclusion,
+                requiresOutlineForHitTest: matched.requiresOutlineForHitTest,
+                shouldPrecomputeOutline: matched.shouldPrecomputeOutline
+            )
+            let allowEmptyOutline = window.windowLayer > 0 || matched.requiresOutlineForHitTest
+            for display in NSScreen.screens {
+                if let target = ScreenshotWindowCandidate.localTargets([precomputeTarget], screenFrame: display.frame).first {
+                    _ = await source.outline(for: target, screenFrame: display.frame, allowEmptyOutline: allowEmptyOutline)
                 }
             }
         }
         return source
     }
-    func outline(for candidate: ScreenshotWindowTarget, screenFrame: CGRect) async -> CGPath? {
+
+    func cachedOutlines(for screenFrame: CGRect) -> [CGWindowID: CGPath] {
+        var result: [CGWindowID: CGPath] = [:]
+        for (key, path) in cache where key.screenX == screenFrame.minX
+            && key.screenY == screenFrame.minY
+            && key.screenWidth == screenFrame.width
+            && key.screenHeight == screenFrame.height {
+            result[key.windowID] = path
+        }
+        return result
+    }
+
+    func outline(for candidate: ScreenshotWindowTarget, screenFrame: CGRect, allowEmptyOutline: Bool = false) async -> CGPath? {
         guard !Task.isCancelled else { return nil }
         // 两个窗口可有完全相同的边界，SCShareableContent 顺序不代表 WindowServer 层叠顺序。
         guard let target = windows.first(where: { $0.windowID == candidate.windowID }) else { return nil }
@@ -145,6 +169,7 @@ final class ScreenshotWindowOutlineSource {
             worker.cancel()
         }
         guard !Task.isCancelled, let path else { return nil }
+        if path.isEmpty && !allowEmptyOutline { return nil }
         cache[key] = path
         return path
     }

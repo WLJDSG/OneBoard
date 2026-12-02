@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 import KeyboardShortcuts
 
 struct QuickLaunchBinding: Codable {
@@ -11,6 +12,112 @@ struct QuickLaunchBinding: Codable {
         if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
         if ["app", "file", "folder"].contains(kind) { return URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent }
         return target
+    }
+}
+
+private func screenshotRuntimeCarbonEventHandler(
+    _ nextHandler: EventHandlerCallRef?,
+    _ event: EventRef?,
+    _ userData: UnsafeMutableRawPointer?
+) -> OSStatus {
+    guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+    var hotKeyID = EventHotKeyID()
+    let status = GetEventParameter(
+        event,
+        EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID),
+        nil,
+        MemoryLayout<EventHotKeyID>.size,
+        nil,
+        &hotKeyID
+    )
+    guard status == noErr else { return status }
+    let registry = Unmanaged<ScreenshotRuntimeHotKeyRegistry>.fromOpaque(userData).takeUnretainedValue()
+    return MainActor.assumeIsolated {
+        registry.handleHotKey(hotKeyID)
+    }
+}
+
+/// Purely in-memory Carbon hotkey registry for the screenshot runtime subprocess so UserDefaults never drops keys.
+@MainActor
+private final class ScreenshotRuntimeHotKeyRegistry {
+    static let shared = ScreenshotRuntimeHotKeyRegistry()
+    private static let hotKeySignature: OSType = 0x4F425343 // "OBSC"
+
+    private var hotKeys: [UInt32: (key: String, ref: EventHotKeyRef)] = [:]
+    private var nextID: UInt32 = 1
+    private var eventHandler: EventHandlerRef?
+    private var onTrigger: (@MainActor (String) -> Void)?
+
+    private init() {}
+
+    func register(keys: [String], onTrigger: (@MainActor (String) -> Void)?) {
+        unregisterAll()
+        self.onTrigger = onTrigger
+        guard !keys.isEmpty else { return }
+        installEventHandlerIfNeeded()
+
+        for key in keys {
+            guard let index = QuickLaunchBindings.allKeyIDs.firstIndex(of: key) else { continue }
+            let keyCode = UInt32(QuickLaunchBindings.keys[index].rawValue)
+            let id = nextID
+            nextID &+= 1
+            if nextID == 0 { nextID = 1 }
+
+            var hotKeyRef: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                keyCode,
+                UInt32(optionKey),
+                EventHotKeyID(signature: Self.hotKeySignature, id: id),
+                GetEventDispatcherTarget(),
+                0,
+                &hotKeyRef
+            )
+            if status == noErr, let hotKeyRef {
+                hotKeys[id] = (key, hotKeyRef)
+            } else {
+                print("[ScreenshotRuntimeHotKeyRegistry] Error registering Option+\(key): \(status)")
+            }
+        }
+    }
+
+    func unregisterAll() {
+        for entry in hotKeys.values {
+            UnregisterEventHotKey(entry.ref)
+        }
+        hotKeys.removeAll()
+    }
+
+    func handleHotKey(_ hotKeyID: EventHotKeyID) -> OSStatus {
+        guard hotKeyID.signature == Self.hotKeySignature,
+              let entry = hotKeys[hotKeyID.id] else {
+            return OSStatus(eventNotHandledErr)
+        }
+        let key = entry.key
+        Task { @MainActor in
+            self.onTrigger?(key)
+        }
+        return noErr
+    }
+
+    private func installEventHandlerIfNeeded() {
+        guard eventHandler == nil, let dispatcher = GetEventDispatcherTarget() else { return }
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        var handler: EventHandlerRef?
+        let status = InstallEventHandler(
+            dispatcher,
+            screenshotRuntimeCarbonEventHandler,
+            1,
+            &eventType,
+            Unmanaged.passUnretained(self).toOpaque(),
+            &handler
+        )
+        if status == noErr, let handler {
+            eventHandler = handler
+        }
     }
 }
 
@@ -310,27 +417,14 @@ enum QuickLaunchBindings {
 
     private static var handlersRegistered = false
     private static var screenshotRuntimeKeys: [String] = []
-    private static var screenshotRuntimeHandlers: Set<String> = []
     private static var screenshotRuntimeCapture: (@MainActor () -> Void)?
-    private static func screenshotRuntimeName(_ key: String) -> KeyboardShortcuts.Name { .init("basicScreenshot." + key) }
 
     static func registerScreenshotRuntime(keys requested: [String], capture: (@MainActor () -> Void)? = nil) {
         screenshotRuntimeCapture = capture
-        KeyboardShortcuts.disable(screenshotRuntimeKeys.map(screenshotRuntimeName))
-        for key in screenshotRuntimeKeys { KeyboardShortcuts.setShortcut(nil, for: screenshotRuntimeName(key)) }
         screenshotRuntimeKeys = requested.filter { allKeyIDs.contains($0) }
-        for key in screenshotRuntimeKeys {
-            guard let index = allKeyIDs.firstIndex(of: key) else { continue }
-            KeyboardShortcuts.setShortcut(.init(keys[index], modifiers: [.option]), for: screenshotRuntimeName(key))
-            if screenshotRuntimeHandlers.insert(key).inserted {
-                KeyboardShortcuts.onKeyDown(for: screenshotRuntimeName(key)) {
-                    Task { @MainActor in
-                        guard screenshotRuntimeKeys.contains(key) else { return }
-                        screenshotRuntimeCapture?()
-                    }
-                }
-            }
-            KeyboardShortcuts.enable(screenshotRuntimeName(key))
+        ScreenshotRuntimeHotKeyRegistry.shared.register(keys: screenshotRuntimeKeys) { key in
+            guard QuickLaunchBindings.screenshotRuntimeKeys.contains(key) else { return }
+            QuickLaunchBindings.screenshotRuntimeCapture?()
         }
     }
 
@@ -359,12 +453,12 @@ enum QuickLaunchBindings {
         defaults.set(true, forKey: "quickLaunch.launcherDefaultsV1")
     }
 
-    static func register() {
+    static func register(forceScreenshotSync: Bool = false) {
         defer {
             let screenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
             if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(screenshotKeys.map(name)) }
             else { KeyboardShortcuts.enable(screenshotKeys.map(name)) }
-            BasicInteractionHost.shared.configureScreenshotKeys(screenshotKeys)
+            BasicInteractionHost.shared.configureScreenshotKeys(screenshotKeys, force: forceScreenshotSync)
         }
         OptionHoldBindingsPanel.shared.start()
         migrate()

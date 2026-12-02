@@ -15,6 +15,8 @@
 - [test_folder_preview.py](test_folder_preview.py) — 编译目录与缩略图检查，并验证扩展 Info.plist 与沙盒声明
 - [test_menu_bar_config_repair.py](test_menu_bar_config_repair.py) — 覆盖只修复本应用记录、尊重用户拒绝、幂等与异常格式拒绝
 - [test_navigation_accessibility.py](test_navigation_accessibility.py) — 生成临时 App 并驱动 AX 导航检查（`--live`，需图形会话）
+- [test_release_changelog.py](test_release_changelog.py) — 测试 `extract_changelog.py` 的版本段落提取与异常校验
+- [test_releases_manifest.py](test_releases_manifest.py) — 测试 `build_releases_manifest.py` 的静态清单生成与历史合并
 - [test_settings_cold_start.py](test_settings_cold_start.py) — 构建临时 App 并运行设置冷启动检查
 
 [返回脚本入口](../README.md) · [工程结构](../../OneBoard/README.md)

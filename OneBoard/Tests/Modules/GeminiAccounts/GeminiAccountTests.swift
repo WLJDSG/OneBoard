@@ -806,6 +806,61 @@ final class GeminiAccountTests: XCTestCase {
         XCTAssertTrue(cli.activatedHomeDirectories.isEmpty)
     }
 
+    func testSwitchAntigravityAccountRejectsMismatchedKeychainToken() async throws {
+        let suiteName = "oneboard-agy-switch-mismatch-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-switch-mismatch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let currentHome = tempDir.appendingPathComponent("current-home", isDirectory: true)
+        let targetHome = tempDir.appendingPathComponent("target-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: currentHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: targetHome, withIntermediateDirectories: true)
+
+        let mismatchedPayload = try JSONSerialization.data(withJSONObject: ["id_token_email": "s@example.com"])
+        let mismatchedToken = "go-keyring-base64:" + mismatchedPayload.base64EncodedString()
+        try AntigravityCLIService.writeKeychainToken(mismatchedToken, homeDirectory: targetHome.path)
+
+        let current = GeminiAccountProfile(
+            title: "s@example.com",
+            email: "s@example.com",
+            agyHomePath: currentHome.path
+        )
+        let target = GeminiAccountProfile(
+            title: "w@example.com",
+            email: "w@example.com",
+            agyHomePath: targetHome.path
+        )
+        store.add(current)
+        store.add(target)
+        store.activeAccountID = current.id
+
+        let cli = StubAntigravityCLIProvider()
+        cli.activateResult = true
+        let service = GeminiAccountService(
+            store: store,
+            vault: InMemoryGeminiVault(),
+            cliFile: GeminiCLICredentialFile(geminiHome: tempDir),
+            statusProvider: StubGeminiStatusProvider(),
+            modelConfigWriter: NoopAntigravityConfigWriter(),
+            antigravityCLI: cli
+        )
+
+        do {
+            try await service.switchAccount(id: target.id)
+            XCTFail("隔离凭据邮箱与目标账号不一致时必须拒绝切换")
+        } catch let error as AntigravityCLIError {
+            XCTAssertEqual(error, .sessionAccountMismatch(expected: "w@example.com", actual: "s@example.com"))
+        }
+        XCTAssertEqual(service.activeAccountID, current.id)
+        XCTAssertTrue(cli.activatedHomeDirectories.isEmpty)
+    }
+
     func testAntigravityParseUsageMarksDisabledBuckets() throws {
         let payload = try JSONSerialization.data(withJSONObject: [
             "command": [
@@ -1319,5 +1374,140 @@ final class AntigravityKeychainTokenTests: XCTestCase {
 
         XCTAssertEqual(AntigravityCLIService.readKeychainToken(homeDirectory: accountHome.path), reloginToken)
         XCTAssertEqual(simStore.token, activeToken, "重新登录非当前激活账号后，应还原原激活账号的系统钥匙串")
+    }
+
+    func testActivateAccountTokenSerializesWithInFlightFetchUsageAndNeverRevertsToOldToken() async throws {
+        final class InMemoryTokenStore: AntigravityKeychainTokenStoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var token: String?
+            init(initial: String?) { self.token = initial }
+            func currentToken() throws -> String? { lock.withLock { token } }
+            func applyToken(_ token: String?) throws { lock.withLock { self.token = token } }
+            func email(from token: String) -> String? {
+                AntigravityKeychainTokenStore.decodeToken(token)?["id_token_email"] as? String
+            }
+            func performSerialized<T>(_ body: () throws -> T) throws -> T { try body() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let wHome = root.appendingPathComponent("w-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wHome, withIntermediateDirectories: true)
+
+        let binary = bin.appendingPathComponent("agy")
+        try "#!/bin/sh\nexit 0\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let tokenS = makeToken(email: "s@example.com")
+        let tokenW = makeToken(email: "w@example.com")
+        try AntigravityCLIService.writeKeychainToken(tokenW, homeDirectory: wHome.path)
+
+        let tokenStore = InMemoryTokenStore(initial: tokenS)
+        let validUsageJSON = Data("""
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.9}]}]}}}
+        """.utf8)
+
+        let runnerEntered = AsyncStream<Void>.makeStream()
+        let runnerRelease = AsyncStream<Void>.makeStream()
+
+        let service = AntigravityCLIService(
+            extraSearchPaths: [bin.path],
+            keychainTokens: tokenStore,
+            executionGate: AntigravityCLIExecutionGate(),
+            usageRunner: { _, _, _ in
+                runnerEntered.continuation.yield()
+                for await _ in runnerRelease.stream { break }
+                return AntigravityCLIService.UsageCommandResult(
+                    exitCode: 0,
+                    stdoutData: validUsageJSON,
+                    stderrData: Data(),
+                    authRequired: false,
+                    timedOut: false,
+                    cancelled: false
+                )
+            }
+        )
+
+        let fetchTask = Task {
+            try await service.fetchUsage(homeDirectory: wHome.path, expectedEmail: "w@example.com")
+        }
+        for await _ in runnerEntered.stream { break }
+
+        let activateTask = Task {
+            await service.activateAccountToken(homeDirectory: wHome.path, holdSeconds: 0)
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        runnerRelease.continuation.yield()
+        runnerRelease.continuation.finish()
+
+        _ = try await fetchTask.value
+        let activated = await activateTask.value
+        XCTAssertTrue(activated)
+        let finalToken = try tokenStore.currentToken()
+        XCTAssertEqual(finalToken.flatMap { tokenStore.email(from: $0) }, "w@example.com")
+    }
+
+    func testFetchUsageWaitsForKeychainProtectionWindowWhenSwitchingToDifferentAccount() async throws {
+        final class InMemoryTokenStore: AntigravityKeychainTokenStoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var token: String?
+            init(initial: String?) { self.token = initial }
+            func currentToken() throws -> String? { lock.withLock { token } }
+            func applyToken(_ token: String?) throws { lock.withLock { self.token = token } }
+            func email(from token: String) -> String? {
+                AntigravityKeychainTokenStore.decodeToken(token)?["id_token_email"] as? String
+            }
+            func performSerialized<T>(_ body: () throws -> T) throws -> T { try body() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let wHome = root.appendingPathComponent("w-home", isDirectory: true)
+        let sHome = root.appendingPathComponent("s-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sHome, withIntermediateDirectories: true)
+
+        let binary = bin.appendingPathComponent("agy")
+        try "#!/bin/sh\nexit 0\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let tokenW = makeToken(email: "w@example.com")
+        let tokenS = makeToken(email: "s@example.com")
+        try AntigravityCLIService.writeKeychainToken(tokenW, homeDirectory: wHome.path)
+        try AntigravityCLIService.writeKeychainToken(tokenS, homeDirectory: sHome.path)
+
+        let tokenStore = InMemoryTokenStore(initial: tokenS)
+        let validUsageJSON = Data("""
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.9}]}]}}}
+        """.utf8)
+        let service = AntigravityCLIService(
+            extraSearchPaths: [bin.path],
+            keychainTokens: tokenStore,
+            executionGate: AntigravityCLIExecutionGate(),
+            usageRunner: { _, _, _ in
+                AntigravityCLIService.UsageCommandResult(
+                    exitCode: 0,
+                    stdoutData: validUsageJSON,
+                    stderrData: Data(),
+                    authRequired: false,
+                    timedOut: false,
+                    cancelled: false
+                )
+            }
+        )
+
+        let activated = await service.activateAccountToken(homeDirectory: wHome.path, holdSeconds: 0.25)
+        XCTAssertTrue(activated)
+
+        let start = Date()
+        _ = try await service.fetchUsage(homeDirectory: sHome.path, expectedEmail: "s@example.com")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.20, "切换账号后的保护窗口内，不得立即覆写全局钥匙串去查询另一个账号")
+        let finalToken = try tokenStore.currentToken()
+        XCTAssertEqual(finalToken.flatMap { tokenStore.email(from: $0) }, "w@example.com")
     }
 }

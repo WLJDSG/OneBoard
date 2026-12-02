@@ -176,4 +176,269 @@ final class LauncherStoreTests: XCTestCase {
         }
         XCTAssertEqual(viewModel.layoutState.pages[0][1], .app(bundleID: "com.app.c"))
     }
+
+    @MainActor
+    func testMoveItemToPageIndexSupportsRightwardLeftwardAndCrossPage() throws {
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let viewModel = LaunchpadViewModel(appIndex: .shared, store: store, observeAppIndex: false)
+        let page0 = ["a", "b", "c", "d"].map { LaunchpadItem.app(bundleID: "com.app.\($0)") }
+        let page1 = ["e", "f"].map { LaunchpadItem.app(bundleID: "com.app.\($0)") }
+        viewModel.layoutState = LaunchpadLayoutState(
+            pages: [page0, page1],
+            hiddenBundleIDs: [],
+            columns: 2,
+            rows: 2
+        )
+        viewModel.currentPage = 0
+
+        // 1. 同页向右移动到紧邻后一位（原 bug 的 no-op 场景）
+        XCTAssertTrue(viewModel.moveItem(draggedID: "app:com.app.a", toPage: 0, index: 1, persist: false))
+        XCTAssertEqual(viewModel.layoutState.pages[0].map(\.id), ["app:com.app.b", "app:com.app.a", "app:com.app.c", "app:com.app.d"])
+
+        // 2. 同页向右移动到最后一格
+        XCTAssertTrue(viewModel.moveItem(draggedID: "app:com.app.a", toPage: 0, index: 3, persist: false))
+        XCTAssertEqual(viewModel.layoutState.pages[0].map(\.id), ["app:com.app.b", "app:com.app.c", "app:com.app.d", "app:com.app.a"])
+
+        // 3. 移动到相同位置返回 false
+        XCTAssertFalse(viewModel.moveItem(draggedID: "app:com.app.a", toPage: 0, index: 3, persist: false))
+
+        // 4. 同页向左移动到第 0 格
+        XCTAssertTrue(viewModel.moveItem(draggedID: "app:com.app.a", toPage: 0, index: 0, persist: false))
+        XCTAssertEqual(viewModel.layoutState.pages[0].map(\.id), ["app:com.app.a", "app:com.app.b", "app:com.app.c", "app:com.app.d"])
+
+        // 5. 跨页移动到下一页开头并触发满页重平衡（2x2 = 4）
+        XCTAssertTrue(viewModel.moveItem(draggedID: "app:com.app.a", toPage: 1, index: 0, persist: false))
+        XCTAssertEqual(viewModel.currentPage, 1)
+        XCTAssertEqual(viewModel.layoutState.pages[0].map(\.id), ["app:com.app.b", "app:com.app.c", "app:com.app.d"])
+        XCTAssertEqual(viewModel.layoutState.pages[1].map(\.id), ["app:com.app.a", "app:com.app.e", "app:com.app.f"])
+    }
+
+    func testSaveLayoutAsyncPersistsAndCanBeReloaded() throws {
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let state = LaunchpadLayoutState(
+            pages: [[.app(bundleID: "com.app.async1"), .app(bundleID: "com.app.async2")]],
+            hiddenBundleIDs: [],
+            columns: 7,
+            rows: 5
+        )
+        let exp = expectation(description: "saveLayoutAsync completed")
+        store.saveLayoutAsync(state, syncToCloud: true) {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 2.0)
+
+        let reloaded = try store.loadLayout()
+        XCTAssertEqual(reloaded, state)
+    }
+
+    @MainActor
+    func testFolderPaginationCountsClampingSelectionAndOverlayGeometry() throws {
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let viewModel = LaunchpadViewModel(appIndex: .shared, store: store, observeAppIndex: false)
+
+        let twelveApps = (0..<12).map { "com.app.item\($0)" }
+        let thirteenApps = (0..<13).map { "com.app.item\($0)" }
+        let twentyFiveApps = (0..<25).map { "com.app.item\($0)" }
+
+        let folder12 = LaunchpadFolder(name: "Twelve", appBundleIDs: twelveApps)
+        let folder13 = LaunchpadFolder(name: "Thirteen", appBundleIDs: thirteenApps)
+        let folder25 = LaunchpadFolder(name: "TwentyFive", appBundleIDs: twentyFiveApps)
+
+        viewModel.layoutState = LaunchpadLayoutState(
+            pages: [[.folder(folder12), .folder(folder13), .folder(folder25), .app(bundleID: "com.app.extra")]],
+            hiddenBundleIDs: [],
+            columns: 7,
+            rows: 5
+        )
+
+        viewModel.openFolder(folder12)
+        XCTAssertEqual(viewModel.folderPageCount, 1)
+        XCTAssertEqual(viewModel.folderCurrentPage, 0)
+
+        viewModel.openFolder(folder13)
+        XCTAssertEqual(viewModel.folderPageCount, 2)
+        XCTAssertEqual(viewModel.folderCurrentPage, 0)
+        viewModel.setFolderPage(5)
+        XCTAssertEqual(viewModel.folderCurrentPage, 1)
+        viewModel.setFolderPage(-2)
+        XCTAssertEqual(viewModel.folderCurrentPage, 0)
+
+        viewModel.openFolder(folder25)
+        XCTAssertEqual(viewModel.folderPageCount, 3)
+
+        // 方向键导航跨页时同步 folderCurrentPage
+        viewModel.openFolder(folder13)
+        viewModel.selectedFolderAppBundleID = thirteenApps[11]
+        viewModel.moveSelection(.right)
+        XCTAssertEqual(viewModel.selectedFolderAppBundleID, thirteenApps[12])
+        XCTAssertEqual(viewModel.folderCurrentPage, 1)
+
+        // 暂存合并到已满 12 个应用的文件夹时自动跳到第 2 页显示松手槽位
+        XCTAssertTrue(
+            viewModel.openPendingFolder(
+                draggedAppID: "app:com.app.extra",
+                targetItemID: LaunchpadItem.folder(folder12).id,
+                anchor: CGPoint(x: 300, y: 300)
+            )
+        )
+        XCTAssertEqual(viewModel.folderPageCount, 2)
+        XCTAssertEqual(viewModel.folderCurrentPage, 1)
+
+        // 验证多页卡片高度与第 2 页落位点坐标
+        let rootSize = CGSize(width: 1440, height: 900)
+        let singlePageRect = LaunchpadFolderOverlayView.cardFrame(in: rootSize, itemCount: 12)
+        let multiPageRect = LaunchpadFolderOverlayView.cardFrame(in: rootSize, itemCount: 13)
+        XCTAssertEqual(singlePageRect.height, 454)
+        XCTAssertEqual(multiPageRect.height, 468)
+
+        let slot0 = LaunchpadFolderOverlayView.dropSlotCenter(at: 0, in: rootSize, totalSlotCount: 13)
+        let slot12 = LaunchpadFolderOverlayView.dropSlotCenter(at: 12, in: rootSize, totalSlotCount: 13)
+        XCTAssertEqual(slot0.x, slot12.x, accuracy: 0.01)
+        XCTAssertEqual(slot0.y, slot12.y, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testAppendEmptyPageForDragAndPruneEmptyPages() throws {
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let viewModel = LaunchpadViewModel(appIndex: .shared, store: store, observeAppIndex: false)
+
+        let page0 = [LaunchpadItem.app(bundleID: "com.app.a"), .app(bundleID: "com.app.b")]
+        let page1 = [LaunchpadItem.app(bundleID: "com.app.c"), .app(bundleID: "com.app.d")]
+        viewModel.layoutState = LaunchpadLayoutState(
+            pages: [page0, page1],
+            hiddenBundleIDs: [],
+            columns: 7,
+            rows: 5
+        )
+        viewModel.currentPage = 1
+
+        let newPageIndex = viewModel.appendEmptyPageForDrag()
+        XCTAssertEqual(newPageIndex, 2)
+        XCTAssertEqual(viewModel.pageCount, 3)
+
+        XCTAssertTrue(viewModel.moveItem(draggedID: "app:com.app.d", toPage: newPageIndex, index: 0, persist: false))
+        viewModel.setPage(newPageIndex)
+        XCTAssertEqual(viewModel.currentPage, 2)
+        XCTAssertEqual(viewModel.layoutState.pages[2], [.app(bundleID: "com.app.d")])
+
+        // 如果创建了空白尾页但未落位，pruneEmptyPages 应清理空白页并收敛 currentPage
+        let unusedPage = viewModel.appendEmptyPageForDrag()
+        viewModel.setPage(unusedPage)
+        XCTAssertEqual(viewModel.pageCount, 4)
+        viewModel.pruneEmptyPages()
+        XCTAssertEqual(viewModel.pageCount, 3)
+        XCTAssertEqual(viewModel.currentPage, 2)
+    }
+
+    @MainActor
+    func testMoveAppInFolderReordersAndComputesTargetIndexAcrossPages() throws {
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let viewModel = LaunchpadViewModel(appIndex: .shared, store: store, observeAppIndex: false)
+
+        let apps = (0..<14).map { "com.app.item\($0)" }
+        let folder = LaunchpadFolder(name: "Reorderable", appBundleIDs: apps)
+        viewModel.layoutState = LaunchpadLayoutState(
+            pages: [[.folder(folder)]],
+            hiddenBundleIDs: [],
+            columns: 7,
+            rows: 5
+        )
+        viewModel.openFolder(folder)
+
+        // 向后重排
+        XCTAssertTrue(viewModel.moveAppInFolder(bundleID: apps[0], folderID: folder.id, toIndex: 3, persist: false))
+        XCTAssertEqual(viewModel.openedFolder?.appBundleIDs.prefix(4), [apps[1], apps[2], apps[3], apps[0]])
+
+        // 向前重排
+        XCTAssertTrue(viewModel.moveAppInFolder(bundleID: apps[0], folderID: folder.id, toIndex: 0, persist: false))
+        XCTAssertEqual(viewModel.openedFolder?.appBundleIDs.prefix(4), [apps[0], apps[1], apps[2], apps[3]])
+
+        // 相同位置返回 false
+        XCTAssertFalse(viewModel.moveAppInFolder(bundleID: apps[0], folderID: folder.id, toIndex: 0, persist: false))
+
+        // 验证 reorderTargetIndex 在第 1 页和第 2 页的命中逻辑
+        let rootSize = CGSize(width: 1440, height: 900)
+        let slot1Center = LaunchpadFolderOverlayView.dropSlotCenter(at: 1, in: rootSize, totalSlotCount: 14)
+        XCTAssertEqual(
+            LaunchpadFolderOverlayView.reorderTargetIndex(
+                at: slot1Center,
+                in: rootSize,
+                totalCount: 14,
+                currentPage: 0,
+                draggedIndex: 0
+            ),
+            1
+        )
+        XCTAssertNil(
+            LaunchpadFolderOverlayView.reorderTargetIndex(
+                at: slot1Center,
+                in: rootSize,
+                totalCount: 14,
+                currentPage: 0,
+                draggedIndex: 1
+            )
+        )
+        // 第 2 页第 1 个格子对应全局索引 12
+        let slot0Center = LaunchpadFolderOverlayView.dropSlotCenter(at: 0, in: rootSize, totalSlotCount: 14)
+        XCTAssertEqual(
+            LaunchpadFolderOverlayView.reorderTargetIndex(
+                at: slot0Center,
+                in: rootSize,
+                totalCount: 14,
+                currentPage: 1,
+                draggedIndex: 13
+            ),
+            12
+        )
+        // 卡片外部返回 nil
+        XCTAssertNil(
+            LaunchpadFolderOverlayView.reorderTargetIndex(
+                at: CGPoint(x: 10, y: 10),
+                in: rootSize,
+                totalCount: 14,
+                currentPage: 0,
+                draggedIndex: 0
+            )
+        )
+    }
+
+    func testRegionRestrictedAppVisibilityFiltering() {
+        let newsLikeInfo: [String: Any] = ["LSSupportedRegions": ["US", "GB", "AU", "CA"]]
+        XCTAssertTrue(InstalledAppIndex.isUnsupportedInCurrentRegion(info: newsLikeInfo, currentRegionCode: "CN"))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: newsLikeInfo, currentRegionCode: "US"))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: newsLikeInfo, currentRegionCode: "us"))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: [:], currentRegionCode: "CN"))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: ["LSSupportedRegions": [String]()], currentRegionCode: "CN"))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: newsLikeInfo, currentRegionCode: nil))
+        XCTAssertFalse(InstalledAppIndex.isUnsupportedInCurrentRegion(info: newsLikeInfo, currentRegionCode: ""))
+
+        let siriAILikeInfo: [String: Any] = [
+            "LSDefaultSystemHidden": 1,
+            "LSRequiredFeatureFlags": ["IntelligenceFlow/Campo": 1],
+        ]
+        XCTAssertTrue(InstalledAppIndex.isHiddenSystemFeatureApp(info: siriAILikeInfo))
+
+        let normalSiriLikeInfo: [String: Any] = [
+            "LSDefaultSystemHidden": 1,
+        ]
+        XCTAssertFalse(InstalledAppIndex.isHiddenSystemFeatureApp(info: normalSiriLikeInfo))
+        XCTAssertFalse(InstalledAppIndex.isHiddenSystemFeatureApp(info: [:]))
+    }
+
+    func testScanInstalledAppsIncludesCryptexSafariWhenPresent() {
+        let cryptexPaths = [
+            "/System/Cryptexes/App/System/Applications/Safari.app",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app",
+        ]
+        guard cryptexPaths.contains(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            return
+        }
+        let scanned = InstalledAppIndex.scanInstalledApps()
+        XCTAssertTrue(scanned.contains(where: { $0.bundleID == "com.apple.Safari" }))
+    }
 }

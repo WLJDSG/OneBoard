@@ -110,6 +110,11 @@ enum Constants {
         static let deviceBatteryLowAlertEnabled = "device_battery_low_alert_enabled"
         static let deviceBatteryLowAlertThreshold = "device_battery_low_alert_threshold"
         static let ocrAIProviderID = "ocr_ai_provider_id"
+
+        // 软件更新
+        static let updateAutoCheckEnabled = "update_auto_check_enabled"
+        static let updateLastCheckedAt = "update_last_checked_at"
+        static let updateSkippedVersion = "update_skipped_version"
     }
 
     // MARK: - Notification Names

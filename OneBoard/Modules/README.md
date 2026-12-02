@@ -22,6 +22,7 @@
 | [SystemStatus · Mac 状态](SystemStatus/README.md) | 采集并展示网络、CPU、内存、磁盘、电池及进程信息。 |
 | [TextTools · 文本与密码工具箱](TextTools/README.md) | 提供 AI 文本处理、JSON、时间戳、编码、密码运算、JWT、本机 IP 与结果阅读。 |
 | [Todo · 待办](Todo/README.md) | 维护任务、截止时间、优先级、提醒、历史及待办浮窗。 |
+| [Updates · 软件更新](Updates/README.md) | 基于 GitHub Releases 检查更新、展示更新日志并下载校验替换应用。 |
 | [WorkBuddyAccounts · WorkBuddy 账号](WorkBuddyAccounts/README.md) | 管理官网授权账号、登录凭据、额度与每日自动签到，并向 AI 客户端提供模型配置。 |
 
 [返回工程结构](../README.md)

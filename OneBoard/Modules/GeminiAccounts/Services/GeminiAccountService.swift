@@ -160,8 +160,14 @@ final class GeminiAccountService {
                     matchingEmail: target.email
                 )
             }
-            guard AntigravityCLIService.readKeychainToken(homeDirectory: targetHome) != nil else {
+            guard let storedToken = AntigravityCLIService.readKeychainToken(homeDirectory: targetHome) else {
                 throw AntigravityCLIError.authenticationRequired
+            }
+            let expectedEmail = target.email.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !expectedEmail.isEmpty,
+               let storedEmail = AntigravityKeychainTokenStore().email(from: storedToken),
+               storedEmail.caseInsensitiveCompare(expectedEmail) != .orderedSame {
+                throw AntigravityCLIError.sessionAccountMismatch(expected: expectedEmail, actual: storedEmail)
             }
         }
 
@@ -193,7 +199,8 @@ final class GeminiAccountService {
         do {
             // 必须在重启 Antigravity 之前覆写系统钥匙串 token，否则重启后仍会读取旧账号登录态。
             if let targetHome, !targetHome.isEmpty {
-                guard antigravityCLI.activateAccountToken(homeDirectory: targetHome) else {
+                let holdSeconds: TimeInterval = wasRunning ? 8 : 0
+                guard await antigravityCLI.activateAccountToken(homeDirectory: targetHome, holdSeconds: holdSeconds) else {
                     throw AntigravityCLIError.authenticationRequired
                 }
             }

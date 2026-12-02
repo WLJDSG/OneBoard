@@ -125,11 +125,24 @@ actor AntigravityCLIExecutionGate {
     static let shared = AntigravityCLIExecutionGate()
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var keychainProtectedUntil: Date = .distantPast
 
     func withLock<T>(_ body: () async throws -> T) async throws -> T {
         await acquire()
         defer { release() }
         return try await body()
+    }
+
+    func protectKeychain(for duration: TimeInterval, now: Date = Date()) {
+        guard duration > 0 else { return }
+        let until = now.addingTimeInterval(duration)
+        if until > keychainProtectedUntil {
+            keychainProtectedUntil = until
+        }
+    }
+
+    func remainingKeychainProtection(now: Date = Date()) -> TimeInterval {
+        max(0, keychainProtectedUntil.timeIntervalSince(now))
     }
 
     private func acquire() async {

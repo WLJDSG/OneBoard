@@ -42,8 +42,12 @@ enum ConfigurationSnapshotCodec {
 
     static let sharedKeys = [Constants.UserDefaultsKeys.enabledFileTypes]
 
+    private static func isSyncedShortcutKey(_ key: String) -> Bool {
+        key.hasPrefix("KeyboardShortcuts_") && !key.hasPrefix("KeyboardShortcuts_basicScreenshot.")
+    }
+
     static func encodeDefaults(_ defaults: UserDefaults, keys: [String]) throws -> Data {
-        let exportedKeys = Set(keys).union(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("KeyboardShortcuts_") })
+        let exportedKeys = Set(keys).union(defaults.dictionaryRepresentation().keys.filter(isSyncedShortcutKey))
         let values = Dictionary(uniqueKeysWithValues: exportedKeys.compactMap { key in
             defaults.object(forKey: key).map { (key, $0) }
         })
@@ -55,8 +59,8 @@ enum ConfigurationSnapshotCodec {
             throw ConfigurationSyncError.invalidSnapshot
         }
         let restoredKeys = Set(keys)
-            .union(values.keys.filter { $0.hasPrefix("KeyboardShortcuts_") })
-            .union(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("KeyboardShortcuts_") })
+            .union(values.keys.filter(isSyncedShortcutKey))
+            .union(defaults.dictionaryRepresentation().keys.filter(isSyncedShortcutKey))
         for key in restoredKeys {
             if let value = values[key] { defaults.set(value, forKey: key) }
             else { defaults.removeObject(forKey: key) }

@@ -135,6 +135,10 @@ final class GeminiAccountViewModel: ObservableObject {
         do {
             let target = service.profiles.first(where: { $0.id == id })
             let isAntigravity = target?.agyHomePath != nil
+            if isAntigravity {
+                pageStatusRefreshTask?.cancel()
+                pageStatusRefreshTask = nil
+            }
             do {
                 try await service.switchAccount(id: id)
             } catch let error as AntigravityCLIError

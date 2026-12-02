@@ -14,16 +14,17 @@
 - 涉及公共基础逻辑、跨模块行为，或定向测试发现异常时，按实际影响扩大验证范围；需要全量测试时简要说明原因。
 - 同一份代码已通过的检查不重复运行；后续有改动时只重跑受影响的检查。不得仅因准备交付或打包再跑一遍全量测试。
 - 测试日志保存到文件，默认只读取失败信息和最终汇总；只有定位具体问题时才展开相关日志，减少等待、无效输出和 token 消耗。
+- 构建与测试默认使用 `nice -n 10` 降优先级并限制并行核数（`-j 4`），避免打满 CPU；禁止同时在多个会话对同一仓库并发执行 `swift build`、`swift test` 或 `package_app.sh`。
 - 纯文档调整只检查差异、链接和规则一致性，不运行测试、编译或打包。
 
 测试需要密码库且尚未准备好时，在仓库根目录运行 `bash script/build_crypto_library.sh`。SwiftPM 命令在 `OneBoard/` 内执行，定向验证示例：
 
 ```bash
 cd OneBoard
-swift test --disable-sandbox --filter ScreenshotSelectionTests
+nice -n 10 swift test -j 4 --disable-sandbox --filter ScreenshotSelectionTests
 ```
 
-将示例中的测试类替换为本次受影响的测试。必要时运行 `swift build --disable-sandbox`；需要全量测试时运行 `swift test --disable-sandbox`。标准打包脚本已包含 Release 构建，准备打包时无需预先重复执行同一构建；单独验证 Release 时使用 `swift build -c release --disable-sandbox`。
+将示例中的测试类替换为本次受影响的测试。必要时运行 `nice -n 10 swift build -j 4 --disable-sandbox`；需要全量测试时运行 `nice -n 10 swift test -j 4 --disable-sandbox`。标准打包脚本已包含 Release 构建，准备打包时无需预先重复执行同一构建；单独验证 Release 时使用 `nice -n 10 swift build -c release -j 4 --disable-sandbox`。
 
 修改 Rust 代理时，在仓库根目录补充：
 

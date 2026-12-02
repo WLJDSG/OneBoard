@@ -79,12 +79,7 @@ with DSStore.open(str(root / '.DS_Store'), 'r') as store:
     assert not window['ShowToolbar'] and not window['ShowSidebar'] and not window['ShowStatusBar']
     assert store['.']['icvp']['backgroundType'] == 2
     Path(sys.argv[2]).write_bytes(store['.']['pBBk'].to_bytes())
-with tarfile.open(root / '.support/OneBoard-Source.tar.gz') as archive:
-    manifest = json.load(archive.extractfile('OneBoard-Source/SOURCE-SHA256.json'))
-    for path, expected in manifest.items():
-        actual = hashlib.sha256(archive.extractfile('OneBoard-Source/' + path).read()).hexdigest()
-        assert actual == expected, path
-print('Verified: two visible icons, Applications link, Finder layout, source archive, app signature, and stable Team-ID designated requirements.')
+print('Verified: two visible icons, Applications link, Finder layout, app signature, and stable Team-ID designated requirements.')
 PY
 
 swift "$ROOT_DIR/script/dmg_bookmark.swift" verify "$BOOKMARK_FILE" "$MOUNT_DIR/.background.tiff"

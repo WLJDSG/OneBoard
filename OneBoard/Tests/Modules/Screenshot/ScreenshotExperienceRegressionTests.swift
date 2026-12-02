@@ -141,6 +141,65 @@ extension ScreenshotExperienceRegressionTests {
         let occludedTargets = ScreenshotWindowCandidate.targets(from: [launchpadInfo], primaryScreenHeight: screen.height, screenFrames: [screen])
         XCTAssertEqual(occludedTargets.count, 1)
         XCTAssertTrue(occludedTargets[0].blocksOcclusion)
+        XCTAssertFalse(occludedTargets[0].requiresOutlineForHitTest)
+    }
+
+    @MainActor
+    func testFullScreenFloatingOverlayPenetratesTransparentRegionToForegroundWindow() {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 1112)
+        func info(id: Int, layer: Int, rect: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowBounds as String: rect.dictionaryRepresentation,
+             kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1.0]
+        }
+        let notificationQuartzRect = screen
+        let geminiQuartzRect = CGRect(x: 341, y: 124, width: 1028, height: 900)
+        let backdropQuartzRect = CGRect(x: 0, y: 38, width: 1710, height: 1074)
+        let targets = ScreenshotWindowCandidate.targets(from: [
+            info(id: 28, layer: 23, rect: notificationQuartzRect),
+            info(id: 4775, layer: 0, rect: geminiQuartzRect),
+            info(id: 4727, layer: 0, rect: backdropQuartzRect),
+            info(id: 99, layer: NSWindow.Level.screenSaver.rawValue, rect: screen)
+        ], primaryScreenHeight: screen.height, screenFrames: [screen])
+
+        XCTAssertEqual(targets.count, 4)
+        XCTAssertFalse(targets[0].blocksOcclusion)
+        XCTAssertTrue(targets[0].requiresOutlineForHitTest)
+        XCTAssertFalse(targets[1].blocksOcclusion)
+        XCTAssertFalse(targets[1].requiresOutlineForHitTest)
+        XCTAssertTrue(targets[2].blocksOcclusion)
+        XCTAssertFalse(targets[2].requiresOutlineForHitTest)
+        XCTAssertTrue(targets[3].blocksOcclusion)
+        XCTAssertFalse(targets[3].requiresOutlineForHitTest)
+
+        let localTargets = ScreenshotWindowCandidate.localTargets(Array(targets.prefix(3)), screenFrame: screen, includeScreenFallback: true)
+        let notificationLocalRect = localTargets[0].rect
+        let geminiLocalRect = localTargets[1].rect
+        let bannerRect = CGRect(x: 1350, y: 980, width: 340, height: 110)
+        let bannerPath = CGPath(rect: bannerRect, transform: nil)
+        let image = NSImage(size: screen.size)
+
+        let viewWithOutline = ScreenshotOverlayContentView(
+            screenshot: image,
+            eventManager: OverlayEventManager(),
+            windowTargets: localTargets,
+            precomputedOutlines: [28: bannerPath]
+        )
+        viewWithOutline.frame = screen
+        viewWithOutline.updatePointer(at: CGPoint(x: geminiLocalRect.midX, y: geminiLocalRect.midY))
+        XCTAssertEqual(viewWithOutline.hoveredWindowRectForTesting, geminiLocalRect)
+
+        viewWithOutline.updatePointer(at: CGPoint(x: bannerRect.midX, y: bannerRect.midY))
+        XCTAssertEqual(viewWithOutline.hoveredWindowRectForTesting, notificationLocalRect)
+
+        let viewWithoutOutline = ScreenshotOverlayContentView(
+            screenshot: image,
+            eventManager: OverlayEventManager(),
+            windowTargets: localTargets,
+            precomputedOutlines: [:]
+        )
+        viewWithoutOutline.frame = screen
+        viewWithoutOutline.updatePointer(at: CGPoint(x: geminiLocalRect.midX, y: geminiLocalRect.midY))
+        XCTAssertEqual(viewWithoutOutline.hoveredWindowRectForTesting, geminiLocalRect)
     }
 
     func testAppendPreservesEveryRowWithoutDuplicatingOverlap() throws {
@@ -191,5 +250,107 @@ extension ScreenshotExperienceRegressionTests {
         XCTAssertEqual(results.count, 2)
         XCTAssertNil(results[0])
         XCTAssertTrue(results[1] === image)
+    }
+
+    @MainActor
+    func testLayerZeroTransientPopoverMarkedForOutlinePrecomputation() {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 1112)
+        func info(id: Int, layer: Int, pid: Int32, name: String, rect: CGRect) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowLayer as String: layer,
+                kCGWindowOwnerPID as String: pid,
+                kCGWindowName as String: name,
+                kCGWindowBounds as String: rect.dictionaryRepresentation,
+                kCGWindowAlpha as String: 1.0
+            ]
+        }
+
+        let popoverQuartz = CGRect(x: 260, y: 380, width: 420, height: 180)
+        let finderMainQuartz = CGRect(x: 120, y: 140, width: 980, height: 680)
+        let backgroundBrowserQuartz = CGRect(x: 600, y: 200, width: 900, height: 700)
+
+        let targets = ScreenshotWindowCandidate.targets(from: [
+            info(id: 301, layer: 0, pid: 500, name: "", rect: popoverQuartz),
+            info(id: 302, layer: 0, pid: 500, name: "wenlanjun", rect: finderMainQuartz),
+            info(id: 303, layer: 0, pid: 600, name: "Browser", rect: backgroundBrowserQuartz)
+        ], primaryScreenHeight: screen.height, screenFrames: [screen], frontmostOwnerPID: 500)
+
+        XCTAssertEqual(targets.map(\.windowID), [301, 302, 303])
+        XCTAssertTrue(targets[0].shouldPrecomputeOutline)
+        XCTAssertFalse(targets[0].blocksOcclusion)
+        XCTAssertFalse(targets[0].requiresOutlineForHitTest)
+        XCTAssertFalse(targets[1].shouldPrecomputeOutline)
+        XCTAssertFalse(targets[2].shouldPrecomputeOutline)
+
+        let localTargets = ScreenshotWindowCandidate.localTargets(targets, screenFrame: screen, includeScreenFallback: true)
+        let popoverLocal = localTargets[0].rect
+        let finderLocal = localTargets[1].rect
+        // 模拟气泡主体（剔除左侧小三角外围透明边角区域）
+        let bubbleBody = CGRect(x: popoverLocal.minX + 20, y: popoverLocal.minY + 12,
+                                width: popoverLocal.width - 24, height: popoverLocal.height - 24)
+        let bubblePath = CGPath(roundedRect: bubbleBody, cornerWidth: 12, cornerHeight: 12, transform: nil)
+
+        let view = ScreenshotOverlayContentView(
+            screenshot: NSImage(size: screen.size),
+            eventManager: OverlayEventManager(),
+            windowTargets: localTargets,
+            precomputedOutlines: [301: bubblePath]
+        )
+        view.frame = screen
+
+        view.updatePointer(at: CGPoint(x: bubbleBody.midX, y: bubbleBody.midY))
+        XCTAssertEqual(view.hoveredWindowRectForTesting, popoverLocal)
+
+        // 悬停在气泡外接矩形的透明边角处，应穿透命中后方 Finder 主窗口
+        view.updatePointer(at: CGPoint(x: popoverLocal.minX + 4, y: popoverLocal.minY + 4))
+        XCTAssertEqual(view.hoveredWindowRectForTesting, finderLocal)
+    }
+
+    @MainActor
+    func testClosedPopoverLazyNilOutlineKeepsPopoverTargetSnapped() async {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 1112)
+        let popoverQuartz = CGRect(x: 260, y: 380, width: 420, height: 180)
+        let finderMainQuartz = CGRect(x: 120, y: 140, width: 980, height: 680)
+        let targets = ScreenshotWindowCandidate.targets(from: [
+            [
+                kCGWindowNumber as String: 401,
+                kCGWindowLayer as String: 0,
+                kCGWindowOwnerPID as String: Int32(500),
+                kCGWindowName as String: "",
+                kCGWindowBounds as String: popoverQuartz.dictionaryRepresentation,
+                kCGWindowAlpha as String: 1.0
+            ],
+            [
+                kCGWindowNumber as String: 402,
+                kCGWindowLayer as String: 0,
+                kCGWindowOwnerPID as String: Int32(500),
+                kCGWindowName as String: "wenlanjun",
+                kCGWindowBounds as String: finderMainQuartz.dictionaryRepresentation,
+                kCGWindowAlpha as String: 1.0
+            ]
+        ], primaryScreenHeight: screen.height, screenFrames: [screen], frontmostOwnerPID: 500)
+
+        let localTargets = ScreenshotWindowCandidate.localTargets(targets, screenFrame: screen, includeScreenFallback: true)
+        let popoverLocal = localTargets[0].rect
+
+        let view = ScreenshotOverlayContentView(
+            screenshot: NSImage(size: screen.size),
+            eventManager: OverlayEventManager(),
+            windowTargets: localTargets,
+            precomputedOutlines: [:]
+        )
+        var outlineRequested = false
+        view.outlineProvider = { _ in
+            outlineRequested = true
+            return nil
+        }
+        view.frame = screen
+        view.updatePointer(at: CGPoint(x: popoverLocal.midX, y: popoverLocal.midY))
+        XCTAssertEqual(view.hoveredWindowRectForTesting, popoverLocal)
+
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(outlineRequested)
+        XCTAssertEqual(view.hoveredWindowRectForTesting, popoverLocal)
     }
 }
