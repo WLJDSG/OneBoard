@@ -107,7 +107,7 @@ final class MenuCalendarInteractionTests: XCTestCase {
     func testCalendarIsBorderlessAndSecondClickCloses() throws {
         let manager = CalendarPanelWindowManager.shared
         manager.show()
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "日历" && $0.isVisible })
+        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "日程" && $0.isVisible })
         XCTAssertFalse(window.styleMask.contains(.titled))
         XCTAssertFalse(window.styleMask.contains(.closable))
         manager.setPinned(true)

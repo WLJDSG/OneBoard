@@ -44,7 +44,7 @@ final class TodoListViewModel: ObservableObject {
             calendarItems = items
             activeItems = Array(items.prefix(200))
         } catch {
-            print("[TodoListViewModel] 加载活跃待办失败: \(error)")
+            AppLogger.todo.error("[TodoListViewModel] 加载活跃待办失败: \(error)")
         }
     }
 
@@ -52,7 +52,7 @@ final class TodoListViewModel: ObservableObject {
         do {
             recentlyCompleted = try await repository.fetchRecentlyCompleted(limit: 20)
         } catch {
-            print("[TodoListViewModel] 加载历史失败: \(error)")
+            AppLogger.todo.error("[TodoListViewModel] 加载历史失败: \(error)")
         }
     }
 
@@ -62,7 +62,7 @@ final class TodoListViewModel: ObservableObject {
             let items = try await repository.fetchActive(limit: nil)
             for item in items { reminderService.scheduleReminder(for: item) }
         } catch {
-            print("[TodoListViewModel] 恢复待办提醒失败: \(error)")
+            AppLogger.todo.error("[TodoListViewModel] 恢复待办提醒失败: \(error)")
         }
     }
 
@@ -111,12 +111,12 @@ final class TodoListViewModel: ObservableObject {
                 if showsFeedback {
                     showFeedback("已添加到待办")
                 }
-                print("[TodoListViewModel] 已添加待办 #\(id): \(trimmed.prefix(30))")
+                AppLogger.todo.info("[TodoListViewModel] 已添加待办 #\(id): \(trimmed.prefix(30))")
             } catch {
                 if showsFeedback {
                     showFeedback("添加失败：\(error.localizedDescription)")
                 }
-                print("[TodoListViewModel] 添加待办失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 添加待办失败: \(error)")
             }
         }
     }
@@ -137,7 +137,7 @@ final class TodoListViewModel: ObservableObject {
                     await appleRemindersSync.pushUpdated(item: restored, repository: repository)
                     await loadActive()
                 } catch {
-                    print("[TodoListViewModel] 取消完成失败: \(error)")
+                    AppLogger.todo.error("[TodoListViewModel] 取消完成失败: \(error)")
                 }
             }
         } else {
@@ -157,9 +157,9 @@ final class TodoListViewModel: ObservableObject {
                     fadingOutIds.remove(id)
                     await loadActive()
                     await loadRecentlyCompleted()
-                    print("[TodoListViewModel] 已完成待办 #\(id)")
+                    AppLogger.todo.info("[TodoListViewModel] 已完成待办 #\(id)")
                 } catch {
-                    print("[TodoListViewModel] 完成待办失败: \(error)")
+                    AppLogger.todo.error("[TodoListViewModel] 完成待办失败: \(error)")
                     fadingOutIds.remove(id)
                 }
             }
@@ -176,9 +176,9 @@ final class TodoListViewModel: ObservableObject {
                 reminderService.cancelReminder(for: id)
                 await appleRemindersSync.pushDeleted(reminderIdentifier: item.reminderIdentifier)
                 await loadActive()
-                print("[TodoListViewModel] 已删除待办 #\(id)")
+                AppLogger.todo.info("[TodoListViewModel] 已删除待办 #\(id)")
             } catch {
-                print("[TodoListViewModel] 删除失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 删除失败: \(error)")
             }
         }
     }
@@ -195,7 +195,7 @@ final class TodoListViewModel: ObservableObject {
                 await appleRemindersSync.pushUpdated(item: updated, repository: repository)
                 await loadActive()
             } catch {
-                print("[TodoListViewModel] 更新优先级失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 更新优先级失败: \(error)")
             }
         }
     }
@@ -218,7 +218,7 @@ final class TodoListViewModel: ObservableObject {
                 await appleRemindersSync.pushUpdated(item: updated, repository: repository)
                 await loadActive()
             } catch {
-                print("[TodoListViewModel] 更新截止日期失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 更新截止日期失败: \(error)")
             }
         }
     }
@@ -241,7 +241,7 @@ final class TodoListViewModel: ObservableObject {
             do {
                 try await repository.updateSortOrders(mutableItems)
             } catch {
-                print("[TodoListViewModel] 更新排序失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 更新排序失败: \(error)")
             }
         }
     }
@@ -270,7 +270,7 @@ final class TodoListViewModel: ObservableObject {
                     activeItems = results
                 }
             } catch {
-                print("[TodoListViewModel] 搜索失败: \(error)")
+                AppLogger.todo.error("[TodoListViewModel] 搜索失败: \(error)")
             }
         }
     }
@@ -294,7 +294,7 @@ final class TodoListViewModel: ObservableObject {
 
     private func addSelectedTextUsingAccessibility(sourceBundleId: String?) {
         guard PermissionManager.shared.hasAccessibilityPermission else {
-            print("[TodoListViewModel] 缺少辅助功能权限，无法读取选中文字")
+            AppLogger.todo.warning("[TodoListViewModel] 缺少辅助功能权限，无法读取选中文字")
             CalendarPanelWindowManager.shared.show()
             showFeedback("需要辅助功能权限才能读取选中文字")
             PermissionManager.shared.promptAccessibilityPermission()
@@ -306,7 +306,7 @@ final class TodoListViewModel: ObservableObject {
         AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp)
 
         guard let app = focusedApp else {
-            print("[TodoListViewModel] 无法获取前台应用")
+            AppLogger.todo.warning("[TodoListViewModel] 无法获取前台应用")
             showManualAddPrompt("未检测到前台应用，可手动输入待办")
             return
         }
@@ -318,7 +318,7 @@ final class TodoListViewModel: ObservableObject {
         AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedElement)
 
         guard let element = focusedElement else {
-            print("[TodoListViewModel] 无法获取焦点元素")
+            AppLogger.todo.warning("[TodoListViewModel] 无法获取焦点元素")
             showManualAddPrompt("未检测到可读取的选中文字，可手动输入")
             return
         }
@@ -330,7 +330,7 @@ final class TodoListViewModel: ObservableObject {
         let result = AXUIElementCopyAttributeValue(focusedEl, kAXSelectedTextAttribute as CFString, &selectedTextValue)
 
         guard result == .success, let text = selectedTextValue as? String, !text.isEmpty else {
-            print("[TodoListViewModel] 未选中文字")
+            AppLogger.todo.info("[TodoListViewModel] 未选中文字")
             showManualAddPrompt("未检测到选中文字，可手动输入待办")
             return
         }

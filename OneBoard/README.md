@@ -7,7 +7,7 @@
 | [App_minimal](App_minimal/README.md) | 极简程序入口，创建并持有菜单栏状态项 |
 | [App](App/README.md) | 应用启动、退出、全局设置及模块装配 |
 | [Core](Core/README.md) | 数据库、主题、本地化及基础工具 |
-| [Modules](Modules/README.md) | 18 个用户功能模块，含各模块职责说明 |
+| [Modules](Modules/README.md) | 20 个用户功能模块，含各模块职责说明 |
 | [Shared](Shared/README.md) | 权限、快捷键、浮窗、Finder 请求等跨模块系统协调 |
 | [CryptoBridge](CryptoBridge/README.md) | Swift 调用静态密码库的 C 接口 |
 | [FinderSync](FinderSync/README.md) | Finder 独立扩展及菜单请求 |

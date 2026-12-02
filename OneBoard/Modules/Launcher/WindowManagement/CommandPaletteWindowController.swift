@@ -1,9 +1,44 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
-private final class CommandPalettePanel: NSPanel {
+private final class CommandPalettePanel: NSPanel, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    var previewURLProvider: (() -> URL?)?
+    var quickLookKeyHandler: ((NSEvent) -> Bool)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        if panel.dataSource === self {
+            panel.dataSource = nil
+        }
+        if panel.delegate === self {
+            panel.delegate = nil
+        }
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewURLProvider?() != nil ? 1 : 0
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        previewURLProvider?() as NSURL?
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event else { return false }
+        return quickLookKeyHandler?(event) ?? false
+    }
 }
 
 /// 居中命令面板窗口控制器：跟随鼠标所在屏幕，支持键盘全流导航与外部点击关闭。
@@ -29,6 +64,9 @@ final class CommandPaletteWindowController {
         }
         viewModel.onSwitchToLaunchpad = {
             LauncherCoordinator.shared.switchPaletteToLaunchpad()
+        }
+        viewModel.onSelectionChanged = { [weak self] in
+            self?.refreshQuickLookIfVisible()
         }
     }
 
@@ -57,7 +95,39 @@ final class CommandPaletteWindowController {
 
     func hide() {
         removeMonitors()
+        viewModel.dismissCleanup()
+        if isQuickLookVisible, let qlPanel = QLPreviewPanel.shared() {
+            qlPanel.orderOut(nil)
+        }
         panel?.orderOut(nil)
+    }
+
+    private var isQuickLookVisible: Bool {
+        QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
+    }
+
+    func toggleQuickLook() {
+        guard let qlPanel = QLPreviewPanel.shared() else { return }
+        if isQuickLookVisible {
+            qlPanel.orderOut(nil)
+            panel?.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard viewModel.selectedPreviewURL != nil else { return }
+        panel?.makeKeyAndOrderFront(nil)
+        qlPanel.updateController()
+        qlPanel.reloadData()
+        qlPanel.makeKeyAndOrderFront(nil)
+    }
+
+    private func refreshQuickLookIfVisible() {
+        guard isQuickLookVisible, let qlPanel = QLPreviewPanel.shared() else { return }
+        if viewModel.selectedPreviewURL != nil {
+            qlPanel.reloadData()
+        } else {
+            qlPanel.orderOut(nil)
+            panel?.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func ensurePanel() -> NSPanel {
@@ -77,6 +147,12 @@ final class CommandPaletteWindowController {
             backing: .buffered,
             defer: false
         )
+        newPanel.previewURLProvider = { [weak self] in
+            self?.viewModel.selectedPreviewURL
+        }
+        newPanel.quickLookKeyHandler = { [weak self] event in
+            self?.handleQuickLookEvent(event) ?? false
+        }
         newPanel.level = .floating
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.isFloatingPanel = true
@@ -99,12 +175,41 @@ final class CommandPaletteWindowController {
         panel.setFrameOrigin(NSPoint(x: x, y: max(frame.minY + 24, y)))
     }
 
+    private func handleQuickLookEvent(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        switch event.keyCode {
+        case 125: // Down arrow
+            viewModel.moveSelection(1)
+            return true
+        case 126: // Up arrow
+            viewModel.moveSelection(-1)
+            return true
+        case 53: // Esc
+            if isQuickLookVisible, let qlPanel = QLPreviewPanel.shared() {
+                qlPanel.orderOut(nil)
+                panel?.makeKeyAndOrderFront(nil)
+                return true
+            }
+            return false
+        case 16 where event.modifierFlags.contains(.command): // Cmd+Y
+            toggleQuickLook()
+            return true
+        default:
+            return false
+        }
+    }
+
     private func installMonitors() {
         removeMonitors()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self, self.isVisible else { return event }
             switch event.keyCode {
             case 53: // Esc
+                if self.isQuickLookVisible, let qlPanel = QLPreviewPanel.shared() {
+                    qlPanel.orderOut(nil)
+                    self.panel?.makeKeyAndOrderFront(nil)
+                    return nil
+                }
                 self.hide()
                 return nil
             case 125: // Down arrow
@@ -113,6 +218,20 @@ final class CommandPaletteWindowController {
             case 126: // Up arrow
                 self.viewModel.moveSelection(-1)
                 return nil
+            case 8: // C
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags == [.command, .shift], self.viewModel.selectedItem?.kind == .file {
+                    self.viewModel.copySelectedFilePath()
+                    return nil
+                }
+                return event
+            case 16: // Y
+                if event.modifierFlags.contains(.command),
+                   (self.viewModel.selectedPreviewURL != nil || self.isQuickLookVisible) {
+                    self.toggleQuickLook()
+                    return nil
+                }
+                return event
             case 36, 76: // Return / Enter
                 if event.modifierFlags.contains(.command) {
                     self.viewModel.revealSelectedInFinder()
@@ -126,7 +245,10 @@ final class CommandPaletteWindowController {
 
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let panel = self.panel, panel.isVisible else { return event }
-            if event.window !== panel && !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
+            let location = NSEvent.mouseLocation
+            let inPalette = NSPointInRect(location, panel.frame)
+            let inQuickLook = self.isQuickLookVisible && NSPointInRect(location, QLPreviewPanel.shared().frame)
+            if event.window !== panel && !inPalette && !inQuickLook {
                 self.hide()
             }
             return event
@@ -135,7 +257,10 @@ final class CommandPaletteWindowController {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
-                if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
+                let location = NSEvent.mouseLocation
+                let inPalette = NSPointInRect(location, panel.frame)
+                let inQuickLook = self.isQuickLookVisible && NSPointInRect(location, QLPreviewPanel.shared().frame)
+                if !inPalette && !inQuickLook {
                     self.hide()
                 }
             }
@@ -147,7 +272,8 @@ final class CommandPaletteWindowController {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.hide()
+                guard let self, !self.isQuickLookVisible else { return }
+                self.hide()
             }
         }
 
@@ -158,7 +284,8 @@ final class CommandPaletteWindowController {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.hide()
+                    guard let self, !self.isQuickLookVisible else { return }
+                    self.hide()
                 }
             }
         }

@@ -237,6 +237,9 @@ private struct MenuBarLevel2SubmenuView: View {
                 }
 
             case .maintenance:
+                SubmenuActionRow(title: L10n.tr("导出诊断日志…"), icon: "doc.text.magnifyingglass") {
+                    MenuBarManager.shared.exportDiagnosticLogsFromPopover()
+                }
                 SubmenuActionRow(title: L10n.tr("清除 OneBoard 授权…"), icon: "lock.slash") {
                     MenuBarManager.shared.clearPrivacyAuthorizationsFromPopover()
                 }

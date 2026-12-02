@@ -1,0 +1,829 @@
+import SwiftUI
+import AppKit
+import Carbon.HIToolbox
+import KeyboardShortcuts
+
+
+enum QuickLaunchTargetTab: String, CaseIterable, Identifiable {
+    case all
+    case tool
+    case app
+    case web
+    case shortcut
+    case file
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return L10n.tr("全部")
+        case .tool: return L10n.tr("工具")
+        case .app: return L10n.tr("应用")
+        case .web: return L10n.tr("网页")
+        case .shortcut: return L10n.tr("快捷指令")
+        case .file: return L10n.tr("文件")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .tool: return "wrench.and.screwdriver"
+        case .app: return "app.badge"
+        case .web: return "globe"
+        case .shortcut: return "sparkles"
+        case .file: return "folder"
+        }
+    }
+}
+
+/// 点击任意键位后直接弹出的单步绑定面板，搜索优先 + 轻量自动宽度筛选标签
+struct QuickLaunchBindingSheet: View {
+    let keyLabel: String
+    let existing: QuickLaunchBinding?
+    let isHoldOverlay: Bool
+    let onBind: (QuickLaunchBinding) -> Void
+    let onUnbind: () -> Void
+    let onCancel: () -> Void
+
+    @State private var selectedTab: QuickLaunchTargetTab
+    @State private var query = ""
+    @State private var webDraft = QuickLaunchBinding(kind: "web")
+    @State private var shortcutNames: [String] = []
+    @State private var applications: [URL] = []
+
+    init(
+        keyLabel: String,
+        existing: QuickLaunchBinding?,
+        isHoldOverlay: Bool,
+        onBind: @escaping (QuickLaunchBinding) -> Void,
+        onUnbind: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.keyLabel = keyLabel
+        self.existing = existing
+        self.isHoldOverlay = isHoldOverlay
+        self.onBind = onBind
+        self.onUnbind = onUnbind
+        self.onCancel = onCancel
+
+        let initialTab: QuickLaunchTargetTab
+        switch existing?.kind {
+        case "tool": initialTab = .tool
+        case "app": initialTab = .app
+        case "web": initialTab = .web
+        case "shortcut": initialTab = .shortcut
+        case "file", "folder": initialTab = .file
+        default: initialTab = .all
+        }
+        _selectedTab = State(initialValue: initialTab)
+        if existing?.kind == "web", let existing {
+            _webDraft = State(initialValue: existing)
+        }
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var normalizedQueryURL: URL? {
+        guard !trimmedQuery.isEmpty,
+              let url = URL(string: trimmedQuery),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host,
+              !host.isEmpty else { return nil }
+        return url
+    }
+
+    private var filteredTools: [(String, String, String)] {
+        QuickLaunchBindings.tools.filter {
+            trimmedQuery.isEmpty
+                || Self.matchesSearchQuery($0.1, query: trimmedQuery)
+                || Self.matchesSearchQuery(Self.toolSubtitle(for: $0.0), query: trimmedQuery)
+        }
+    }
+
+    private var filteredApps: [URL] {
+        applications.filter {
+            let rawName = $0.deletingPathExtension().lastPathComponent
+            let localizedName = FileManager.default.displayName(atPath: $0.path)
+            return trimmedQuery.isEmpty
+                || Self.matchesSearchQuery(rawName, query: trimmedQuery)
+                || Self.matchesSearchQuery(localizedName, query: trimmedQuery)
+        }
+    }
+
+    private var filteredShortcuts: [String] {
+        shortcutNames.filter {
+            trimmedQuery.isEmpty || Self.matchesSearchQuery($0, query: trimmedQuery)
+        }
+    }
+
+    static func matchesSearchQuery(_ text: String, query: String) -> Bool {
+        QuickLaunchBindings.matchesSearchQuery(text, query: query)
+    }
+
+    private var currentResultCountText: String? {
+        switch selectedTab {
+        case .all:
+            let total = filteredTools.count + filteredApps.count + filteredShortcuts.count + (normalizedQueryURL != nil ? 1 : 0)
+            return L10n.format("%@ 项", String(total))
+        case .tool:
+            return L10n.format("%@ 项", String(filteredTools.count))
+        case .app:
+            return L10n.format("%@ 项", String(filteredApps.count))
+        case .shortcut:
+            return L10n.format("%@ 项", String(filteredShortcuts.count))
+        case .web, .file:
+            return nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 顶部标题栏
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
+                    Text("⌥")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(keyLabel)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(FeaturePalette.border, lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.tr("配置快捷键"))
+                        .font(.system(size: 15, weight: .semibold))
+                    if let existing {
+                        Text(L10n.format("当前已绑定：%@", existing.displayTitle))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(L10n.tr("选择一个动作，按下快捷键立即触发"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if existing != nil {
+                    Button(L10n.tr("解除绑定"), role: .destructive, action: onUnbind)
+                        .buttonStyle(SettingsActionStyle())
+                }
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.05), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("取消"))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            // 顶部固定搜索框
+            searchBar
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+
+            // 轻量自动宽度筛选标签栏
+            HStack(spacing: 6) {
+                ForEach(QuickLaunchTargetTab.allCases) { tab in
+                    Button {
+                        selectedTab = tab
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(tab.title)
+                        }
+                    }
+                    .buttonStyle(FeatureSelectionStyle(selected: selectedTab == tab, horizontalPadding: 9))
+                }
+                Spacer(minLength: 0)
+                if let countText = currentResultCountText {
+                    Text(countText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.6)
+
+            Group {
+                switch selectedTab {
+                case .all:
+                    allList
+                case .tool:
+                    toolsList
+                case .app:
+                    appsList
+                case .shortcut:
+                    shortcutsList
+                case .web:
+                    webForm
+                case .file:
+                    filePickerSection
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 600, height: 520)
+        .background(SettingsBackdrop())
+        .onAppear {
+            if applications.isEmpty { applications = loadInstalledApplications() }
+            loadShortcuts()
+        }
+        .onChange(of: query) { _, newValue in
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               selectedTab == .web || selectedTab == .file {
+                selectedTab = .all
+            }
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(L10n.tr("搜索工具、应用、快捷指令，或输入网址…"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(FeaturePalette.border, lineWidth: 1)
+        )
+    }
+
+    private var allList: some View {
+        let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        let previewApps = trimmedQuery.isEmpty ? Array(filteredApps.prefix(6)) : filteredApps
+        let previewShortcuts = trimmedQuery.isEmpty ? Array(filteredShortcuts.prefix(4)) : filteredShortcuts
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let url = normalizedQueryURL {
+                    let hostTitle = url.host?.replacingOccurrences(of: "www.", with: "") ?? url.absoluteString
+                    let quickBinding = QuickLaunchBinding(kind: "web", target: url.absoluteString, title: hostTitle)
+                    sectionHeader(L10n.tr("网页链接"))
+                    HStack(spacing: 10) {
+                        QuickLaunchOptionRowCard(
+                            title: L10n.format("绑定网页：%@", hostTitle),
+                            subtitle: url.absoluteString,
+                            isSelected: existing?.kind == "web" && existing?.target == url.absoluteString,
+                            icon: { QuickLaunchWebThumbnail(binding: quickBinding, size: 32) },
+                            action: { onBind(quickBinding) }
+                        )
+                        Button(L10n.tr("自定义…")) {
+                            webDraft = quickBinding
+                            selectedTab = .web
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                ForEach(QuickLaunchBindings.toolCategories, id: \.title) { category in
+                    let groupTools = category.ids.compactMap { id in visibleTools.first(where: { $0.0 == id }) }
+                    if !groupTools.isEmpty {
+                        sectionHeader(L10n.tr(category.title))
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(groupTools, id: \.0) { toolRowCard($0) }
+                        }
+                    }
+                }
+                if !previewApps.isEmpty {
+                    sectionHeader(
+                        L10n.tr("应用"),
+                        actionTitle: trimmedQuery.isEmpty && filteredApps.count > 6
+                            ? L10n.format("查看全部 %@ 个 ›", String(filteredApps.count))
+                            : nil,
+                        action: { selectedTab = .app }
+                    )
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(previewApps, id: \.path) { appRowCard($0) }
+                    }
+                }
+                if !previewShortcuts.isEmpty {
+                    sectionHeader(
+                        L10n.tr("快捷指令"),
+                        actionTitle: trimmedQuery.isEmpty && filteredShortcuts.count > 4
+                            ? L10n.format("查看全部 %@ 个 ›", String(filteredShortcuts.count))
+                            : nil,
+                        action: { selectedTab = .shortcut }
+                    )
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(previewShortcuts, id: \.self) { shortcutRowCard($0) }
+                    }
+                }
+                if normalizedQueryURL == nil && visibleTools.isEmpty && filteredApps.isEmpty && filteredShortcuts.isEmpty {
+                    emptySearchView
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var toolsList: some View {
+        let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(QuickLaunchBindings.toolCategories, id: \.title) { category in
+                    let groupTools = category.ids.compactMap { id in visibleTools.first(where: { $0.0 == id }) }
+                    if !groupTools.isEmpty {
+                        sectionHeader(L10n.tr(category.title))
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(groupTools, id: \.0) { tool in
+                                toolRowCard(tool)
+                            }
+                        }
+                    }
+                }
+                if visibleTools.isEmpty {
+                    emptySearchView
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func toolRowCard(_ tool: (String, String, String)) -> some View {
+        let visual = QuickLaunchBindings.toolVisual(for: tool.0)
+        let isBound = existing?.kind == "tool" && existing?.target == tool.0
+        return QuickLaunchOptionRowCard(
+            title: tool.1,
+            subtitle: Self.toolSubtitle(for: tool.0),
+            isSelected: isBound,
+            icon: {
+                QuickLaunchToolIcon(symbol: visual.symbol, color: visual.color, size: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "tool", target: tool.0, title: tool.1))
+            }
+        )
+    }
+
+    private func appRowCard(_ appURL: URL) -> some View {
+        let display = QuickLaunchBindings.appDisplayInfo(for: appURL)
+        let isBound = existing?.kind == "app" && existing?.target == appURL.path
+        return QuickLaunchOptionRowCard(
+            title: display.title,
+            subtitle: display.subtitle,
+            isSelected: isBound,
+            icon: {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                    .resizable()
+                    .frame(width: 32, height: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "app", target: appURL.path, title: display.title))
+            }
+        )
+    }
+
+    private func shortcutRowCard(_ name: String) -> some View {
+        let isBound = existing?.kind == "shortcut" && existing?.target == name
+        return QuickLaunchOptionRowCard(
+            title: name,
+            subtitle: L10n.tr("Apple 快捷指令"),
+            isSelected: isBound,
+            icon: {
+                QuickLaunchToolIcon(symbol: "sparkles", color: .pink, size: 32)
+            },
+            action: {
+                onBind(QuickLaunchBinding(kind: "shortcut", target: name, title: name))
+            }
+        )
+    }
+
+    private var appsList: some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return ScrollView {
+            if filteredApps.isEmpty {
+                emptySearchView
+            } else {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(filteredApps, id: \.path) { appURL in
+                        appRowCard(appURL)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var shortcutsList: some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return ScrollView {
+            if filteredShortcuts.isEmpty {
+                emptySearchView
+            } else {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(filteredShortcuts, id: \.self) { name in
+                        shortcutRowCard(name)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var webForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    QuickLaunchWebThumbnail(binding: webDraft, size: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(webDraft.displayTitle.isEmpty ? L10n.tr("打开指定网页") : webDraft.displayTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        Text(webDraft.target.isEmpty ? "https://example.com" : webDraft.target)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(webDraft.imageData == nil ? L10n.tr("选择图片…") : L10n.tr("更换图片…")) {
+                        chooseWebImage()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    if webDraft.imageData != nil {
+                        Button(L10n.tr("重置")) { webDraft.imageData = nil }
+                            .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                Divider().opacity(0.5)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.tr("显示名称")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    TextField(L10n.tr("例如：GitHub"), text: $webDraft.title)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.tr("网页地址")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    TextField("https://example.com", text: $webDraft.target)
+                }
+            }
+            .padding(16)
+            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(FeaturePalette.border))
+
+            Spacer()
+            HStack {
+                Spacer()
+                Button(L10n.tr("绑定")) { onBind(webDraft) }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(!["https", "http"].contains(URL(string: webDraft.target)?.scheme ?? ""))
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private var filePickerSection: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                QuickLaunchOptionRowCard(
+                    title: L10n.tr("选择文件…"),
+                    subtitle: L10n.tr("快速打开文档、脚本或任意文件"),
+                    isSelected: existing?.kind == "file",
+                    icon: { QuickLaunchToolIcon(symbol: "doc.fill", color: .blue, size: 36) },
+                    action: { chooseFile(kind: "file") }
+                )
+                QuickLaunchOptionRowCard(
+                    title: L10n.tr("选择文件夹…"),
+                    subtitle: L10n.tr("在 Finder 中快速打开常用目录"),
+                    isSelected: existing?.kind == "folder",
+                    icon: { QuickLaunchToolIcon(symbol: "folder.fill", color: .cyan, size: 36) },
+                    action: { chooseFile(kind: "folder") }
+                )
+            }
+            Spacer()
+        }
+    }
+
+    private func sectionHeader(_ title: String, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(FeaturePalette.accent)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var emptySearchView: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(.tertiary)
+            Text(L10n.tr("没有匹配的结果"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
+    }
+
+    private static func toolSubtitle(for target: String) -> String {
+        switch target {
+        case "clipboard": return L10n.tr("查看与粘贴剪贴板历史")
+        case "screenshot": return L10n.tr("区域截图与标注")
+        case "screenshotHistory": return L10n.tr("浏览与回看历史截图和录屏")
+        case "screenRecording": return L10n.tr("框选屏幕区域并录制视频")
+        case "translate": return L10n.tr("即时翻译当前选中文字")
+        case "shelf": return L10n.tr("展开或收起文件暂存区")
+        case "gateway": return L10n.tr("快速切换网络网关配置")
+        case "todo": return L10n.tr("打开日程面板")
+        case "addTodo": return L10n.tr("把当前选中文字加入待办")
+        case "calendar": return L10n.tr("打开日程面板")
+        case "status": return L10n.tr("查看系统监控与设备电量")
+        case "textTools": return L10n.tr("打开文本与开发工具箱")
+        case "polish": return L10n.tr("AI 润色当前选中文字")
+        case "summarize": return L10n.tr("AI 总结当前选中内容")
+        case "explainError": return L10n.tr("AI 解释选中报错或截图")
+        case "localIP": return L10n.tr("查看本机局域网与公网 IP")
+        case "openPolish": return L10n.tr("打开文本润色工具页")
+        case "openSummarize": return L10n.tr("打开文本摘要工具页")
+        case "openExplainError": return L10n.tr("打开报错解释工具页")
+        case "json": return L10n.tr("格式化与校验 JSON")
+        case "jwt": return L10n.tr("解码与验证 JWT 令牌")
+        case "timestamp": return L10n.tr("日期与 Unix 时间戳互转")
+        case "crypto": return L10n.tr("哈希、编解码与对称/非对称加密")
+        default: return ""
+        }
+    }
+
+    private func chooseFile(kind: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = kind == "folder"
+        panel.canChooseFiles = kind == "file"
+        panel.allowsMultipleSelection = false
+        let apply: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            onBind(QuickLaunchBinding(kind: kind, target: url.path, title: url.deletingPathExtension().lastPathComponent))
+        }
+        if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
+        else { apply(panel.runModal()) }
+    }
+
+    private func chooseWebImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedFileTypes = ["png", "jpg", "jpeg", "heic", "webp"]
+        let apply: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            webDraft.imageData = try? Data(contentsOf: url)
+        }
+        if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
+        else { apply(panel.runModal()) }
+    }
+
+    private func loadShortcuts() {
+        Task {
+            let names = await Task.detached(priority: .userInitiated) { () -> [String] in
+                let process = Process()
+                let pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+                process.arguments = ["list"]
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                do { try process.run(); process.waitUntilExit() } catch { return [] }
+                guard process.terminationStatus == 0 else { return [] }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                return String(data: data, encoding: .utf8)?
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty } ?? []
+            }.value
+            shortcutNames = names
+        }
+    }
+
+    private func loadInstalledApplications() -> [URL] {
+        let roots = [
+            URL(fileURLWithPath: "/Applications"),
+            URL(fileURLWithPath: "/System/Applications"),
+            URL(fileURLWithPath: "/System/Applications/Utilities"),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+        ]
+        var result: [URL] = []
+        for root in roots {
+            let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            result.append(contentsOf: contents.filter { $0.pathExtension.lowercased() == "app" })
+        }
+        return result.sorted { $0.lastPathComponent.localizedCompare($1.lastPathComponent) == .orderedAscending }
+    }
+}
+
+struct QuickLaunchOptionRowCard<Icon: View>: View {
+    let title: String
+    let subtitle: String
+    let isSelected: Bool
+    @ViewBuilder let icon: () -> Icon
+    let action: () -> Void
+
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                icon()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(SettingsPalette.accent)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected
+                    ? SettingsPalette.accent.opacity(hovered ? 0.14 : 0.09)
+                    : (hovered ? FeaturePalette.surface : FeaturePalette.surface.opacity(0.65)),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? SettingsPalette.accent.opacity(0.45)
+                            : (hovered ? SettingsPalette.accent.opacity(0.28) : FeaturePalette.border),
+                        lineWidth: 1
+                    )
+            )
+            .scaleEffect(hovered && !reduceMotion ? 1.01 : 1)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
+    }
+}
+
+struct QuickLaunchKeycapButton: View {
+    let key: String
+    let binding: QuickLaunchBinding?
+    let compact: Bool
+    let action: () -> Void
+
+    @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var shortcutDisplay: String {
+        if key == "Space", replaceSpotlight, binding?.target == "commandPalette" {
+            return "⌘Space"
+        }
+        return "⌥" + key
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let binding {
+                    if key == "Space" {
+                        HStack(spacing: 8) {
+                            keyBindingIcon(binding, size: 22)
+                            Text(shortcutDisplay)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text(binding.displayTitle)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                    } else {
+                        VStack(spacing: compact ? 3 : 5) {
+                            keyBindingIcon(binding, size: compact ? 22 : 30)
+                            if !compact {
+                                Text(shortcutDisplay)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(binding.displayTitle)
+                                .font(.system(size: compact ? 8.5 : 9.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                    }
+                } else {
+                    Text(key)
+                        .font(.system(size: compact ? 13 : (key == "Space" ? 14 : 18), weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: compact ? 60 : (key == "Space" ? 48 : 76))
+            .background(
+                binding == nil
+                    ? Color.primary.opacity(hovered ? 0.065 : 0.03)
+                    : SettingsPalette.accent.opacity(hovered ? 0.16 : 0.1),
+                in: RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+                    .stroke(
+                        binding == nil
+                            ? Color.primary.opacity(hovered ? 0.18 : 0.08)
+                            : SettingsPalette.accent.opacity(hovered ? 0.48 : 0.28)
+                    )
+            )
+            .scaleEffect(hovered && !reduceMotion ? 1.02 : 1)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
+        .onHover { hovered = $0 }
+    }
+
+    @ViewBuilder
+    private func keyBindingIcon(_ binding: QuickLaunchBinding, size: CGFloat) -> some View {
+        if ["app", "file", "folder"].contains(binding.kind) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: binding.target))
+                .resizable()
+                .frame(width: size, height: size)
+        } else if binding.kind == "web" {
+            QuickLaunchWebThumbnail(binding: binding, size: size)
+        } else if binding.kind == "shortcut" {
+            QuickLaunchToolIcon(symbol: "sparkles", color: .pink, size: size)
+        } else {
+            let visual = QuickLaunchBindings.toolVisual(for: binding.target)
+            QuickLaunchToolIcon(symbol: visual.symbol, color: visual.color, size: size)
+        }
+    }
+}
+
+struct QuickLaunchWebThumbnail: View {
+    let binding: QuickLaunchBinding
+    var size: CGFloat = 30
+
+    var body: some View {
+        if let data = binding.imageData, let image = NSImage(data: data) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        } else {
+            let host = URL(string: binding.target)?.host?.replacingOccurrences(of: "www.", with: "") ?? binding.target
+            let name = host.split(separator: ".").first.map(String.init) ?? "WEB"
+            Text(String(name.prefix(2)).uppercased())
+                .font(.system(size: max(8, size * 0.34), weight: .bold))
+                .frame(width: size, height: size)
+                .foregroundStyle(.white)
+                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        }
+    }
+}

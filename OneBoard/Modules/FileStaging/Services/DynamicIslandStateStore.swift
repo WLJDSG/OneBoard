@@ -44,6 +44,12 @@ final class DynamicIslandStateStore: ObservableObject {
     @Published var recordingElapsed: String = "00:00"
     @Published var currentTimeText: String = ""
 
+    private static let clockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
     private var clockTimer: Timer?
     private var mediaPollTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
@@ -124,12 +130,21 @@ final class DynamicIslandStateStore: ObservableObject {
 
     func refreshMediaNow() {
         guard mediaPollTask == nil else { return }
-        mediaPollTask = Task.detached(priority: .utility) { [weak self] in
-            let snapshot = Self.fetchRunningMediaSnapshot()
-            await MainActor.run {
-                self?.media = snapshot
-                self?.mediaPollTask = nil
+        let hasRunningMediaApp = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier == "com.apple.Music" || $0.bundleIdentifier == "com.spotify.client"
+        }
+        if !hasRunningMediaApp {
+            if media.hasActiveTrack {
+                media = IslandMediaSnapshot()
             }
+            return
+        }
+        mediaPollTask = Task { @MainActor [weak self] in
+            let snapshot = await Task.detached(priority: .utility) {
+                Self.fetchRunningMediaSnapshot()
+            }.value
+            self?.media = snapshot
+            self?.mediaPollTask = nil
         }
     }
 
@@ -162,23 +177,22 @@ final class DynamicIslandStateStore: ObservableObject {
                 }
             }
         }
+        clockTimer?.tolerance = 0.2
     }
 
     private func updateClockText() {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        currentTimeText = formatter.string(from: Date())
+        currentTimeText = Self.clockFormatter.string(from: Date())
     }
 
     private func runMediaCommand(_ verb: String) {
         let appName = media.appName.isEmpty ? "Music" : media.appName
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task { @MainActor [weak self] in
             let script = "tell application \"\(appName)\" to \(verb)"
-            _ = Self.runOsaScript(script)
+            await Task.detached(priority: .userInitiated) {
+                _ = Self.runOsaScript(script)
+            }.value
             try? await Task.sleep(nanoseconds: 180_000_000)
-            await MainActor.run {
-                self?.refreshMediaNow()
-            }
+            self?.refreshMediaNow()
         }
     }
 
@@ -262,20 +276,12 @@ final class DynamicIslandStateStore: ObservableObject {
     }
 
     private nonisolated static func runOsaScript(_ source: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", source]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return nil
-        }
+        let result = ProcessRunner.run(
+            executablePath: "/usr/bin/osascript",
+            arguments: ["-e", source],
+            timeout: 5
+        )
+        guard !result.timedOut, result.exitCode == 0 else { return nil }
+        return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

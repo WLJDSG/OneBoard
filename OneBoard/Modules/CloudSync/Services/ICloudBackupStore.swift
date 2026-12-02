@@ -1,7 +1,7 @@
 import Foundation
 
 /// 重装恢复用途：本机配置是日常备份源，首次启用或显式恢复才读取云端。
-struct ICloudBackupStore: CloudConfigurationStoring {
+struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
     static var driveRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
     }
@@ -64,7 +64,7 @@ struct ICloudBackupStore: CloudConfigurationStoring {
                 }
                 try fileManager.copyItem(at: directory, to: target)
             } catch {
-                print("[ICloudBackupStore] 同步账号目录失败 \(directory.lastPathComponent): \(error)")
+                AppLogger.shared.error("[ICloudBackupStore] 同步账号目录失败 \(directory.lastPathComponent): \(error)")
             }
         }
     }

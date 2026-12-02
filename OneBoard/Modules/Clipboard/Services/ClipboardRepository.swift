@@ -42,17 +42,7 @@ final class ClipboardRepository {
         return try await queue.write { db in
             var entry = entry
             try entry.insert(db)
-            let id = db.lastInsertedRowID
-
-            // 同步更新 FTS 索引
-            if let plainText = entry.plainText, !plainText.isEmpty {
-                try db.execute(
-                    sql: "INSERT INTO clipboard_fts(rowid, plainText) VALUES (?, ?)",
-                    arguments: [id, plainText]
-                )
-            }
-
-            return id
+            return db.lastInsertedRowID
         }
     }
 
@@ -81,7 +71,7 @@ final class ClipboardRepository {
         }
     }
 
-    /// 搜索（FTS5）
+    /// 按关键词子串检索（兼容中文分词场景）
     func search(query: String, limit: Int = 50) async throws -> [ClipboardEntry] {
         let queue = try dbManager.queue
         return try await queue.read { db in
@@ -120,9 +110,6 @@ final class ClipboardRepository {
     func delete(id: Int64) async throws {
         let queue = try dbManager.queue
         try await queue.write { db in
-            // 先删除 FTS 索引
-            try db.execute(sql: "DELETE FROM clipboard_fts WHERE rowid = ?", arguments: [id])
-            // 再删除主表记录
             try db.execute(sql: "DELETE FROM clipboard_history WHERE id = ?", arguments: [id])
         }
     }
@@ -195,10 +182,10 @@ final class ClipboardRepository {
             let deletedByDays = try await deleteOlderThan(days: days)
             let deletedByCount = try await deleteExcess(keepingCount: maxCount)
             if deletedByDays > 0 || deletedByCount > 0 {
-                print("[ClipboardRepository] 保留策略清理: 按天数删除 \(deletedByDays) 条, 按数量删除 \(deletedByCount) 条")
+                AppLogger.clipboard.info("[ClipboardRepository] 保留策略清理: 按天数删除 \(deletedByDays) 条, 按数量删除 \(deletedByCount) 条")
             }
         } catch {
-            print("[ClipboardRepository] 保留策略执行失败: \(error)")
+            AppLogger.clipboard.error("[ClipboardRepository] 保留策略执行失败: \(error)")
         }
     }
 }

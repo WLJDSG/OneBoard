@@ -328,7 +328,7 @@ enum ICloudDeviceBatteryCollector {
             let data = try encodeSnapshot(payloadSnapshot)
             try data.write(to: url, options: .atomic)
         } catch {
-            print("[ICloudDeviceBatteryCollector] 上传本机电量快照失败: \(error)")
+            AppLogger.systemStatus.error("[ICloudDeviceBatteryCollector] 上传本机电量快照失败: \(error)")
         }
     }
 

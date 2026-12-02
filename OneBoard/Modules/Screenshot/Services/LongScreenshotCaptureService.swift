@@ -570,6 +570,7 @@ extension LongScreenshotStitcher {
         guard maxShift >= 0 else { return nil }
 
         var rowHasDetail = [Bool](repeating: false, count: h)
+        var prevRowMean = 0.0
         for y in 0..<h {
             var sum = 0.0
             var sq = 0.0
@@ -578,8 +579,11 @@ extension LongScreenshotStitcher {
                 sum += v
                 sq += v * v
             }
-            let rowVar = sq / Double(colCount) - pow(sum / Double(colCount), 2)
-            rowHasDetail[y] = rowVar > 0.0005
+            let rowMean = sum / Double(colCount)
+            let rowVar = sq / Double(colCount) - pow(rowMean, 2)
+            let verticalEdge = y > 0 && abs(rowMean - prevRowMean) > 0.05
+            rowHasDetail[y] = rowVar > 0.0005 || verticalEdge
+            prevRowMean = rowMean
         }
 
         func evaluate(shift: Int) -> Double? {
@@ -612,9 +616,13 @@ extension LongScreenshotStitcher {
             guard count > 30, !allErrors.isEmpty else { return nil }
             let variance = contrast / Double(count) - pow(total / Double(count), 2)
             guard variance > 0.0008 else { return nil }
-            var target = detailErrors.count >= 6 ? detailErrors : allErrors
+            let hasEnoughGlobalDetail = rowHasDetail.filter { $0 }.count >= 6
+            if hasEnoughGlobalDetail && detailErrors.count < 4 {
+                return nil
+            }
+            var target = detailErrors.count >= 4 ? detailErrors : allErrors
             target.sort()
-            let keepCount = max(1, Int(Double(target.count) * 0.92))
+            let keepCount = target.count >= 20 ? max(1, Int(Double(target.count) * 0.92)) : target.count
             let trimmedSum = target.prefix(keepCount).reduce(0, +)
             return trimmedSum / Double(keepCount)
         }

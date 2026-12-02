@@ -43,7 +43,7 @@ struct ClipboardTemplate: Codable, Identifiable, FetchableRecord, PersistableRec
 }
 
 struct ClipboardTemplateStore {
-    var queueProvider: () throws -> DatabaseQueue = { try DatabaseManager.shared.queue }
+    var queueProvider: () throws -> any DatabaseWriter = { try DatabaseManager.shared.queue }
 
     static func migrate(_ db: Database) throws {
         try db.create(table: ClipboardTemplate.databaseTableName) { t in

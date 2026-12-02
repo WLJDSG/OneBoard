@@ -52,6 +52,7 @@ final class ScreenshotHistoryTests: XCTestCase {
         let img = makeTestImage()
         let layer = AnnotationLayer(tool: .rectangle, rect: CGRect(x: 10, y: 10, width: 40, height: 30), color: .systemRed, lineWidth: 3)
 
+        let now = Date()
         let r1 = store.save(
             baseImage: img,
             renderedImage: img,
@@ -59,7 +60,7 @@ final class ScreenshotHistoryTests: XCTestCase {
             layers: [layer],
             isLongScreenshot: false,
             sourceAction: "复制",
-            now: Date(timeIntervalSince1970: 100)
+            now: now.addingTimeInterval(-300)
         )
         XCTAssertNotNil(r1)
         XCTAssertEqual(store.records.count, 1)
@@ -74,14 +75,14 @@ final class ScreenshotHistoryTests: XCTestCase {
             layers: [layer, layer],
             isLongScreenshot: false,
             sourceAction: "保存",
-            now: Date(timeIntervalSince1970: 150)
+            now: now.addingTimeInterval(-200)
         )
         XCTAssertEqual(updated?.id, r1?.id)
         XCTAssertEqual(store.records.first?.layers.count, 2)
 
         // Add two more to trigger maxCount=2 pruning
-        _ = store.save(baseImage: img, renderedImage: img, displaySize: CGSize(width: 120, height: 80), layers: [], isLongScreenshot: true, sourceAction: "复制", now: Date(timeIntervalSince1970: 200))
-        _ = store.save(baseImage: img, renderedImage: img, displaySize: CGSize(width: 120, height: 80), layers: [], isLongScreenshot: false, sourceAction: "贴图", now: Date(timeIntervalSince1970: 300))
+        _ = store.save(baseImage: img, renderedImage: img, displaySize: CGSize(width: 120, height: 80), layers: [], isLongScreenshot: true, sourceAction: "复制", now: now.addingTimeInterval(-100))
+        _ = store.save(baseImage: img, renderedImage: img, displaySize: CGSize(width: 120, height: 80), layers: [], isLongScreenshot: false, sourceAction: "贴图", now: now.addingTimeInterval(-50))
 
         XCTAssertEqual(store.records.count, 2)
         XCTAssertEqual(store.records.first?.sourceAction, "贴图")

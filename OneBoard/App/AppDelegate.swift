@@ -35,9 +35,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         do {
             try DatabaseManager.shared.initialize()
-            print("[AppDelegate] 数据库初始化成功")
+            AppLogger.app.info("[AppDelegate] 数据库初始化成功")
         } catch {
-            print("[AppDelegate] 数据库初始化失败: \(error)")
+            AppLogger.app.error("[AppDelegate] 数据库初始化失败: \(error)")
         }
 
         MouseScrollService.shared.start()
@@ -49,10 +49,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         DragDetector.shared.start()
         // 设备电量采集不再依赖 Mac 状态浮窗首次打开；小组件和低电量提醒都需要后台持续轮询。
         // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证定时任务不被系统推迟到用户打开页面。
-        backgroundActivity = ProcessInfo.processInfo.beginActivity(
-            options: .userInitiatedAllowingIdleSystemSleep,
-            reason: "保持设备电量与小组件快照后台轮询"
-        )
+        updateBackgroundActivityAssertion(enabled: true)
         DeviceBatteryMonitor.shared.start()
         setupWidgetRefreshObservers()
         _ = FileStagingViewModel.shared
@@ -127,7 +124,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startReinstallWatchdog()
         AppUpdateCoordinator.shared.startBackgroundScheduler()
 
-        print("[AppDelegate] OneBoard 启动完成")
+        AppLogger.app.info("[AppDelegate] OneBoard 启动完成")
     }
 
     // MARK: - 小组件后台刷新
@@ -160,15 +157,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 重装后版本漂移监控
 
     private func startReinstallWatchdog() {
-        launchedBundleVersion = Self.onDiskBundleVersion()
+        launchedBundleVersion = Self.onDiskBundleVersion(bundlePath: Bundle.main.bundlePath)
         reinstallWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkReinstallVersionDrift() }
         }
+        reinstallWatchdogTimer?.tolerance = 5.0
     }
 
     /// 直接读取磁盘上的 Info.plist，绕过 Bundle 的启动期缓存。
-    private static func onDiskBundleVersion() -> String? {
-        let url = URL(fileURLWithPath: Bundle.main.bundlePath)
+    private nonisolated static func onDiskBundleVersion(bundlePath: String) -> String? {
+        let url = URL(fileURLWithPath: bundlePath)
             .appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
@@ -181,18 +179,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func checkReinstallVersionDrift() {
         guard !isTerminating, !didPromptReinstallRestart, !userRequestedTermination else { return }
         guard let launched = launchedBundleVersion else { return }
-        guard let current = Self.onDiskBundleVersion() else { return }
-        guard current != launched else { return }
-        didPromptReinstallRestart = true
-        let alert = NSAlert()
-        alert.messageText = L10n.tr("OneBoard 已更新")
-        alert.informativeText = L10n.tr("检测到应用已被替换为新版本。重启 OneBoard 后，菜单栏图标和新功能才会生效。")
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: L10n.tr("立即重启"))
-        alert.addButton(withTitle: L10n.tr("稍后"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            scheduleRelaunch()
-            requestTermination()
+        let bundlePath = Bundle.main.bundlePath
+        Task.detached(priority: .utility) { [weak self] in
+            guard let current = Self.onDiskBundleVersion(bundlePath: bundlePath),
+                  current != launched
+            else { return }
+            await MainActor.run {
+                guard let self, !self.isTerminating, !self.didPromptReinstallRestart, !self.userRequestedTermination else { return }
+                self.didPromptReinstallRestart = true
+                let alert = NSAlert()
+                alert.messageText = L10n.tr("OneBoard 已更新")
+                alert.informativeText = L10n.tr("检测到应用已被替换为新版本。重启 OneBoard 后，菜单栏图标和新功能才会生效。")
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: L10n.tr("立即重启"))
+                alert.addButton(withTitle: L10n.tr("稍后"))
+                if alert.runModal() == .alertFirstButtonReturn {
+                    self.scheduleRelaunch()
+                    self.requestTermination()
+                }
+            }
         }
     }
 
@@ -218,13 +223,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let fileURL = try FinderFileCreator.create(kind: request.kind, in: request.directoryURL)
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-                print("[AppDelegate] 已创建文件: \(fileURL.path)")
+                AppLogger.app.info("[AppDelegate] 已创建文件: \(fileURL.path)")
             } catch {
                 let alert = NSAlert()
-                alert.messageText = "OneBoard 新建文件失败"
-                alert.informativeText = "无法在“\(request.directoryURL.lastPathComponent)”中新建文件。\n\n\(error.localizedDescription)"
+                alert.messageText = L10n.tr("OneBoard 新建文件失败")
+                alert.informativeText = L10n.format("无法在“%@”中新建文件。", request.directoryURL.lastPathComponent) + "\n\n\(error.localizedDescription)"
                 alert.alertStyle = .warning
-                alert.addButton(withTitle: "好")
+                alert.addButton(withTitle: L10n.tr("好"))
                 alert.runModal()
             }
         }
@@ -238,10 +243,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }
         if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
         if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
-        if let backgroundActivity { ProcessInfo.processInfo.endActivity(backgroundActivity) }
+        updateBackgroundActivityAssertion(enabled: false)
         PasteboardMonitor.shared.stop()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
-        print("[AppDelegate] OneBoard 已退出")
+        AppLogger.app.info("[AppDelegate] OneBoard 已退出")
+    }
+
+    private func updateBackgroundActivityAssertion(enabled: Bool) {
+        if enabled {
+            guard backgroundActivity == nil else { return }
+            backgroundActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "保持设备电量与小组件快照后台轮询"
+            )
+        } else if let activity = backgroundActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            backgroundActivity = nil
+        }
     }
 
     public func requestTermination() {
@@ -342,7 +360,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
         NSApp.mainMenu = mainMenu
-        print("[AppDelegate] 隐藏主菜单已设置（Cmd+Q 修复）")
+        AppLogger.app.info("[AppDelegate] 隐藏主菜单已设置（Cmd+Q 修复）")
     }
 
     @objc private func handleSettingsFromMainMenu() {

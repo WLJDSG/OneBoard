@@ -176,25 +176,13 @@ final class TrackpadPinchMonitor: ObservableObject {
 
     nonisolated private static func applySystemTrackpadDefaults(_ cmds: [[String]]) {
         for args in cmds {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-            p.arguments = args
-            try? p.run()
-            p.waitUntilExit()
+            _ = ProcessRunner.run(executablePath: "/usr/bin/defaults", arguments: args, timeout: 5)
         }
         let activatePath = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
         if FileManager.default.isExecutableFile(atPath: activatePath) {
-            let activate = Process()
-            activate.executableURL = URL(fileURLWithPath: activatePath)
-            activate.arguments = ["-u"]
-            try? activate.run()
-            activate.waitUntilExit()
+            _ = ProcessRunner.run(executablePath: activatePath, arguments: ["-u"], timeout: 5)
         }
-        let kill = Process()
-        kill.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        kill.arguments = ["Dock"]
-        try? kill.run()
-        kill.waitUntilExit()
+        _ = ProcessRunner.run(executablePath: "/usr/bin/killall", arguments: ["Dock"], timeout: 5)
     }
 
     private func installGestureSuppressionTapIfAuthorized() {

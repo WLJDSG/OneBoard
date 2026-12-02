@@ -14,6 +14,7 @@
 - [MenuBarOrganizer](MenuBarOrganizer/) — 引擎宿主迁移、启动恢复与偏好写入。
 - [MouseScrolling](MouseScrolling/) — 滚轮平滑动画、事件投递与参数持久化。
 - [NetworkCapture](NetworkCapture/) — 抓包请求表格、脱敏、HAR/curl 导入与重放。
+- [ScreenRecording](ScreenRecording/) — 录屏状态、耗时格式化、配置默认值与屏幕标注存储。
 - [Screenshot](Screenshot/) — 截图/窗口选区、标注渲染、长截图、放大镜、历史与翻译。
 - [SystemStatus](SystemStatus/) — 磁盘/电池/蓝牙、应用用量采样与菜单栏指示宽度。
 - [TextTools](TextTools/) — 编码/加密/JWT/JSON/时间戳、密钥库与工具箱交互。

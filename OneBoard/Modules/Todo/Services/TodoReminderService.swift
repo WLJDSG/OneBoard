@@ -45,7 +45,7 @@ final class TodoReminderService {
         do {
             return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
         } catch {
-            print("[TodoReminderService] 通知权限请求失败: \(error)")
+            AppLogger.todo.error("[TodoReminderService] 通知权限请求失败: \(error)")
             return false
         }
     }
@@ -82,7 +82,7 @@ final class TodoReminderService {
         )
         addRequest(request) { error in
             if let error {
-                print("[TodoReminderService] 调度提醒失败 #\(id): \(error)")
+                AppLogger.todo.error("[TodoReminderService] 调度提醒失败 #\(id): \(error)")
             }
         }
     }

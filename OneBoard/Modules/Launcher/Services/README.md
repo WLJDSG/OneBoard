@@ -7,5 +7,6 @@
 - [InstalledAppIndex.swift](InstalledAppIndex.swift) — 本机应用扫描与原生图标缓存。
 - [LauncherCoordinator.swift](LauncherCoordinator.swift) — 统一协调命令面板、全屏启动台、手势与 `⌘Space` 监听。
 - [LauncherStore.swift](LauncherStore.swift) — GRDB 布局与使用频次持久化，支持「实用工具」默认文件夹及增量同步。
+- [SpotlightFileSearchService.swift](SpotlightFileSearchService.swift) — 基于 `NSMetadataQuery` 的本机文件与文件夹搜索服务，支持 `f ` / `file ` 纯文件模式、多词/扩展名过滤与路径排除。
 - [SpotlightOverrideMonitor.swift](SpotlightOverrideMonitor.swift) — 可选的 `⌘Space` 拦截器，关闭即恢复系统原生聚焦搜索。
 - [TrackpadPinchMonitor.swift](TrackpadPinchMonitor.swift) — 运行时加载 `MultitouchSupport` 监听触控板四指捏合/张开。

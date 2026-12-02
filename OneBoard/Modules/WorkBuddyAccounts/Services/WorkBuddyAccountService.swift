@@ -267,8 +267,9 @@ final class WorkBuddyAccountService {
             try? vault.save(credential, for: id)
         }
         do {
+            let enterpriseId = profile.enterpriseId
             async let statusTask = checkinService.fetchCheckinStatus(credential: credential)
-            async let quotaTask = try? quotaService.fetchQuota(credential: credential, enterpriseId: profile.enterpriseId)
+            async let quotaTask = try? quotaService.fetchQuota(credential: credential, enterpriseId: enterpriseId)
             let status = try await statusTask
             let quota = await quotaTask
             profile.checkinStatus = status

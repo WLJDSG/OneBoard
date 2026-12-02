@@ -20,6 +20,7 @@ final class PasteboardMonitor {
     // MARK: - Start / Stop
 
     func start() {
+        guard timer == nil else { return }
         lastChangeCount = NSPasteboard.general.changeCount
         timer = Timer.scheduledTimer(
             withTimeInterval: Constants.pasteboardPollInterval,
@@ -27,6 +28,7 @@ final class PasteboardMonitor {
         ) { [weak self] _ in
             self?.checkPasteboard()
         }
+        timer?.tolerance = 0.15
         // 允许计时器在 Popover 打开时也运行
         if let timer = timer {
             RunLoop.current.add(timer, forMode: .common)
@@ -82,7 +84,7 @@ final class PasteboardMonitor {
         Task {
             do {
                 let id = try await repository.insert(entry)
-                print("[PasteboardMonitor] 新记录已保存, id=\(id)")
+                AppLogger.clipboard.info("[PasteboardMonitor] 新记录已保存, id=\(id)")
 
                 // 应用保留策略
                 await repository.applyRetentionPolicy()
@@ -95,7 +97,7 @@ final class PasteboardMonitor {
                     )
                 }
             } catch {
-                print("[PasteboardMonitor] 保存失败: \(error)")
+                AppLogger.clipboard.error("[PasteboardMonitor] 保存失败: \(error)")
             }
         }
     }

@@ -30,6 +30,7 @@
 | 脚本 | 用途 |
 | --- | --- |
 | `check_docs.py` | 校验目录 README 覆盖、Markdown 相对链接与开发日志月份索引 |
+| `check_l10n.py` | 校验 `L10n` 中文词条在 `English.swift` 中的覆盖率与 `%@` 占位符一致性 |
 
 ## 诊断与配置
 

@@ -999,15 +999,16 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                 }
             }
 
+            let activePtySource = ptyReadSource
             process.terminationHandler = { terminated in
                 stdoutPipe.fileHandleForReading.readabilityHandler = nil
                 stderrPipe.fileHandleForReading.readabilityHandler = nil
 
                 let remainingOut = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
-                let remainingErr = ptyReadSource == nil ? ((try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()) : Data()
+                let remainingErr = activePtySource == nil ? ((try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()) : Data()
 
                 ioQueue.async {
-                    ptyReadSource?.cancel()
+                    activePtySource?.cancel()
                     if let loginSession {
                         self.lock.withLock {
                             if self.activeLoginSession === loginSession {

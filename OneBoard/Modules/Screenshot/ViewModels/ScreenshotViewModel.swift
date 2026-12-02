@@ -69,7 +69,7 @@ final class ScreenshotViewModel: ObservableObject {
     /// 开始截图（快捷键触发）
     func startCapture() async {
         guard await PermissionManager.shared.checkScreenRecordingPermissionLive() else {
-            print("[ScreenshotViewModel] 缺少屏幕录制权限，无法截图")
+            AppLogger.screenshot.warning("[ScreenshotViewModel] 缺少屏幕录制权限，无法截图")
             if BasicInteractionRuntime.role == .screenshot {
                 BasicInteractionRuntime.requestScreenRecordingFromHost()
             } else {
@@ -85,7 +85,7 @@ final class ScreenshotViewModel: ObservableObject {
         await Task.yield()
         try? await Task.sleep(nanoseconds: 80_000_000)
         guard let result = await captureService.captureRegion() else {
-            print("[ScreenshotViewModel] 截图取消或失败")
+            AppLogger.screenshot.error("[ScreenshotViewModel] 截图取消或失败")
             return
         }
         capturedImage = result.image
@@ -468,7 +468,7 @@ final class ScreenshotViewModel: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(image.pngData, forType: .png)
-        print("[ScreenshotViewModel] 截图已复制到剪贴板")
+        AppLogger.screenshot.info("[ScreenshotViewModel] 截图已复制到剪贴板")
     }
 
     func saveToFile(_ image: NSImage) {
@@ -481,14 +481,14 @@ final class ScreenshotViewModel: ObservableObject {
         let response = savePanel.runModal()
         if response == .OK, let url = savePanel.url {
             try? image.pngData?.write(to: url)
-            print("[ScreenshotViewModel] 截图已保存到: \(url.path)")
+            AppLogger.screenshot.info("[ScreenshotViewModel] 截图已保存到: \(url.path)")
         }
     }
 
 
     func saveRenderedImageToDesktop(_ image: NSImage, date: Date = Date()) {
         guard let data = image.pngData else {
-            print("[ScreenshotViewModel] PNG 数据生成失败")
+            AppLogger.screenshot.error("[ScreenshotViewModel] PNG 数据生成失败")
             return
         }
         let formatter = DateFormatter()
@@ -502,9 +502,9 @@ final class ScreenshotViewModel: ObservableObject {
 
         do {
             try data.write(to: fileURL, options: .atomic)
-            print("[ScreenshotViewModel] 截图已保存到桌面: \(fileURL.path)")
+            AppLogger.screenshot.info("[ScreenshotViewModel] 截图已保存到桌面: \(fileURL.path)")
         } catch {
-            print("[ScreenshotViewModel] 保存到桌面失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotViewModel] 保存到桌面失败: \(error)")
             saveToFile(image)
         }
     }
@@ -558,10 +558,10 @@ final class ScreenshotViewModel: ObservableObject {
             } else {
                 ocrResult = recognizedText
             }
-            print("[ScreenshotViewModel] OCR 完成: \(ocrResult.prefix(50))...")
+            AppLogger.screenshot.info("[ScreenshotViewModel] OCR 完成: \(self.ocrResult.prefix(50))...")
         } catch {
             ocrResult = "OCR 识别失败: \(error.localizedDescription)"
-            print("[ScreenshotViewModel] OCR 失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotViewModel] OCR 失败: \(error)")
         }
     }
 
@@ -580,7 +580,7 @@ final class ScreenshotViewModel: ObservableObject {
         } catch {
             ocrResult = "OCR 识别失败: \(error.localizedDescription)"
             translationResult = "翻译失败: \(error.localizedDescription)"
-            print("[ScreenshotViewModel] 翻译前 OCR 失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotViewModel] 翻译前 OCR 失败: \(error)")
             return
         }
 

@@ -4,6 +4,7 @@
 
 ## 技能
 
+- [oneboard-code-hygiene/](oneboard-code-hygiene/README.md)：工程卫生、后台能耗、本地化与代码质量巡检。
 - [oneboard-live-regression/](oneboard-live-regression/README.md)：卡顿、滚动、抓包或窗口交互缺陷的真实场景回归。
 - [product-demo-pilot/](product-demo-pilot/README.md)：宣传视频或功能演示的小样制作与验收。
 

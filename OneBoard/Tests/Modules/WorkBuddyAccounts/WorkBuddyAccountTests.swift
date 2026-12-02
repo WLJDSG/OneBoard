@@ -186,9 +186,9 @@ final class WorkBuddyDeviceAuthTests: XCTestCase {
     func testWaitForTokenPollsUntilSuccess() async throws {
         final class CallCounter: @unchecked Sendable {
             var count = 0
+            var progresses: [String] = []
         }
         let counter = CallCounter()
-        var progresses: [String] = []
         let service = WorkBuddyDeviceAuthService(dataLoader: { request in
             counter.count += 1
             let json = counter.count < 2
@@ -199,11 +199,11 @@ final class WorkBuddyDeviceAuthTests: XCTestCase {
         let token = try await service.waitForToken(
             state: "s",
             isCancelled: { false },
-            onProgress: { progresses.append($0) }
+            onProgress: { counter.progresses.append($0) }
         )
         XCTAssertEqual(token, "token-abc")
         XCTAssertEqual(counter.count, 2)
-        XCTAssertEqual(progresses, ["login ing..."])
+        XCTAssertEqual(counter.progresses, ["login ing..."])
     }
 
     func testWaitForTokenHonorsCancellation() async throws {

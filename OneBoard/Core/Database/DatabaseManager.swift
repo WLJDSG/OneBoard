@@ -5,18 +5,18 @@ import GRDB
 final class DatabaseManager {
     static let shared = DatabaseManager()
 
-    private var dbQueue: DatabaseQueue?
+    private var dbWriter: (any DatabaseWriter)?
 
     private init() {}
 
     /// 测试可注入独立数据库，避免触碰用户数据。
-    init(queue: DatabaseQueue) { self.dbQueue = queue }
+    init(queue: any DatabaseWriter) { self.dbWriter = queue }
 
-    /// 获取数据库队列
-    var queue: DatabaseQueue {
+    /// 获取数据库写入器（生产环境为 WAL DatabasePool，测试环境可为内存 DatabaseQueue）
+    var queue: any DatabaseWriter {
         get throws {
-            if let dbQueue = dbQueue {
-                return dbQueue
+            if let dbWriter = dbWriter {
+                return dbWriter
             }
             throw DatabaseError.notInitialized
         }
@@ -25,7 +25,7 @@ final class DatabaseManager {
     /// 初始化数据库（应用启动时调用）
     func initialize() throws {
         let dbPath = databasePath()
-        let queue = try DatabaseQueue(path: dbPath)
+        let pool = try DatabasePool(path: dbPath)
 
         // 注册迁移
         var migrator = DatabaseMigrator()
@@ -66,9 +66,12 @@ final class DatabaseManager {
         migrator.registerMigration("v12_launcher_state") { db in
             try LauncherStore.migrate(db)
         }
-        try migrator.migrate(queue)
+        migrator.registerMigration("v13_drop_unused_clipboard_fts") { db in
+            try db.execute(sql: "DROP TABLE IF EXISTS clipboard_fts")
+        }
+        try migrator.migrate(pool)
         try secureDatabaseFiles(at: dbPath)
-        self.dbQueue = queue
+        self.dbWriter = pool
     }
 
     /// 数据库文件路径

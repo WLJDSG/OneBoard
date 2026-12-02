@@ -22,9 +22,9 @@ struct AITokenTotals: Equatable {
 /// 输入列为非缓存输入；总量包含缓存命中，避免 OpenAI input 重复累计。
 final class AIUsageStore: @unchecked Sendable {
     static let shared = AIUsageStore()
-    private let queueOverride: DatabaseQueue?
-    init(queue: DatabaseQueue? = nil) { queueOverride = queue }
-    private var queue: DatabaseQueue { get throws { try queueOverride ?? DatabaseManager.shared.queue } }
+    private let queueOverride: (any DatabaseWriter)?
+    init(queue: (any DatabaseWriter)? = nil) { queueOverride = queue }
+    private var queue: any DatabaseWriter { get throws { try queueOverride ?? DatabaseManager.shared.queue } }
 
     func record(_ event: AIUsageEvent) throws {
         guard [event.input, event.output, event.cacheRead, event.cacheCreation].allSatisfy({ $0 >= 0 }) else { return }

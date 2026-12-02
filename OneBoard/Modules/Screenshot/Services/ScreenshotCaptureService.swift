@@ -41,7 +41,7 @@ final class ScreenshotCaptureService: NSObject {
         // 所有捕获都完成后才激活遮罩，保留临时菜单的真实轮廓。
         let outlineSource = await pendingOutlineSource
         guard !captures.isEmpty else {
-            print("[Screenshot] 所有显示器截图均失败")
+            AppLogger.screenshot.error("[Screenshot] 所有显示器截图均失败")
             return nil
         }
 
@@ -191,10 +191,10 @@ final class ScreenshotCaptureService: NSObject {
         defer { try? FileManager.default.removeItem(atPath: tmpPath) }
         guard exitCode == 0,
               let image = NSImage(contentsOf: URL(fileURLWithPath: tmpPath)) else {
-            print("[Screenshot] 显示器 \(displayNumber) 截图失败, exitCode=\(exitCode)")
+            AppLogger.screenshot.error("[Screenshot] 显示器 \(displayNumber) 截图失败, exitCode=\(exitCode)")
             return nil
         }
-        print("[Screenshot] 显示器 \(displayNumber) 截图完成, pixelSize=\(AnnotationService.pixelSize(for: image))")
+        AppLogger.screenshot.info("[Screenshot] 显示器 \(displayNumber) 截图完成, pixelSize=\(NSStringFromSize(AnnotationService.pixelSize(for: image)))")
         return image
     }
 }

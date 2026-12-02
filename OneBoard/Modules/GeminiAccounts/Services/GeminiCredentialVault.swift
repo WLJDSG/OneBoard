@@ -82,8 +82,8 @@ final class GeminiCLICredentialFile: GeminiCLICredentialFileHandling {
     }
 
     private func validateSafePath(_ target: URL) throws {
-        guard fileManager.fileExists(atPath: target.path) else { return }
-        if try target.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: target.path) else { return }
+        if (attributes[.type] as? FileAttributeType) == .typeSymbolicLink {
             throw GeminiAccountError.unsafeAuthCachePath
         }
     }

@@ -101,8 +101,8 @@ struct CalendarPanelView: View {
     @State private var selectedNewListID = ""
     @ObservedObject private var todos: TodoListViewModel
     @ObservedObject private var appleCalendar = AppleCalendarSyncService.shared
-    init(todos: TodoListViewModel = .shared, showsTodos: Bool = false) {
-        self.todos = todos
+    init(todos: TodoListViewModel? = nil, showsTodos: Bool = false) {
+        self.todos = todos ?? .shared
         _composeKind = State(initialValue: showsTodos ? .todo : .event)
     }
     private var grid: CalendarGrid { CalendarGrid(weekStart: CalendarWeekStart(rawValue: weekStartRaw) ?? .monday) }

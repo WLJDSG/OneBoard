@@ -80,7 +80,7 @@ final class CloudSyncAndCalendarTests: XCTestCase {
     func testTranslationPresetsProvideExpectedOpenAICompatibleDefaults() {
         XCTAssertEqual(TranslationProviderPreset.deepSeek.baseURL, "https://api.deepseek.com/v1")
         XCTAssertEqual(TranslationProviderPreset.deepSeek.model, "deepseek-flash")
-        XCTAssertEqual(TranslationServiceType.deepSeek.displayName, "自定义 API")
+        XCTAssertEqual(TranslationServiceType.deepSeek.displayName, "AI 翻译")
     }
 
     func testApplyingCloudConfigurationPropagatesDeletesButKeepsQuotaCache() throws {

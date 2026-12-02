@@ -103,17 +103,17 @@ final class ClipboardListViewModel: ObservableObject {
             try await repository.delete(id: id)
             await loadEntries()
         } catch {
-            print("[ClipboardListViewModel] 删除失败: \(error)")
+            AppLogger.clipboard.error("[ClipboardListViewModel] 删除失败: \(error)")
         }
     }
 
     func clearAll() async {
         do {
             let count = try await repository.clearAll()
-            print("[ClipboardListViewModel] 已清空 \(count) 条记录")
+            AppLogger.clipboard.info("[ClipboardListViewModel] 已清空 \(count) 条记录")
             await loadEntries()
         } catch {
-            print("[ClipboardListViewModel] 清空失败: \(error)")
+            AppLogger.clipboard.error("[ClipboardListViewModel] 清空失败: \(error)")
         }
     }
 
@@ -141,7 +141,7 @@ final class ClipboardListViewModel: ObservableObject {
     private func writeToPasteboard(_ entry: ClipboardEntry) {
 
         guard let contentType = entry.contentTypeEnum else {
-            print("[ViewModel] ⚠️ 无法解析 contentType: \(entry.contentType)")
+            AppLogger.clipboard.warning("[ViewModel] ⚠️ 无法解析 contentType: \(entry.contentType)")
             return
         }
 
@@ -154,18 +154,18 @@ final class ClipboardListViewModel: ObservableObject {
             if let text = entry.plainText, !text.isEmpty {
                 writeText = text
             } else if let decoded = String(data: entry.data, encoding: .utf8), !decoded.isEmpty {
-                print("[ViewModel] plainText 为空，从 data 解码: \(decoded.prefix(50))...")
+                AppLogger.clipboard.info("[ViewModel] plainText 为空，从 data 解码: \(decoded.prefix(50))...")
                 writeText = decoded
             } else {
-                print("[ViewModel] ⚠️ 文本条目无内容可写入 (plainText为空, data无法解码)")
+                AppLogger.clipboard.warning("[ViewModel] ⚠️ 文本条目无内容可写入 (plainText为空, data无法解码)")
                 return
             }
             pasteboard.setString(writeText, forType: NSPasteboard.PasteboardType.string)
             // 验证写入成功
             if let written = pasteboard.string(forType: .string) {
-                print("[ViewModel] ✅ 已写入剪贴板(\(written.count)字符): \(written.prefix(80))")
+                AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(\(written.count)字符): \(written.prefix(80))")
             } else {
-                print("[ViewModel] ⚠️ 写入剪贴板后读回失败!")
+                AppLogger.clipboard.error("[ViewModel] ⚠️ 写入剪贴板后读回失败!")
             }
         case .rtf:
             pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.rtf)
@@ -173,17 +173,17 @@ final class ClipboardListViewModel: ObservableObject {
             if let plainText = entry.plainText, !plainText.isEmpty {
                 pasteboard.setString(plainText, forType: NSPasteboard.PasteboardType.string)
             }
-            print("[ViewModel] ✅ 已写入剪贴板(RTF+text): \(entry.data.count) bytes")
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(RTF+text): \(entry.data.count) bytes")
         case .html:
             pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.html)
             // 同时写入纯文本，确保文本编辑器也能粘贴
             if let plainText = entry.plainText, !plainText.isEmpty {
                 pasteboard.setString(plainText, forType: NSPasteboard.PasteboardType.string)
             }
-            print("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(entry.data.count) bytes")
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(entry.data.count) bytes")
         case .image:
             pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.png)
-            print("[ViewModel] ✅ 已写入剪贴板(图片): \(entry.data.count) bytes")
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(图片): \(entry.data.count) bytes")
         case .fileURL:
             if let rawString = String(data: entry.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawString.isEmpty {
@@ -205,9 +205,9 @@ final class ClipboardListViewModel: ObservableObject {
                 pasteboard.setString(url.absoluteString, forType: NSPasteboard.PasteboardType.fileURL)  // file:// URL
                 // 写入实际文件引用（NSURL 对象，Finder 可识别）
                 pasteboard.writeObjects([url as NSURL])
-                print("[ViewModel] ✅ 已写入剪贴板(文件): \(url.path)")
+                AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(文件): \(url.path)")
             } else {
-                print("[ViewModel] ⚠️ 文件路径解析失败")
+                AppLogger.clipboard.error("[ViewModel] ⚠️ 文件路径解析失败")
             }
         }
     }
@@ -238,7 +238,7 @@ final class ClipboardListViewModel: ObservableObject {
 
     private func activateAndPaste(into app: NSRunningApplication?, completion: @escaping () -> Void) {
         guard let app else {
-            print("[ViewModel] ⚠️ 找不到目标应用，已只写入剪贴板")
+            AppLogger.clipboard.warning("[ViewModel] ⚠️ 找不到目标应用，已只写入剪贴板")
             completion()
             return
         }
@@ -249,7 +249,7 @@ final class ClipboardListViewModel: ObservableObject {
 
     private func waitForActivation(_ app: NSRunningApplication, remainingAttempts: Int, completion: @escaping () -> Void) {
         guard remainingAttempts > 0 else {
-            print("[ViewModel] ⚠️ 目标应用未及时激活，尝试发送粘贴快捷键")
+            AppLogger.clipboard.warning("[ViewModel] ⚠️ 目标应用未及时激活，尝试发送粘贴快捷键")
             simulatePaste(completion: completion)
             return
         }
@@ -277,7 +277,7 @@ final class ClipboardListViewModel: ObservableObject {
     private func simulatePaste(completion: @escaping () -> Void) {
         // 检查辅助功能权限
         guard PermissionManager.shared.hasAccessibilityPermission else {
-            print("[ViewModel] ⚠️ 缺少辅助功能权限，无法自动粘贴")
+            AppLogger.clipboard.warning("[ViewModel] ⚠️ 缺少辅助功能权限，无法自动粘贴")
             PermissionManager.shared.promptAccessibilityPermission()
             completion()
             return

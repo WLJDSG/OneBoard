@@ -36,13 +36,13 @@ final class CommandPaletteProviders {
     private var lastClipboardRefresh: Date = .distantPast
 
     init(
-        appIndex: InstalledAppIndex = .shared,
-        store: LauncherStore = .shared,
+        appIndex: InstalledAppIndex? = nil,
+        store: LauncherStore? = nil,
         clipboardRepository: ClipboardRepository = ClipboardRepository(),
         templateStore: ClipboardTemplateStore = ClipboardTemplateStore()
     ) {
-        self.appIndex = appIndex
-        self.store = store
+        self.appIndex = appIndex ?? .shared
+        self.store = store ?? .shared
         self.clipboardRepository = clipboardRepository
         self.templateStore = templateStore
 
@@ -98,6 +98,9 @@ final class CommandPaletteProviders {
     func search(
         query rawQuery: String,
         previousFrontmostApp: NSRunningApplication?,
+        fileResults: [SpotlightFileEntry] = [],
+        isPureFileMode: Bool = false,
+        fileIconProvider: ((SpotlightFileEntry) -> NSImage)? = nil,
         dismissPalette: @escaping @MainActor () -> Void,
         openLaunchpad: @escaping @MainActor () -> Void
     ) -> [CommandPaletteItem] {
@@ -106,6 +109,17 @@ final class CommandPaletteProviders {
 
         if trimmed.isEmpty {
             return buildEmptyStateItems(usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad)
+        }
+
+        if isPureFileMode {
+            let fileItems = buildFileItems(
+                fileResults: fileResults,
+                isPureFileMode: true,
+                usage: usage,
+                fileIconProvider: fileIconProvider,
+                dismissPalette: dismissPalette
+            )
+            return Array(fileItems.prefix(20))
         }
 
         var items: [CommandPaletteItem] = []
@@ -120,7 +134,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.inlineTool.badgeTitle,
                 icon: .symbol(name: inline.symbol, colorHex: inline.colorHex),
                 score: 1_000,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(inline.copyValue, forType: .string)
@@ -139,7 +153,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.todoCreate.badgeTitle,
                 icon: .symbol(name: "checkmark.circle.fill", colorHex: 0x16A34A),
                 score: 950,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: "action:todo")
                     TodoListViewModel.shared.addTodo(text: todoText, showsFeedback: true)
@@ -164,6 +178,17 @@ final class CommandPaletteProviders {
         // 7. 网关方案切换
         items.append(contentsOf: buildGatewayItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
 
+        // 8. 本机文件（Spotlight 异步结果，权重低于精确应用/工具命中）
+        if !fileResults.isEmpty {
+            items.append(contentsOf: buildFileItems(
+                fileResults: Array(fileResults.prefix(10)),
+                isPureFileMode: false,
+                usage: usage,
+                fileIconProvider: fileIconProvider,
+                dismissPalette: dismissPalette
+            ))
+        }
+
         items.sort { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
@@ -177,7 +202,7 @@ final class CommandPaletteProviders {
             return seenIDs.insert(item.id).inserted
         }
 
-        // 8. 自然文本兜底快捷动作：当没有高置信度本地命中时，自动追加 4 项兜底动作（翻译 -> AI 润色 -> 添加待办 -> 浏览器搜索）
+        // 9. 自然文本兜底快捷动作：当没有高置信度本地命中时，自动追加 4 项兜底动作（翻译 -> AI 润色 -> 添加待办 -> 浏览器搜索）
         let hasStrongMatch = items.contains { $0.score >= 85 }
         if !hasStrongMatch {
             items.append(contentsOf: buildFallbackItems(query: trimmed, dismissPalette: dismissPalette))
@@ -209,7 +234,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.app.badgeTitle,
                 icon: .appIcon(icon),
                 score: 50 + bonus,
-                appURL: app.appURL,
+                fileURL: app.appURL,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -241,7 +266,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.oneboardAction.badgeTitle,
                 icon: .symbol(name: action.symbol, colorHex: action.color),
                 score: action.baseScore + bonus,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -259,6 +284,55 @@ final class CommandPaletteProviders {
     }
 
     // MARK: - Providers
+
+    private func buildFileItems(
+        fileResults: [SpotlightFileEntry],
+        isPureFileMode: Bool,
+        usage: [String: LauncherUsageRecord],
+        fileIconProvider: ((SpotlightFileEntry) -> NSImage)?,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        var results: [CommandPaletteItem] = []
+        results.reserveCapacity(fileResults.count)
+
+        for (index, entry) in fileResults.enumerated() {
+            let itemID = "file:\(entry.url.path)"
+            let stat = usage[itemID]
+            let frecency = FuzzyPinyinMatcher.frecencyBonus(
+                useCount: stat?.useCount ?? 0,
+                lastUsedAt: stat?.lastUsedAt
+            )
+            let baseOrderScore = max(50.0, 95.0 - Double(index) * 1.5)
+            let score: Double = isPureFileMode
+                ? baseOrderScore + frecency
+                : min(82.0, baseOrderScore * 0.72) + min(8.0, frecency * 0.3)
+
+            let iconImage = fileIconProvider?(entry) ?? NSWorkspace.shared.icon(forFile: entry.url.path)
+            results.append(CommandPaletteItem(
+                id: itemID,
+                kind: .file,
+                title: entry.displayName,
+                subtitle: entry.relativePath,
+                badge: entry.typeBadge,
+                icon: .appIcon(iconImage),
+                score: score,
+                fileURL: entry.url,
+                execute: { [store] in
+                    store.recordUsage(itemID: itemID)
+                    dismissPalette()
+                    NSWorkspace.shared.open(entry.url)
+                }
+            ))
+        }
+
+        if isPureFileMode {
+            results.sort { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+        }
+        return results
+    }
 
     private func buildAppItems(
         query: String,
@@ -285,7 +359,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.app.badgeTitle,
                 icon: .appIcon(icon),
                 score: score,
-                appURL: app.appURL,
+                fileURL: app.appURL,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -321,7 +395,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.oneboardAction.badgeTitle,
                 icon: .symbol(name: tool.symbol, colorHex: 0x385CE0),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -369,7 +443,7 @@ final class CommandPaletteProviders {
                 badge: L10n.tr("模板"),
                 icon: .symbol(name: "star.fill", colorHex: 0xD97706),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     let rendered = (try? template.render(values: [:])) ?? template.content
                     dismissPalette()
@@ -395,7 +469,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.clipboard.badgeTitle,
                 icon: .symbol(name: "doc.on.clipboard.fill", colorHex: 0x4F46E5),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     dismissPalette()
                     Self.pasteText(item.preview, into: previousFrontmostApp)
@@ -435,7 +509,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.aiAccount.badgeTitle,
                 icon: .symbol(name: "sparkles", colorHex: 0x059669),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -458,7 +532,7 @@ final class CommandPaletteProviders {
                 badge: "Codex",
                 icon: .symbol(name: "terminal.fill", colorHex: 0x10B981),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -480,7 +554,7 @@ final class CommandPaletteProviders {
                 badge: "Gemini",
                 icon: .symbol(name: "sparkles", colorHex: 0x2563EB),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -502,7 +576,7 @@ final class CommandPaletteProviders {
                 badge: "WorkBuddy",
                 icon: .symbol(name: "person.crop.circle.fill", colorHex: 0x0D9488),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -548,7 +622,7 @@ final class CommandPaletteProviders {
                 badge: CommandPaletteItemKind.gateway.badgeTitle,
                 icon: .symbol(name: "network", colorHex: 0x0891B2),
                 score: score,
-                appURL: nil,
+                fileURL: nil,
                 execute: { [store] in
                     store.recordUsage(itemID: itemID)
                     dismissPalette()
@@ -574,7 +648,7 @@ final class CommandPaletteProviders {
                 badge: L10n.tr("翻译"),
                 icon: .symbol(name: "character.bubble.fill", colorHex: 0x0D9488),
                 score: 40,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     dismissPalette()
                     TranslationPanelWindowManager.shared.show(sourceText: query)
@@ -588,7 +662,7 @@ final class CommandPaletteProviders {
                 badge: "AI",
                 icon: .symbol(name: "wand.and.stars", colorHex: 0x6366F1),
                 score: 30,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     dismissPalette()
                     TextToolsWindowManager.shared.show(tool: .polish, text: query, autoRun: true)
@@ -602,7 +676,7 @@ final class CommandPaletteProviders {
                 badge: L10n.tr("待办"),
                 icon: .symbol(name: "plus.circle.fill", colorHex: 0x16A34A),
                 score: 20,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     TodoListViewModel.shared.addTodo(text: query, showsFeedback: true)
                     dismissPalette()
@@ -616,7 +690,7 @@ final class CommandPaletteProviders {
                 badge: L10n.tr("网页搜索"),
                 icon: .symbol(name: "safari.fill", colorHex: 0x2563EB),
                 score: 10,
-                appURL: nil,
+                fileURL: nil,
                 execute: {
                     dismissPalette()
                     Self.performSystemWebSearch(query)

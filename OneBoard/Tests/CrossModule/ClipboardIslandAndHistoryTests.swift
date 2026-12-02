@@ -30,7 +30,9 @@ final class Batch5FeatureTests: XCTestCase {
         XCTAssertNotNil(record)
         XCTAssertEqual(record?.isRecording, true)
         XCTAssertEqual(record?.formattedDuration, "00:24")
-        XCTAssertEqual(store.videoURL(for: record!), videoURL)
+        let savedVideoURL = try XCTUnwrap(store.videoURL(for: record!))
+        XCTAssertEqual(savedVideoURL.lastPathComponent, "recording.mp4")
+        XCTAssertEqual(try Data(contentsOf: savedVideoURL), Data("mp4".utf8))
 
         // 验证旧版不含 mediaType 的 JSON 仍默认解码为 .screenshot
         let legacyJSON = """

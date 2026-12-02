@@ -17,9 +17,9 @@ struct ApplicationConfigurationRecord: Codable, Equatable, Sendable {
 final class PrivateDataRepository: @unchecked Sendable {
     static let shared = PrivateDataRepository()
 
-    private let queueOverride: DatabaseQueue?
+    private let queueOverride: (any DatabaseWriter)?
 
-    init(queue: DatabaseQueue? = nil) {
+    init(queue: (any DatabaseWriter)? = nil) {
         queueOverride = queue
     }
 
@@ -140,7 +140,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         NotificationCenter.default.post(name: .oneBoardPrivateConfigurationDidChange, object: nil)
     }
 
-    private func resolvedQueue() throws -> DatabaseQueue {
+    private func resolvedQueue() throws -> any DatabaseWriter {
         if let queueOverride { return queueOverride }
         return try DatabaseManager.shared.queue
     }

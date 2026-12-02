@@ -43,6 +43,7 @@ let hostDocumentation = documentation(
     ]
 ) + ["README.md"]
 let testDocumentation = documentation(in: ["Tests"])
+    .map { $0.hasPrefix("Tests/") ? String($0.dropFirst("Tests/".count)) : $0 }
 
 let package = Package(
     name: "OneBoard",
@@ -88,6 +89,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("CoreMedia"),
+                .linkedFramework("QuickLookUI"),
                 .linkedFramework("WidgetKit"),
             ]
         ),

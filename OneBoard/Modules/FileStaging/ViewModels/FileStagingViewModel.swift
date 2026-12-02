@@ -161,7 +161,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         do {
             stagedFiles = try await repository.fetchAll()
         } catch {
-            print("[FileStaging] 加载失败: \(error)")
+            AppLogger.fileStaging.error("[FileStaging] 加载失败: \(error)")
         }
     }
 
@@ -177,7 +177,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         // 检查是否已在暂存列表中或正在处理中
         guard !stagedFiles.contains(where: { $0.fileURL == path }),
               !pendingFilePaths.contains(path) else {
-            print("[FileStaging] 文件已存在或正在处理，跳过: \(url.lastPathComponent)")
+            AppLogger.fileStaging.info("[FileStaging] 文件已存在或正在处理，跳过: \(url.lastPathComponent)")
             return
         }
 
@@ -208,7 +208,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
                     await self.reloadFiles()
                 } catch {
                     // 文件已成功暂存；预览失败不改变暂存结果。
-                    print("[FileStaging] 缩略图更新失败: \(error)")
+                    AppLogger.fileStaging.error("[FileStaging] 缩略图更新失败: \(error)")
                 }
             }
         }
@@ -221,7 +221,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             thumbnailQueue.cancel(id: id)
             await reloadFiles()
         } catch {
-            print("[FileStaging] 删除失败: \(error)")
+            AppLogger.fileStaging.error("[FileStaging] 删除失败: \(error)")
         }
     }
 

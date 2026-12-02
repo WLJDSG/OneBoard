@@ -116,7 +116,7 @@ final class PermissionManager {
         do {
             return try await AppleEventKitStore.shared.eventStore.requestFullAccessToEvents()
         } catch {
-            print("[PermissionManager] 日历权限请求失败: \(error)")
+            AppLogger.shared.error("[PermissionManager] 日历权限请求失败: \(error)")
             return false
         }
     }
@@ -125,7 +125,7 @@ final class PermissionManager {
         do {
             return try await AppleEventKitStore.shared.eventStore.requestFullAccessToReminders()
         } catch {
-            print("[PermissionManager] 提醒事项权限请求失败: \(error)")
+            AppLogger.shared.error("[PermissionManager] 提醒事项权限请求失败: \(error)")
             return false
         }
     }

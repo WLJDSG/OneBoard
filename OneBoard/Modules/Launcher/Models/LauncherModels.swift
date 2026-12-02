@@ -139,6 +139,7 @@ enum CommandPaletteItemKind: String, Sendable {
     case todoCreate
     case app
     case oneboardAction
+    case file
     case clipboard
     case aiAccount
     case gateway
@@ -150,12 +151,42 @@ enum CommandPaletteItemKind: String, Sendable {
         case .todoCreate: return L10n.tr("新建待办")
         case .app: return L10n.tr("应用")
         case .oneboardAction: return L10n.tr("工具")
+        case .file: return L10n.tr("文件")
         case .clipboard: return L10n.tr("剪贴板")
         case .aiAccount: return L10n.tr("AI 账号")
         case .gateway: return L10n.tr("网关")
         case .fallback: return L10n.tr("快捷操作")
         }
     }
+}
+
+/// 命令面板本机文件搜索范围。
+enum FileSearchScopeMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case home
+    case commonFolders
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return L10n.tr("用户主目录（~）")
+        case .commonFolders: return L10n.tr("仅常用目录")
+        case .custom: return L10n.tr("自定义目录")
+        }
+    }
+}
+
+/// Spotlight 本机文件搜索结果条目。
+struct SpotlightFileEntry: Identifiable, Equatable, Sendable {
+    var id: String { url.path }
+    let url: URL
+    let displayName: String
+    let relativePath: String
+    let isDirectory: Bool
+    let typeBadge: String
+    let lastUsedDate: Date?
+    let contentModificationDate: Date?
 }
 
 enum CommandPaletteIcon: @unchecked Sendable {
@@ -172,7 +203,7 @@ struct CommandPaletteItem: Identifiable {
     let badge: String
     let icon: CommandPaletteIcon
     let score: Double
-    let appURL: URL?
+    let fileURL: URL?
     let execute: @MainActor () -> Void
 }
 
@@ -184,8 +215,33 @@ enum LauncherDefaultsKeys {
     static let pinchEnabled = "launcher.pinchEnabled"
     static let replaceSpotlight = "launcher.replaceSpotlight"
     static let searchEngine = "launcher.searchEngine"
+    static let fileSearchEnabled = "launcher.fileSearchEnabled"
+    static let fileSearchScopeMode = "launcher.fileSearchScopeMode"
+    static let fileSearchCustomPaths = "launcher.fileSearchCustomPaths"
 
     static func isFeatureEnabled(_ key: String, defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key)
+    }
+
+    static func fileSearchScope(defaults: UserDefaults = .standard) -> FileSearchScopeMode {
+        guard let raw = defaults.string(forKey: fileSearchScopeMode),
+              let mode = FileSearchScopeMode(rawValue: raw) else {
+            return .home
+        }
+        return mode
+    }
+
+    static func customFileSearchPaths(defaults: UserDefaults = .standard) -> [String] {
+        guard let data = defaults.data(forKey: fileSearchCustomPaths),
+              let paths = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return paths
+    }
+
+    static func saveCustomFileSearchPaths(_ paths: [String], defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(paths) {
+            defaults.set(data, forKey: fileSearchCustomPaths)
+        }
     }
 }

@@ -18,7 +18,7 @@ struct SavedCryptoKey: Codable, Identifiable, FetchableRecord, PersistableRecord
 }
 
 struct CryptoKeyStore {
-    var queueProvider: () throws -> DatabaseQueue = { try DatabaseManager.shared.queue }
+    var queueProvider: () throws -> any DatabaseWriter = { try DatabaseManager.shared.queue }
 
     static let retentionKey = "cryptoKeyHistoryLimit"
     static let defaultLimit = 100

@@ -211,7 +211,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             let metaData = try encoder.encode(record)
             try metaData.write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
         } catch {
-            print("[ScreenshotHistoryStore] 保存失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotHistoryStore] 保存失败: \(error)")
             return nil
         }
 
@@ -281,7 +281,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             let metaData = try encoder.encode(record)
             try metaData.write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
         } catch {
-            print("[ScreenshotHistoryStore] 保存录屏记录失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotHistoryStore] 保存录屏记录失败: \(error)")
             return nil
         }
 

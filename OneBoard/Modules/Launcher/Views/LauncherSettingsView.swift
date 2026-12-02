@@ -8,12 +8,15 @@ struct LauncherSettingsView: View {
     @AppStorage(LauncherDefaultsKeys.rows) private var rows = LaunchpadLayoutState.defaultRows
     @AppStorage(LauncherDefaultsKeys.pinchEnabled) private var pinchEnabled = false
     @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
+    @AppStorage(LauncherDefaultsKeys.fileSearchEnabled) private var fileSearchEnabled = true
+    @AppStorage(LauncherDefaultsKeys.fileSearchScopeMode) private var fileSearchScopeModeRaw = FileSearchScopeMode.home.rawValue
 
     @StateObject private var launchpadVM = LaunchpadViewModel.shared
     @StateObject private var pinchMonitor = TrackpadPinchMonitor.shared
     @StateObject private var spotlightMonitor = SpotlightOverrideMonitor.shared
     @StateObject private var capabilities = SystemCapabilityViewModel.shared
     @State private var showCustomGrid = false
+    @State private var customFileSearchPaths: [String] = LauncherDefaultsKeys.customFileSearchPaths()
 
     private let gridPresets: [(title: String, columns: Int, rows: Int)] = [
         (L10n.tr("宽松"), 6, 4),
@@ -49,6 +52,60 @@ struct LauncherSettingsView: View {
                                     PermissionManager.shared.promptAccessibilityPermission()
                                 }
                                 .buttonStyle(SettingsActionStyle())
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(L10n.tr("搜索本机文件"))
+                                Text(L10n.tr("直接输入关键词或使用 f / file 前缀搜索文件与文件夹"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $fileSearchEnabled)
+                                .labelsHidden()
+                        }
+
+                        if fileSearchEnabled {
+                            Picker(L10n.tr("搜索范围"), selection: $fileSearchScopeModeRaw) {
+                                ForEach(FileSearchScopeMode.allCases) { mode in
+                                    Text(mode.title).tag(mode.rawValue)
+                                }
+                            }
+
+                            if fileSearchScopeModeRaw == FileSearchScopeMode.custom.rawValue {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(customFileSearchPaths, id: \.self) { path in
+                                        HStack(spacing: 8) {
+                                            Text(displayPath(path))
+                                                .font(.system(size: 12, design: .monospaced))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Spacer()
+                                            Button(L10n.tr("移除")) {
+                                                customFileSearchPaths.removeAll { $0 == path }
+                                                LauncherDefaultsKeys.saveCustomFileSearchPaths(customFileSearchPaths)
+                                            }
+                                            .buttonStyle(SettingsActionStyle())
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(SettingsPalette.canvas)
+                                        )
+                                    }
+
+                                    Button(L10n.tr("添加目录…")) {
+                                        addCustomFileSearchDirectories()
+                                    }
+                                    .buttonStyle(SettingsActionStyle())
+                                }
+                                .padding(.top, 2)
                             }
                         }
                     }
@@ -165,9 +222,36 @@ struct LauncherSettingsView: View {
         }
         .onAppear {
             pinchMonitor.refreshNativeGestureState()
+            customFileSearchPaths = LauncherDefaultsKeys.customFileSearchPaths()
             if commandPaletteEnabled || launchpadEnabled {
                 LauncherCoordinator.shared.applyPreferences()
             }
+        }
+    }
+
+    private func displayPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~/" + String(path.dropFirst(home.count + 1))
+        }
+        return path
+    }
+
+    private func addCustomFileSearchDirectories() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L10n.tr("选择")
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                let path = url.standardizedFileURL.path
+                if !customFileSearchPaths.contains(path) {
+                    customFileSearchPaths.append(path)
+                }
+            }
+            LauncherDefaultsKeys.saveCustomFileSearchPaths(customFileSearchPaths)
         }
     }
 }

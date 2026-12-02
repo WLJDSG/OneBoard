@@ -29,7 +29,7 @@ final class GoogleTranslationServiceTests: XCTestCase {
         } catch {
             XCTAssertEqual(
                 error.localizedDescription,
-                "Google 翻译请求过于频繁，当前网络已被 Google 暂时限制。请稍后重试，或切换 Apple/已配置 API。"
+                "Google 翻译暂时限流，请稍后重试或切换服务。"
             )
             XCTAssertFalse(error.localizedDescription.contains("DOCTYPE"))
         }

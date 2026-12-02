@@ -4,6 +4,7 @@
 
 - 开工确认 cwd、仓库、分支及已有改动；仅修改请求范围，不覆盖未提交工作，不顺带清理用户数据。
 - 沿用 SwiftUI/AppKit、SwiftPM、GRDB 和现有命名；UI 遵循 `@MainActor`，数据库沿用异步接口与事务，保留迁移和协议兼容。
+- 生产代码日志统一使用 `AppLogger`（不新增裸 `print()`）；常驻 `Timer` 必须按需启停并设置 `tolerance`，禁止在主线程执行同步文件读取或子进程 `waitUntilExit`，外部子进程优先使用带超时保护的 `ProcessRunner`。
 - SwiftPM 根目录为 `OneBoard/`，正式 Bundle ID 为 `com.oneboard.mac`。主目标 macOS 15，资源仍有 14 声明，不能据此宣称兼容 14。
 - `App_minimal` 只持有状态项并启动应用；业务在 OneBoardKit。菜单栏 Engine 由 Xcode、模型代理 ProxyRuntime 由 Cargo 独立构建，不合并其入口。
 - 自有代码按功能命名，保留第三方源码版权与 LICENSE，以及必要的外部协议、历史存储键和模块标识。
@@ -67,6 +68,7 @@
 - `.codegraph/` 未初始化时，运行 `codegraph init -i` 必须先获许可；其间继续原生检索。
 - 按实际任务选最窄技能，不因关键词加载通用流程或引入新依赖。
 - 调整目录、README 或文档链接后运行 `python3 script/check_docs.py`，校验目录 README 覆盖、Markdown 相对链接和开发日志月份索引。
+- 新增或修改界面文案后运行 `python3 script/check_l10n.py`，校验 `English.swift` 翻译覆盖与 `%@` 占位符一致性。
 - 代码修改按 [开发流程](docs/开发步骤/README.md#验证代码) 根据影响范围验证，不默认全量测试；发布按 [打包流程](docs/打包与修复流程/README.md)。真实鼠标、窗口、权限及拖放不能只靠构建或单测验收。
 - `swift build` / `swift test` 默认使用降优先级并限核执行（`nice -n 10 ... -j 4`），避免打满 CPU；禁止在多个会话中同时对同一仓库并发执行构建、测试或打包。
 - 代码修改完成并通过验证后，默认直接按打包流程生成并校验 `build/OneBoard.dmg`，交付安装包，无需再次询问是否打包；除非用户明确要求不打包或仅做分析、文档修改。打包失败须说明阻塞原因，不得把旧安装包当作本次产物。校验通过后默认直接退出运行中的 OneBoard、用新镜像覆盖替换 `/Applications/OneBoard.app`（不执行卸载或重置权限）、校验深度签名并重新启动；除非用户明确要求不替换。

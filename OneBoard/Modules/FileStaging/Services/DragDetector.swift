@@ -27,7 +27,7 @@ final class DragDetector {
             self?.handleMouseEvent(event)
             return event
         }
-        print("[DragDetector] 已启动")
+        AppLogger.fileStaging.info("[DragDetector] 已启动")
     }
 
     func stop() {
@@ -60,6 +60,7 @@ final class DragDetector {
             }
             self.handleDrag()
         }
+        pollTimer?.tolerance = 0.05
         RunLoop.main.add(pollTimer!, forMode: .common)
     }
 

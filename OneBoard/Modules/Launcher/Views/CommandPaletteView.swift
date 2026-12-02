@@ -51,7 +51,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(FeaturePalette.accent)
 
             TextField(
-                L10n.tr("搜索应用、OneBoard 工具、剪贴板、AI 账号，或输入公式 / 时间戳 / todo…"),
+                L10n.tr("搜索应用、文件（f ）、工具、剪贴板，或输入公式 / todo…"),
                 text: $viewModel.query
             )
             .textFieldStyle(.plain)
@@ -105,22 +105,37 @@ struct CommandPaletteView: View {
     private var resultsList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
-                        CommandPaletteRow(
-                            item: item,
-                            isSelected: index == viewModel.selectedIndex,
-                            colorScheme: colorScheme
-                        )
-                        .id(item.id)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            viewModel.selectedIndex = index
-                            viewModel.execute(item: item)
+                if viewModel.results.isEmpty && viewModel.isPureFileMode {
+                    VStack(spacing: 8) {
+                        Image(systemName: viewModel.isSearchingFiles ? "magnifyingglass" : "doc.text.magnifyingglass")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(viewModel.isSearchingFiles
+                             ? L10n.tr("正在搜索本机文件…")
+                             : L10n.tr("输入关键词搜索本机文件，例如 f pdf 合同"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 280)
+                } else {
+                    VStack(spacing: 2) {
+                        ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
+                            CommandPaletteRow(
+                                item: item,
+                                isSelected: index == viewModel.selectedIndex,
+                                colorScheme: colorScheme
+                            )
+                            .id(item.id)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                viewModel.selectedIndex = index
+                                viewModel.execute(item: item)
+                            }
                         }
                     }
+                    .padding(8)
                 }
-                .padding(8)
             }
             .frame(height: 332)
             .scrollIndicators(.hidden)
@@ -134,10 +149,20 @@ struct CommandPaletteView: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: 14) {
+        let selected = viewModel.selectedItem
+        let isFile = selected?.kind == .file
+        let hasFileURL = selected?.fileURL != nil
+
+        return HStack(spacing: 14) {
             hintTag("↑↓", label: L10n.tr("选择"))
-            hintTag("⏎", label: L10n.tr("执行 / 复制 / 粘贴"))
-            hintTag("⌘⏎", label: L10n.tr("在 Finder 中显示"))
+            hintTag("⏎", label: isFile ? L10n.tr("打开") : L10n.tr("执行 / 复制 / 粘贴"))
+            if hasFileURL {
+                hintTag("⌘⏎", label: L10n.tr("在 Finder 中显示"))
+            }
+            if isFile {
+                hintTag("⌘⇧C", label: L10n.tr("复制路径"))
+                hintTag("⌘Y", label: L10n.tr("预览"))
+            }
             Spacer()
             hintTag("Esc", label: L10n.tr("关闭"))
         }

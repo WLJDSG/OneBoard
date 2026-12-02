@@ -147,7 +147,7 @@ final class EventKitRemindersBridge: AppleRemindersBridge, @unchecked Sendable {
             try store.save(reminder, commit: true)
             return Self.record(from: reminder)
         } catch {
-            print("[AppleRemindersSync] 保存系统提醒事项失败: \(error)")
+            AppLogger.todo.error("[AppleRemindersSync] 保存系统提醒事项失败: \(error)")
             return nil
         }
     }
@@ -157,7 +157,7 @@ final class EventKitRemindersBridge: AppleRemindersBridge, @unchecked Sendable {
         do {
             try store.remove(reminder, commit: true)
         } catch {
-            print("[AppleRemindersSync] 删除系统提醒事项失败: \(error)")
+            AppLogger.todo.error("[AppleRemindersSync] 删除系统提醒事项失败: \(error)")
         }
     }
 
@@ -302,7 +302,7 @@ final class AppleRemindersSyncService {
                 listColorHex: record.listColorHex
             )
         } catch {
-            print("[AppleRemindersSync] 回写 reminder 元数据失败: \(error)")
+            AppLogger.todo.error("[AppleRemindersSync] 回写 reminder 元数据失败: \(error)")
         }
     }
 
@@ -452,7 +452,7 @@ final class AppleRemindersSyncService {
                 }
             }
         } catch {
-            print("[AppleRemindersSync] 双向同步失败: \(error)")
+            AppLogger.todo.error("[AppleRemindersSync] 双向同步失败: \(error)")
         }
 
         return didChangeLocal

@@ -38,21 +38,17 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
             self.runner = runner
         } else {
             self.runner = { arguments in
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-                process.arguments = arguments
-                let stdout = Pipe()
-                process.standardOutput = stdout
-                process.standardError = Pipe()
-                try process.run()
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0 else {
+                let result = ProcessRunner.run(
+                    executablePath: "/usr/bin/security",
+                    arguments: arguments,
+                    timeout: 10
+                )
+                guard !result.timedOut, result.exitCode == 0 else {
                     throw AntigravityCLIError.commandFailed(
-                        L10n.format("钥匙串操作失败（exit %@）", String(process.terminationStatus))
+                        L10n.format("钥匙串操作失败（exit %@）", String(result.exitCode))
                     )
                 }
-                return data
+                return result.stdoutData
             }
         }
     }

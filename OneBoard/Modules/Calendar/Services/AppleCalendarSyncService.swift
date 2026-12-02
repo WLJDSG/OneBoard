@@ -226,7 +226,7 @@ final class AppleCalendarSyncService: ObservableObject {
             reloadCurrentMonth()
             return event.eventIdentifier
         } catch {
-            print("[AppleCalendarSync] 创建系统日历事件失败: \(error)")
+            AppLogger.todo.error("[AppleCalendarSync] 创建系统日历事件失败: \(error)")
             return nil
         }
     }
@@ -254,7 +254,7 @@ final class AppleCalendarSyncService: ObservableObject {
             try store.remove(event, span: span, commit: true)
             reloadCurrentMonth()
         } catch {
-            print("[AppleCalendarSync] 删除系统日历事件失败: \(error)")
+            AppLogger.todo.error("[AppleCalendarSync] 删除系统日历事件失败: \(error)")
         }
     }
 

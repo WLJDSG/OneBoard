@@ -30,6 +30,6 @@ import AppKit
         let provider = TodoServiceProvider()
         NSApp.servicesProvider = provider
         NSUpdateDynamicServices()
-        print("[TodoServiceProvider] 系统服务已注册")
+        AppLogger.todo.info("[TodoServiceProvider] 系统服务已注册")
     }
 }

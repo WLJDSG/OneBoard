@@ -360,10 +360,10 @@ final class TodoRepository {
         do {
             let deleted = try await deleteCompletedOlderThan(days: retentionDays)
             if deleted > 0 {
-                print("[TodoRepository] 保留策略清理: 删除 \(deleted) 条已完成的待办")
+                AppLogger.todo.info("[TodoRepository] 保留策略清理: 删除 \(deleted) 条已完成的待办")
             }
         } catch {
-            print("[TodoRepository] 保留策略执行失败: \(error)")
+            AppLogger.todo.error("[TodoRepository] 保留策略执行失败: \(error)")
         }
     }
 }

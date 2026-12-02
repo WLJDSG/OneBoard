@@ -24,7 +24,7 @@ final class TodoHistoryViewModel: ObservableObject {
             totalCompleted = try await repository.totalCompleted()
             totalCount = try await repository.totalCount()
         } catch {
-            print("[TodoHistoryViewModel] 加载统计失败: \(error)")
+            AppLogger.todo.error("[TodoHistoryViewModel] 加载统计失败: \(error)")
         }
     }
 }

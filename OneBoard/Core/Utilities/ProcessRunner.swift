@@ -1,0 +1,101 @@
+import Foundation
+
+struct ProcessRunResult: Sendable {
+    let exitCode: Int32
+    let stdoutData: Data
+    let stderrData: Data
+    let timedOut: Bool
+
+    var stdoutString: String {
+        String(data: stdoutData, encoding: .utf8) ?? ""
+    }
+
+    var stderrString: String {
+        String(data: stderrData, encoding: .utf8) ?? ""
+    }
+}
+
+/// 统一外部子进程执行器：异步排空管道避免死锁，并在超时后自动终止子进程。
+enum ProcessRunner {
+    static func run(
+        executablePath: String,
+        arguments: [String] = [],
+        environment: [String: String]? = nil,
+        timeout: TimeInterval = 10
+    ) -> ProcessRunResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = arguments
+        if let environment {
+            process.environment = environment
+        }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        let lock = NSLock()
+        var stdoutData = Data()
+        var stderrData = Data()
+        let readGroup = DispatchGroup()
+
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            lock.lock()
+            stdoutData = data
+            lock.unlock()
+            readGroup.leave()
+        }
+
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            lock.lock()
+            stderrData = data
+            lock.unlock()
+            readGroup.leave()
+        }
+
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            AppLogger.shared.error("[ProcessRunner] 启动进程失败 \(executablePath, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForReading.close()
+            return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(), timedOut: false)
+        }
+
+        let waitResult = exitSemaphore.wait(timeout: .now() + max(0.1, timeout))
+        var timedOut = false
+        if waitResult == .timedOut {
+            timedOut = true
+            AppLogger.shared.warning("[ProcessRunner] 进程超时(\(timeout)s)已终止: \(executablePath, privacy: .public)")
+            process.terminate()
+            if exitSemaphore.wait(timeout: .now() + 1.0) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exitSemaphore.wait(timeout: .now() + 0.5)
+            }
+        }
+
+        _ = readGroup.wait(timeout: .now() + 1.0)
+        lock.lock()
+        let finalOut = stdoutData
+        let finalErr = stderrData
+        lock.unlock()
+
+        let status: Int32 = timedOut ? -1 : process.terminationStatus
+        return ProcessRunResult(
+            exitCode: status,
+            stdoutData: finalOut,
+            stderrData: finalErr,
+            timedOut: timedOut
+        )
+    }
+}
