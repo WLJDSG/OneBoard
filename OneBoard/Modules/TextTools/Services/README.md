@@ -8,5 +8,6 @@
 - [JWTService.swift](JWTService.swift) — JWT 生成、解码与签名验证，覆盖 HS/RS/PS/ES 算法。
 - [CryptoKeyStore.swift](CryptoKeyStore.swift) — GRDB `crypto_keys` 表、密钥记录增删与保留条数限制。
 - [PublicIPService.swift](PublicIPService.swift) — 请求 `ipwho.is` 并解析公网 IP、ASN 与地区信息，带超时和错误映射。
+- [DeveloperToolboxServices.swift](DeveloperToolboxServices.swift) — 纯本地高频开发工具引擎：文本 Diff 对比、正则实时测试、Cron 5/6 段解析与触发时间计算、UUID v4/v7 与 ULID 生成反解、CoreImage 二维码生成与 Vision 条码识别。
 
 [返回 TextTools](../README.md) · [工程结构](../../README.md)

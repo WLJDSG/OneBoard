@@ -69,6 +69,12 @@ final class DatabaseManager {
         migrator.registerMigration("v13_drop_unused_clipboard_fts") { db in
             try db.execute(sql: "DROP TABLE IF EXISTS clipboard_fts")
         }
+        migrator.registerMigration("v14_clipboard_ocr_text") { db in
+            try db.alter(table: "clipboard_history") { table in
+                table.add(column: "ocrText", .text)
+                table.add(column: "ocrStatus", .integer).notNull().defaults(to: 0)
+            }
+        }
         try migrator.migrate(pool)
         try secureDatabaseFiles(at: dbPath)
         self.dbWriter = pool

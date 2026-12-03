@@ -35,14 +35,87 @@ struct QuickLaunchSettingsView: View {
     var isHoldOverlay = false
     @State private var bindings = QuickLaunchBindings.load()
     @State private var editingKey: String?
+    @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
+    @ObservedObject private var secureInput = SecureInputMonitor.shared
+
+    private var modifierPreset: QuickLaunchModifierPreset {
+        QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option
+    }
+
+    private var modifierPresetBinding: Binding<QuickLaunchModifierPreset> {
+        Binding(
+            get: { modifierPreset },
+            set: { next in
+                guard next != modifierPreset else { return }
+                modifierPresetRaw = next.rawValue
+                QuickLaunchBindings.register(forceScreenshotSync: true)
+            }
+        )
+    }
 
     var body: some View {
-        VStack(spacing: 10) {
-            Text(isHoldOverlay ? L10n.tr("按住 Option，点击键位即可绑定") : L10n.tr("点击键位配置快捷键"))
-                .font(.headline)
-            Text(isHoldOverlay ? L10n.tr("按下已绑定的键位执行，面板自动关闭。") : L10n.tr("按 Option ＋ 键位执行，按住 Option 1 秒查看。"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            if !isHoldOverlay, secureInput.state.isLocked {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(secureInput.state.bannerTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(L10n.tr("离开密码输入框或重启对应应用后自动恢复。"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if let appName = secureInput.state.ownerAppName, !appName.isEmpty {
+                        Button(L10n.format("切换到 %@", appName)) {
+                            secureInput.activateOwnerApplication()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
+                )
+            }
+
+            if !isHoldOverlay {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.tr("速启触发修饰键"))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(L10n.tr("切换后整套键位绑定与截图快捷键同步更新，无需逐个重绑。"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    SettingsSegmentedPicker(
+                        selection: modifierPresetBinding,
+                        options: QuickLaunchModifierPreset.allCases.map { SettingsPickerOption($0, $0.symbol) },
+                        compact: true
+                    )
+                }
+                .padding(.horizontal, 4)
+
+                Divider().opacity(0.45)
+            }
+
+            VStack(spacing: 4) {
+                Text(isHoldOverlay
+                     ? L10n.format("按住 %@，点击键位即可绑定", modifierPreset.displayName)
+                     : L10n.tr("点击键位配置快捷键"))
+                    .font(.headline)
+                Text(isHoldOverlay
+                     ? L10n.tr("按下已绑定的键位执行，面板自动关闭。")
+                     : L10n.format("按 %@ ＋ 键位执行，按住 %@ 1 秒查看。", modifierPreset.displayName, modifierPreset.displayName))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             VStack(spacing: 6) {
                 ForEach(0..<QuickLaunchBindings.rows.count, id: \.self) { row in
@@ -62,6 +135,14 @@ struct QuickLaunchSettingsView: View {
             QuickLaunchBindings.migrate()
             QuickLaunchBindings.migrateLauncherDefaults()
             bindings = QuickLaunchBindings.load()
+            if !isHoldOverlay {
+                secureInput.beginObserving(token: "QuickLaunchSettingsView")
+            }
+        }
+        .onDisappear {
+            if !isHoldOverlay {
+                secureInput.endObserving(token: "QuickLaunchSettingsView")
+            }
         }
         .onChange(of: editingKey) { _, next in
             if isHoldOverlay {

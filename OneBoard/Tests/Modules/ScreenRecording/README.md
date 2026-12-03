@@ -5,5 +5,6 @@
 ## 文件
 
 - [ScreenRecordingTests.swift](ScreenRecordingTests.swift) — 录屏状态枚举、耗时格式化、`ScreenRecordingConfig` 默认值与 `RecordingAnnotationStore` 标注交互测试。
+- [RecordingPostProcessTests.swift](RecordingPostProcessTests.swift) — 无损裁剪区间校验、GIF 导出参数钳制与按键回显格式化及连续重复折叠测试。
 
 [返回 Modules](../README.md) · [返回 Tests](../../README.md)

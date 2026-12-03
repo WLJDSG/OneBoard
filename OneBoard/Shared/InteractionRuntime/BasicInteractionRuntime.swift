@@ -31,6 +31,7 @@ struct InteractionRuntimeMessage: Codable {
     var command: String
     var mouse: MouseScrollConfiguration?
     var screenshotKeys: [String]?
+    var screenshotModifiers: UInt32?
     var status: String?
     var appearance: String?
 
@@ -104,7 +105,10 @@ final class InteractionRuntimePipe: @unchecked Sendable {
             if let value = message.mouse { MouseScrollService.shared.applyRuntimeConfiguration(value) }
         case "refresh" where role == .scroll: MouseScrollService.shared.refresh()
         case "keys" where role == .screenshot:
-            QuickLaunchBindings.registerScreenshotRuntime(keys: message.screenshotKeys ?? []) { [weak self] in self?.capture() }
+            QuickLaunchBindings.registerScreenshotRuntime(
+                keys: message.screenshotKeys ?? [],
+                modifiers: message.screenshotModifiers ?? QuickLaunchModifierPreset.current().carbonModifiers
+            ) { [weak self] in self?.capture() }
             Self.reply(.init(command: "keysReady"))
         case "capture" where role == .screenshot:
             capture()
@@ -172,6 +176,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         let output: Pipe
         var ready = false
         var keys: [String]?
+        var screenshotModifiers: UInt32?
         var mouse: MouseScrollConfiguration?
         var appearance: String?
         init(process: Process, input: Pipe, output: Pipe) {
@@ -231,12 +236,18 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         }
     }
 
-    func configureScreenshotKeys(_ keys: [String], force: Bool = false) {
+    func configureScreenshotKeys(
+        _ keys: [String],
+        modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
+        force: Bool = false
+    ) {
         screenshotKeys = keys.sorted()
         start(.screenshot)
-        if let child = children[.screenshot], child.ready, (force || child.keys != screenshotKeys) {
+        if let child = children[.screenshot], child.ready,
+           (force || child.keys != screenshotKeys || child.screenshotModifiers != modifiers) {
             child.keys = screenshotKeys
-            send(.init(command: "keys", screenshotKeys: screenshotKeys), to: .screenshot)
+            child.screenshotModifiers = modifiers
+            send(.init(command: "keys", screenshotKeys: screenshotKeys, screenshotModifiers: modifiers), to: .screenshot)
         }
         syncAppearance()
     }

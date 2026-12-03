@@ -22,6 +22,7 @@ final class ClipboardListViewModel: ObservableObject {
     }
 
     private var pasteboardObserver: NSObjectProtocol?
+    private var ocrUpdateObserver: NSObjectProtocol?
 
     init(repository: ClipboardRepository = ClipboardRepository(),
          pasteCoordinatorFactory: @escaping PasteCoordinatorFactory = { write, paste in
@@ -40,10 +41,24 @@ final class ClipboardListViewModel: ObservableObject {
                 await self?.loadEntries()
             }
         }
+
+        // 后台 OCR 索引完成后刷新列表，使图片卡片及时显示 OCR 标识与可检索文本
+        ocrUpdateObserver = NotificationCenter.default.addObserver(
+            forName: ClipboardOCRIndexer.didUpdateOCRNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                await self?.loadEntries()
+            }
+        }
     }
 
     deinit {
         if let observer = pasteboardObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = ocrUpdateObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }

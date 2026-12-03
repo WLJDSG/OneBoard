@@ -22,30 +22,196 @@ struct AcrylicVisualEffectView: NSViewRepresentable {
     }
 }
 
-/// 隐藏横向滚动条并将鼠标滚轮纵向增量转发为横向滚动，同时保证透明间隙可命中。
+struct HorizontalWheelScrollMath {
+    static func nextTargetX(
+        currentX: CGFloat,
+        currentTargetX: CGFloat,
+        hasActiveAnimation: Bool,
+        deltaX: CGFloat,
+        maxX: CGFloat
+    ) -> CGFloat {
+        let clampedMax = max(0, maxX)
+        let base: CGFloat
+        if hasActiveAnimation {
+            let remaining = currentTargetX - currentX
+            let sameDirection = (remaining > 0 && deltaX > 0) || (remaining < 0 && deltaX < 0)
+            base = sameDirection ? currentTargetX : currentX
+        } else {
+            base = currentX
+        }
+        return min(clampedMax, max(0, base + deltaX))
+    }
+
+    static func step(
+        currentX: CGFloat,
+        targetX: CGFloat,
+        dt: TimeInterval,
+        tau: TimeInterval = 0.065
+    ) -> (x: CGFloat, finished: Bool) {
+        let clampedDt = max(0, min(dt, 0.05))
+        let alpha = 1.0 - exp(-clampedDt / max(0.001, tau))
+        let next = currentX + (targetX - currentX) * CGFloat(alpha)
+        if abs(targetX - next) < 0.5 {
+            return (targetX, true)
+        }
+        return (next, false)
+    }
+}
+
 @MainActor
-enum HorizontalWheelScrollSupport {
-    static func installMonitor(for panel: NSPanel) -> Any? {
-        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak panel] event in
-            guard let panel, panel.isVisible, event.window === panel else { return event }
-            guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-                  let contentView = panel.contentView,
-                  let scrollView = findHorizontalScrollView(in: contentView) else {
-                return event
-            }
-            scrollView.hasHorizontalScroller = false
-            scrollView.hasVerticalScroller = false
-            let clip = scrollView.contentView
-            let docWidth = scrollView.documentView?.bounds.width ?? 0
-            let maxX = max(0, docWidth - clip.bounds.width)
-            guard maxX > 0 else { return event }
-            let delta = event.hasPreciseScrollingDeltas ? -event.scrollingDeltaY : -event.scrollingDeltaY * 14
+final class HorizontalWheelScrollMonitor {
+    private var eventMonitor: Any?
+    private let controller: HorizontalWheelScrollController
+
+    fileprivate init(eventMonitor: Any?, controller: HorizontalWheelScrollController) {
+        self.eventMonitor = eventMonitor
+        self.controller = controller
+    }
+
+    func cancelAnimation() {
+        controller.cancelAnimation()
+    }
+
+    func invalidate() {
+        controller.cancelAnimation()
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+    }
+}
+
+@MainActor
+private final class HorizontalWheelScrollController {
+    private weak var panel: NSPanel?
+    private weak var cachedScrollView: NSScrollView?
+    private var targetX: CGFloat = 0
+    private var lastTickTime: CFTimeInterval = 0
+    private var timer: Timer?
+    private var isAnimating = false
+    private let onDiscreteScrollActivityChanged: ((Bool) -> Void)?
+
+    init(panel: NSPanel, onDiscreteScrollActivityChanged: ((Bool) -> Void)?) {
+        self.panel = panel
+        self.onDiscreteScrollActivityChanged = onDiscreteScrollActivityChanged
+    }
+
+    func handleScrollEvent(_ event: NSEvent) -> NSEvent? {
+        guard let panel, panel.isVisible, event.window === panel else { return event }
+        if abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) {
+            cancelAnimation()
+            return event
+        }
+        guard let scrollView = resolveScrollView() else { return event }
+        scrollView.hasHorizontalScroller = false
+        scrollView.hasVerticalScroller = false
+        let clip = scrollView.contentView
+        let docWidth = scrollView.documentView?.bounds.width ?? 0
+        let maxX = max(0, docWidth - clip.bounds.width)
+        guard maxX > 0 else {
+            cancelAnimation()
+            return event
+        }
+
+        if event.hasPreciseScrollingDeltas {
+            cancelAnimation()
             var origin = clip.bounds.origin
-            origin.x = min(maxX, max(0, origin.x + delta))
+            origin.x = min(maxX, max(0, origin.x - event.scrollingDeltaY))
             clip.scroll(to: origin)
             scrollView.reflectScrolledClipView(clip)
             return nil
         }
+
+        let delta = -event.scrollingDeltaY * 28
+        let currentX = clip.bounds.origin.x
+        targetX = HorizontalWheelScrollMath.nextTargetX(
+            currentX: currentX,
+            currentTargetX: targetX,
+            hasActiveAnimation: isAnimating,
+            deltaX: delta,
+            maxX: maxX
+        )
+
+        if !isAnimating {
+            isAnimating = true
+            lastTickTime = CACurrentMediaTime()
+            onDiscreteScrollActivityChanged?(true)
+            // 立即响应首帧，再由按需定时器平滑追随
+            advanceFrame(dt: 1.0 / 120.0)
+            if isAnimating {
+                startTimerIfNeeded()
+            }
+        }
+        return nil
+    }
+
+    func cancelAnimation() {
+        timer?.invalidate()
+        timer = nil
+        if isAnimating {
+            isAnimating = false
+            onDiscreteScrollActivityChanged?(false)
+        }
+    }
+
+    private func startTimerIfNeeded() {
+        guard timer == nil else { return }
+        let newTimer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.tick()
+            }
+        }
+        newTimer.tolerance = 0.002
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        let dt = now - lastTickTime
+        lastTickTime = now
+        advanceFrame(dt: dt)
+    }
+
+    private func advanceFrame(dt: TimeInterval) {
+        guard let panel, panel.isVisible, let scrollView = resolveScrollView() else {
+            cancelAnimation()
+            return
+        }
+        let clip = scrollView.contentView
+        let docWidth = scrollView.documentView?.bounds.width ?? 0
+        let maxX = max(0, docWidth - clip.bounds.width)
+        guard maxX > 0 else {
+            cancelAnimation()
+            return
+        }
+        let clampedTarget = min(maxX, max(0, targetX))
+        targetX = clampedTarget
+        let result = HorizontalWheelScrollMath.step(
+            currentX: clip.bounds.origin.x,
+            targetX: clampedTarget,
+            dt: dt
+        )
+        var origin = clip.bounds.origin
+        origin.x = result.x
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
+        if result.finished {
+            cancelAnimation()
+        }
+    }
+
+    private func resolveScrollView() -> NSScrollView? {
+        guard let contentView = panel?.contentView else { return nil }
+        if let cached = cachedScrollView,
+           cached.isDescendant(of: contentView),
+           let doc = cached.documentView,
+           doc.bounds.width > cached.bounds.width + 1 {
+            return cached
+        }
+        let found = Self.findHorizontalScrollView(in: contentView)
+        cachedScrollView = found
+        return found
     }
 
     private static func findHorizontalScrollView(in view: NSView) -> NSScrollView? {
@@ -63,6 +229,24 @@ enum HorizontalWheelScrollSupport {
     }
 }
 
+/// 隐藏横向滚动条并将鼠标滚轮纵向增量转发为横向滚动，同时保证透明间隙可命中。
+@MainActor
+enum HorizontalWheelScrollSupport {
+    static func installMonitor(
+        for panel: NSPanel,
+        onDiscreteScrollActivityChanged: ((Bool) -> Void)? = nil
+    ) -> HorizontalWheelScrollMonitor {
+        let controller = HorizontalWheelScrollController(
+            panel: panel,
+            onDiscreteScrollActivityChanged: onDiscreteScrollActivityChanged
+        )
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            controller.handleScrollEvent(event)
+        }
+        return HorizontalWheelScrollMonitor(eventMonitor: monitor, controller: controller)
+    }
+}
+
 private final class TimelineDockPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -75,7 +259,7 @@ final class ScreenshotHistoryTimelineWindowManager {
     private var panel: NSPanel?
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
-    private var localWheelMonitor: Any?
+    private var localWheelMonitor: HorizontalWheelScrollMonitor?
 
     private init() {}
 
@@ -171,7 +355,7 @@ final class ScreenshotHistoryTimelineWindowManager {
             self.localKeyMonitor = nil
         }
         if let localWheelMonitor {
-            NSEvent.removeMonitor(localWheelMonitor)
+            localWheelMonitor.invalidate()
             self.localWheelMonitor = nil
         }
     }
@@ -538,7 +722,7 @@ final class RecordingPreviewWindowManager {
         self.player = player
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -577,6 +761,25 @@ private struct RecordingPreviewPopupView: View {
     let onClose: () -> Void
     @State private var savedToDesktop = false
     @State private var copiedFile = false
+    @State private var videoDuration: Double = 1.0
+    @State private var showTrimBar = false
+    @State private var trimStart: Double = 0.0
+    @State private var trimEnd: Double = 1.0
+    @State private var isExportingTrim = false
+    @State private var showGIFBar = false
+    @State private var gifFPS: Int = 15
+    @State private var gifMaxWidth: Int = 960
+    @State private var gifApplyTrim = false
+    @State private var isExportingGIF = false
+    @State private var gifProgress: Double = 0
+    @State private var gifTask: Task<Void, Never>?
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
+
+    private var desktopDirectory: URL {
+        FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -587,6 +790,30 @@ private struct RecordingPreviewPopupView: View {
                         .font(.system(size: 13, weight: .semibold))
                 }
                 Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showTrimBar.toggle()
+                        if showTrimBar { showGIFBar = false }
+                    }
+                } label: {
+                    Label(L10n.tr("裁剪"), systemImage: "scissors")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(showTrimBar ? FeaturePalette.accent : nil)
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showGIFBar.toggle()
+                        if showGIFBar { showTrimBar = false }
+                    }
+                } label: {
+                    Label(L10n.tr("导出 GIF"), systemImage: "sparkles.rectangle.stack")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(showGIFBar ? FeaturePalette.accent : nil)
+
                 Button(savedToDesktop ? L10n.tr("已保存到桌面") : L10n.tr("保存到桌面")) {
                     if let exported = ScreenshotHistoryStore.shared.exportRecordingToDesktop(for: record) {
                         savedToDesktop = true
@@ -624,9 +851,27 @@ private struct RecordingPreviewPopupView: View {
             AVPlayerRepresentable(player: player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if showTrimBar {
+                trimControlBar
+            }
+            if showGIFBar {
+                gifControlBar
+            }
+            if let statusMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(statusIsError ? Color.orange : Color.green)
+                    Text(statusMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(statusIsError ? Color.orange : .secondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+            }
         }
         .padding(14)
-        .frame(width: 640, height: 420)
+        .frame(width: 700, height: 500)
         .background(
             AcrylicVisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
                 .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.45))
@@ -636,6 +881,197 @@ private struct RecordingPreviewPopupView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.30), lineWidth: 0.9)
         )
+        .task {
+            let asset = AVURLAsset(url: videoURL)
+            if let dur = try? await asset.load(.duration).seconds, dur.isFinite, dur > 0.2 {
+                videoDuration = dur
+                trimStart = 0
+                trimEnd = dur
+            }
+        }
+        .onDisappear {
+            gifTask?.cancel()
+            gifTask = nil
+        }
+    }
+
+    private var trimControlBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text(L10n.tr("起点"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { trimStart },
+                        set: { trimStart = min($0, max(0, trimEnd - 0.2)) }
+                    ),
+                    in: 0...max(0.2, videoDuration)
+                )
+                Text(formatTime(trimStart))
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 48, alignment: .trailing)
+
+                Text(L10n.tr("终点"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { trimEnd },
+                        set: { trimEnd = max($0, min(videoDuration, trimStart + 0.2)) }
+                    ),
+                    in: 0...max(0.2, videoDuration)
+                )
+                Text(formatTime(trimEnd))
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 48, alignment: .trailing)
+
+                Button {
+                    runLosslessTrim()
+                } label: {
+                    if isExportingTrim {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(L10n.tr("无损裁剪"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(isExportingTrim || videoDuration < 0.25)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var gifControlBar: some View {
+        HStack(spacing: 10) {
+            Picker(L10n.tr("帧率"), selection: $gifFPS) {
+                Text("10 fps").tag(10)
+                Text("15 fps").tag(15)
+                Text("24 fps").tag(24)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 195)
+
+            Picker(L10n.tr("宽度"), selection: $gifMaxWidth) {
+                Text("720p").tag(720)
+                Text("960p").tag(960)
+                Text("1280p").tag(1280)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 185)
+
+            if trimStart > 0.05 || trimEnd < videoDuration - 0.05 {
+                Toggle(L10n.tr("用裁剪区间"), isOn: $gifApplyTrim)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+            }
+
+            Spacer()
+
+            if isExportingGIF {
+                ProgressView(value: gifProgress)
+                    .frame(width: 80)
+                Button(L10n.tr("取消")) {
+                    gifTask?.cancel()
+                    gifTask = nil
+                    isExportingGIF = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Button(L10n.tr("开始导出")) {
+                    runGIFExport()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func runLosslessTrim() {
+        isExportingTrim = true
+        statusMessage = nil
+        statusIsError = false
+        let range = RecordingTrimRange(startSeconds: trimStart, endSeconds: trimEnd)
+        let baseName = videoURL.deletingPathExtension().lastPathComponent
+        let stamp = Int(Date().timeIntervalSince1970) % 100_000
+        let destURL = desktopDirectory.appendingPathComponent("\(baseName)_trimmed_\(stamp).mp4")
+
+        Task {
+            do {
+                let output = try await RecordingTrimService.trimVideo(
+                    sourceURL: videoURL,
+                    range: range,
+                    outputURL: destURL
+                )
+                isExportingTrim = false
+                statusIsError = false
+                statusMessage = L10n.format("已保存无损裁剪视频到桌面：%@", output.lastPathComponent)
+                NSWorkspace.shared.activateFileViewerSelecting([output])
+            } catch {
+                isExportingTrim = false
+                statusIsError = true
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func runGIFExport() {
+        gifTask?.cancel()
+        isExportingGIF = true
+        gifProgress = 0
+        statusMessage = nil
+        statusIsError = false
+
+        let trimRange: RecordingTrimRange? = gifApplyTrim
+            ? RecordingTrimRange(startSeconds: trimStart, endSeconds: trimEnd)
+            : nil
+        let options = RecordingGIFExportOptions(
+            fps: gifFPS,
+            maxWidth: gifMaxWidth,
+            loopCount: 0,
+            trimRange: trimRange
+        )
+        let baseName = videoURL.deletingPathExtension().lastPathComponent
+        let stamp = Int(Date().timeIntervalSince1970) % 100_000
+        let destURL = desktopDirectory.appendingPathComponent("\(baseName)_\(stamp).gif")
+
+        gifTask = Task {
+            do {
+                let output = try await RecordingGIFExporter.exportGIF(
+                    from: videoURL,
+                    options: options,
+                    outputURL: destURL
+                ) { progress in
+                    Task { @MainActor in
+                        gifProgress = progress
+                    }
+                }
+                isExportingGIF = false
+                statusIsError = false
+                statusMessage = L10n.format("已导出 GIF 到桌面：%@", output.lastPathComponent)
+                NSWorkspace.shared.activateFileViewerSelecting([output])
+            } catch {
+                isExportingGIF = false
+                if (error as? RecordingGIFExportError) != .cancelled {
+                    statusIsError = true
+                    statusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let clamped = max(0, seconds)
+        let mins = Int(clamped) / 60
+        let secs = clamped - Double(mins * 60)
+        return String(format: "%d:%04.1f", mins, secs)
     }
 }
 

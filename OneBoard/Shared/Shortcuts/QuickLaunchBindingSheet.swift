@@ -46,6 +46,7 @@ struct QuickLaunchBindingSheet: View {
     let onUnbind: () -> Void
     let onCancel: () -> Void
 
+    @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
     @State private var selectedTab: QuickLaunchTargetTab
     @State private var query = ""
     @State private var webDraft = QuickLaunchBinding(kind: "web")
@@ -145,7 +146,7 @@ struct QuickLaunchBindingSheet: View {
             // 顶部标题栏
             HStack(spacing: 12) {
                 HStack(spacing: 3) {
-                    Text("⌥")
+                    Text((QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option).symbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text(keyLabel)
@@ -721,6 +722,7 @@ struct QuickLaunchKeycapButton: View {
     let action: () -> Void
 
     @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
+    @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -728,7 +730,8 @@ struct QuickLaunchKeycapButton: View {
         if key == "Space", replaceSpotlight, binding?.target == "commandPalette" {
             return "⌘Space"
         }
-        return "⌥" + key
+        let symbol = (QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option).symbol
+        return symbol + key
     }
 
     var body: some View {

@@ -12,4 +12,5 @@
 - [ManualCaptureAndFolderSyncTests.swift](ManualCaptureAndFolderSyncTests.swift) — 长截图引导角标、稀疏/变速滚动识别与重叠追加、加密文件夹往返与错误密钥、剪贴板分类。
 - [ScrollAndPanelLayoutTests.swift](ScrollAndPanelLayoutTests.swift) — 加密参数区无外层滚动容器、翻译按钮靠近底部且无遮挡错误。
 - [TodoOAuthAndMaskRegressionTests.swift](TodoOAuthAndMaskRegressionTests.swift) — 待办编号删除/重排/撤销/点击编辑、OAuth state/PKCE 与官方目录、马赛克原色、悬停跟踪、Claude 切换、遮罩跨屏、文件夹书签持久化。
+- [QuickLaunchModifierAndSecureInputTests.swift](QuickLaunchModifierAndSecureInputTests.swift) — 速启触发修饰键预设映射、切键保留绑定、应用内安全输入本地匹配、CloudSync 同步与安全输入提示文案校验。
 [返回 Tests](../README.md)

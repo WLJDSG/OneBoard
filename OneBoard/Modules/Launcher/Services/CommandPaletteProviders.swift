@@ -70,7 +70,7 @@ final class CommandPaletteProviders {
 
         let (indexedEntries, indexedTemplates) = await Task.detached(priority: .utility) {
             let entries: [IndexedClipboardItem] = rawEntries.compactMap { entry in
-                let preview = (entry.plainText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let preview = (entry.searchableText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !preview.isEmpty else { return nil }
                 let singleLine = preview.replacingOccurrences(of: "\n", with: " ")
                 return IndexedClipboardItem(
@@ -158,6 +158,42 @@ final class CommandPaletteProviders {
                     store.recordUsage(itemID: "action:todo")
                     TodoListViewModel.shared.addTodo(text: todoText, showsFeedback: true)
                     dismissPalette()
+                }
+            ))
+        }
+
+        // 2.5 tr / 翻译 与 ask / ? 显式快捷入口
+        if let translateText = extractTranslatePrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "quick.translate.\(translateText)",
+                kind: .oneboardAction,
+                title: L10n.format("翻译「%@」", translateText),
+                subtitle: L10n.tr("使用 OneBoard 翻译并立即展示译文"),
+                badge: L10n.tr("翻译"),
+                icon: .symbol(name: "character.bubble.fill", colorHex: 0x0D9488),
+                score: 980,
+                fileURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: "action:translate")
+                    dismissPalette()
+                    TranslationPanelWindowManager.shared.show(sourceText: translateText)
+                }
+            ))
+        }
+        if let askText = extractAskPrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "quick.ask.\(askText)",
+                kind: .oneboardAction,
+                title: L10n.format("AI 快问「%@」", askText),
+                subtitle: L10n.tr("使用当前默认模型立即回答"),
+                badge: "AI",
+                icon: .symbol(name: "wand.and.stars", colorHex: 0x6366F1),
+                score: 980,
+                fileURL: nil,
+                execute: { [store] in
+                    store.recordUsage(itemID: "action:polish")
+                    dismissPalette()
+                    TextToolsWindowManager.shared.show(tool: .polish, text: askText, autoRun: true)
                 }
             ))
         }
@@ -461,18 +497,23 @@ final class CommandPaletteProviders {
                 guard raw > 0 else { continue }
                 score = isPrefix ? raw + 20 : raw * 0.8
             }
+            let isImage = item.entry.isImage
             results.append(CommandPaletteItem(
                 id: "clip:\(item.entry.id ?? 0):\(item.singleLine.prefix(20))",
                 kind: .clipboard,
                 title: String(item.singleLine.prefix(80)),
-                subtitle: L10n.tr("回车粘贴到原应用"),
-                badge: CommandPaletteItemKind.clipboard.badgeTitle,
-                icon: .symbol(name: "doc.on.clipboard.fill", colorHex: 0x4F46E5),
+                subtitle: isImage ? L10n.tr("回车粘贴原图到原应用") : L10n.tr("回车粘贴到原应用"),
+                badge: isImage ? L10n.tr("图片 OCR") : CommandPaletteItemKind.clipboard.badgeTitle,
+                icon: .symbol(name: isImage ? "photo.fill" : "doc.on.clipboard.fill", colorHex: isImage ? 0x0EA5E9 : 0x4F46E5),
                 score: score,
                 fileURL: nil,
                 execute: {
                     dismissPalette()
-                    Self.pasteText(item.preview, into: previousFrontmostApp)
+                    if isImage {
+                        Self.pasteImage(item.entry.data, into: previousFrontmostApp)
+                    } else {
+                        Self.pasteText(item.preview, into: previousFrontmostApp)
+                    }
                 }
             ))
         }
@@ -725,10 +766,46 @@ final class CommandPaletteProviders {
         return nil
     }
 
+    private func extractTranslatePrefix(_ query: String) -> String? {
+        let lower = query.lowercased()
+        if lower.hasPrefix("tr ") {
+            let text = String(query.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        if query.hasPrefix("翻译 ") {
+            let text = String(query.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return nil
+    }
+
+    private func extractAskPrefix(_ query: String) -> String? {
+        let lower = query.lowercased()
+        if lower.hasPrefix("ask ") {
+            let text = String(query.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        if query.hasPrefix("? ") || query.hasPrefix("？ ") {
+            let text = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return nil
+    }
+
     private static func pasteText(_ text: String, into targetApp: NSRunningApplication?) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        activateAndSimulatePaste(into: targetApp)
+    }
 
+    private static func pasteImage(_ data: Data, into targetApp: NSRunningApplication?) {
+        guard let image = NSImage(data: data) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+        activateAndSimulatePaste(into: targetApp)
+    }
+
+    private static func activateAndSimulatePaste(into targetApp: NSRunningApplication?) {
         guard let targetApp, !targetApp.isTerminated else { return }
         targetApp.activate()
         guard PermissionManager.shared.hasAccessibilityPermission else { return }

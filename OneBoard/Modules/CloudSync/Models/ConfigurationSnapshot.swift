@@ -16,6 +16,7 @@ enum ConfigurationSnapshotCodec {
         "calendar.countdowns",
         "quickLaunch.optionMigration",
         "macStatus.menuMode", "macStatus.menuIcon", "quickLaunch.bindings",
+        QuickLaunchModifierPreset.storageKey,
         Constants.UserDefaultsKeys.maxClipboardItems,
         Constants.UserDefaultsKeys.retentionDays,
         Constants.UserDefaultsKeys.ocrServiceType,

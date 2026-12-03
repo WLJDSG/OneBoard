@@ -11,10 +11,12 @@ final class WidgetSnapshotPublisher {
 
     private static let batteryKind = "OneBoardDeviceBatteryWidget"
     private static let quotaKind = "OneBoardAIQuotaWidget"
+    private static let scheduleKind = "OneBoardScheduleWidget"
 
     private var pendingQuotaPublish: Task<Void, Never>?
     private var batteryReloadTask: Task<Void, Never>?
     private var quotaReloadTask: Task<Void, Never>?
+    private var scheduleReloadTask: Task<Void, Never>?
 
     private var lastBatterySignature: String?
     private var reloadedBatterySignature: String?
@@ -23,6 +25,11 @@ final class WidgetSnapshotPublisher {
     private var lastQuotaSignature: String?
     private var reloadedQuotaSignature: String?
     private var lastQuotaReloadAt = Date.distantPast
+
+    private var lastScheduleSignature: String?
+    private var reloadedScheduleSignature: String?
+    private var lastScheduleReloadAt = Date.distantPast
+    private var widgetActionObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -71,6 +78,158 @@ final class WidgetSnapshotPublisher {
         if lastQuotaSignature != reloadedQuotaSignature {
             performQuotaReload()
         }
+        if lastScheduleSignature != reloadedScheduleSignature {
+            performScheduleReload()
+        }
+    }
+
+    func publishSchedule(_ snapshot: WidgetScheduleSnapshot, immediate: Bool = false) {
+        WidgetSnapshotStore.saveSchedule(snapshot)
+        let signature = snapshot.displaySignature
+        guard signature != lastScheduleSignature || immediate else { return }
+        lastScheduleSignature = signature
+        if immediate {
+            scheduleReloadTask?.cancel()
+            scheduleReloadTask = nil
+            performScheduleReload()
+        } else {
+            requestScheduleReloadIfNeeded()
+        }
+    }
+
+    /// 根据当前活跃待办与本地倒数日配置生成并发布桌面日程小组件快照。
+    func publishSchedule(from activeTodos: [TodoItem], immediate: Bool = false) {
+        let now = Date()
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+
+        let isEnglish = L10n.language == "en"
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: isEnglish ? "en_US" : "zh_CN")
+        dateFormatter.dateFormat = isEnglish ? "MMM d, EEE" : "M月d日 EEEE"
+        let todayDateText = dateFormatter.string(from: now)
+
+        let lunarInfo = ChineseCalendarInfo.cached(for: now, calendar: cal)
+        let lunarText = isEnglish ? (lunarInfo.festival ?? lunarInfo.term ?? "") : "农历\(lunarInfo.lunar)"
+
+        let countdownData = UserDefaults.standard.data(forKey: "calendar.countdowns") ?? Data()
+        let rawCountdowns = (try? JSONDecoder().decode([CalendarCountdown].self, from: countdownData)) ?? []
+        let targetDateFormatter = DateFormatter()
+        targetDateFormatter.dateFormat = "MM/dd"
+
+        let countdownItems: [WidgetCountdownItem] = rawCountdowns
+            .compactMap { item -> (Int, WidgetCountdownItem)? in
+                let targetDay = cal.startOfDay(for: item.date)
+                let days = cal.dateComponents([.day], from: todayStart, to: targetDay).day ?? -1
+                guard days >= 0 else { return nil }
+                return (
+                    days,
+                    WidgetCountdownItem(
+                        id: item.id.uuidString,
+                        title: item.title,
+                        daysRemaining: days,
+                        targetDateText: targetDateFormatter.string(from: item.date)
+                    )
+                )
+            }
+            .sorted { $0.0 < $1.0 }
+            .prefix(5)
+            .map(\.1)
+
+        let todoItems: [WidgetTodoItem] = activeTodos
+            .compactMap { item -> WidgetTodoItem? in
+                guard let id = item.id else { return nil }
+                let dueInfo = Self.widgetDueLabel(for: item.dueDate, now: now, calendar: cal, formatter: targetDateFormatter)
+                return WidgetTodoItem(
+                    id: String(id),
+                    title: item.text,
+                    dueLabel: dueInfo.label,
+                    isOverdue: dueInfo.isOverdue,
+                    isCompleted: item.isCompleted
+                )
+            }
+            .prefix(12)
+            .map { $0 }
+
+        let snapshot = WidgetScheduleSnapshot(
+            todayDateText: todayDateText,
+            lunarText: lunarText,
+            countdowns: countdownItems,
+            todos: todoItems,
+            pendingCount: activeTodos.filter { !$0.isCompleted }.count,
+            updatedAt: now
+        )
+        publishSchedule(snapshot, immediate: immediate)
+    }
+
+    private static func widgetDueLabel(
+        for dueDate: Date?,
+        now: Date,
+        calendar: Calendar,
+        formatter: DateFormatter
+    ) -> (label: String?, isOverdue: Bool) {
+        guard let dueDate else { return (nil, false) }
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfDue = calendar.startOfDay(for: dueDate)
+        if startOfDue < startOfToday {
+            return (L10n.tr("已逾期"), true)
+        }
+        if calendar.isDateInToday(dueDate) {
+            return (L10n.tr("今天"), dueDate < now)
+        }
+        if calendar.isDateInTomorrow(dueDate) {
+            return (L10n.tr("明天"), false)
+        }
+        return (formatter.string(from: dueDate), false)
+    }
+
+    /// 监听桌面小组件通过 AppIntent 写入的待办勾选队列并交由主应用安全落库。
+    func startObservingWidgetTodoActions(onToggle: @escaping @MainActor (String) async -> Void) {
+        if let existing = widgetActionObserver {
+            DistributedNotificationCenter.default().removeObserver(existing)
+        }
+        widgetActionObserver = DistributedNotificationCenter.default().addObserver(
+            forName: WidgetSnapshotStore.todoActionDistributedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.consumePendingWidgetTodoActions(onToggle: onToggle)
+            }
+        }
+        Task { @MainActor [weak self] in
+            await self?.consumePendingWidgetTodoActions(onToggle: onToggle)
+        }
+    }
+
+    func consumePendingWidgetTodoActions(onToggle: @escaping @MainActor (String) async -> Void) async {
+        let actions = WidgetSnapshotStore.drainPendingTodoActions()
+        for action in actions {
+            await onToggle(action.todoID)
+        }
+    }
+
+    private func requestScheduleReloadIfNeeded() {
+        guard lastScheduleSignature != reloadedScheduleSignature else { return }
+        let delay = Self.reloadDelay(since: lastScheduleReloadAt)
+        guard delay > 0 else {
+            performScheduleReload()
+            return
+        }
+        guard scheduleReloadTask == nil else { return }
+        scheduleReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.scheduleReloadTask = nil
+            guard self.lastScheduleSignature != self.reloadedScheduleSignature else { return }
+            self.performScheduleReload()
+        }
+    }
+
+    private func performScheduleReload() {
+        lastScheduleReloadAt = Date()
+        reloadedScheduleSignature = lastScheduleSignature
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.scheduleKind)
     }
 
     private func requestBatteryReloadIfNeeded() {

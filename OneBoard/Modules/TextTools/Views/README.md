@@ -11,5 +11,6 @@
 - [CryptoKeyRecordsView.swift](CryptoKeyRecordsView.swift) — 已保存密钥记录列表，可选用或删除。
 - [JWTOptionsView.swift](JWTOptionsView.swift) — JWT 模式切换、签名/验签算法选择，以及密钥格式和密钥输入。
 - [SecretKeyField.swift](SecretKeyField.swift) — 固定边界的原生密钥输入框，处理显隐切换与编辑结束，避免共享 field editor 残留。
+- [DeveloperToolsWorkbenchView.swift](DeveloperToolsWorkbenchView.swift) — 模块六新增 6 项本地开发工具（Diff、正则、Cron、UUID/ULID、二维码生成与扫码）的专属 SwiftUI 工作区。
 
 [返回 TextTools](../README.md) · [工程结构](../../README.md)

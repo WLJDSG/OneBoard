@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct InlineToolResult: Equatable, Sendable {
@@ -9,7 +10,7 @@ struct InlineToolResult: Equatable, Sendable {
     let colorHex: UInt32
 }
 
-/// 命令面板内联即时工具：递归下降算术计算器、时间戳互转、UUID、Base64/URL、JWT 解析。
+/// 命令面板内联即时工具：算术计算器、时间戳、UUID/ULID、Base64/URL、MD5/SHA256、Cron 解析、HEX 颜色、JWT 解析。
 enum InlineToolEvaluator {
     static func evaluate(_ rawQuery: String, now: Date = Date(), timeZone: TimeZone = .current) -> [InlineToolResult] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,9 +35,38 @@ enum InlineToolEvaluator {
                 symbol: "key.fill",
                 colorHex: 0x7C3AED
             ))
+        } else if lower == "uuid7" || lower == "uuidv7" {
+            let value = IdentifierGeneratorService.makeUUIDv7(date: now)
+            results.append(InlineToolResult(
+                id: "inline.uuid7",
+                title: value,
+                subtitle: L10n.tr("时间有序 UUID v7 · 回车复制"),
+                copyValue: value,
+                symbol: "number.square.fill",
+                colorHex: 0x0D9488
+            ))
+        } else if lower == "ulid" {
+            let value = IdentifierGeneratorService.makeULID(date: now)
+            results.append(InlineToolResult(
+                id: "inline.ulid",
+                title: value,
+                subtitle: L10n.tr("时间有序 ULID · 回车复制"),
+                copyValue: value,
+                symbol: "number.square.fill",
+                colorHex: 0x0D9488
+            ))
         }
         if let encoded = evaluateCodingPrefix(trimmed, lower: lower) {
             results.append(encoded)
+        }
+        if let hashed = evaluateHashPrefix(trimmed, lower: lower) {
+            results.append(hashed)
+        }
+        if let cron = evaluateCronPrefix(trimmed, lower: lower, now: now, timeZone: timeZone) {
+            results.append(cron)
+        }
+        if let color = evaluateColorIfApplicable(trimmed, lower: lower) {
+            results.append(color)
         }
         if let jwt = evaluateJWTIfApplicable(trimmed, timeZone: timeZone) {
             results.append(jwt)
@@ -266,8 +296,9 @@ enum InlineToolEvaluator {
     // MARK: - Base64 / URL 编解码
 
     private static func evaluateCodingPrefix(_ trimmed: String, lower: String) -> InlineToolResult? {
-        if lower.hasPrefix("b64 ") {
-            let payload = String(trimmed.dropFirst(4))
+        if lower.hasPrefix("b64 ") || lower.hasPrefix("base64 ") {
+            let dropCount = lower.hasPrefix("base64 ") ? 7 : 4
+            let payload = String(trimmed.dropFirst(dropCount))
             guard !payload.isEmpty, let data = payload.data(using: .utf8) else { return nil }
             let encoded = data.base64EncodedString()
             return InlineToolResult(
@@ -279,8 +310,9 @@ enum InlineToolEvaluator {
                 colorHex: 0x4F46E5
             )
         }
-        if lower.hasPrefix("b64d ") {
-            let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if lower.hasPrefix("b64d ") || lower.hasPrefix("base64d ") {
+            let dropCount = lower.hasPrefix("base64d ") ? 8 : 5
+            let payload = String(trimmed.dropFirst(dropCount)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !payload.isEmpty,
                   let data = Data(base64Encoded: normalizeBase64(payload)),
                   let decoded = String(data: data, encoding: .utf8) else { return nil }
@@ -361,6 +393,90 @@ enum InlineToolEvaluator {
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         return Data(base64Encoded: normalizeBase64(replaced))
+    }
+
+    private static func evaluateHashPrefix(_ trimmed: String, lower: String) -> InlineToolResult? {
+        if lower.hasPrefix("md5 ") {
+            let payload = String(trimmed.dropFirst(4))
+            guard !payload.isEmpty else { return nil }
+            let digest = Insecure.MD5.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+            return InlineToolResult(
+                id: "inline.md5",
+                title: digest,
+                subtitle: L10n.tr("MD5 哈希（32 位小写）· 回车复制"),
+                copyValue: digest,
+                symbol: "number.circle.fill",
+                colorHex: 0x6366F1
+            )
+        }
+        if lower.hasPrefix("sha256 ") {
+            let payload = String(trimmed.dropFirst(7))
+            guard !payload.isEmpty else { return nil }
+            let digest = SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+            return InlineToolResult(
+                id: "inline.sha256",
+                title: digest,
+                subtitle: L10n.tr("SHA-256 哈希 · 回车复制"),
+                copyValue: digest,
+                symbol: "shield.lefthalf.filled",
+                colorHex: 0x4F46E5
+            )
+        }
+        return nil
+    }
+
+    private static func evaluateCronPrefix(
+        _ trimmed: String,
+        lower: String,
+        now: Date,
+        timeZone: TimeZone
+    ) -> InlineToolResult? {
+        guard lower.hasPrefix("cron ") else { return nil }
+        let expr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expr.isEmpty, let parsed = try? CronParserService.parse(expr, from: now, count: 1, timeZone: timeZone) else {
+            return nil
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let nextText = parsed.nextRuns.first.map { formatter.string(from: $0) } ?? "-"
+        return InlineToolResult(
+            id: "inline.cron",
+            title: parsed.summary,
+            subtitle: L10n.format("下次触发：%@ · 回车复制", nextText),
+            copyValue: "\(parsed.summary)（下次：\(nextText)）",
+            symbol: "clock.arrow.2.circlepath",
+            colorHex: 0xD97706
+        )
+    }
+
+    private static func evaluateColorIfApplicable(_ trimmed: String, lower: String) -> InlineToolResult? {
+        let hexCandidate: String
+        if lower.hasPrefix("color ") {
+            hexCandidate = String(trimmed.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if trimmed.hasPrefix("#") && (trimmed.count == 7 || trimmed.count == 4) {
+            hexCandidate = trimmed
+        } else {
+            return nil
+        }
+        var raw = hexCandidate.hasPrefix("#") ? String(hexCandidate.dropFirst()) : hexCandidate
+        if raw.count == 3 {
+            raw = raw.map { "\($0)\($0)" }.joined()
+        }
+        guard raw.count == 6, let value = UInt32(raw, radix: 16) else { return nil }
+        let r = (value >> 16) & 0xFF
+        let g = (value >> 8) & 0xFF
+        let b = value & 0xFF
+        let rgb = "rgb(\(r), \(g), \(b))"
+        return InlineToolResult(
+            id: "inline.color",
+            title: "#\(raw.uppercased())  →  \(rgb)",
+            subtitle: L10n.tr("颜色值转换 · 回车复制 RGB"),
+            copyValue: rgb,
+            symbol: "paintpalette.fill",
+            colorHex: value
+        )
     }
 
     private static func normalizeBase64(_ input: String) -> String {

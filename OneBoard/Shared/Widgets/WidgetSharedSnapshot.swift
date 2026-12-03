@@ -64,10 +64,54 @@ struct WidgetQuotaSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+struct WidgetCountdownItem: Codable, Equatable, Sendable, Identifiable {
+    let id: String
+    let title: String
+    let daysRemaining: Int
+    let targetDateText: String
+}
+
+struct WidgetTodoItem: Codable, Equatable, Sendable, Identifiable {
+    let id: String
+    let title: String
+    let dueLabel: String?
+    let isOverdue: Bool
+    let isCompleted: Bool
+}
+
+struct WidgetScheduleSnapshot: Codable, Equatable, Sendable {
+    let todayDateText: String
+    let lunarText: String
+    let countdowns: [WidgetCountdownItem]
+    let todos: [WidgetTodoItem]
+    let pendingCount: Int
+    let updatedAt: Date
+
+    /// 忽略 `updatedAt`，用于判断是否需要请求 WidgetKit 重载。
+    var displaySignature: String {
+        let countdownPart = countdowns.map {
+            [$0.id, $0.title, String($0.daysRemaining), $0.targetDateText].joined(separator: "\u{1F}")
+        }.joined(separator: "\u{1E}")
+        let todoPart = todos.map {
+            [$0.id, $0.title, $0.dueLabel ?? "", $0.isOverdue ? "1" : "0", $0.isCompleted ? "1" : "0"]
+                .joined(separator: "\u{1F}")
+        }.joined(separator: "\u{1E}")
+        return [todayDateText, lunarText, String(pendingCount), countdownPart, todoPart].joined(separator: "\u{1D}")
+    }
+}
+
+struct WidgetTodoPendingAction: Codable, Equatable, Sendable {
+    let todoID: String
+    let requestedAt: Date
+}
+
 enum WidgetSnapshotStore {
     static let appGroupID = "2P7R7KYFWG.com.oneboard.mac.widgets"
     static let batteryFileName = "widget_battery_snapshot.json"
     static let quotaFileName = "widget_quota_snapshot.json"
+    static let scheduleFileName = "widget_schedule_snapshot.json"
+    static let todoPendingActionsFileName = "widget_todo_pending_actions.json"
+    static let todoActionDistributedNotification = Notification.Name("com.oneboard.mac.widget.todoActionPending")
 
     private static var containerDirectory: URL {
         if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
@@ -94,6 +138,54 @@ enum WidgetSnapshotStore {
 
     static func loadQuota() -> WidgetQuotaSnapshot? {
         load(WidgetQuotaSnapshot.self, fileName: quotaFileName)
+    }
+
+    static func saveSchedule(_ snapshot: WidgetScheduleSnapshot) {
+        save(snapshot, fileName: scheduleFileName)
+    }
+
+    static func loadSchedule() -> WidgetScheduleSnapshot? {
+        load(WidgetScheduleSnapshot.self, fileName: scheduleFileName)
+    }
+
+    /// Widget Extension 不直接写主应用 SQLite，只写入 App Group 待处理队列并乐观更新快照。
+    static func appendPendingTodoToggle(todoID: String) {
+        var queue = load([WidgetTodoPendingAction].self, fileName: todoPendingActionsFileName) ?? []
+        queue.append(WidgetTodoPendingAction(todoID: todoID, requestedAt: Date()))
+        save(queue, fileName: todoPendingActionsFileName)
+        applyOptimisticTodoToggle(todoID: todoID)
+    }
+
+    /// 供主应用一次性取出并清空 Widget 待处理勾选队列。
+    static func drainPendingTodoActions() -> [WidgetTodoPendingAction] {
+        let queue = load([WidgetTodoPendingAction].self, fileName: todoPendingActionsFileName) ?? []
+        guard !queue.isEmpty else { return [] }
+        save([WidgetTodoPendingAction](), fileName: todoPendingActionsFileName)
+        return queue
+    }
+
+    /// 在 Widget 侧点击勾选后立即乐观更新本地快照，保证零延迟视觉反馈。
+    static func applyOptimisticTodoToggle(todoID: String) {
+        guard let current = loadSchedule() else { return }
+        let updatedTodos = current.todos.map { item -> WidgetTodoItem in
+            guard item.id == todoID else { return item }
+            return WidgetTodoItem(
+                id: item.id,
+                title: item.title,
+                dueLabel: item.dueLabel,
+                isOverdue: item.isOverdue,
+                isCompleted: !item.isCompleted
+            )
+        }
+        let pendingCount = updatedTodos.filter { !$0.isCompleted }.count
+        saveSchedule(WidgetScheduleSnapshot(
+            todayDateText: current.todayDateText,
+            lunarText: current.lunarText,
+            countdowns: current.countdowns,
+            todos: updatedTodos,
+            pendingCount: pendingCount,
+            updatedAt: Date()
+        ))
     }
 
     private static func save<T: Encodable>(_ value: T, fileName: String) {

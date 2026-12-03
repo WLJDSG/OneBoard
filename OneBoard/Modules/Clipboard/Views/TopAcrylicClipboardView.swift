@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 private final class TopClipboardDockPanel: NSPanel {
@@ -19,7 +20,71 @@ enum TopClipboardFilter: String, CaseIterable {
 final class TopAcrylicClipboardState: ObservableObject {
     @Published var filter: TopClipboardFilter = .all
     @Published var selectedIndex: Int = 0
+    @Published var scrollRequestToken: Int = 0
+    @Published var isWheelScrolling: Bool = false
     @Published var quickLookEntry: ClipboardEntry?
+
+    func selectByMouse(_ index: Int) {
+        selectedIndex = index
+    }
+
+    func selectByKeyboard(_ index: Int) {
+        selectedIndex = index
+        scrollRequestToken &+= 1
+    }
+
+    func resetSelectionToStart() {
+        selectedIndex = 0
+        scrollRequestToken &+= 1
+    }
+}
+
+@MainActor
+enum TopClipboardMetadataCache {
+    private static var appNameCache: [String: String] = [:]
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+
+    static func appDisplayName(for bundleId: String?) -> String {
+        guard let bundleId, !bundleId.isEmpty else { return "系统" }
+        if let cached = appNameCache[bundleId] {
+            return cached
+        }
+        let resolved: String
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            resolved = url.deletingPathExtension().lastPathComponent
+        } else {
+            resolved = bundleId.components(separatedBy: ".").last ?? bundleId
+        }
+        appNameCache[bundleId] = resolved
+        return resolved
+    }
+
+    static func relativeTime(for date: Date, relativeTo now: Date = Date()) -> String {
+        relativeDateFormatter.localizedString(for: date, relativeTo: now)
+    }
+
+    static func cardPreviewText(for entry: ClipboardEntry, maxCharacters: Int = 240) -> String {
+        let source = entry.plainText ?? entry.previewText
+        guard source.count > maxCharacters else { return source }
+        return String(source.prefix(maxCharacters))
+    }
+}
+
+struct TopClipboardDisplayItem: Identifiable {
+    let stableID: Int64
+    let index: Int
+    let entry: ClipboardEntry
+    let metrics: (cordLength: CGFloat, tiltDegrees: Double)
+    let appDisplayName: String
+    let relativeTimeText: String
+    let cardPreviewText: String
+
+    var id: Int64 { stableID }
 }
 
 @MainActor
@@ -29,7 +94,7 @@ final class TopAcrylicClipboardWindowManager {
     private var panel: NSPanel?
     private var quickLookPanel: NSPanel?
     private var localKeyMonitor: Any?
-    private var localWheelMonitor: Any?
+    private var localWheelMonitor: HorizontalWheelScrollMonitor?
     private let viewModel = ClipboardListViewModel()
     private let state = TopAcrylicClipboardState()
     private var onCloseCallback: (() -> Void)?
@@ -47,7 +112,7 @@ final class TopAcrylicClipboardWindowManager {
                 let rawData = entry.data
                 let entryID = entry.id
                 let img = await Task.detached(priority: .utility) {
-                    NSImage(data: rawData)?.resized(maxSize: NSSize(width: 420, height: 160))
+                    TopClipboardImageCache.decodeThumbnail(from: rawData)
                 }.value
                 if let img { TopClipboardImageCache.shared.store(img, for: entryID) }
             }
@@ -64,7 +129,8 @@ final class TopAcrylicClipboardWindowManager {
 
         let vm = self.viewModel
         state.filter = .all
-        state.selectedIndex = 0
+        state.resetSelectionToStart()
+        state.isWheelScrolling = false
         state.quickLookEntry = nil
         Task { await vm.loadEntries() }
 
@@ -154,9 +220,10 @@ final class TopAcrylicClipboardWindowManager {
             self.localKeyMonitor = nil
         }
         if let localWheelMonitor {
-            NSEvent.removeMonitor(localWheelMonitor)
+            localWheelMonitor.invalidate()
             self.localWheelMonitor = nil
         }
+        state.isWheelScrolling = false
         if notify {
             let cb = onCloseCallback
             onCloseCallback = nil
@@ -167,7 +234,9 @@ final class TopAcrylicClipboardWindowManager {
     }
 
     private func installMonitors(for panel: NSPanel, viewModel: ClipboardListViewModel) {
-        localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel)
+        localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel) { [weak self] active in
+            self?.state.isWheelScrolling = active
+        }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel || event.window === self.quickLookPanel else {
                 return event
@@ -188,12 +257,14 @@ final class TopAcrylicClipboardWindowManager {
                 return nil
             case 123 where !isEditingSearch: // Left arrow
                 if !filtered.isEmpty {
-                    self.state.selectedIndex = max(0, self.state.selectedIndex - 1)
+                    self.localWheelMonitor?.cancelAnimation()
+                    self.state.selectByKeyboard(max(0, self.state.selectedIndex - 1))
                 }
                 return nil
             case 124 where !isEditingSearch: // Right arrow
                 if !filtered.isEmpty {
-                    self.state.selectedIndex = min(filtered.count - 1, self.state.selectedIndex + 1)
+                    self.localWheelMonitor?.cancelAnimation()
+                    self.state.selectByKeyboard(min(filtered.count - 1, self.state.selectedIndex + 1))
                 }
                 return nil
             case 36: // Enter
@@ -217,15 +288,80 @@ final class TopAcrylicClipboardWindowManager {
         }
     }
 
+    nonisolated static func imagePixelSize(from data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData,
+            [kCGImageSourceShouldCache: false] as CFDictionary
+        ),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+              let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+              width > 0, height > 0 else {
+            return nil
+        }
+        let orientation = (props[kCGImagePropertyOrientation] as? UInt32) ?? 1
+        if orientation >= 5 && orientation <= 8 {
+            return CGSize(width: height, height: width)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    static func quickLookPanelSize(
+        for entry: ClipboardEntry,
+        imagePixelSize: CGSize?,
+        in visibleFrame: NSRect
+    ) -> NSSize {
+        if entry.isImage {
+            let maxW = min(1160, floor(visibleFrame.width * 0.78))
+            let maxH = min(820, floor(visibleFrame.height * 0.76))
+            let minW = min(680, maxW)
+            let minH = min(460, maxH)
+            let chromeW: CGFloat = 32
+            let chromeH: CGFloat = 108
+
+            if let px = imagePixelSize, px.width > 0, px.height > 0 {
+                let availW = max(200, maxW - chromeW)
+                let availH = max(200, maxH - chromeH)
+                let scale = min(availW / px.width, availH / px.height)
+                let fittedW = ceil(px.width * min(scale, 1.0)) + chromeW
+                let fittedH = ceil(px.height * min(scale, 1.0)) + chromeH
+                let finalW = min(maxW, max(minW, fittedW))
+                let finalH = min(maxH, max(minH, fittedH))
+                return NSSize(width: finalW, height: finalH)
+            }
+            return NSSize(width: min(920, maxW), height: min(640, maxH))
+        }
+
+        let width = min(780, max(560, floor(visibleFrame.width * 0.62)))
+        let height = min(560, max(400, floor(visibleFrame.height * 0.66)))
+        return NSSize(
+            width: min(width, max(320, visibleFrame.width - 32)),
+            height: min(height, max(280, visibleFrame.height - 32))
+        )
+    }
+
     private func toggleQuickLook(for entry: ClipboardEntry) {
         if quickLookPanel?.isVisible == true {
+            if state.quickLookEntry?.id == entry.id {
+                closeQuickLook()
+                return
+            }
             closeQuickLook()
-            return
         }
         state.quickLookEntry = entry
 
+        let screen = panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let pixelSize = entry.isImage ? Self.imagePixelSize(from: entry.data) : nil
+        let size = Self.quickLookPanelSize(for: entry, imagePixelSize: pixelSize, in: visible)
+
+        let originX = visible.midX - size.width / 2
+        let idealY = visible.midY - size.height / 2
+        let originY = min(max(visible.minY + 12, idealY), visible.maxY - size.height - 12)
+        let frame = NSRect(x: originX, y: originY, width: size.width, height: size.height)
+
         let qlPanel = TopClipboardDockPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
+            contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -235,10 +371,10 @@ final class TopAcrylicClipboardWindowManager {
         qlPanel.backgroundColor = .clear
         qlPanel.isOpaque = false
         qlPanel.hasShadow = true
-        qlPanel.center()
         qlPanel.contentView = NSHostingView(
             rootView: TopClipboardQuickLookView(
                 entry: entry,
+                pixelSize: pixelSize,
                 onPaste: { [weak self] in
                     self?.viewModel.selectAndPaste(entry)
                     self?.close(notify: true)
@@ -267,9 +403,29 @@ struct TopAcrylicClipboardView: View {
     let onClose: () -> Void
 
     @State private var confirmClear = false
+    @State private var displayItems: [TopClipboardDisplayItem] = []
 
     private var filteredEntries: [ClipboardEntry] {
         Self.filteredEntries(from: viewModel.entries, filter: state.filter)
+    }
+
+    private func rebuildDisplayItems(from entries: [ClipboardEntry]? = nil) {
+        let source = entries ?? viewModel.entries
+        let filtered = Self.filteredEntries(from: source, filter: state.filter)
+        let now = Date()
+        displayItems = filtered.enumerated().map { index, entry in
+            let stableID = entry.id ?? Int64(-index - 1)
+            let seed = "\(stableID)-\(entry.createdAt.timeIntervalSince1970)-\(entry.previewText.prefix(16))"
+            return TopClipboardDisplayItem(
+                stableID: stableID,
+                index: index,
+                entry: entry,
+                metrics: Self.organicHangingMetrics(seed: seed),
+                appDisplayName: TopClipboardMetadataCache.appDisplayName(for: entry.sourceAppBundleId),
+                relativeTimeText: TopClipboardMetadataCache.relativeTime(for: entry.createdAt, relativeTo: now),
+                cardPreviewText: TopClipboardMetadataCache.cardPreviewText(for: entry)
+            )
+        }
     }
 
     static func isLinkEntry(_ entry: ClipboardEntry) -> Bool {
@@ -320,15 +476,43 @@ struct TopAcrylicClipboardView: View {
             controlCapsule
                 .padding(.leading, 8)
 
-            if filteredEntries.isEmpty {
+            if displayItems.isEmpty {
                 emptyPill
                     .padding(.leading, 8)
                 Spacer(minLength: 0)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        ZStack(alignment: .topLeading) {
-                            RopeCurveShape(nodeCount: filteredEntries.count, nodeWidth: 216, spacing: 16)
+                        LazyHStack(alignment: .top, spacing: 16) {
+                            ForEach(displayItems) { item in
+                                RopeClipboardNode(
+                                    item: item,
+                                    isSelected: item.index == state.selectedIndex,
+                                    isWheelScrolling: state.isWheelScrolling,
+                                    onSelect: {
+                                        state.selectByMouse(item.index)
+                                    },
+                                    onSelectAndPaste: {
+                                        state.selectByMouse(item.index)
+                                        onPaste(item.entry)
+                                    },
+                                    onTogglePin: {
+                                        Task { await viewModel.togglePin(item.entry) }
+                                    },
+                                    onQuickLook: {
+                                        state.selectByMouse(item.index)
+                                        onQuickLook(item.entry)
+                                    },
+                                    onDelete: {
+                                        Task { await viewModel.delete(item.entry) }
+                                    }
+                                )
+                                .id(item.stableID)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .background(alignment: .topLeading) {
+                            RopeCurveShape(nodeCount: displayItems.count, nodeWidth: 216, spacing: 16)
                                 .stroke(
                                     LinearGradient(
                                         colors: [
@@ -341,48 +525,24 @@ struct TopAcrylicClipboardView: View {
                                     ),
                                     style: StrokeStyle(lineWidth: 2, lineCap: .round)
                                 )
-                                .frame(height: 30)
+                                .frame(
+                                    width: max(1, CGFloat(max(1, displayItems.count)) * (216 + 16) + 28),
+                                    height: 30
+                                )
                                 .padding(.top, 8)
-
-                            HStack(alignment: .top, spacing: 16) {
-                                ForEach(Array(filteredEntries.enumerated()), id: \.offset) { index, entry in
-                                    let seed = "\(entry.id ?? Int64(index))-\(entry.createdAt.timeIntervalSince1970)-\(entry.previewText.prefix(16))"
-                                    let metrics = Self.organicHangingMetrics(seed: seed)
-                                    RopeClipboardNode(
-                                        entry: entry,
-                                        metrics: metrics,
-                                        isSelected: index == state.selectedIndex,
-                                        onSelect: {
-                                            state.selectedIndex = index
-                                        },
-                                        onSelectAndPaste: {
-                                            state.selectedIndex = index
-                                            onPaste(entry)
-                                        },
-                                        onTogglePin: {
-                                            Task { await viewModel.togglePin(entry) }
-                                        },
-                                        onQuickLook: {
-                                            state.selectedIndex = index
-                                            onQuickLook(entry)
-                                        },
-                                        onDelete: {
-                                            Task { await viewModel.delete(entry) }
-                                        }
-                                    )
-                                    .id(index)
-                                }
-                            }
-                            .padding(.horizontal, 14)
+                                .allowsHitTesting(false)
                         }
                         .background(Color.black.opacity(0.001))
                         .contentShape(Rectangle())
                         .padding(.vertical, 2)
                     }
                     .scrollIndicators(.hidden)
-                    .onChange(of: state.selectedIndex) { _, next in
+                    .onChange(of: state.scrollRequestToken) { _, _ in
+                        guard !displayItems.isEmpty else { return }
+                        let safeIndex = min(max(0, state.selectedIndex), displayItems.count - 1)
+                        let targetID = displayItems[safeIndex].stableID
                         withAnimation(.easeOut(duration: 0.16)) {
-                            proxy.scrollTo(next, anchor: .center)
+                            proxy.scrollTo(targetID, anchor: .center)
                         }
                     }
                 }
@@ -390,12 +550,19 @@ struct TopAcrylicClipboardView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.clear)
+        .onAppear {
+            rebuildDisplayItems()
+        }
+        .onReceive(viewModel.$entries) { entries in
+            rebuildDisplayItems(from: entries)
+        }
         .onChange(of: viewModel.searchText) { _, _ in
-            state.selectedIndex = 0
+            state.resetSelectionToStart()
             Task { await viewModel.performSearch() }
         }
         .onChange(of: state.filter) { _, _ in
-            state.selectedIndex = 0
+            state.resetSelectionToStart()
+            rebuildDisplayItems()
         }
     }
 
@@ -552,22 +719,48 @@ private struct RopeCurveShape: Shape {
 
 private final class TopClipboardImageCache {
     static let shared = TopClipboardImageCache()
-    private let cache = NSCache<NSNumber, NSImage>()
-    private init() { cache.countLimit = 80 }
+    private let cache: NSCache<NSNumber, NSImage> = {
+        let cache = NSCache<NSNumber, NSImage>()
+        cache.countLimit = 80
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+    private init() {}
+
     func image(for id: Int64?) -> NSImage? {
         guard let id else { return nil }
         return cache.object(forKey: NSNumber(value: id))
     }
+
     func store(_ image: NSImage, for id: Int64?) {
         guard let id else { return }
-        cache.setObject(image, forKey: NSNumber(value: id))
+        let cost = max(1, Int(image.size.width * image.size.height * 4))
+        cache.setObject(image, forKey: NSNumber(value: id), cost: cost)
+    }
+
+    nonisolated static func decodeThumbnail(from data: Data, maxPixelSize: Int = 420) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData,
+            [kCGImageSourceShouldCache: false] as CFDictionary
+        ) else {
+            return nil
+        }
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 }
 
 private struct RopeClipboardNode: View {
-    let entry: ClipboardEntry
-    let metrics: (cordLength: CGFloat, tiltDegrees: Double)
+    let item: TopClipboardDisplayItem
     let isSelected: Bool
+    let isWheelScrolling: Bool
     let onSelect: () -> Void
     let onSelectAndPaste: () -> Void
     let onTogglePin: () -> Void
@@ -578,20 +771,7 @@ private struct RopeClipboardNode: View {
     @State private var decodedThumbnail: NSImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var relativeTimeText: String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: entry.createdAt, relativeTo: Date())
-    }
-
-    private var appDisplayName: String {
-        guard let bundleId = entry.sourceAppBundleId, !bundleId.isEmpty else { return "系统" }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
-            return url.deletingPathExtension().lastPathComponent
-        }
-        return bundleId.components(separatedBy: ".").last ?? bundleId
-    }
+    private var entry: ClipboardEntry { item.entry }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -609,9 +789,9 @@ private struct RopeClipboardNode: View {
                         endPoint: .bottom
                     )
                 )
-                .frame(width: 1.5, height: metrics.cordLength)
+                .frame(width: 1.5, height: item.metrics.cordLength)
 
-            Text(relativeTimeText)
+            Text(item.relativeTimeText)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
@@ -620,26 +800,38 @@ private struct RopeClipboardNode: View {
                 .padding(.bottom, 4)
 
             cardView
-                .rotationEffect(.degrees((hovered || isSelected) ? 0 : metrics.tiltDegrees), anchor: .top)
+                .rotationEffect(.degrees((hovered || isSelected) ? 0 : item.metrics.tiltDegrees), anchor: .top)
                 .offset(y: hovered ? 2 : 0)
         }
         .frame(width: 216, alignment: .top)
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
-        .task(id: entry.id) {
-            guard entry.isImage else { return }
+        .onHover { hovering in
+            if !isWheelScrolling || !hovering {
+                hovered = hovering
+            }
+        }
+        .onChange(of: isWheelScrolling) { _, scrolling in
+            if scrolling && hovered {
+                hovered = false
+            }
+        }
+        .animation(reduceMotion || isWheelScrolling ? nil : .easeOut(duration: 0.16), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+        .task(id: item.stableID) {
+            guard entry.isImage else {
+                decodedThumbnail = nil
+                return
+            }
             if let cached = TopClipboardImageCache.shared.image(for: entry.id) {
                 decodedThumbnail = cached
                 return
             }
             let rawData = entry.data
             let entryID = entry.id
-            let img = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-                guard let full = NSImage(data: rawData) else { return nil }
-                return full.resized(maxSize: NSSize(width: 420, height: 160))
+            let img = await Task.detached(priority: .userInitiated) {
+                TopClipboardImageCache.decodeThumbnail(from: rawData)
             }.value
+            guard !Task.isCancelled else { return }
             if let img {
                 TopClipboardImageCache.shared.store(img, for: entryID)
                 decodedThumbnail = img
@@ -650,7 +842,7 @@ private struct RopeClipboardNode: View {
     private var cardView: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(appDisplayName)
+                Text(item.appDisplayName)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -697,23 +889,52 @@ private struct RopeClipboardNode: View {
                             .frame(width: 196, height: 70)
                     }
                 } else {
-                    Text(entry.plainText ?? entry.previewText)
+                    Text(item.cardPreviewText)
                         .font(.system(size: 12))
                         .foregroundStyle(.primary.opacity(0.92))
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
 
-                HStack {
+                HStack(spacing: 6) {
                     Text(entry.contentTypeEnum?.displayName ?? "文本")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
+                    if entry.isImage, !(entry.ocrText ?? "").isEmpty {
+                        Text("OCR")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(FeaturePalette.accent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(FeaturePalette.accent.opacity(0.14), in: Capsule())
+                    }
                     Spacer()
+                    if entry.isImage {
+                        Button {
+                            ClipboardImageQuickActions.copyOCRText(for: entry)
+                        } label: {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("复制图中文字"))
+
+                        Button {
+                            ClipboardImageQuickActions.explainErrorWithAI(for: entry)
+                        } label: {
+                            Image(systemName: "wand.and.stars")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("AI 解释报错"))
+                    }
                 }
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onSelectAndPaste)
-            .onTapGesture(count: 1, perform: onSelect)
+            .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
         }
         .padding(10)
         .frame(width: 216, height: 142)
@@ -736,15 +957,79 @@ private struct RopeClipboardNode: View {
 
 private struct TopClipboardQuickLookView: View {
     let entry: ClipboardEntry
+    let pixelSize: CGSize?
     let onPaste: () -> Void
     let onClose: () -> Void
 
+    @State private var decodedImage: NSImage?
+    @State private var actualSizeMode = false
+    @State private var copiedOCRText = false
+
+    private var actualImageDisplaySize: CGSize {
+        if let pixelSize, pixelSize.width > 0, pixelSize.height > 0 {
+            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+            return CGSize(
+                width: max(1, pixelSize.width / scale),
+                height: max(1, pixelSize.height / scale)
+            )
+        }
+        if let decodedImage, decodedImage.size.width > 0, decodedImage.size.height > 0 {
+            return decodedImage.size
+        }
+        return CGSize(width: 480, height: 320)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
                 Text(L10n.tr("剪贴板速览"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
+                if entry.isImage, let pixelSize, pixelSize.width > 0, pixelSize.height > 0 {
+                    Text("\(Int(pixelSize.width)) × \(Int(pixelSize.height))")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                }
                 Spacer()
+                if entry.isImage {
+                    Button {
+                        ClipboardImageQuickActions.copyOCRText(for: entry)
+                        copiedOCRText = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedOCRText = false }
+                    } label: {
+                        Text(copiedOCRText ? L10n.tr("已复制") : L10n.tr("复制文字"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        ClipboardImageQuickActions.explainErrorWithAI(for: entry)
+                        onClose()
+                    } label: {
+                        Text(L10n.tr("AI 解释报错"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        actualSizeMode.toggle()
+                    } label: {
+                        Text(actualSizeMode ? L10n.tr("适应窗口") : L10n.tr("1:1 原图"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
@@ -754,16 +1039,36 @@ private struct TopClipboardQuickLookView: View {
                 .buttonStyle(.plain)
             }
 
-            if entry.isImage, let img = entry.nsImage {
-                Image(nsImage: img)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if entry.isImage {
+                if let img = decodedImage ?? TopClipboardImageCache.shared.image(for: entry.id) {
+                    if actualSizeMode {
+                        let size = actualImageDisplaySize
+                        ScrollView([.horizontal, .vertical]) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .frame(width: size.width, height: size.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onTapGesture(count: 2) { actualSizeMode.toggle() }
+                    } else {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .onTapGesture(count: 2) { actualSizeMode.toggle() }
+                    }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 ScrollView {
                     Text(entry.plainText ?? entry.previewText)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
+                        .lineSpacing(3)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -778,7 +1083,7 @@ private struct TopClipboardQuickLookView: View {
             }
         }
         .padding(16)
-        .frame(width: 520, height: 340)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             AcrylicVisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
                 .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.45))
@@ -788,5 +1093,17 @@ private struct TopClipboardQuickLookView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)
         )
+        .task(id: entry.id) {
+            guard entry.isImage else {
+                decodedImage = nil
+                return
+            }
+            let rawData = entry.data
+            let img = await Task.detached(priority: .userInitiated) {
+                NSImage(data: rawData)
+            }.value
+            guard !Task.isCancelled else { return }
+            decodedImage = img
+        }
     }
 }

@@ -36,6 +36,13 @@ final class TodoRepository {
 
     // MARK: - 查询
 
+    func fetchByID(_ id: Int64) async throws -> TodoItem? {
+        let queue = try dbManager.queue
+        return try await queue.read { db in
+            try TodoItem.fetchOne(db, key: id)
+        }
+    }
+
     /// 获取所有未完成的待办（优先级排序 + 用户自定义排序 + 过期优先 + 时间倒序）
     func fetchActive(limit: Int? = 200) async throws -> [TodoItem] {
         let queue = try dbManager.queue

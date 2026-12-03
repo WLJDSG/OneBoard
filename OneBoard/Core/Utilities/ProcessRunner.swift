@@ -21,6 +21,7 @@ public enum ProcessRunner {
         executablePath: String,
         arguments: [String] = [],
         environment: [String: String]? = nil,
+        currentDirectoryURL: URL? = nil,
         timeout: TimeInterval = 10
     ) -> ProcessRunResult {
         let process = Process()
@@ -28,6 +29,9 @@ public enum ProcessRunner {
         process.arguments = arguments
         if let environment {
             process.environment = environment
+        }
+        if let currentDirectoryURL {
+            process.currentDirectoryURL = currentDirectoryURL
         }
 
         let stdoutPipe = Pipe()

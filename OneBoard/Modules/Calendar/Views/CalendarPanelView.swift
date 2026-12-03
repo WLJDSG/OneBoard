@@ -612,7 +612,10 @@ struct CalendarPanelView: View {
             }
         }
     }
-    private func save(_ items: [CalendarCountdown]) { countdownData = (try? JSONEncoder().encode(items)) ?? Data() }
+    private func save(_ items: [CalendarCountdown]) {
+        countdownData = (try? JSONEncoder().encode(items)) ?? Data()
+        WidgetSnapshotPublisher.shared.publishSchedule(from: todos.calendarItems, immediate: true)
+    }
 }
 
 private struct CalendarClock: View {

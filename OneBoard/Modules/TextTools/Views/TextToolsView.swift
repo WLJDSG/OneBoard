@@ -28,7 +28,7 @@ struct TextToolsView: View {
                             .buttonStyle(SettingsActionStyle())
                             .disabled(model.networkBusy)
                             .help(L10n.tr("查询公网出口 IP 与本机网络接口（VPN/代理可能影响出口归属地）"))
-                        } else if model.tool != .crypto {
+                        } else if model.tool != .crypto && !model.tool.usesDedicatedWorkbench {
                             if model.busy {
                                 ProgressView().controlSize(.small)
                                 Button(L10n.tr("取消")) { model.invalidate() }.buttonStyle(.borderless)
@@ -40,6 +40,7 @@ struct TextToolsView: View {
                         }
                     }.padding(.bottom, 2)
                     if model.tool == .ip { ipContent }
+                    else if model.tool.usesDedicatedWorkbench { DeveloperToolsWorkbenchView(tool: model.tool) }
                     else {
                         if model.tool == .crypto {
                             CryptoOptionsView(model: model).font(.system(size: 12)).controlSize(.small)
@@ -271,6 +272,12 @@ struct TextToolsView: View {
         case .json: return .cyan
         case .timestamp: return .orange
         case .crypto: return .purple
+        case .diff: return .blue
+        case .regex: return .purple
+        case .cron: return .orange
+        case .uuidUlid: return .teal
+        case .qrGen: return .indigo
+        case .qrScan: return .green
         case .ip: return .blue
         }
     }
@@ -284,6 +291,12 @@ struct TextToolsView: View {
         case .json: return "curlybraces"
         case .timestamp: return "clock"
         case .crypto: return "lock"
+        case .diff: return "arrow.left.arrow.right.square"
+        case .regex: return "textformat.abc"
+        case .cron: return "clock.arrow.2.circlepath"
+        case .uuidUlid: return "number.square"
+        case .qrGen: return "qrcode"
+        case .qrScan: return "qrcode.viewfinder"
         case .ip: return "network"
         }
     }

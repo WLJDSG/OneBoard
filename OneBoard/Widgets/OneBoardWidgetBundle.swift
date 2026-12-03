@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -6,6 +7,7 @@ struct OneBoardWidgetBundle: WidgetBundle {
     var body: some Widget {
         DeviceBatteryWidget()
         AIQuotaWidget()
+        ScheduleWidget()
     }
 }
 
@@ -577,5 +579,193 @@ private struct WidgetQuotaRing: View {
                 .foregroundStyle(.primary.opacity(0.88))
         }
         .frame(width: size, height: size)
+    }
+}
+
+// MARK: - 日程与待办交互式桌面小组件（macOS 15+ AppIntents）
+
+struct ToggleTodoFromWidgetIntent: AppIntent {
+    static let title: LocalizedStringResource = "切换待办完成状态"
+    static let description = IntentDescription("在桌面小组件中直接勾选或取消待办事项，并通知 OneBoard 主应用同步落库。")
+
+    @Parameter(title: "待办 ID")
+    var todoID: String
+
+    init() {
+        self.todoID = ""
+    }
+
+    init(todoID: String) {
+        self.todoID = todoID
+    }
+
+    func perform() async throws -> some IntentResult {
+        guard !todoID.isEmpty else { return .result() }
+        WidgetSnapshotStore.appendPendingTodoToggle(todoID: todoID)
+        DistributedNotificationCenter.default().post(
+            name: WidgetSnapshotStore.todoActionDistributedNotification,
+            object: nil
+        )
+        WidgetCenter.shared.reloadTimelines(ofKind: "OneBoardScheduleWidget")
+        return .result()
+    }
+}
+
+struct ScheduleEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetScheduleSnapshot
+}
+
+struct ScheduleProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ScheduleEntry {
+        ScheduleEntry(date: Date(), snapshot: Self.sampleSnapshot)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadSchedule() ?? Self.sampleSnapshot
+        completion(ScheduleEntry(date: Date(), snapshot: snapshot))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
+        let snapshot = WidgetSnapshotStore.loadSchedule() ?? WidgetScheduleSnapshot(
+            todayDateText: Self.todayText(),
+            lunarText: "",
+            countdowns: [],
+            todos: [],
+            pendingCount: 0,
+            updatedAt: Date()
+        )
+        let entry = ScheduleEntry(date: Date(), snapshot: snapshot)
+        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
+        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+    }
+
+    private static func todayText() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 EEEE"
+        return formatter.string(from: Date())
+    }
+
+    private static var sampleSnapshot: WidgetScheduleSnapshot {
+        WidgetScheduleSnapshot(
+            todayDateText: todayText(),
+            lunarText: "农历冬月十三",
+            countdowns: [
+                WidgetCountdownItem(id: "c1", title: "版本发布", daysRemaining: 5, targetDateText: "12/08"),
+                WidgetCountdownItem(id: "c2", title: "年度总结", daysRemaining: 28, targetDateText: "12/31")
+            ],
+            todos: [
+                WidgetTodoItem(id: "t1", title: "完成 Phase 3 桌面小组件联调", dueLabel: "今天", isOverdue: false, isCompleted: false),
+                WidgetTodoItem(id: "t2", title: "补充本地化校验", dueLabel: "今天", isOverdue: false, isCompleted: true),
+                WidgetTodoItem(id: "t3", title: "整理发布说明", dueLabel: "明天", isOverdue: false, isCompleted: false)
+            ],
+            pendingCount: 2,
+            updatedAt: Date()
+        )
+    }
+}
+
+struct ScheduleWidget: Widget {
+    let kind = "OneBoardScheduleWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ScheduleProvider()) { entry in
+            ScheduleWidgetView(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("今日日程与待办")
+        .description("查看今日农历、倒数日，并在桌面直接勾选待办事项。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+private struct ScheduleWidgetView: View {
+    let entry: ScheduleEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var todoLimit: Int {
+        switch family {
+        case .systemSmall: return 2
+        case .systemMedium: return 3
+        default: return 6
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.blue)
+                Text(entry.snapshot.todayDateText)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                if family != .systemSmall, !entry.snapshot.lunarText.isEmpty {
+                    Text(entry.snapshot.lunarText)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("待办 \(entry.snapshot.pendingCount)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            if !entry.snapshot.countdowns.isEmpty, family != .systemSmall {
+                HStack(spacing: 6) {
+                    ForEach(entry.snapshot.countdowns.prefix(family == .systemLarge ? 3 : 2)) { item in
+                        HStack(spacing: 4) {
+                            Text(item.title)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                            Text("\(item.daysRemaining)天")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.orange)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.12), in: Capsule())
+                    }
+                }
+            }
+
+            if entry.snapshot.todos.isEmpty {
+                Spacer()
+                Text("今日待办已全部完成")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                Spacer()
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(entry.snapshot.todos.prefix(todoLimit)) { todo in
+                        Button(intent: ToggleTodoFromWidgetIntent(todoID: todo.id)) {
+                            HStack(spacing: 6) {
+                                Image(systemName: todo.isCompleted ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(todo.isCompleted ? .green : (todo.isOverdue ? .red : .secondary))
+                                Text(todo.title)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .strikethrough(todo.isCompleted)
+                                    .foregroundStyle(todo.isCompleted ? .secondary : .primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if let due = todo.dueLabel, !due.isEmpty, family != .systemSmall {
+                                    Text(due)
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(todo.isOverdue && !todo.isCompleted ? .red : .secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
     }
 }

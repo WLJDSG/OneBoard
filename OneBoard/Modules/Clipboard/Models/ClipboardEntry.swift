@@ -10,6 +10,8 @@ struct ClipboardEntry: Codable, Identifiable {
     var sourceAppBundleId: String?   // 来源应用 Bundle ID
     var isPinned: Bool
     var createdAt: Date
+    var ocrText: String?             // 图片后台 OCR 识别文本缓存
+    var ocrStatus: Int               // 0=待处理/不适用, 1=已完成, 2=无文字/跳过/失败
 
     // MARK: - Computed Properties
 
@@ -17,9 +19,20 @@ struct ClipboardEntry: Codable, Identifiable {
         PasteboardTypeMapper.ContentType(rawValue: contentType)
     }
 
+    /// 供搜索与命令面板使用的统一文本（优先纯文本，图片回退 OCR 文本）
+    var searchableText: String? {
+        if let text = plainText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return text
+        }
+        if let ocr = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
+            return ocr
+        }
+        return nil
+    }
+
     /// 预览文本（截取前 100 个字符）
     var previewText: String {
-        if let text = plainText, !text.isEmpty {
+        if let text = searchableText {
             let trimmed = String(text.prefix(100)).replacingOccurrences(of: "\n", with: " ")
             return String(trimmed.prefix(100))
         }
@@ -46,7 +59,9 @@ struct ClipboardEntry: Codable, Identifiable {
         data: Data,
         sourceAppBundleId: String? = nil,
         isPinned: Bool = false,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        ocrText: String? = nil,
+        ocrStatus: Int = 0
     ) {
         self.id = id
         self.contentType = contentType
@@ -55,6 +70,8 @@ struct ClipboardEntry: Codable, Identifiable {
         self.sourceAppBundleId = sourceAppBundleId
         self.isPinned = isPinned
         self.createdAt = createdAt
+        self.ocrText = ocrText
+        self.ocrStatus = ocrStatus
     }
 }
 
@@ -71,10 +88,9 @@ extension ClipboardEntry: FetchableRecord, PersistableRecord {
         static let sourceAppBundleId = Column(CodingKeys.sourceAppBundleId)
         static let isPinned = Column(CodingKeys.isPinned)
         static let createdAt = Column(CodingKeys.createdAt)
+        static let ocrText = Column(CodingKeys.ocrText)
+        static let ocrStatus = Column(CodingKeys.ocrStatus)
     }
 
-    /// 插入后更新 FTS 索引
-    func didInsert(_ inserted: InsertionSuccess) {
-        // FTS 索引更新在 Repository 层处理
-    }
+    func didInsert(_ inserted: InsertionSuccess) {}
 }

@@ -277,6 +277,9 @@ final class ScreenRecordingOverlayController {
             cleanupWindows()
             return
         }
+        if ScreenRecordingEngine.shared.config.showKeystrokes {
+            KeystrokeOverlayMonitor.shared.startIfAuthorized()
+        }
         installClickRippleMonitor()
     }
 
@@ -314,6 +317,7 @@ final class ScreenRecordingOverlayController {
     }
 
     private func cleanupWindows() {
+        KeystrokeOverlayMonitor.shared.stop()
         RecordingAnnotationStore.shared.reset()
         overlayPanel?.close()
         overlayPanel = nil
@@ -339,6 +343,7 @@ private struct ScreenRecordingSelectionView: View {
 
     @ObservedObject private var engine = ScreenRecordingEngine.shared
     @ObservedObject private var annStore = RecordingAnnotationStore.shared
+    @ObservedObject private var keystrokeMonitor = KeystrokeOverlayMonitor.shared
     @State private var dragStart: CGPoint?
     @State private var dragCurrent: CGPoint?
     @State private var resizeStartRect: CGRect?
@@ -495,6 +500,22 @@ private struct ScreenRecordingSelectionView: View {
                         clipRect: rect,
                         store: annStore
                     )
+
+                    if engine.config.showKeystrokes && !keystrokeMonitor.badges.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(keystrokeMonitor.badges) { badge in
+                                Text(badge.displayText)
+                                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.72), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                            }
+                        }
+                        .position(x: rect.midX, y: max(rect.minY + 24, rect.maxY - 28))
+                        .allowsHitTesting(false)
+                    }
                 }
             }
         }
@@ -819,6 +840,7 @@ private struct RecordingRipplePulseView: View {
 private struct ScreenRecordingControlBarView: View {
     @ObservedObject private var engine = ScreenRecordingEngine.shared
     @ObservedObject private var annStore = RecordingAnnotationStore.shared
+    @ObservedObject private var keystrokeMonitor = KeystrokeOverlayMonitor.shared
     let onStart: () -> Void
     let onStop: () -> Void
     let onCancel: () -> Void
@@ -873,6 +895,19 @@ private struct ScreenRecordingControlBarView: View {
                     onToggleDrawing(!annStore.isDrawingEnabled)
                 }
 
+                iconButton(
+                    systemName: "keyboard",
+                    isOn: engine.config.showKeystrokes,
+                    help: L10n.tr("按键回显")
+                ) {
+                    engine.config.showKeystrokes.toggle()
+                    if engine.config.showKeystrokes {
+                        KeystrokeOverlayMonitor.shared.startIfAuthorized()
+                    } else {
+                        KeystrokeOverlayMonitor.shared.stop()
+                    }
+                }
+
                 hudDivider
 
                 shutterButton(isRecording: true, action: onStop)
@@ -882,6 +917,9 @@ private struct ScreenRecordingControlBarView: View {
                 }
                 iconButton(systemName: "mic.fill", isOn: engine.config.captureMicrophone, help: L10n.tr("麦克风")) {
                     engine.config.captureMicrophone.toggle()
+                }
+                iconButton(systemName: "keyboard", isOn: engine.config.showKeystrokes, help: L10n.tr("按键回显")) {
+                    engine.config.showKeystrokes.toggle()
                 }
 
                 hudDivider

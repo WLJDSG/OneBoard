@@ -86,6 +86,10 @@ final class PasteboardMonitor {
                 let id = try await repository.insert(entry)
                 AppLogger.clipboard.info("[PasteboardMonitor] 新记录已保存, id=\(id)")
 
+                if entry.isImage {
+                    await ClipboardOCRIndexer.shared.enqueue(id: id, imageData: entry.data)
+                }
+
                 // 应用保留策略
                 await repository.applyRetentionPolicy()
 

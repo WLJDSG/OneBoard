@@ -50,13 +50,19 @@ final class OptionHoldBindingsPanel {
         if let panel, (!panel.sheets.isEmpty || isEditingBinding) {
             return
         }
-        let modifiers = modifiers.intersection([.option, .command, .control, .shift])
-        let show = state.update(optionOnly: modifiers == .option, optionDown: modifiers.contains(.option), now: now)
-        if show && panel == nil { present() }
+        let preset = QuickLaunchModifierPreset.current()
+        let target = preset.modifierFlags
+        let active = modifiers.intersection([.option, .command, .control, .shift])
+        let show = state.update(
+            optionOnly: active == target,
+            optionDown: !active.intersection(target).isEmpty,
+            now: now
+        )
+        if show && panel == nil { present(preset: preset) }
         else if !show && panel != nil { dismiss() }
     }
 
-    private func present() {
+    private func present(preset: QuickLaunchModifierPreset) {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main else { return }
         let size = CGSize(width: min(920, screen.visibleFrame.width - 40), height: min(650, screen.visibleFrame.height - 40))
         let panel = BindingsPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -72,7 +78,7 @@ final class OptionHoldBindingsPanel {
             HStack {
                 Label(L10n.tr("快捷键"), systemImage: "keyboard").font(.system(size: 16, weight: .semibold))
                 Spacer()
-                Text("松开 Option 关闭").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L10n.format("松开 %@ 关闭", preset.displayName)).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             QuickLaunchSettingsView(isHoldOverlay: true)
         }.padding(20).featurePanelStyle())

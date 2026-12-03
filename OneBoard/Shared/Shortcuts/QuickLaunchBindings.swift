@@ -51,7 +51,11 @@ final class ScreenshotRuntimeHotKeyRegistry {
 
     private init() {}
 
-    func register(keys: [String], onTrigger: (@MainActor (String) -> Void)?) {
+    func register(
+        keys: [String],
+        modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
+        onTrigger: (@MainActor (String) -> Void)?
+    ) {
         unregisterAll()
         self.onTrigger = onTrigger
         guard !keys.isEmpty else { return }
@@ -67,7 +71,7 @@ final class ScreenshotRuntimeHotKeyRegistry {
             var hotKeyRef: EventHotKeyRef?
             let status = RegisterEventHotKey(
                 keyCode,
-                UInt32(optionKey),
+                modifiers,
                 EventHotKeyID(signature: Self.hotKeySignature, id: id),
                 GetEventDispatcherTarget(),
                 0,
@@ -76,7 +80,7 @@ final class ScreenshotRuntimeHotKeyRegistry {
             if status == noErr, let hotKeyRef {
                 hotKeys[id] = (key, hotKeyRef)
             } else {
-                AppLogger.shared.error("[ScreenshotRuntimeHotKeyRegistry] Error registering Option+\(key): \(status)")
+                AppLogger.shared.error("[ScreenshotRuntimeHotKeyRegistry] Error registering hotkey \(key) (modifiers=\(modifiers)): \(status)")
             }
         }
     }
@@ -170,13 +174,19 @@ enum QuickLaunchBindings {
         ("jwt", "JWT", "key.fill"),
         ("timestamp", L10n.tr("时间戳转换"), "clock.fill"),
         ("crypto", L10n.tr("加解密与编码"), "lock.fill"),
+        ("diff", L10n.tr("文本 Diff 对比"), "arrow.left.arrow.right.square"),
+        ("regex", L10n.tr("正则实时测试"), "textformat.abc"),
+        ("cron", L10n.tr("Cron 表达式解析"), "clock.arrow.2.circlepath"),
+        ("uuidUlid", L10n.tr("UUID / ULID"), "number.square"),
+        ("qrGen", L10n.tr("二维码生成"), "qrcode"),
+        ("qrScan", L10n.tr("二维码扫码"), "qrcode.viewfinder"),
         ("commandPalette", L10n.tr("快捷搜索"), "magnifyingglass"),
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
     ]
 
     static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard"]
     static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "calendar", "status", "gateway"]
-    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "localIP"]
+    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError"]
 
     static let toolCategories: [(title: String, ids: [String])] = [
@@ -228,6 +238,12 @@ enum QuickLaunchBindings {
         case "jwt": return ("key.fill", .purple)
         case "timestamp": return ("clock.fill", .cyan)
         case "crypto": return ("lock.fill", .gray)
+        case "diff": return ("arrow.left.arrow.right.square", .blue)
+        case "regex": return ("textformat.abc", .purple)
+        case "cron": return ("clock.arrow.2.circlepath", .orange)
+        case "uuidUlid": return ("number.square", .teal)
+        case "qrGen": return ("qrcode", .indigo)
+        case "qrScan": return ("qrcode.viewfinder", .green)
         case "commandPalette": return ("magnifyingglass", .blue)
         case "launchpad": return ("square.grid.3x3.fill", .indigo)
         default: return ("square.grid.2x2.fill", SettingsPalette.accent)
@@ -243,6 +259,12 @@ enum QuickLaunchBindings {
         case "jwt": return .jwt
         case "timestamp": return .timestamp
         case "crypto": return .crypto
+        case "diff": return .diff
+        case "regex": return .regex
+        case "cron": return .cron
+        case "uuidUlid": return .uuidUlid
+        case "qrGen": return .qrGen
+        case "qrScan": return .qrScan
         case "localIP": return .ip
         default: return nil
         }
@@ -394,14 +416,19 @@ enum QuickLaunchBindings {
         guard let match = load(defaults: defaults).first(where: { $0.value.kind == "tool" && $0.value.target == target }) else {
             return nil
         }
-        return "⌥\(match.key)"
+        let preset = QuickLaunchModifierPreset.current(defaults: defaults)
+        return "\(preset.symbol)\(match.key)"
     }
 
     private static var localMonitor: Any?
-    /// 安全输入会阻止 Carbon 全局热键，应用内事件仍经过此处；只消费已绑定的 Option 键。
-    static func localBinding(for event: NSEvent, bindings: [String: QuickLaunchBinding]) -> QuickLaunchBinding? {
+    /// 安全输入会阻止 Carbon 全局热键，应用内事件仍经过此处；只消费已绑定的当前速启修饰键。
+    static func localBinding(
+        for event: NSEvent,
+        bindings: [String: QuickLaunchBinding],
+        preset: QuickLaunchModifierPreset = QuickLaunchModifierPreset.current()
+    ) -> QuickLaunchBinding? {
         guard event.type == .keyDown,
-              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == preset.modifierFlags,
               let index = keys.firstIndex(where: { $0.rawValue == Int(event.keyCode) }) else { return nil }
         return bindings[allKeyIDs[index]]
     }
@@ -433,10 +460,14 @@ enum QuickLaunchBindings {
     private static var screenshotRuntimeKeys: [String] = []
     private static var screenshotRuntimeCapture: (@MainActor () -> Void)?
 
-    static func registerScreenshotRuntime(keys requested: [String], capture: (@MainActor () -> Void)? = nil) {
+    static func registerScreenshotRuntime(
+        keys requested: [String],
+        modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
+        capture: (@MainActor () -> Void)? = nil
+    ) {
         screenshotRuntimeCapture = capture
         screenshotRuntimeKeys = requested.filter { allKeyIDs.contains($0) }
-        ScreenshotRuntimeHotKeyRegistry.shared.register(keys: screenshotRuntimeKeys) { key in
+        ScreenshotRuntimeHotKeyRegistry.shared.register(keys: screenshotRuntimeKeys, modifiers: modifiers) { key in
             guard QuickLaunchBindings.screenshotRuntimeKeys.contains(key) else { return }
             QuickLaunchBindings.screenshotRuntimeCapture?()
         }
@@ -468,11 +499,16 @@ enum QuickLaunchBindings {
     }
 
     static func register(forceScreenshotSync: Bool = false) {
+        let preset = QuickLaunchModifierPreset.current()
         defer {
             let screenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
             if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(screenshotKeys.map(name)) }
             else { KeyboardShortcuts.enable(screenshotKeys.map(name)) }
-            BasicInteractionHost.shared.configureScreenshotKeys(screenshotKeys, force: forceScreenshotSync)
+            BasicInteractionHost.shared.configureScreenshotKeys(
+                screenshotKeys,
+                modifiers: preset.carbonModifiers,
+                force: forceScreenshotSync
+            )
         }
         OptionHoldBindingsPanel.shared.start()
         migrate()
@@ -489,7 +525,7 @@ enum QuickLaunchBindings {
         for (index, key) in allKeyIDs.enumerated() {
             let shouldSkipSpace = (key == "Space" && replaceSpotlight && bindings[key]?.target == "commandPalette")
             KeyboardShortcuts.setShortcut(
-                (bindings[key] == nil || shouldSkipSpace) ? nil : .init(keys[index], modifiers: [.option]),
+                (bindings[key] == nil || shouldSkipSpace) ? nil : .init(keys[index], modifiers: preset.modifierFlags),
                 for: name(key)
             )
         }

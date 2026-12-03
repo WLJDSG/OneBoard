@@ -15,9 +15,9 @@ enum ClipboardSearchQuery {
             .filter { !$0.isEmpty }
 
         let predicates = terms.map { _ in
-            "clipboard_history.plainText LIKE ? COLLATE NOCASE"
+            "(clipboard_history.plainText LIKE ? COLLATE NOCASE OR clipboard_history.ocrText LIKE ? COLLATE NOCASE)"
         }
-        let arguments = terms.map { "%\($0)%" }
+        let arguments = terms.flatMap { ["%\($0)%", "%\($0)%"] }
 
         return Plan(
             sqlPredicate: predicates.joined(separator: " AND "),
@@ -99,6 +99,17 @@ final class ClipboardRepository {
             try db.execute(
                 sql: "UPDATE clipboard_history SET isPinned = NOT isPinned WHERE id = ?",
                 arguments: [id]
+            )
+        }
+    }
+
+    /// 更新剪贴板图片条目的后台 OCR 文本与状态
+    func updateOCRResult(id: Int64, ocrText: String?, status: Int) async throws {
+        let queue = try dbManager.queue
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE clipboard_history SET ocrText = ?, ocrStatus = ? WHERE id = ?",
+                arguments: [ocrText, status, id]
             )
         }
     }

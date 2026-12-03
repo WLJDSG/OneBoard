@@ -43,6 +43,9 @@ final class TodoListViewModel: ObservableObject {
             let items = try await repository.fetchActive(limit: nil)
             calendarItems = items
             activeItems = Array(items.prefix(200))
+            if self === Self.shared {
+                WidgetSnapshotPublisher.shared.publishSchedule(from: items, immediate: true)
+            }
         } catch {
             AppLogger.todo.error("[TodoListViewModel] 加载活跃待办失败: \(error)")
         }
@@ -163,6 +166,36 @@ final class TodoListViewModel: ObservableObject {
                     fadingOutIds.remove(id)
                 }
             }
+        }
+    }
+
+    /// 供桌面小组件 AppIntent 回调：按 ID 立即切换待办完成状态并刷新权威快照。
+    func toggleCompleteByID(_ todoIDString: String) async {
+        guard let id = Int64(todoIDString) else { return }
+        do {
+            guard let item = try await repository.fetchByID(id) else {
+                await loadActive()
+                return
+            }
+            if item.isCompleted {
+                try await repository.markUncompleted(id: id)
+                var restored = item
+                restored.isCompleted = false
+                restored.completedAt = nil
+                reminderService.scheduleReminder(for: restored)
+                await appleRemindersSync.pushUpdated(item: restored, repository: repository)
+            } else {
+                try await repository.markCompleted(id: id)
+                reminderService.cancelReminder(for: id)
+                var completedItem = item
+                completedItem.isCompleted = true
+                completedItem.completedAt = Date()
+                await appleRemindersSync.pushUpdated(item: completedItem, repository: repository)
+            }
+            await loadActive()
+            await loadRecentlyCompleted()
+        } catch {
+            AppLogger.todo.error("[TodoListViewModel] 小组件切换待办状态失败 #\(id): \(error)")
         }
     }
 

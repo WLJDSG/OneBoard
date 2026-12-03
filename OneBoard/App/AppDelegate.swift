@@ -52,6 +52,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         updateBackgroundActivityAssertion(enabled: true)
         DeviceBatteryMonitor.shared.start()
         setupWidgetRefreshObservers()
+        WidgetSnapshotPublisher.shared.startObservingWidgetTodoActions { todoID in
+            await TodoListViewModel.shared.toggleCompleteByID(todoID)
+        }
         _ = FileStagingViewModel.shared
         _ = GatewayProfileStore.shared.initializeDefaultsIfNeeded()
         Task { @MainActor in
@@ -140,6 +143,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 await DeviceBatteryMonitor.shared.refreshNow()
                 WidgetSnapshotPublisher.shared.publishQuotas()
+                WidgetSnapshotPublisher.shared.publishSchedule(from: TodoListViewModel.shared.calendarItems, immediate: false)
                 WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
             }
         }

@@ -12,6 +12,12 @@ struct MainMenuPopoverView: View {
     @ObservedObject private var history = ScreenshotHistoryStore.shared
     @ObservedObject private var recording = ScreenRecordingEngine.shared
     @ObservedObject private var submenu = MenuBarSubmenuCoordinator.shared
+    @ObservedObject private var secureInput = SecureInputMonitor.shared
+    @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
+
+    private var modifierSymbol: String {
+        (QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option).symbol
+    }
 
     private var pendingTodoSubtitle: String {
         let count = todos.calendarItems.filter { !$0.isCompleted }.count
@@ -20,6 +26,38 @@ struct MainMenuPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if secureInput.state.isLocked {
+                Button {
+                    secureInput.activateOwnerApplication()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L10n.tr("全局快捷键已暂停"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(FeaturePalette.text)
+                            Text(secureInput.state.compactSubtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+            }
+
             quickGrid
                 .padding(12)
 
@@ -39,7 +77,7 @@ struct MainMenuPopoverView: View {
                     title: L10n.tr("截图历史"),
                     icon: "clock.arrow.circlepath",
                     detail: history.records.isEmpty ? nil : L10n.format("%@ 条", String(history.records.count)),
-                    shortcut: QuickLaunchBindings.shortcutLabel(forTool: "screenshotHistory") ?? "⌥H"
+                    shortcut: QuickLaunchBindings.shortcutLabel(forTool: "screenshotHistory") ?? "\(modifierSymbol)H"
                 ) {
                     MenuBarManager.shared.openScreenshotHistoryFromPopover()
                 }
@@ -50,7 +88,7 @@ struct MainMenuPopoverView: View {
                         title: L10n.tr("快捷搜索"),
                         icon: "magnifyingglass",
                         detail: nil,
-                        shortcut: UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight) ? "⌘Space" : "⌥Space"
+                        shortcut: UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight) ? "⌘Space" : (QuickLaunchBindings.shortcutLabel(forTool: "commandPalette") ?? "\(modifierSymbol)Space")
                     ) {
                         MenuBarManager.shared.openCommandPaletteFromPopover()
                     }
@@ -62,7 +100,7 @@ struct MainMenuPopoverView: View {
                         title: L10n.tr("启动台"),
                         icon: "square.grid.3x3.fill",
                         detail: nil,
-                        shortcut: "⌥L"
+                        shortcut: QuickLaunchBindings.shortcutLabel(forTool: "launchpad") ?? "\(modifierSymbol)L"
                     ) {
                         MenuBarManager.shared.openLaunchpadFromPopover()
                     }
@@ -73,7 +111,7 @@ struct MainMenuPopoverView: View {
                     title: L10n.tr("网关切换"),
                     icon: "network",
                     detail: gateway.activeProfile?.title,
-                    shortcut: "⌘G"
+                    shortcut: QuickLaunchBindings.shortcutLabel(forTool: "gateway") ?? "\(modifierSymbol)G"
                 ) {
                     MenuBarManager.shared.openGatewayFromPopover()
                 }
@@ -103,6 +141,12 @@ struct MainMenuPopoverView: View {
         }
         .frame(width: MainMenuPopoverLayout.size.width)
         .featurePanelStyle()
+        .onAppear {
+            secureInput.beginObserving(token: "MainMenuPopoverView")
+        }
+        .onDisappear {
+            secureInput.endObserving(token: "MainMenuPopoverView")
+        }
         .onHover { hovering in
             if hovering {
                 submenu.cancelScheduledClose()

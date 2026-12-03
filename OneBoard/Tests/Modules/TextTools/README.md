@@ -15,4 +15,5 @@
 - [TextToolsRenderTests.swift](TextToolsRenderTests.swift) — 设置 ONEBOARD_TOOLS_RENDER 时按需渲染工具箱页面。
 - [TextToolsViewModelTests.swift](TextToolsViewModelTests.swift) — AI 命令复用四种协议体、生成密钥保留至显式应用、编辑输入/切走回来拒绝旧响应、提示词与供应商不翻译。
 - [ToolResultViewTests.swift](ToolResultViewTests.swift) — JSON 嵌套折叠不影响大数/引号花括号、全部折叠与空容器、大结果窗口保留快照并支持全屏。
+- [DeveloperToolboxServicesTests.swift](DeveloperToolboxServicesTests.swift) — 文本 Diff、正则捕获与替换、Cron 5/6 段解析、UUID v7/ULID 时间戳反解及二维码生成扫码闭环单元测试。
 [返回 Tests](../../README.md)

@@ -252,28 +252,64 @@ struct NotchShelfView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.stagedFiles) { file in
-                            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(viewModel.stagedFiles) { file in
                                 HStack(spacing: 6) {
-                                    FileStagingImage(file: file, usesThumbnail: false).frame(width: 24, height: 24)
-                                    Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                                        .frame(maxWidth: 88, alignment: .leading)
-                                }.padding(.vertical, 6).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
-                                Button { Task { await viewModel.removeFile(file) } } label: {
-                                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).frame(width: 18, height: 24)
-                                }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
+                                    HStack(spacing: 6) {
+                                        FileStagingImage(file: file, usesThumbnail: false).frame(width: 24, height: 24)
+                                        Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                                            .frame(maxWidth: 88, alignment: .leading)
+                                    }.padding(.vertical, 6).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
+                                    Button { Task { await viewModel.removeFile(file) } } label: {
+                                        Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).frame(width: 18, height: 24)
+                                    }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
+                                }
+                                .padding(.leading, 8).padding(.trailing, 4)
+                                .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                             }
-                            .padding(.leading, 8).padding(.trailing, 4)
-                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+
+                    HStack(spacing: 6) {
+                        batchActionChip(L10n.tr("打包 ZIP"), icon: "archivebox", disabled: viewModel.isBatchProcessing) {
+                            viewModel.packStagedFilesAsZip()
+                        }
+                        if viewModel.hasStagedImages {
+                            batchActionChip(L10n.tr("转 WebP"), icon: "photo.badge.arrow.down", disabled: viewModel.isBatchProcessing) {
+                                viewModel.compressStagedImages(format: .webp)
+                            }
+                            batchActionChip(L10n.tr("去 EXIF"), icon: "eye.slash", disabled: viewModel.isBatchProcessing) {
+                                viewModel.stripStagedImagesMetadata()
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if let status = viewModel.batchStatusText {
+                            Text(status)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
                         }
                     }
                 }
-                .scrollIndicators(.hidden)
                 .frame(maxHeight: .infinity)
             }
         }
+    }
+
+    private func batchActionChip(_ title: String, icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(disabled ? 0.4 : 0.88))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(.white.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private func zone(_ title: String, subtitle: String, icon: String, targeted: Bool, accent: Bool) -> some View {

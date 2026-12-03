@@ -6,6 +6,7 @@ struct ScreenRecordingConfig: Equatable {
     var screenDisplayID: CGDirectDisplayID = CGMainDisplayID()
     var captureSystemAudio: Bool = true
     var captureMicrophone: Bool = false
+    var showKeystrokes: Bool = false
     var fps: Int = 60
 }
 
