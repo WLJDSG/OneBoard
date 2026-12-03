@@ -27,6 +27,33 @@ struct TextToolError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// 工具箱顶层分类：侧边栏只列这三项，具体工具在页面内切换，避免十几项铺满侧栏。
+enum TextToolCategory: String, CaseIterable, Identifiable {
+    case ai, developer, network
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ai: return "AI 文本"
+        case .developer: return "开发工具"
+        case .network: return "网络"
+        }
+    }
+
+    var tools: [TextTool] {
+        switch self {
+        case .ai: return [.polish, .summarize, .explainError]
+        case .developer: return [.jwt, .json, .timestamp, .crypto, .diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan]
+        case .network: return [.ip]
+        }
+    }
+
+    static func category(for tool: TextTool) -> TextToolCategory {
+        allCases.first { $0.tools.contains(tool) } ?? .ai
+    }
+}
+
 enum CryptoOperation: String, CaseIterable, Identifiable {
     case aesEncrypt = "AES-GCM 加密", aesDecrypt = "AES-GCM 解密"
     case aesCTREncrypt = "AES-CTR 加密", aesCTRDecrypt = "AES-CTR 解密"

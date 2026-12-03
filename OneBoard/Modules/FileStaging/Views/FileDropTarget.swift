@@ -128,21 +128,37 @@ final class FileShelfHostingView<Content: View>: NSHostingView<Content> {
 /// 拖出写入 NSURL，由 Finder 决定复制目标，不能把文件内容或文本路径当成文件拖拽。
 struct FileDragSource: NSViewRepresentable {
     let url: URL
+    /// 拖拽会话开始与结束时回调，宿主用它阻止面板在拖动中途自动收起。
+    var onDragStateChange: ((Bool) -> Void)?
+
+    init(url: URL, onDragStateChange: ((Bool) -> Void)? = nil) {
+        self.url = url
+        self.onDragStateChange = onDragStateChange
+    }
+
     func makeNSView(context: Context) -> Source { Source() }
-    func updateNSView(_ view: Source, context: Context) { view.url = url }
+    func updateNSView(_ view: Source, context: Context) {
+        view.url = url
+        view.dragStateChanged = onDragStateChange
+    }
 
     final class Source: NSView, NSDraggingSource {
         var url: URL?
+        var dragStateChanged: ((Bool) -> Void)?
         private var startEvent: NSEvent?
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) { startEvent = event }
-        override func mouseUp(with event: NSEvent) { startEvent = nil }
+        override func mouseUp(with event: NSEvent) {
+            startEvent = nil
+            dragStateChanged?(false)
+        }
         override func mouseDragged(with event: NSEvent) {
             guard let start = startEvent, let url,
                   !DragDetector.supportedDraggedFileURLs([url]).isEmpty else { return }
             guard hypot(event.locationInWindow.x - start.locationInWindow.x,
                         event.locationInWindow.y - start.locationInWindow.y) >= 3 else { return }
             startEvent = nil
+            dragStateChanged?(true)
             let point = convert(event.locationInWindow, from: nil)
             beginDraggingSession(with: [Self.draggingItem(url: url, at: point)], event: event, source: self)
         }
@@ -153,5 +169,9 @@ struct FileDragSource: NSViewRepresentable {
             return item
         }
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            dragStateChanged?(false)
+        }
+        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
     }
 }

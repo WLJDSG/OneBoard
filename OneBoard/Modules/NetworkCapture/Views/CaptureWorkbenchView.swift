@@ -17,6 +17,8 @@ struct CaptureWorkbenchView: View {
     @State private var favoriteNotes = ""
     @State private var editingBreakpoint: String?
     @State private var runningApps: [NSRunningApplication] = []
+    @StateObject private var localMockServer = CaptureLocalMockServer()
+    @State private var showLocalMock = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @FocusState private var searchFocused: Bool
 
@@ -51,6 +53,7 @@ struct CaptureWorkbenchView: View {
         .sheet(isPresented: $model.showBatch) { batchSheet }
         .sheet(isPresented: $model.showCompare) { compareSheet }
         .sheet(isPresented: $model.showFavoriteEditor) { favoriteSheet }
+        .sheet(isPresented: $showLocalMock) { localMockSheet }
         .alert("删除历史会话？", isPresented: $model.showDeleteHistory) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { Task { await model.deleteHistory() } }
@@ -138,6 +141,27 @@ struct CaptureWorkbenchView: View {
                 }
             }
             .buttonStyle(FeatureSelectionStyle(selected: false))
+            Button { showLocalMock = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "server.rack").frame(width: 16)
+                    Text(L10n.tr("本地 Mock 服务"))
+                    Spacer()
+                    if localMockServer.isRunning {
+                        HStack(spacing: 4) {
+                            Circle().fill(SettingsPalette.teal).frame(width: 6, height: 6)
+                            Text(":\(localMockServer.port)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(SettingsPalette.teal)
+                        }
+                    } else if !localMockServer.routes.isEmpty {
+                        Text("\(localMockServer.routes.count)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(FeatureSelectionStyle(selected: false))
             Button { model.showSetup = true } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").frame(width: 16)
@@ -215,6 +239,11 @@ struct CaptureWorkbenchView: View {
                     Button("对比") { model.compareSelection() }
                         .disabled(model.selected.count != 2)
                     Menu {
+                        Button(L10n.tr("一键转为本地 Mock…")) {
+                            localMockServer.importFlows(model.selected)
+                            showLocalMock = true
+                        }
+                        Divider()
                         Button("收藏") { model.favoriteSelection() }
                         Button("批量重放…") { model.prepareBatch() }
                         Button("导出 JSON…") { exportFlows(har: false) }
@@ -239,6 +268,7 @@ struct CaptureWorkbenchView: View {
                     }
                 }
 
+                if !isIdleEmpty {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -280,6 +310,7 @@ struct CaptureWorkbenchView: View {
                     }
                     Button("搜索") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden().frame(width: 0, height: 0)
                 }
+                }
 
                 if model.showFilters {
                     HStack {
@@ -302,9 +333,95 @@ struct CaptureWorkbenchView: View {
             if !model.batchStatus.isEmpty {
                 HStack { Text(model.batchStatus).lineLimit(1); Spacer(); if model.batchRunning { Button("取消队列") { model.cancelBatch() } } }.font(.system(size: 11)).padding(8)
             }
-            VSplitView {
-                requestList.frame(minHeight: 100, idealHeight: 260)
-                detail.frame(minHeight: 330, idealHeight: 400)
+            if isIdleEmpty {
+                captureOnboarding
+            } else {
+                VSplitView {
+                    requestList.frame(minHeight: 100, idealHeight: 260)
+                    detail.frame(minHeight: 330, idealHeight: 400)
+                }
+            }
+        }
+    }
+
+    private var isIdleEmpty: Bool {
+        model.source.isEmpty && !model.active && !model.hasFilters && model.scope == "本次抓包"
+    }
+
+    /// 首次进入的引导：只说三步，把证书这类前置条件收在下面一行，不铺满整屏。
+    private var captureOnboarding: some View {
+        VStack {
+            Spacer(minLength: 20)
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(LinearGradient(colors: [SettingsPalette.accent, SettingsPalette.teal],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Image(systemName: "network")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("看清每个请求")
+                            .font(.system(size: 19, weight: .semibold))
+                        Text("抓包记录本机网页与 App 的 HTTP/HTTPS 流量，用来排查接口和数据。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 16) {
+                    onboardingStep(1, title: "开始抓包", detail: "点右上角「开始抓包」，OneBoard 会自动准备好代理。")
+                    onboardingStep(2, title: "操作要观察的网页或 App", detail: "产生的请求会实时出现在这里，可以按域名、状态码筛选。")
+                    onboardingStep(3, title: "点开任意一条", detail: "查看请求头、响应正文与耗时，还能复制 cURL 或编辑重放。")
+                }
+
+                HStack(spacing: 10) {
+                    Button { model.start() } label: {
+                        Label("开始抓包", systemImage: "play.fill")
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+
+                    Button { model.showSetup = true } label: {
+                        Label("抓包设置", systemImage: "slider.horizontal.3")
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if !model.isCertificateTrusted {
+                        Button { model.showCertificate = true } label: {
+                            Label("HTTPS 需要信任证书", systemImage: "checkmark.seal")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(SettingsPalette.accent)
+                    }
+                }
+            }
+            .frame(maxWidth: 540, alignment: .leading)
+            Spacer(minLength: 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsPalette.surface)
+        .transition(.opacity)
+    }
+
+    private func onboardingStep(_ index: Int, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(index)")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(SettingsPalette.accent)
+                .frame(width: 22, height: 22)
+                .background(SettingsPalette.accent.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -329,6 +446,13 @@ struct CaptureWorkbenchView: View {
                 if ids.count == 2 {
                     actions.append(.init(title: "对比请求", action: { model.selectRows(ids); model.compareSelection() }))
                 }
+                if !ids.isEmpty {
+                    actions.append(.init(title: "转为本地 Mock 路由…", action: {
+                        let matched = model.source.filter { ids.contains($0.id) }
+                        localMockServer.importFlows(matched)
+                        showLocalMock = true
+                    }))
+                }
                 return actions
             }
         }
@@ -349,9 +473,9 @@ struct CaptureWorkbenchView: View {
                 return ("point.3.connected.trianglepath.dotted", "暂无连接或流式消息", "捕获到 WebSocket、TCP/UDP 或 DNS 请求后会在这里展示。", false)
             default:
                 if model.active {
-                    return ("dot.radiowaves.left.and.right", "等待请求", "引擎运行中，请操作目标网页或应用。", false)
+                    return ("dot.radiowaves.left.and.right", "等待请求", "操作要观察的网页或 App，请求会自动出现。", false)
                 }
-                return ("network", "准备就绪，等待开始抓包", "点击「开始抓包」后，将自动接管本机 HTTP/HTTPS 流量并实时解析。", true)
+                return ("network", "还没有开始抓包", "点「开始抓包」后，请求会实时出现在这里。", true)
             }
         }()
 
@@ -417,7 +541,16 @@ struct CaptureWorkbenchView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(SettingsPalette.surface)
             } else {
-                VStack(spacing: 10) { Image(systemName: "sidebar.squares.right").font(.system(size: 24, weight: .light)); Text("未选择请求") }.foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 7) {
+                    Image(systemName: "cursorarrow.click.2")
+                        .font(.system(size: 22, weight: .light))
+                    Text("选择一条请求")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Text("这里会显示请求头、响应正文和耗时")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -782,10 +915,171 @@ struct CaptureWorkbenchView: View {
             if !model.sessionComparison.isEmpty {
                 ScrollView { Text(model.sessionComparison).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12) }.frame(height: 450)
             } else {
-                CaptureComparisonView(flows: model.compareFlows).frame(height: 450)
+                CaptureComparisonView(flows: model.compareFlows) { unifiedDiff in
+                    model.showCompare = false
+                    aiVisible = true
+                    model.delivery = "写方案"
+                    model.goal = L10n.format("请分析以下两次接口请求的 JSON/Header 差异，列出新增、删除、变更的字段及其对前端联调的潜在影响：\n%@", String(unifiedDiff.prefix(3500)))
+                }
+                .frame(height: 500)
             }
             HStack { Spacer(); Button("关闭") { model.showCompare = false } }
-        }.padding(24).frame(width: 850)
+        }.padding(24).frame(width: 920)
+    }
+
+    private var localMockSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Label(L10n.tr("独立本地 Mock 服务"), systemImage: "server.rack")
+                    .font(.system(size: 18, weight: .semibold))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(localMockServer.isRunning ? SettingsPalette.teal : Color.secondary.opacity(0.45))
+                        .frame(width: 6, height: 6)
+                    Text(localMockServer.isRunning ? L10n.tr("运行中") : L10n.tr("已停止"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(localMockServer.isRunning ? SettingsPalette.teal : SettingsPalette.muted)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background((localMockServer.isRunning ? SettingsPalette.teal : Color.primary).opacity(0.08), in: Capsule())
+                Spacer()
+                HStack(spacing: 6) {
+                    Text(L10n.tr("监听端口")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("9090", value: $localMockServer.port, format: .number.grouping(.never))
+                        .frame(width: 72)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(localMockServer.isRunning)
+                }
+                if localMockServer.isRunning {
+                    Button(L10n.tr("停止服务")) { localMockServer.stop() }
+                } else {
+                    Button(L10n.tr("启动 Mock")) { localMockServer.start() }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text(L10n.tr("仅绑定 127.0.0.1，无需系统代理与 HTTPS 证书，默认放行 CORS 跨域。"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(localMockServer.baseURLString)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .textSelection(.enabled)
+                Button(L10n.tr("复制地址")) { copy(localMockServer.baseURLString) }
+            }
+
+            if !localMockServer.lastError.isEmpty {
+                Text(localMockServer.lastError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                Button(L10n.tr("添加空白路由")) {
+                    localMockServer.routes.append(CaptureLocalMockRoute())
+                }
+                Button(L10n.format("从选中导入 (%@)", String(model.selected.count))) {
+                    localMockServer.importFlows(model.selected)
+                }
+                .disabled(model.selected.isEmpty)
+                Spacer()
+                Text(L10n.format("共 %@ 条路由 · 命中 %@ 次", String(localMockServer.routes.count), String(localMockServer.recentHits.count)))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            ScrollView {
+                if localMockServer.routes.isEmpty {
+                    FeatureEmptyState(
+                        title: L10n.tr("暂无本地 Mock 路由"),
+                        subtitle: L10n.tr("在抓包列表中选中接口右键「转为本地 Mock 路由」，或点击上方添加空白路由。"),
+                        icon: "server.rack"
+                    )
+                    .frame(height: 280)
+                    .featureCardStyle()
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach($localMockServer.routes) { $route in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: $route.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                                    SettingsDropdownPicker(
+                                        selection: $route.method,
+                                        options: ["GET", "POST", "PUT", "PATCH", "DELETE", "*"].map { SettingsPickerOption($0, $0) },
+                                        width: 82,
+                                        compact: true
+                                    )
+                                    TextField("/api/v1/orders/:id", text: $route.pathPattern)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .textFieldStyle(.roundedBorder)
+                                    SettingsDropdownPicker(
+                                        selection: $route.statusCode,
+                                        options: [200, 201, 204, 400, 401, 403, 404, 429, 500, 503].map { SettingsPickerOption($0, "\($0)") },
+                                        width: 72,
+                                        compact: true
+                                    )
+                                    HStack(spacing: 4) {
+                                        TextField("0", value: $route.delayMs, format: .number.grouping(.never))
+                                            .frame(width: 54)
+                                            .textFieldStyle(.roundedBorder)
+                                        Text("ms").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                    }
+                                    Text(L10n.format("命中 %@", String(route.hitCount)))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                    Button(L10n.tr("删除")) {
+                                        localMockServer.routes.removeAll { $0.id == route.id }
+                                    }
+                                }
+                                TextEditor(text: $route.responseBody)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .frame(height: 82)
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(SettingsPalette.border))
+                            }
+                            .padding(10)
+                            .featureCardStyle()
+                        }
+                    }
+                }
+            }
+            .frame(height: 360)
+
+            if !localMockServer.recentHits.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.tr("最近请求日志")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(localMockServer.recentHits.prefix(8)) { hit in
+                                HStack(spacing: 8) {
+                                    Text(hit.timestamp.formatted(date: .omitted, time: .standard))
+                                        .foregroundStyle(.tertiary)
+                                    Text(hit.method).foregroundStyle(SettingsPalette.accent)
+                                    Text(hit.path).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Text("\(hit.statusCode)")
+                                        .foregroundStyle(hit.statusCode >= 400 ? .orange : SettingsPalette.teal)
+                                    if hit.delayMs > 0 {
+                                        Text("+\(hit.delayMs)ms").foregroundStyle(.secondary)
+                                    }
+                                }
+                                .font(.system(size: 10.5, design: .monospaced))
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 74)
+                    .padding(8)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(L10n.tr("关闭")) { showLocalMock = false }
+            }
+        }
+        .padding(24)
+        .frame(width: 860)
     }
     private var favoriteSheet: some View {
         VStack(alignment: .leading, spacing: 14) {

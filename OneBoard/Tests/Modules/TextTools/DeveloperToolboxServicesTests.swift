@@ -15,6 +15,24 @@ final class DeveloperToolboxServicesTests: XCTestCase {
         XCTAssertEqual(insensitive.removedCount, 0)
     }
 
+    func testTextDiffMarksChangedCharactersInline() throws {
+        let res = TextDiffService.diff(
+            original: "let flags = [.option]",
+            modified: "let flags = [.option, .shift]"
+        )
+        let removed = try XCTUnwrap(res.lines.first { $0.kind == .removed })
+        let added = try XCTUnwrap(res.lines.first { $0.kind == .added })
+
+        // 分段拼接必须还原整行，否则视图会吞字。
+        XCTAssertEqual(removed.segments.map(\.text).joined(), removed.text)
+        XCTAssertEqual(added.segments.map(\.text).joined(), added.text)
+
+        // 这一段是纯新增：新行标出插入的字符，旧行没有字符被删。
+        let addedHighlight = added.segments.filter(\.changed).map(\.text).joined()
+        XCTAssertEqual(addedHighlight, ", .shift")
+        XCTAssertFalse(removed.segments.contains { $0.changed })
+    }
+
     func testRegexWorkbenchCapturesGroupsAndReplaces() throws {
         let res = try RegexWorkbenchService.evaluate(
             pattern: #"(\d{4})-(\d{2})-(\d{2})"#,

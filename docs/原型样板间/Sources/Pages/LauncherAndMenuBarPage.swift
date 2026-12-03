@@ -61,11 +61,12 @@ struct LauncherAndMenuBarPrototypeView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(SettingsPalette.accent)
-                            TextField("输入 cb / tr / ask / cron / ulid …", text: $state.paletteQuery)
+                            TextField("输入 sh / cb / tr / ask / cron / ulid …", text: $state.paletteQuery)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 15, weight: .medium))
                             Spacer()
                             HStack(spacing: 4) {
+                                quickPresetBtn("sh 找出当前目录大于100M的文件并删除", "sh")
                                 quickPresetBtn("cb ECONNREFUSED", "cb")
                                 quickPresetBtn("cron 0 9 * * 1-5", "cron")
                                 quickPresetBtn("tr Secure Event Input blocks hotkeys", "tr")
@@ -80,7 +81,7 @@ struct LauncherAndMenuBarPrototypeView: View {
                         paletteResultsView
                     }
                 }
-                .newFeatureHighlight(state.highlightNewFeatures, badge: "模块四 · 全局统一入口")
+                .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · sh 终端速查 & AI 风险解释")
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -112,7 +113,87 @@ struct LauncherAndMenuBarPrototypeView: View {
     private var paletteResultsView: some View {
         let q = state.paletteQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = q.lowercased()
-        if lower.hasPrefix("ask ") || lower.hasPrefix("? ") {
+        if lower.hasPrefix("sh ") || lower.hasPrefix("cmd ") || lower == "sh" {
+            VStack(alignment: .leading, spacing: 10) {
+                // 本地模板匹配 + 内联占位符参数
+                HStack(spacing: 10) {
+                    SettingsBadgeIcon(symbol: "terminal.fill", color: .indigo, size: 24)
+                    Text("本地模板 · lsof 查看端口占用").font(.system(size: 12.5, weight: .semibold))
+                    Text("lsof -i :\(state.shellPortParam)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
+                    TextField("端口", text: $state.shellPortParam)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 68)
+                    Spacer()
+                    Text("本地秒出").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
+
+                // AI 生成命令 + 静态高危正则兜底卡片
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("AI 终端命令建议（macOS zsh）")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(SettingsPalette.accent)
+                        Spacer()
+                        Text("高危 · 静态规则命中 -delete")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.red, in: Capsule())
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("find . -type f -size +100M")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        Text("-delete")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("• -type f：仅匹配普通文件，避免误伤目录")
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text("• -size +100M：匹配体积严格大于 100 MB 的文件")
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
+                        Text("安全预览替代：find . -type f -size +100M -print")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.green)
+                        Spacer()
+                    }
+                    .padding(8)
+                    .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+
+                    HStack(spacing: 8) {
+                        Button("↩ 复制命令") { state.shellActionFeedback = "已复制命令到剪贴板" }
+                        Button("⌘↩ 粘贴到终端（不自动执行）") {
+                            state.shellActionFeedback = "已粘贴到活跃终端（未发送回车，待你确认执行）"
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        Button("⌘S 收藏模板") { state.shellActionFeedback = "已收藏到本机常用终端命令库（同步纳入 iCloud 快照）" }
+                        Spacer()
+                    }
+                    Text(state.shellActionFeedback)
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.red.opacity(0.30)))
+            }
+            .padding(14)
+        } else if lower.hasPrefix("ask ") || lower.hasPrefix("? ") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("AI 快速问答 · 复用工具箱默认模型")

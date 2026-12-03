@@ -2,7 +2,8 @@
 
 文件暂存悬浮窗、刘海暂存架与相关设置界面。
 
-- [FileDropTarget.swift](FileDropTarget.swift) — 用 Finder 原生拖放协议在非激活面板接收文件 URL。
+- [FileDropTarget.swift](FileDropTarget.swift) — 用 Finder 原生拖放协议在非激活面板接收文件 URL；拖出时回报会话开始与结束。
+- [FileProcessingWindow.swift](FileProcessingWindow.swift) — 独立“文件处理”窗口：选择暂存文件、执行压缩/抽音频/合并/打包/清 EXIF，结果可拖出或另存。
 - [FileSettingsView.swift](FileSettingsView.swift) — 文件暂存入口开关与 Finder 文件类型（扩展名、颜色）配置。
 - [FileStagingImage.swift](FileStagingImage.swift) — 暂存文件的缩略图与预览图，旧数据在后台限尺寸解码。
 - [FileStagingView.swift](FileStagingView.swift) — 独立文件暂存悬浮窗的列表、删除与关闭。

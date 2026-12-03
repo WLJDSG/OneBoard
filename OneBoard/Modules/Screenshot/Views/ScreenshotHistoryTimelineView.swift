@@ -722,7 +722,7 @@ final class RecordingPreviewWindowManager {
         self.player = player
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 596),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -762,14 +762,13 @@ private struct RecordingPreviewPopupView: View {
     @State private var savedToDesktop = false
     @State private var copiedFile = false
     @State private var videoDuration: Double = 1.0
-    @State private var showTrimBar = false
     @State private var trimStart: Double = 0.0
     @State private var trimEnd: Double = 1.0
     @State private var isExportingTrim = false
     @State private var showGIFBar = false
     @State private var gifFPS: Int = 15
     @State private var gifMaxWidth: Int = 960
-    @State private var gifApplyTrim = false
+    @State private var wasPlayingBeforeScrub = false
     @State private var isExportingGIF = false
     @State private var gifProgress: Double = 0
     @State private var gifTask: Task<Void, Never>?
@@ -791,22 +790,7 @@ private struct RecordingPreviewPopupView: View {
                 }
                 Spacer()
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showTrimBar.toggle()
-                        if showTrimBar { showGIFBar = false }
-                    }
-                } label: {
-                    Label(L10n.tr("裁剪"), systemImage: "scissors")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(showTrimBar ? FeaturePalette.accent : nil)
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showGIFBar.toggle()
-                        if showGIFBar { showTrimBar = false }
-                    }
+                    withAnimation(.easeOut(duration: 0.16)) { showGIFBar.toggle() }
                 } label: {
                     Label(L10n.tr("导出 GIF"), systemImage: "sparkles.rectangle.stack")
                 }
@@ -852,9 +836,7 @@ private struct RecordingPreviewPopupView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            if showTrimBar {
-                trimControlBar
-            }
+            trimSection
             if showGIFBar {
                 gifControlBar
             }
@@ -871,7 +853,7 @@ private struct RecordingPreviewPopupView: View {
             }
         }
         .padding(14)
-        .frame(width: 700, height: 500)
+        .frame(width: 720, height: 596)
         .background(
             AcrylicVisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
                 .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.45))
@@ -895,47 +877,32 @@ private struct RecordingPreviewPopupView: View {
         }
     }
 
-    private var trimControlBar: some View {
+    private var trimSection: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Text(L10n.tr("起点"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, alignment: .leading)
-                Slider(
-                    value: Binding(
-                        get: { trimStart },
-                        set: { trimStart = min($0, max(0, trimEnd - 0.2)) }
-                    ),
-                    in: 0...max(0.2, videoDuration)
-                )
-                Text(formatTime(trimStart))
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(width: 48, alignment: .trailing)
+            VideoTrimTrackView(
+                url: videoURL,
+                duration: videoDuration,
+                start: $trimStart,
+                end: $trimEnd,
+                onPreview: previewFrame,
+                onCommit: {
+                    if wasPlayingBeforeScrub {
+                        wasPlayingBeforeScrub = false
+                        player.play()
+                    }
+                }
+            )
 
-                Text(L10n.tr("终点"))
-                    .font(.system(size: 11, weight: .medium))
+            HStack(spacing: 8) {
+                Text(L10n.tr("拖动两侧手柄选择区间，画面会实时预览"))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
-                    .frame(width: 34, alignment: .leading)
-                Slider(
-                    value: Binding(
-                        get: { trimEnd },
-                        set: { trimEnd = max($0, min(videoDuration, trimStart + 0.2)) }
-                    ),
-                    in: 0...max(0.2, videoDuration)
-                )
-                Text(formatTime(trimEnd))
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(width: 48, alignment: .trailing)
-
+                Spacer()
+                if isExportingTrim { ProgressView().controlSize(.small) }
                 Button {
                     runLosslessTrim()
                 } label: {
-                    if isExportingTrim {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(L10n.tr("无损裁剪"))
-                    }
+                    Label(L10n.tr("无损裁剪"), systemImage: "scissors")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -944,6 +911,16 @@ private struct RecordingPreviewPopupView: View {
         }
         .padding(10)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// 拖动手柄时把播放头移到对应画面，停手前一直暂停，避免边播边裁看不清边界。
+    private func previewFrame(_ seconds: Double) {
+        if player.timeControlStatus == .playing {
+            wasPlayingBeforeScrub = true
+            player.pause()
+        }
+        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: CMTime(value: 1, timescale: 30), toleranceAfter: CMTime(value: 1, timescale: 30))
     }
 
     private var gifControlBar: some View {
@@ -964,11 +941,9 @@ private struct RecordingPreviewPopupView: View {
             .pickerStyle(.segmented)
             .frame(width: 185)
 
-            if trimStart > 0.05 || trimEnd < videoDuration - 0.05 {
-                Toggle(L10n.tr("用裁剪区间"), isOn: $gifApplyTrim)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
-            }
+            Text(L10n.tr("按上方区间导出"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
 
             Spacer()
 
@@ -1029,7 +1004,7 @@ private struct RecordingPreviewPopupView: View {
         statusMessage = nil
         statusIsError = false
 
-        let trimRange: RecordingTrimRange? = gifApplyTrim
+        let trimRange: RecordingTrimRange? = (trimStart > 0.05 || trimEnd < videoDuration - 0.05)
             ? RecordingTrimRange(startSeconds: trimStart, endSeconds: trimEnd)
             : nil
         let options = RecordingGIFExportOptions(
@@ -1065,13 +1040,6 @@ private struct RecordingPreviewPopupView: View {
                 }
             }
         }
-    }
-
-    private func formatTime(_ seconds: Double) -> String {
-        let clamped = max(0, seconds)
-        let mins = Int(clamped) / 60
-        let secs = clamped - Double(mins * 60)
-        return String(format: "%d:%04.1f", mins, secs)
     }
 }
 

@@ -63,14 +63,24 @@ struct RecordingWindowCandidate: Equatable {
 final class ScreenRecordingOverlayController {
     static let shared = ScreenRecordingOverlayController()
 
-    private var overlayPanel: NSPanel?
+    private var overlayPanels: [CGDirectDisplayID: NSPanel] = [:]
+    private var screensByDisplayID: [CGDirectDisplayID: NSScreen] = [:]
+    private var activeDisplayID: CGDirectDisplayID?
     private var controlBarPanel: NSPanel?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
     private var activeScreen: NSScreen?
-    private var windowCandidates: [RecordingWindowCandidate] = []
+
+    private var activeOverlayPanel: NSPanel? {
+        guard let activeDisplayID else { return overlayPanels.values.first }
+        return overlayPanels[activeDisplayID]
+    }
 
     private init() {}
+
+    static func displayID(for screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID()
+    }
 
     func toggleOrStart() {
         let engine = ScreenRecordingEngine.shared
@@ -126,46 +136,65 @@ final class ScreenRecordingOverlayController {
 
     func beginSelection() {
         cancelSelection()
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        activeScreen = screen
-        windowCandidates = Self.visibleWindowCandidates(on: screen)
-        RecordingAnnotationStore.shared.reset()
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
 
-        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID()
-        ScreenRecordingEngine.shared.config.screenDisplayID = displayID
+        RecordingAnnotationStore.shared.reset()
         ScreenRecordingEngine.shared.state = .selecting
 
-        let panel = RecordingOverlayPanel(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = false
-        panel.acceptsMouseMovedEvents = true
+        let mouseLocation = NSEvent.mouseLocation
+        let initialScreen = screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main ?? screens[0]
+        let initialDisplayID = Self.displayID(for: initialScreen)
+        activeScreen = initialScreen
+        activeDisplayID = initialDisplayID
+        ScreenRecordingEngine.shared.config.screenDisplayID = initialDisplayID
 
-        let initialCandidate = Self.hitWindowCandidate(at: NSEvent.mouseLocation, in: windowCandidates)
-
-        let canvas = ScreenRecordingSelectionView(
-            screenFrame: screen.frame,
-            candidates: windowCandidates,
-            initialHoveredCandidate: initialCandidate,
-            onSelectionFinished: { [weak self] rect in
-                self?.didFinishSelection(rect)
-            },
-            onRegionChanged: { [weak self] rect in
-                self?.repositionControlBar(near: rect)
-            }
-        )
-        panel.contentView = NSHostingView(rootView: canvas)
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        overlayPanel = panel
+
+        // 为每一块已连接的显示器创建全屏遮罩窗口，支持多屏同时遮罩与跨屏自由选区
+        for screen in screens {
+            let displayID = Self.displayID(for: screen)
+            screensByDisplayID[displayID] = screen
+            let candidates = Self.visibleWindowCandidates(on: screen)
+
+            let panel = RecordingOverlayPanel(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = false
+            panel.acceptsMouseMovedEvents = true
+
+            let initialCandidate = screen.frame.contains(mouseLocation)
+                ? Self.hitWindowCandidate(at: mouseLocation, in: candidates)
+                : nil
+
+            let canvas = ScreenRecordingSelectionView(
+                displayID: displayID,
+                screenFrame: screen.frame,
+                candidates: candidates,
+                initialHoveredCandidate: initialCandidate,
+                onSelectionFinished: { [weak self] rect in
+                    self?.didFinishSelection(rect, on: displayID)
+                },
+                onRegionChanged: { [weak self] rect in
+                    self?.repositionControlBar(near: rect)
+                }
+            )
+            panel.contentView = NSHostingView(rootView: canvas)
+            if displayID == initialDisplayID {
+                panel.makeKeyAndOrderFront(nil)
+            } else {
+                panel.orderFrontRegardless()
+            }
+            overlayPanels[displayID] = panel
+        }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -190,13 +219,21 @@ final class ScreenRecordingOverlayController {
         }
     }
 
-    private func didFinishSelection(_ rect: CGRect) {
+    private func didFinishSelection(_ rect: CGRect, on displayID: CGDirectDisplayID) {
         guard rect.width >= 20, rect.height >= 20 else {
             cancelSelection()
             return
         }
+        activeDisplayID = displayID
+        if let screen = screensByDisplayID[displayID] {
+            activeScreen = screen
+        }
+        ScreenRecordingEngine.shared.config.screenDisplayID = displayID
         ScreenRecordingEngine.shared.config.region = rect
         ScreenRecordingEngine.shared.state = .preparing(rect)
+        for (id, panel) in overlayPanels where id != displayID {
+            panel.ignoresMouseEvents = true
+        }
         showControlBar(near: rect)
     }
 
@@ -259,16 +296,21 @@ final class ScreenRecordingOverlayController {
         if !enabled {
             RecordingAnnotationStore.shared.cancelPendingText()
         }
-        overlayPanel?.ignoresMouseEvents = !enabled
+        activeOverlayPanel?.ignoresMouseEvents = !enabled
         if enabled {
-            overlayPanel?.makeKeyAndOrderFront(nil)
+            activeOverlayPanel?.makeKeyAndOrderFront(nil)
             controlBarPanel?.orderFrontRegardless()
         }
     }
 
     private func startRecording() async {
-        overlayPanel?.ignoresMouseEvents = true
-        // 仅排除控制条自身，保留 overlayPanel 以便标注与点击波纹真实录进视频
+        // 开始录制后关闭非目标显示器的遮罩，让用户在副屏自由操作；目标屏保留透明标注与点击波纹层
+        for (id, panel) in overlayPanels where id != activeDisplayID {
+            panel.close()
+            overlayPanels.removeValue(forKey: id)
+        }
+        activeOverlayPanel?.ignoresMouseEvents = true
+        // 仅排除控制条自身，保留目标屏 overlayPanel 以便标注与点击波纹真实录进视频
         var excluded: Set<Int> = []
         if let num = controlBarPanel?.windowNumber, num > 0 { excluded.insert(num) }
 
@@ -319,8 +361,13 @@ final class ScreenRecordingOverlayController {
     private func cleanupWindows() {
         KeystrokeOverlayMonitor.shared.stop()
         RecordingAnnotationStore.shared.reset()
-        overlayPanel?.close()
-        overlayPanel = nil
+        for panel in overlayPanels.values {
+            panel.close()
+        }
+        overlayPanels.removeAll()
+        screensByDisplayID.removeAll()
+        activeDisplayID = nil
+        activeScreen = nil
         controlBarPanel?.close()
         controlBarPanel = nil
         if let localKeyMonitor {
@@ -335,6 +382,7 @@ final class ScreenRecordingOverlayController {
 }
 
 private struct ScreenRecordingSelectionView: View {
+    let displayID: CGDirectDisplayID
     let screenFrame: CGRect
     let candidates: [RecordingWindowCandidate]
     let initialHoveredCandidate: RecordingWindowCandidate?
@@ -352,18 +400,24 @@ private struct ScreenRecordingSelectionView: View {
     @State private var pointerMonitor: Any?
 
     init(
+        displayID: CGDirectDisplayID,
         screenFrame: CGRect,
         candidates: [RecordingWindowCandidate],
         initialHoveredCandidate: RecordingWindowCandidate?,
         onSelectionFinished: @escaping (CGRect) -> Void,
         onRegionChanged: @escaping (CGRect) -> Void
     ) {
+        self.displayID = displayID
         self.screenFrame = screenFrame
         self.candidates = candidates
         self.initialHoveredCandidate = initialHoveredCandidate
         self.onSelectionFinished = onSelectionFinished
         self.onRegionChanged = onRegionChanged
         _hoveredCandidate = State(initialValue: initialHoveredCandidate)
+    }
+
+    private var isTargetDisplay: Bool {
+        engine.config.screenDisplayID == displayID
     }
 
     private var activeRectInView: CGRect? {
@@ -382,6 +436,7 @@ private struct ScreenRecordingSelectionView: View {
             }
             return nil
         case .preparing, .recording:
+            guard isTargetDisplay else { return nil }
             return toLocalRect(engine.config.region)
         default:
             return nil

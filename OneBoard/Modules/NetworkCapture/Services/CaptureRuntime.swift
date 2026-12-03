@@ -121,8 +121,7 @@ final class CaptureRuntime {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_TEST_DIRECTORY"] { return URL(fileURLWithPath: path) }
         #endif
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("OneBoard/NetworkCapture", isDirectory: true)
+        return AppStoragePaths.networkCaptureDir
     }
     static var executable: URL? {
         let paths = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mitmproxy.app/Contents/MacOS/mitmdump").path,

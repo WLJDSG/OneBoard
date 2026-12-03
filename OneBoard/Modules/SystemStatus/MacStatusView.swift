@@ -22,125 +22,142 @@ struct MacStatusView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("Mac 状态"), subtitle: "", icon: "desktopcomputer") {
-                EmptyView()
+            // 顶部标题栏上下对称居中，避免紧凑排版时偏上
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(FeaturePalette.accent)
+                    .frame(width: 24, height: 24)
+                Text(L10n.tr("Mac 状态"))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 8)
             }
-            VStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("实时网速")).font(.headline)
-                        Spacer()
-                        if let ip = model.localIPAddress, !ip.isEmpty {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(ip, forType: .string)
-                                copiedIP = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedIP = false }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(Color.green)
-                                        .frame(width: 6, height: 6)
-                                    Text(copiedIP ? L10n.tr("已复制 IP") : "\(model.networkInterfaceLabel) · \(ip)")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .monospacedDigit()
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.06), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help(L10n.tr("点击复制局域网 IP"))
-                        } else {
-                            Text(L10n.tr("近 60 次采样")).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack {
-                        Label(bytes(Int64(model.upload)) + "/s", systemImage: "arrow.up").foregroundStyle(.orange)
-                        Spacer()
-                        Label(bytes(Int64(model.download)) + "/s", systemImage: "arrow.down").foregroundStyle(FeaturePalette.accent)
-                    }.font(.system(size: 17, weight: .semibold)).monospacedDigit()
-                    GeometryReader { geometry in
-                        let maximum = max(1024, model.history.flatMap { [$0.0, $0.1] }.max() ?? 1024)
-                        ForEach(0..<2) { line in
-                            Path { path in
-                                for (index, sample) in model.history.enumerated() {
-                                    let point = CGPoint(x: CGFloat(index) / 59 * geometry.size.width, y: geometry.size.height * (1 - (line == 0 ? sample.0 : sample.1) / maximum))
-                                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                                }
-                            }.stroke(line == 0 ? Color.orange : FeaturePalette.accent, lineWidth: 2)
-                        }
-                    }.frame(height: 36)
-                    Divider()
-                    HStack {
-                        Text(L10n.tr("应用网络流量")).font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        HStack(spacing: 2) {
-                            networkSortButton(title: L10n.tr("实时速率"), active: sortBySpeed) { sortBySpeed = true }
-                            networkSortButton(title: L10n.tr("累计用量"), active: !sortBySpeed) { sortBySpeed = false }
-                        }
-                        .padding(2)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                    }
-                    let sortedApps = sortedNetworkApps
-                    let visibleApps = Array(sortedApps.prefix(showAllApps ? 8 : 3))
-                    let maxMetric = max(1.0, sortedApps.map { sortBySpeed ? $0.totalRate : Double($0.total) }.max() ?? 1.0)
-                    if visibleApps.isEmpty {
-                        Text(L10n.tr("等待应用产生网络流量")).font(.caption).foregroundStyle(.secondary)
-                    } else if showAllApps && visibleApps.count > 3 {
-                        ScrollView {
-                            VStack(spacing: 6) {
-                                ForEach(visibleApps) { app in
-                                    appNetworkRow(app, maxMetric: maxMetric)
-                                }
-                            }
-                        }
-                        .frame(maxHeight: 150)
-                        .scrollIndicators(.hidden)
-                    } else {
-                        VStack(spacing: 6) {
-                            ForEach(visibleApps) { app in
-                                appNetworkRow(app, maxMetric: maxMetric)
-                            }
-                        }
-                    }
-                    HStack {
-                        Text(model.networkStatus).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        Spacer()
-                        if sortedApps.count > 3 {
-                            Button(showAllApps ? L10n.tr("收起") : L10n.format("展开更多 (%@)", String(min(sortedApps.count, 8)))) {
-                                withAnimation(.easeInOut(duration: 0.16)) { showAllApps.toggle() }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(FeaturePalette.accent)
-                        }
-                    }
-                }.padding(12).featureCardStyle()
+            .padding(.horizontal, InterfaceMetrics.panelInset)
+            .padding(.vertical, 12)
 
-                HStack(spacing: 8) {
-                    metric("CPU", value: "\(Int(model.cpu * 100))%", progress: model.cpu, color: FeaturePalette.accent)
-                    metric(L10n.tr("内存"), value: "\(Int(model.memory * 100))%", progress: model.memory, color: .teal)
-                    metric(L10n.tr("温控"), value: model.thermal, progress: nil, color: .green)
+            if showAllApps {
+                ScrollView {
+                    statusCardsContent
+                        .padding(.horizontal, InterfaceMetrics.panelInset)
+                        .padding(.bottom, InterfaceMetrics.panelInset)
                 }
-
-                Button { openStorage() } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack { Label("Macintosh HD", systemImage: "internaldrive"); Spacer(); Text(Self.diskBytes(model.freeDisk) + " " + model.diskLabel).foregroundStyle(FeaturePalette.accent) }.font(.system(size: 12, weight: .semibold))
-                        coloredProgress(model.totalDisk > 0 ? Double(model.totalDisk - model.freeDisk) / Double(model.totalDisk) : 0, color: FeaturePalette.accent)
-                        Text(L10n.format("总容量 %@ · 内存 %@ / %@", String(describing: Self.diskBytes(model.totalDisk)), String(describing: bytes(Int64(model.usedMemory))), String(describing: bytes(Int64(ProcessInfo.processInfo.physicalMemory))))).font(.system(size: 11)).foregroundStyle(.secondary)
-                    }.padding(12)
-                }.buttonStyle(StatusTileStyle()).help(model.diskLabel == "可用" ? L10n.tr("可用空间包含系统预计可清理空间；点击打开系统存储空间设置") : L10n.tr("暂无法获取系统可用容量，显示不含可清理空间的空闲容量；点击打开系统存储空间设置"))
-
-                devicesBatteryCard
-                Spacer(minLength: 0)
-            }.padding(.horizontal, InterfaceMetrics.panelInset).padding(.bottom, InterfaceMetrics.panelInset)
+                .scrollIndicators(.hidden)
+            } else {
+                statusCardsContent
+                    .padding(.horizontal, InterfaceMetrics.panelInset)
+                    .padding(.bottom, InterfaceMetrics.panelInset)
+            }
         }.frame(width: 400, height: 660)
             .featurePanelStyle()
             .task {
                 model.start()
                 batteryMonitor.start()
             }
+    }
+
+    private var statusCardsContent: some View {
+        VStack(spacing: 9) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("实时网速")).font(.headline)
+                    Spacer()
+                    if let ip = model.localIPAddress, !ip.isEmpty {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(ip, forType: .string)
+                            copiedIP = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedIP = false }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                Text(copiedIP ? L10n.tr("已复制 IP") : "\(model.networkInterfaceLabel) · \(ip)")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("点击复制局域网 IP"))
+                    } else {
+                        Text(L10n.tr("近 60 次采样")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Label(bytes(Int64(model.upload)) + "/s", systemImage: "arrow.up").foregroundStyle(.orange)
+                    Spacer()
+                    Label(bytes(Int64(model.download)) + "/s", systemImage: "arrow.down").foregroundStyle(FeaturePalette.accent)
+                }.font(.system(size: 17, weight: .semibold)).monospacedDigit()
+                GeometryReader { geometry in
+                    let maximum = max(1024, model.history.flatMap { [$0.0, $0.1] }.max() ?? 1024)
+                    ForEach(0..<2) { line in
+                        Path { path in
+                            for (index, sample) in model.history.enumerated() {
+                                let point = CGPoint(x: CGFloat(index) / 59 * geometry.size.width, y: geometry.size.height * (1 - (line == 0 ? sample.0 : sample.1) / maximum))
+                                if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                            }
+                        }.stroke(line == 0 ? Color.orange : FeaturePalette.accent, lineWidth: 2)
+                    }
+                }.frame(height: 34)
+                Divider()
+                HStack {
+                    Text(L10n.tr("应用网络流量")).font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    HStack(spacing: 2) {
+                        networkSortButton(title: L10n.tr("实时速率"), active: sortBySpeed) { sortBySpeed = true }
+                        networkSortButton(title: L10n.tr("24h 用量"), active: !sortBySpeed) { sortBySpeed = false }
+                    }
+                    .padding(2)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                }
+                let sortedApps = sortedNetworkApps
+                let visibleApps = Array(sortedApps.prefix(showAllApps ? 12 : 3))
+                let maxMetric = max(1.0, sortedApps.map { sortBySpeed ? $0.totalRate : Double($0.total) }.max() ?? 1.0)
+                if visibleApps.isEmpty {
+                    Text(L10n.tr("等待应用产生网络流量")).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(visibleApps) { app in
+                            appNetworkRow(app, maxMetric: maxMetric)
+                        }
+                    }
+                }
+                HStack {
+                    Text(model.networkStatus).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Spacer()
+                    if sortedApps.count > 3 {
+                        Button(showAllApps ? L10n.tr("收起") : L10n.format("展开更多 (%@)", String(min(sortedApps.count, 12)))) {
+                            withAnimation(.easeInOut(duration: 0.16)) { showAllApps.toggle() }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(FeaturePalette.accent)
+                    }
+                }
+            }.padding(11).featureCardStyle()
+
+            HStack(spacing: 8) {
+                metric("CPU", value: "\(Int(model.cpu * 100))%", progress: model.cpu, color: FeaturePalette.accent)
+                metric(L10n.tr("内存"), value: "\(Int(model.memory * 100))%", progress: model.memory, color: .teal)
+                metric(L10n.tr("温控"), value: model.thermal, progress: nil, color: .green)
+            }
+
+            Button { openStorage() } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Label("Macintosh HD", systemImage: "internaldrive"); Spacer(); Text(Self.diskBytes(model.freeDisk) + " " + model.diskLabel).foregroundStyle(FeaturePalette.accent) }.font(.system(size: 12, weight: .semibold))
+                    coloredProgress(model.totalDisk > 0 ? Double(model.totalDisk - model.freeDisk) / Double(model.totalDisk) : 0, color: FeaturePalette.accent)
+                    Text(L10n.format("总容量 %@ · 内存 %@ / %@", String(describing: Self.diskBytes(model.totalDisk)), String(describing: bytes(Int64(model.usedMemory))), String(describing: bytes(Int64(ProcessInfo.processInfo.physicalMemory))))).font(.system(size: 11)).foregroundStyle(.secondary)
+                }.padding(11)
+            }.buttonStyle(StatusTileStyle()).help(model.diskLabel == "可用" ? L10n.tr("可用空间包含系统预计可清理空间；点击打开系统存储空间设置") : L10n.tr("暂无法获取系统可用容量，显示不含可清理空间的空闲容量；点击打开系统存储空间设置"))
+
+            devicesBatteryCard
+            if !showAllApps {
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private var devicesBatteryCard: some View {
@@ -274,7 +291,7 @@ struct MacStatusView: View {
                     }
                     .frame(height: 3.5)
                     Text(sortBySpeed
-                         ? L10n.format("累计 %@", bytes(Int64(app.total)))
+                         ? L10n.format("24h 累计 %@", bytes(Int64(app.total)))
                          : "↑ \(compactRate(app.uploadRate)) · ↓ \(compactRate(app.downloadRate))")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)

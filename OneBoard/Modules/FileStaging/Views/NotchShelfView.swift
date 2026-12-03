@@ -40,7 +40,11 @@ struct NotchShelfView: View {
         .environment(\.colorScheme, .dark)
         .clipShape(NotchShelfShape())
         .ignoresSafeArea()
-        .alert(L10n.tr("文件暂存"), isPresented: Binding(get: { viewModel.stagingError != nil }, set: { if !$0 { viewModel.stagingError = nil } })) {
+        // 处理失败由「文件处理」窗口自己弹框；这里只在窗口没打开时兜底，避免同一错误弹两次。
+        .alert(L10n.tr("文件暂存"), isPresented: Binding(
+            get: { viewModel.stagingError != nil && !FileProcessingWindowManager.shared.isVisible },
+            set: { if !$0 { viewModel.stagingError = nil } }
+        )) {
             Button(L10n.tr("好")) { viewModel.stagingError = nil }
         } message: { Text(viewModel.stagingError ?? "") }
         .alert(L10n.tr("隔空投送"), isPresented: Binding(get: { viewModel.sharingError != nil }, set: { if !$0 { viewModel.sharingError = nil } })) {
@@ -261,7 +265,11 @@ struct NotchShelfView: View {
                                         FileStagingImage(file: file, usesThumbnail: false).frame(width: 24, height: 24)
                                         Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
                                             .frame(maxWidth: 88, alignment: .leading)
-                                    }.padding(.vertical, 6).overlay(FileDragSource(url: URL(fileURLWithPath: file.fileURL)))
+                                    }.padding(.vertical, 6).overlay(
+                                        FileDragSource(url: URL(fileURLWithPath: file.fileURL)) { dragging in
+                                            viewModel.isDraggingOut = dragging
+                                        }
+                                    )
                                     Button { Task { await viewModel.removeFile(file) } } label: {
                                         Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).frame(width: 18, height: 24)
                                     }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
@@ -274,22 +282,25 @@ struct NotchShelfView: View {
                     .scrollIndicators(.hidden)
 
                     HStack(spacing: 6) {
-                        batchActionChip(L10n.tr("打包 ZIP"), icon: "archivebox", disabled: viewModel.isBatchProcessing) {
-                            viewModel.packStagedFilesAsZip()
+                        Button {
+                            FileProcessingWindowManager.shared.show()
+                        } label: {
+                            Label(L10n.tr("文件处理"), systemImage: "wand.and.stars")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(FeaturePalette.accent.opacity(0.9), in: Capsule())
                         }
-                        if viewModel.hasStagedImages {
-                            batchActionChip(L10n.tr("转 WebP"), icon: "photo.badge.arrow.down", disabled: viewModel.isBatchProcessing) {
-                                viewModel.compressStagedImages(format: .webp)
-                            }
-                            batchActionChip(L10n.tr("去 EXIF"), icon: "eye.slash", disabled: viewModel.isBatchProcessing) {
-                                viewModel.stripStagedImagesMetadata()
-                            }
-                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("压缩、抽音频、打包与清除 EXIF"))
+
                         Spacer(minLength: 4)
+
                         if let status = viewModel.batchStatusText {
                             Text(status)
                                 .font(.system(size: 9.5))
-                                .foregroundStyle(.white.opacity(0.65))
+                                .foregroundStyle(.white.opacity(0.6))
                                 .lineLimit(1)
                         }
                     }
@@ -297,19 +308,6 @@ struct NotchShelfView: View {
                 .frame(maxHeight: .infinity)
             }
         }
-    }
-
-    private func batchActionChip(_ title: String, icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(disabled ? 0.4 : 0.88))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(.white.opacity(0.10), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
     }
 
     private func zone(_ title: String, subtitle: String, icon: String, targeted: Bool, accent: Bool) -> some View {

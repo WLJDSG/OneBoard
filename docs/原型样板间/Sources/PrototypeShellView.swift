@@ -11,6 +11,38 @@ struct PrototypeShellView: View {
                     options: PrototypeSurface.allCases.map { SettingsPickerOption($0, $0.shortTitle) },
                     compact: true
                 )
+                if state.surface == .networkAndCapture {
+                    SettingsSegmentedPicker(
+                        selection: $state.captureSubTab,
+                        options: [
+                            SettingsPickerOption("抓包总览", "抓包总览"),
+                            SettingsPickerOption("独立本地 Mock", "本地 Mock（v1.1）"),
+                            SettingsPickerOption("请求对比 Diff", "请求 Diff（v1.1）"),
+                        ],
+                        compact: true
+                    )
+                    if state.captureSubTab == "抓包总览" {
+                        SettingsSegmentedPicker(
+                            selection: $state.captureLayout,
+                            options: [
+                                SettingsPickerOption("simple", "简化版"),
+                                SettingsPickerOption("classic", "现状"),
+                            ],
+                            compact: true
+                        )
+                    }
+                }
+                if state.surface == .textTools {
+                    SettingsSegmentedPicker(
+                        selection: $state.toolsLayout,
+                        options: [
+                            SettingsPickerOption("A", "方案 A · 图标轨道"),
+                            SettingsPickerOption("B", "方案 B · 手风琴"),
+                            SettingsPickerOption("C", "方案 C · 标题下拉"),
+                        ],
+                        compact: true
+                    )
+                }
                 Spacer()
                 Toggle("高亮本次新增", isOn: $state.highlightNewFeatures)
                     .toggleStyle(.switch)
@@ -43,8 +75,14 @@ struct PrototypeShellView: View {
                     LauncherAndMenuBarPrototypeView(state: state)
                 case .clipboardAndShelf:
                     ClipboardAndShelfPrototypeView(state: state)
+                case .notchShelf:
+                    NotchShelfPrototypeView(state: state)
+                case .fileProcessing:
+                    FileProcessingPrototypeView(state: state)
                 case .scheduleWidgetsRecording:
                     ScheduleWidgetRecordingPrototypeView(state: state)
+                case .networkAndCapture:
+                    NetworkCaptureMockDiffPrototypeView(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

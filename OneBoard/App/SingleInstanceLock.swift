@@ -17,11 +17,7 @@ public final class SingleInstanceLock {
     }
 
     public static func defaultLockURL() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
-        return base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("oneboard.instance.lock")
+        AppStoragePaths.singleInstanceLockFile
     }
 
     public static func acquire(lockURL: URL? = nil) -> SingleInstanceLock? {

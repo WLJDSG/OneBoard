@@ -156,6 +156,19 @@ final class TextToolServiceTests: XCTestCase {
 }
 
 final class ClipboardTemplateTests: XCTestCase {
+    /// 与 v14_clipboard_ocr_text 迁移保持一致的测试库结构。
+    private func makeClipboardQueue() throws -> DatabaseQueue {
+        let queue = try DatabaseQueue()
+        try queue.write { db in
+            try V1_CreateClipboardTable.migrate(db)
+            try db.alter(table: "clipboard_history") { table in
+                table.add(column: "ocrText", .text)
+                table.add(column: "ocrStatus", .integer).notNull().defaults(to: 0)
+            }
+        }
+        return queue
+    }
+
     func testVariablesDoNotRecursivelyExpandAndDateIsAutomatic() throws {
         let template = ClipboardTemplate(title: "日报", content: "{{项目}} / {{ 项目 }} / {{日期}} / {{时间}}")
         XCTAssertEqual(template.variables, ["项目", "日期", "时间"])
@@ -179,8 +192,7 @@ final class ClipboardTemplateTests: XCTestCase {
     }
 
     func testFavoritesSurviveRetentionAndHaveIndependentSearch() async throws {
-        let queue = try DatabaseQueue()
-        try await queue.write { try V1_CreateClipboardTable.migrate($0) }
+        let queue = try makeClipboardQueue()
         let repository = ClipboardRepository(dbManager: DatabaseManager(queue: queue))
         let old = Date(timeIntervalSince1970: 0)
         _ = try await repository.insert(ClipboardEntry(contentType: "text", plainText: "收藏 SQL", data: Data(), isPinned: true, createdAt: old))
@@ -197,8 +209,7 @@ final class ClipboardTemplateTests: XCTestCase {
     }
 
     func testFetchAllAndSearchSortByRecencyWithoutPinningFavoritesToTop() async throws {
-        let queue = try DatabaseQueue()
-        try await queue.write { try V1_CreateClipboardTable.migrate($0) }
+        let queue = try makeClipboardQueue()
         let repository = ClipboardRepository(dbManager: DatabaseManager(queue: queue))
         let earlier = Date(timeIntervalSince1970: 1_800_000_000)
         let latest = Date(timeIntervalSince1970: 1_800_001_000)

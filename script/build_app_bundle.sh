@@ -30,8 +30,15 @@ DEFAULT_JOBS="$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 8) / 2 ))"
 [ "$DEFAULT_JOBS" -ge 1 ] || DEFAULT_JOBS=1
 BUILD_JOBS="${ONEBOARD_BUILD_JOBS:-$DEFAULT_JOBS}"
 BUILD_NICE="${ONEBOARD_BUILD_NICE:-10}"
+# 开发快速通道（仅本地看效果）：debug 编译 + 复用已有 app 骨架，
+# 跳过重复的运行时校验、大文件拷贝与 strip。正式打包不设这两个变量。
+BUILD_CONFIG="${ONEBOARD_BUILD_CONFIG:-release}"
+DEV_FAST="${ONEBOARD_DEV_FAST:-0}"
+if [ "$DEV_FAST" = "1" ]; then
+    echo "Development fast build: config=$BUILD_CONFIG, reusing app skeleton when present."
+fi
 
-APP_DIR="$BUILD_DIR/OneBoard.app"
+APP_DIR="${ONEBOARD_APP_DIR:-$BUILD_DIR/OneBoard.app}"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -41,7 +48,8 @@ PROXY_MANIFEST="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.toml"
 PROXY_BINARY="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/target/release/oneboard-ai-proxy"
 
 bash "$ROOT_DIR/script/build_crypto_library.sh"
-bash "$ROOT_DIR/script/build_capture_runtime.sh"
+ONEBOARD_SKIP_CAPTURE_VERIFY="$([ "$DEV_FAST" = "1" ] && echo 1 || echo 0)" \
+    bash "$ROOT_DIR/script/build_capture_runtime.sh"
 
 echo "Building embedded AI proxy..."
 if [ ! -x "$PROXY_BINARY" ] \
@@ -54,8 +62,25 @@ else
 fi
 
 cd "$PROJECT_DIR"
-: "${ONEBOARD_BUILD_HOME:=/private/tmp/oneboard-home}"
-: "${ONEBOARD_MODULE_CACHE:=/private/tmp/oneboard-module-cache}"
+# 缓存放在项目内：/private/tmp 会被系统按未访问时间清理，清理后要重建 600M+ 的预编译模块。
+: "${ONEBOARD_BUILD_HOME:=$BUILD_DIR/build-home}"
+: "${ONEBOARD_MODULE_CACHE:=$BUILD_DIR/swift-module-cache}"
+mkdir -p "$ONEBOARD_BUILD_HOME" "$ONEBOARD_MODULE_CACHE"
+
+# 仅当任一输入比产物新时才重编扩展；源文件没变时只做复制、改 ID 与签名。
+needs_rebuild() {
+    local product="$1"
+    shift
+    [ -f "$product" ] || return 0
+    local input
+    for input in "$@"; do
+        [ -e "$input" ] || return 0
+        if [ "$input" -nt "$product" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
 extract_team_id() {
     local target="$1"
     local info
@@ -171,13 +196,17 @@ fi
 nice -n "$BUILD_NICE" env \
     HOME="$ONEBOARD_BUILD_HOME" \
     CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
-    swift build -c release -j "$BUILD_JOBS" --disable-sandbox
+    swift build -c "$BUILD_CONFIG" -j "$BUILD_JOBS" --disable-sandbox
 [ -d "$PROJECT_DIR/.build" ] && touch "$PROJECT_DIR/.build/.metadata_never_index"
 SWIFTPM_BIN_DIR="$(env HOME="$ONEBOARD_BUILD_HOME" CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
-    swift build -c release --disable-sandbox --show-bin-path)"
+    swift build -c "$BUILD_CONFIG" --disable-sandbox --show-bin-path)"
 [ -x "$SWIFTPM_BIN_DIR/OneBoard" ] || { echo "Missing SwiftPM executable: $SWIFTPM_BIN_DIR/OneBoard" >&2; exit 1; }
 
-rm -rf "$APP_DIR"
+if [ "$DEV_FAST" = "1" ] && [ -d "$MACOS_DIR" ]; then
+    echo "Reusing existing app skeleton at $APP_DIR (development fast build)."
+else
+    rm -rf "$APP_DIR"
+fi
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPERS_DIR"
 
 cp "$SWIFTPM_BIN_DIR/OneBoard" "$MACOS_DIR/OneBoard"
@@ -185,33 +214,53 @@ cp "$SWIFTPM_BIN_DIR/OneBoard" "$MACOS_DIR/OneBoard"
 python3 "$ROOT_DIR/script/bundle_resources.py" "$SWIFTPM_BIN_DIR" "$APP_DIR"
 cp "Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 chmod +x "$MACOS_DIR/OneBoard"
-strip -x "$MACOS_DIR/OneBoard"
+# debug 二进制保留符号便于定位问题；release 交付前仍 strip。
+[ "$DEV_FAST" = "1" ] || strip -x "$MACOS_DIR/OneBoard"
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
-strip -x "$HELPERS_DIR/oneboard-ai-proxy"
+[ "$DEV_FAST" = "1" ] || strip -x "$HELPERS_DIR/oneboard-ai-proxy"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
 # Preserve the complete upstream signed runtime and its embedded dependency licenses.
-ditto "$ROOT_DIR/.build-work/capture-runtime/runtime-$(uname -m)/mitmproxy.app" "$HELPERS_DIR/mitmproxy.app"
+CAPTURE_RUNTIME_APP="$ROOT_DIR/.build-work/capture-runtime/runtime-$(uname -m)/mitmproxy.app"
+if [ "$DEV_FAST" = "1" ] && [ -d "$HELPERS_DIR/mitmproxy.app" ]; then
+    echo "Reusing embedded mitmproxy runtime (development fast build)."
+else
+    ditto "$CAPTURE_RUNTIME_APP" "$HELPERS_DIR/mitmproxy.app"
+fi
 mkdir -p "$RESOURCES_DIR/Capture"
 cp "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py" "$RESOURCES_DIR/Capture/oneboard_capture.py"
-xcrun swiftc -O -parse-as-library "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift" -o "$HELPERS_DIR/oneboard-capture-guardian"
-strip -x "$HELPERS_DIR/oneboard-capture-guardian"
+GUARDIAN_SOURCES=("$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift")
+if needs_rebuild "$HELPERS_DIR/oneboard-capture-guardian" "${GUARDIAN_SOURCES[@]}"; then
+    xcrun swiftc -O -parse-as-library "${GUARDIAN_SOURCES[0]}" -o "$HELPERS_DIR/oneboard-capture-guardian"
+else
+    echo "Capture guardian binary is up to date; skipping compile."
+fi
+[ "$DEV_FAST" = "1" ] || strip -x "$HELPERS_DIR/oneboard-capture-guardian"
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
 FINDER_SYNC_BINARY="$BUILD_DIR/OneBoardFinderSync"
 BUILD_ARCH="$(uname -m)"
-CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
-    -O \
-    -parse-as-library \
-    -target "${BUILD_ARCH}-apple-macosx14.0" \
-    "FinderSync/FinderSyncController.swift" \
-    "Shared/FileIntegration/FinderFileCreation.swift" \
-    -framework Cocoa \
-    -framework FinderSync \
-    -Xlinker -e \
-    -Xlinker _NSExtensionMain \
-    -o "$FINDER_SYNC_BINARY"
+FINDER_SYNC_SOURCES=(
+    "FinderSync/FinderSyncController.swift"
+    "Shared/FileIntegration/FinderFileCreation.swift"
+    "FinderSync/Info.plist"
+)
+if needs_rebuild "$FINDER_SYNC_BINARY" "${FINDER_SYNC_SOURCES[@]}"; then
+    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
+        -O \
+        -parse-as-library \
+        -target "${BUILD_ARCH}-apple-macosx14.0" \
+        "${FINDER_SYNC_SOURCES[0]}" \
+        "${FINDER_SYNC_SOURCES[1]}" \
+        -framework Cocoa \
+        -framework FinderSync \
+        -Xlinker -e \
+        -Xlinker _NSExtensionMain \
+        -o "$FINDER_SYNC_BINARY"
+else
+    echo "Finder Sync Extension binary is up to date; skipping compile."
+fi
 
 PLUGINS_DIR="$CONTENTS_DIR/PlugIns"
 EXTENSION_DIR="$PLUGINS_DIR/OneBoardFinderSync.appex"
@@ -238,19 +287,28 @@ echo "Finder Sync Extension bundled at $EXTENSION_DIR"
 
 echo "Building WidgetKit Extension..."
 WIDGETS_BINARY="$BUILD_DIR/OneBoardWidgets"
-CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
-    -O \
-    -parse-as-library \
-    -target "${BUILD_ARCH}-apple-macosx15.0" \
-    -application-extension \
-    "Widgets/OneBoardWidgetBundle.swift" \
-    "Shared/Widgets/WidgetSharedSnapshot.swift" \
-    -framework WidgetKit \
-    -framework SwiftUI \
-    -framework AppKit \
-    -Xlinker -e \
-    -Xlinker _NSExtensionMain \
-    -o "$WIDGETS_BINARY"
+WIDGETS_SOURCES=(
+    "Widgets/OneBoardWidgetBundle.swift"
+    "Shared/Widgets/WidgetSharedSnapshot.swift"
+    "Widgets/Info.plist"
+)
+if needs_rebuild "$WIDGETS_BINARY" "${WIDGETS_SOURCES[@]}"; then
+    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
+        -O \
+        -parse-as-library \
+        -target "${BUILD_ARCH}-apple-macosx15.0" \
+        -application-extension \
+        "${WIDGETS_SOURCES[0]}" \
+        "${WIDGETS_SOURCES[1]}" \
+        -framework WidgetKit \
+        -framework SwiftUI \
+        -framework AppKit \
+        -Xlinker -e \
+        -Xlinker _NSExtensionMain \
+        -o "$WIDGETS_BINARY"
+else
+    echo "WidgetKit Extension binary is up to date; skipping compile."
+fi
 
 WIDGETS_EXTENSION_DIR="$PLUGINS_DIR/OneBoardWidgets.appex"
 mkdir -p "$WIDGETS_EXTENSION_DIR/Contents/MacOS" "$WIDGETS_EXTENSION_DIR/Contents/Resources"
@@ -298,7 +356,9 @@ HELPER_ZIP="$PROJECT_DIR/.build/checkouts/LaunchAtLogin/Sources/LaunchAtLogin/La
 HELPER_APP="$LOGIN_ITEMS_DIR/LaunchAtLoginHelper.app"
 APP_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$CONTENTS_DIR/Info.plist")"
 
-if [ -f "$HELPER_ZIP" ]; then
+if [ "$DEV_FAST" = "1" ] && [ -d "$HELPER_APP" ]; then
+    echo "Reusing LaunchAtLogin helper (development fast build)."
+elif [ -f "$HELPER_ZIP" ]; then
     rm -rf "$HELPER_APP"
     unzip -q "$HELPER_ZIP" -d "$LOGIN_ITEMS_DIR"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${APP_BUNDLE_ID}-LaunchAtLoginHelper" "$HELPER_APP/Contents/Info.plist"
@@ -327,7 +387,14 @@ codesign_with_stable_dr "$HELPER_APP" "${APP_BUNDLE_ID}-LaunchAtLoginHelper"
 codesign_with_stable_dr "$APP_DIR" "$APP_BUNDLE_ID" "$APP_ENTITLEMENTS"
 
 echo "Validating app bundle..."
-/usr/bin/codesign --verify --deep --strict "$APP_DIR"
+if [ "$DEV_FAST" = "1" ]; then
+    # 嵌套运行时未重签，--deep 会白扫 139MB；开发模式只校验主包与扩展。
+    /usr/bin/codesign --verify --strict "$APP_DIR"
+    [ -d "$EXTENSION_DIR" ] && /usr/bin/codesign --verify --strict "$EXTENSION_DIR"
+    [ -d "$WIDGETS_EXTENSION_DIR" ] && /usr/bin/codesign --verify --strict "$WIDGETS_EXTENSION_DIR"
+else
+    /usr/bin/codesign --verify --deep --strict "$APP_DIR"
+fi
 echo "Main bundle id: $APP_BUNDLE_ID"
 echo "Helper bundle id: $(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$HELPER_APP/Contents/Info.plist")"
 echo "Team ID: ${ONEBOARD_SIGNING_TEAM_ID:-ad-hoc}"

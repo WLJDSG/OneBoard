@@ -5,6 +5,12 @@ import Vision
 
 // MARK: - 1. 文本 Diff 对比
 
+struct TextDiffSegment: Equatable, Sendable {
+    let text: String
+    /// 该片段是行内真正改动的位置，视图用更深的底色标出。
+    let changed: Bool
+}
+
 struct TextDiffLine: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable {
         case context
@@ -17,6 +23,8 @@ struct TextDiffLine: Identifiable, Equatable, Sendable {
     let oldLineNumber: Int?
     let newLineNumber: Int?
     let text: String
+    /// 行内分段；为空时视图整行按 kind 着色。
+    var segments: [TextDiffSegment] = []
 }
 
 struct TextDiffResult: Equatable, Sendable {
@@ -95,11 +103,85 @@ enum TextDiffService {
         }
 
         return TextDiffResult(
-            lines: resultLines,
+            lines: annotateInline(resultLines),
             addedCount: insertedOffsets.count,
             removedCount: removedOffsets.count,
             unifiedText: unified.joined(separator: "\n")
         )
+    }
+
+    /// 把相邻的「删除块 / 新增块」按顺序配对，算出字符级改动，供视图做行内高亮。
+    private static func annotateInline(_ lines: [TextDiffLine]) -> [TextDiffLine] {
+        var lines = lines
+        var index = 0
+        while index < lines.count {
+            guard lines[index].kind == .removed else {
+                index += 1
+                continue
+            }
+            var removedIndices: [Int] = []
+            while index < lines.count, lines[index].kind == .removed {
+                removedIndices.append(index)
+                index += 1
+            }
+            var addedIndices: [Int] = []
+            while index < lines.count, lines[index].kind == .added {
+                addedIndices.append(index)
+                index += 1
+            }
+            guard !addedIndices.isEmpty else { continue }
+
+            for (offset, removedIndex) in removedIndices.enumerated() {
+                if offset < addedIndices.count {
+                    let addedIndex = addedIndices[offset]
+                    let pair = characterSegments(old: lines[removedIndex].text, new: lines[addedIndex].text)
+                    lines[removedIndex].segments = pair.old
+                    lines[addedIndex].segments = pair.new
+                } else {
+                    lines[removedIndex].segments = [TextDiffSegment(text: lines[removedIndex].text, changed: true)]
+                }
+            }
+            for extraIndex in addedIndices.dropFirst(removedIndices.count) {
+                lines[extraIndex].segments = [TextDiffSegment(text: lines[extraIndex].text, changed: true)]
+            }
+        }
+        return lines
+    }
+
+    /// 字符级差异：两侧分别标出被删 / 被插的字符，其余保持原样。
+    private static func characterSegments(old: String, new: String) -> (old: [TextDiffSegment], new: [TextDiffSegment]) {
+        let oldChars = Array(old)
+        let newChars = Array(new)
+        let difference = newChars.difference(from: oldChars)
+        var removedOffsets = Set<Int>()
+        var insertedOffsets = Set<Int>()
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removedOffsets.insert(offset)
+            case .insert(let offset, _, _): insertedOffsets.insert(offset)
+            }
+        }
+        return (segments(oldChars, changed: removedOffsets), segments(newChars, changed: insertedOffsets))
+    }
+
+    private static func segments(_ chars: [Character], changed: Set<Int>) -> [TextDiffSegment] {
+        guard !chars.isEmpty else { return [] }
+        var result: [TextDiffSegment] = []
+        var buffer = ""
+        var bufferChanged = changed.contains(0)
+        for (offset, char) in chars.enumerated() {
+            let isChanged = changed.contains(offset)
+            if isChanged != bufferChanged, !buffer.isEmpty {
+                result.append(TextDiffSegment(text: buffer, changed: bufferChanged))
+                buffer = ""
+            }
+            bufferChanged = isChanged
+            buffer.append(char)
+        }
+        if !buffer.isEmpty {
+            result.append(TextDiffSegment(text: buffer, changed: bufferChanged))
+        }
+        return result
     }
 }
 

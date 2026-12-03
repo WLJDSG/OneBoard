@@ -42,4 +42,24 @@ final class MacStatusTests: XCTestCase {
         XCTAssertEqual(MacStatusModel.enclosingAppBundleURL(fromExecutablePath: helperPath)?.path, "/Applications/Google Chrome.app")
         XCTAssertNil(MacStatusModel.enclosingAppBundleURL(fromExecutablePath: "/usr/libexec/nsurlsessiond"))
     }
+
+    func testRolling24HourTrafficTrackerAccumulatesAndExpiresOldBuckets() {
+        var tracker = Rolling24HourTrafficTracker()
+        let app = ResolvedNetworkApp(id: "com.test.player", name: "测试播放器", appURL: nil, isSystemService: false)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 首次基线不计入累计
+        let first = tracker.recordSample(rawRows: [("player.100", 1_000, 500, app)], at: t0)
+        XCTAssertEqual(first[app.id]?.received ?? 0, 0)
+
+        // 10 秒后新增 4000 / 2000 字节
+        let second = tracker.recordSample(rawRows: [("player.100", 5_000, 2_500, app)], at: t0.addingTimeInterval(10))
+        XCTAssertEqual(second[app.id]?.received, 4_000)
+        XCTAssertEqual(second[app.id]?.sent, 2_000)
+
+        // 25 小时后旧桶过期淘汰，仅保留 24 小时内的新增流量
+        let expired = tracker.recordSample(rawRows: [("player.100", 6_000, 3_000, app)], at: t0.addingTimeInterval(25 * 3600))
+        XCTAssertEqual(expired[app.id]?.received, 1_000)
+        XCTAssertEqual(expired[app.id]?.sent, 500)
+    }
 }

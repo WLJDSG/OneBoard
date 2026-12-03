@@ -33,6 +33,24 @@ struct OneBoardPrototypeApp {
            let tab = ProtoSettingsTab(rawValue: args[idx + 1]) {
             state.selectedSettingsTab = tab
         }
+        if let idx = args.firstIndex(of: "--tool"), args.count > idx + 1 {
+            let key = args[idx + 1]
+            let english: [String: ProtoTextTool] = [
+                "polish": .polish, "summarize": .summarize, "explainError": .explainError,
+                "jwt": .jwt, "json": .json, "timestamp": .timestamp, "crypto": .crypto,
+                "diff": .diff, "regex": .regex, "cron": .cron, "uuidUlid": .uuidUlid,
+                "qrGen": .qrGen, "qrScan": .qrScan, "ip": .ip,
+            ]
+            if let tool = english[key] ?? ProtoTextTool.allCases.first(where: { $0.rawValue == key }) {
+                state.selectedTextTool = tool
+            }
+        }
+        if let idx = args.firstIndex(of: "--tools-layout"), args.count > idx + 1 {
+            state.toolsLayout = args[idx + 1]
+        }
+        if let idx = args.firstIndex(of: "--capture-layout"), args.count > idx + 1 {
+            state.captureLayout = args[idx + 1]
+        }
 
         let isRendering = args.contains("--render")
         let width: CGFloat = 1280

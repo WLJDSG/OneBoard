@@ -10,6 +10,7 @@
 | `build_capture_runtime.sh` | 下载并校验锁定版本的 mitmproxy 抓包运行时 |
 | `build_folder_preview.sh` | 构建并签名文件夹 Quick Look 预览扩展 |
 | `build_app_bundle.sh` | 编译宿主、Finder/预览/小组件扩展与 Helper，组装并签名 App |
+| `dev_app.sh` | 开发快速通道：debug 增量编译 + 复用 app 骨架，改一行约 17 秒出可运行包（仅本地迭代） |
 | `package_app.sh` | 发布入口：组装 App、生成并校验最终 DMG |
 | `release_github.sh` | 提取更新日志、打包 DMG、生成 `releases.json` 与 SHA-256 并发布到 GitHub Releases |
 | `extract_changelog.py` | 从 `CHANGELOG.md` 提取指定版本的更新日志段落 |
@@ -31,6 +32,7 @@
 | --- | --- |
 | `check_docs.py` | 校验目录 README 覆盖、Markdown 相对链接与开发日志月份索引 |
 | `check_l10n.py` | 校验 `L10n` 中文词条在 `English.swift` 中的覆盖率与 `%@` 占位符一致性 |
+| `analyze_module_graph.py` | 按符号归属推断 `OneBoardKit` 内部模块依赖，输出连接度、循环依赖与叶子候选（拆分 target 前的评估工具） |
 
 ## 诊断与配置
 

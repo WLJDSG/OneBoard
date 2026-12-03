@@ -8,13 +8,33 @@ SOURCE_DIR="$ROOT_DIR/OneBoard/FolderPreviewExtension"
 EXTENSION_DIR="$APP_DIR/Contents/PlugIns/OneBoardFolderPreview.appex"
 APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_DIR/Contents/Info.plist")"
 mkdir -p "$BUILD_DIR" "$EXTENSION_DIR/Contents/MacOS"
-xcrun swiftc -O -parse-as-library -application-extension \
-    -target "$(uname -m)-apple-macosx15.0" \
-    "$SOURCE_DIR"/*.swift \
-    -framework Cocoa -framework QuickLookUI -framework QuickLookThumbnailing \
-    -Xlinker -e -Xlinker _NSExtensionMain \
-    -o "$BUILD_DIR/OneBoardFolderPreview"
-cp "$BUILD_DIR/OneBoardFolderPreview" "$EXTENSION_DIR/Contents/MacOS/OneBoardFolderPreview"
+: "${ONEBOARD_MODULE_CACHE:=$ROOT_DIR/.build-work/swift-module-cache}"
+mkdir -p "$ONEBOARD_MODULE_CACHE"
+
+PRODUCT="$BUILD_DIR/OneBoardFolderPreview"
+needs_rebuild=0
+if [ ! -f "$PRODUCT" ]; then
+    needs_rebuild=1
+else
+    for INPUT in "$SOURCE_DIR"/*.swift "$SOURCE_DIR/Info.plist"; do
+        if [ "$INPUT" -nt "$PRODUCT" ]; then
+            needs_rebuild=1
+            break
+        fi
+    done
+fi
+
+if [ "$needs_rebuild" -eq 1 ]; then
+    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc -O -parse-as-library -application-extension \
+        -target "$(uname -m)-apple-macosx15.0" \
+        "$SOURCE_DIR"/*.swift \
+        -framework Cocoa -framework QuickLookUI -framework QuickLookThumbnailing \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        -o "$PRODUCT"
+else
+    echo "Folder Preview extension binary is up to date; skipping compile."
+fi
+cp "$PRODUCT" "$EXTENSION_DIR/Contents/MacOS/OneBoardFolderPreview"
 cp "$SOURCE_DIR/Info.plist" "$EXTENSION_DIR/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${APP_ID}.folder-preview" "$EXTENSION_DIR/Contents/Info.plist"
 for KEY in CFBundleVersion CFBundleShortVersionString; do

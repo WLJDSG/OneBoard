@@ -16,7 +16,7 @@ struct SettingsWindowPrototypeView: View {
                         navigationGroup("日常工具", tabs: [.history, .translation, .schedule, .files])
                         navigationGroup("系统增强", tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
                         navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts])
-                        navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
+                        navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -84,95 +84,278 @@ struct SettingsWindowPrototypeView: View {
         case .hotkeys:
             hotkeysPage
         case .history:
+            // 1:1 还原真实 HistorySettingsView.swift
             SettingsForm {
                 Section {
-                    SettingsSegmentedPicker(
-                        title: "历史保留周期",
+                    SettingsDropdownPicker(
+                        title: "历史记录容量",
+                        selection: $state.clipboardMaxItems,
+                        options: [
+                            SettingsPickerOption(100, "100 条"),
+                            SettingsPickerOption(200, "200 条（默认）"),
+                            SettingsPickerOption(500, "500 条"),
+                            SettingsPickerOption(1000, "1000 条"),
+                        ]
+                    )
+                    SettingsDropdownPicker(
+                        title: "保留时长",
                         selection: $state.clipboardRetentionDays,
                         options: [
                             SettingsPickerOption(7, "7 天"),
-                            SettingsPickerOption(30, "30 天"),
+                            SettingsPickerOption(14, "14 天"),
+                            SettingsPickerOption(30, "30 天（默认）"),
                             SettingsPickerOption(90, "90 天"),
-                        ],
-                        compact: true
+                            SettingsPickerOption(-1, "永久"),
+                        ]
                     )
-                    LabeledContent("剪贴板图片后台 OCR 索引") {
-                        Text("已开启 · 单并发低优先级")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SettingsPalette.accent)
-                    }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块二")
-                } header: { Text("剪贴板与截图录屏历史") }
+                } header: { Text("剪贴板历史") } footer: {
+                    Text("超出容量或保留时长的普通记录会自动清理；收藏内容不受影响。")
+                }
+
+                Section {
+                    SettingsDropdownPicker(
+                        title: "保留时长",
+                        selection: $state.screenshotRetentionDays,
+                        options: [
+                            SettingsPickerOption(7, "7 天"),
+                            SettingsPickerOption(30, "30 天（默认）"),
+                            SettingsPickerOption(90, "90 天"),
+                            SettingsPickerOption(-1, "永久保留"),
+                        ]
+                    )
+                    SettingsDropdownPicker(
+                        title: "最多保留条数",
+                        selection: $state.screenshotMaxCount,
+                        options: [
+                            SettingsPickerOption(50, "50 条"),
+                            SettingsPickerOption(100, "100 条（默认）"),
+                            SettingsPickerOption(200, "200 条"),
+                            SettingsPickerOption(500, "500 条"),
+                        ]
+                    )
+                } header: { Text("截图与录屏历史") } footer: {
+                    Text("修改后立即按新规则清理超出的截图与录屏记录。")
+                }
             }
         case .translation:
+            // 1:1 还原真实 TranslationSettingsView.swift
             SettingsForm {
                 Section {
-                    LabeledContent("OCR 引擎") { Text("Apple Vision（离线免费）") }
-                    LabeledContent("默认翻译服务") { Text("AI 翻译 · 复用供应商配置") }
-                    LabeledContent("默认目标语言") { Text("自动互译（中 ↔ 英）") }
-                } header: { Text("翻译与识图") }
+                    SettingsDropdownPicker(
+                        title: "翻译源语言",
+                        selection: $state.translationSourceLang,
+                        options: ["自动检测", "简体中文", "繁体中文", "英语", "日语", "韩语"].map { SettingsPickerOption($0, $0) }
+                    )
+                    SettingsDropdownPicker(
+                        title: "翻译目标语言",
+                        selection: $state.translationTargetLang,
+                        options: ["简体中文", "繁体中文", "英语", "日语", "韩语"].map { SettingsPickerOption($0, $0) }
+                    )
+                    SettingsDropdownPicker(
+                        title: "OCR 识别语言",
+                        selection: $state.ocrLanguage,
+                        options: ["中文（简体）", "中文（繁体）", "英文", "日文"].map { SettingsPickerOption($0, $0) }
+                    )
+                } header: { Text("语言偏好") }
+
+                Section {
+                    SettingsDropdownPicker(
+                        title: "翻译服务",
+                        selection: $state.translationService,
+                        options: ["Apple 翻译", "Google 翻译", "AI 翻译"].map { SettingsPickerOption($0, $0) }
+                    )
+                } header: { Text("翻译服务") }
+
+                Section {
+                    SettingsDropdownPicker(
+                        title: "文字识别服务",
+                        selection: $state.ocrService,
+                        options: ["Apple Vision（离线）", "AI 识别"].map { SettingsPickerOption($0, $0) }
+                    )
+                } header: { Text("文字识别") }
             }
         case .schedule:
+            // 1:1 还原真实 ScheduleSettingsView.swift
             SettingsForm {
                 Section {
-                    LabeledContent("日程面板尺寸") { Text("960 × 590pt（左侧月历农历 + 右侧待办）") }
-                    LabeledContent("桌面小组件同步") {
-                        Text("设备电量 · 供应商额度 · 今日待办 & 倒数日")
-                            .foregroundStyle(SettingsPalette.accent)
-                    }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块三")
-                } header: { Text("日程与待办") }
+                    SettingsSegmentedPicker(
+                        title: "每周开始于",
+                        selection: $state.calendarWeekStart,
+                        options: ["周日", "周一"].map { SettingsPickerOption($0, $0) }
+                    )
+                    Toggle("在菜单栏显示日程", isOn: $state.calendarShowInMenuBar)
+                    Toggle("同步系统日历", isOn: $state.calendarSyncApple)
+                } header: { Text("日历") }
+
+                Section {
+                    SettingsDropdownPicker(
+                        title: "历史保留天数",
+                        selection: $state.todoRetentionDays,
+                        options: [
+                            SettingsPickerOption(7, "7 天"),
+                            SettingsPickerOption(14, "14 天"),
+                            SettingsPickerOption(30, "30 天"),
+                            SettingsPickerOption(90, "90 天"),
+                            SettingsPickerOption(-1, "永久（默认）"),
+                        ]
+                    )
+                    Toggle("到期提醒通知", isOn: $state.todoNotifyEnabled)
+                    Toggle("同步系统提醒事项", isOn: $state.todoSyncReminders)
+                } header: { Text("待办") }
             }
         case .files:
             SettingsForm {
                 Section {
                     LabeledContent("刘海文件暂存区") { Text("悬停 0.5 秒或文件拖拽自动展开") }
-                    LabeledContent("轻量批处理动作") {
-                        Text("一键打包 ZIP · 图片转 WebP · 批量清除 EXIF")
+                    LabeledContent("多格式快压与媒体提取") {
+                        Text("图片 / 视频 / 音频 / PDF / GIF / 高压缩归档 · 零外部依赖")
                             .foregroundStyle(SettingsPalette.accent)
                     }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块五")
-                    LabeledContent("Finder 右键扩展") { Text("新建文件（Markdown / TXT / 自定义后缀）· 打开终端") }
+                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 多格式快压")
+                    LabeledContent("Finder 右键扩展") { Text("新建文件（Markdown / TXT / Word / Excel / 自定义后缀）· 打开终端") }
                 } header: { Text("文件暂存与 Finder") }
             }
         case .launcher:
+            // 1:1 还原真实 LauncherSettingsView.swift
             SettingsForm {
                 Section {
-                    Toggle("替代系统 ⌘Space 唤起快捷搜索", isOn: $state.replaceSpotlightEnabled)
-                    LabeledContent("搜索范围") { Text("应用 · Spotlight 本机文件 · 剪贴板 OCR · 内联工具 · AI 翻译/问答") }
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "模块四")
-                    LabeledContent("全屏启动台") { Text("支持四指捏合手势与拼音模糊检索") }
-                } header: { Text("命令面板与启动台") }
+                    Toggle("启用快捷搜索", isOn: $state.commandPaletteEnabled)
+                    if state.commandPaletteEnabled {
+                        Toggle("替代系统聚焦搜索（⌘Space）", isOn: $state.replaceSpotlightEnabled)
+                        Toggle("搜索本机文件（支持 f / file 前缀）", isOn: $state.fileSearchEnabled)
+                        if state.fileSearchEnabled {
+                            SettingsDropdownPicker(
+                                title: "搜索范围",
+                                selection: $state.fileSearchScope,
+                                options: ["主目录（~）", "桌面与文稿", "自定义目录"].map { SettingsPickerOption($0, $0) }
+                            )
+                        }
+                        LabeledContent("终端命令速查（sh / cmd）") {
+                            Text("本地模板 + AI 生成与静态高危拦截")
+                                .foregroundStyle(SettingsPalette.accent)
+                        }
+                        .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · sh 终端速查")
+                    }
+                } header: { Text("快捷搜索") }
+
+                Section {
+                    Toggle("启用全屏启动台", isOn: $state.launchpadEnabled)
+                    if state.launchpadEnabled {
+                        Toggle("触控板四指 / 五指捏合打开", isOn: $state.pinchEnabled)
+                        SettingsSegmentedPicker(
+                            title: "网格密度",
+                            selection: $state.gridPreset,
+                            options: ["宽松 6×4", "标准 7×5", "紧凑 8×6"].map { SettingsPickerOption($0, $0) },
+                            compact: true
+                        )
+                    }
+                } header: { Text("全屏启动台") }
             }
         case .mouseScrolling:
+            // 1:1 还原真实 MouseScrollSettingsView.swift
             SettingsForm {
                 Section {
-                    Toggle("开启普通鼠标平滑滚动", isOn: $state.smoothScrollEnabled)
-                    LabeledContent("运行架构") { Text("独立滚轮子进程 · 触控板保持原生手势") }
-                } header: { Text("鼠标滚轮增强") }
+                    Toggle("启用鼠标滚动调整", isOn: $state.mouseScrollMasterEnabled)
+                }
+                Section {
+                    Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
+                    Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
+                } header: { Text("滚动效果") }
+                Section {
+                    HStack {
+                        Text("最短步长").frame(width: 72, alignment: .leading)
+                        Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
+                        Text("\(Int(state.scrollMinStep))").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
+                    HStack {
+                        Text("速度增益").frame(width: 72, alignment: .leading)
+                        Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
+                        Text(String(format: "%.1f", state.scrollSpeed)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
+                    HStack {
+                        Text("持续时间").frame(width: 72, alignment: .leading)
+                        Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
+                        Text(String(format: "%.2f", state.scrollDuration)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                    }
+                    Button("恢复默认参数") {
+                        state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
+                    }
+                } header: { Text("平滑参数") }
+                .disabled(!state.smoothScrollEnabled)
+                .opacity(state.smoothScrollEnabled ? 1 : 0.45)
             }
         case .macStatus:
+            // 1:1 还原真实 MacStatusSettingsView.swift
             SettingsForm {
                 Section {
-                    LabeledContent("菜单栏指标") { Text("实时网速（等宽两行）· CPU · 内存") }
-                    LabeledContent("多设备电量") { Text("Mac · iPhone · iPad · AirPods（4 台卡片 + 桌面小组件）") }
-                } header: { Text("Mac 状态监控") }
+                    Toggle("在菜单栏显示 Mac 状态", isOn: $state.macStatusShowInMenuBar)
+                    SettingsSegmentedPicker(
+                        title: "菜单栏显示",
+                        selection: $state.macStatusMenuMode,
+                        options: ["上传 / 下载速度", "CPU 使用率", "内存使用率"].map { SettingsPickerOption($0, $0) }
+                    )
+                }
+                Section {
+                    Toggle("USB / Wi-Fi 读取已配对 iPhone / iPad", isOn: $state.usbWiFiBatteryEnabled)
+                    Toggle("低电量提醒通知", isOn: $state.lowBatteryAlertEnabled)
+                    if state.lowBatteryAlertEnabled {
+                        SettingsSegmentedPicker(
+                            title: "提醒阈值",
+                            selection: $state.lowBatteryThreshold,
+                            options: [15, 20, 30].map { SettingsPickerOption($0, "\($0)%") }
+                        )
+                    }
+                    Button("配置 iPhone / iPad 快捷指令同步…") {}
+                } header: { Text("多设备电量") }
             }
         case .gateway:
-            SettingsForm {
-                Section {
-                    SettingsDropdownPicker(
-                        title: "当前网络方案",
-                        selection: $state.selectedGateway,
-                        options: [
-                            SettingsPickerOption("系统默认 DHCP", "系统默认 DHCP"),
-                            SettingsPickerOption("公司透明代理 (10.0.1.1)", "公司透明代理 (10.0.1.1)"),
-                            SettingsPickerOption("家里旁路由 (192.168.50.2)", "家里旁路由 (192.168.50.2)"),
-                        ]
-                    )
-                    LabeledContent("提权校验") { Text("受限 Helper 已安装 · Touch ID 免密切换") }
-                } header: { Text("网关与 DNS") }
+            // 1:1 还原真实 GatewaySettingsView.swift
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    SettingsCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                Circle().fill(Color.teal).frame(width: 7, height: 7)
+                                Text("当前网络").font(.system(size: 14, weight: .semibold))
+                                Text("Wi-Fi · en0").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8).padding(.vertical, 2.5)
+                                    .background(Color.primary.opacity(0.05), in: Capsule())
+                                Spacer()
+                                Button("刷新状态") {}
+                            }
+                            HStack(spacing: 0) {
+                                gatewayMetric("当前网关", "10.0.1.1")
+                                Divider().padding(.vertical, 6)
+                                gatewayMetric("网络服务", "Wi-Fi")
+                                Divider().padding(.vertical, 6)
+                                gatewayMetric("DNS", "10.0.1.1, 223.5.5.5")
+                            }
+                            .background(SettingsPalette.accent.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .padding(16)
+                    }
+
+                    SettingsCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("网关配置").font(.system(size: 14, weight: .semibold))
+                                Spacer()
+                                Button("新增网关") {}.buttonStyle(SettingsActionStyle(prominent: true))
+                            }
+                            gatewayProfileRow("公司透明代理", "10.0.1.1 · DNS 10.0.1.1", active: state.selectedGateway.contains("10.0.1.1")) {
+                                state.selectedGateway = "公司透明代理 (10.0.1.1)"
+                            }
+                            gatewayProfileRow("家里旁路由", "192.168.50.2 · DNS 192.168.50.2", active: state.selectedGateway.contains("192.168.50.2")) {
+                                state.selectedGateway = "家里旁路由 (192.168.50.2)"
+                            }
+                        }
+                        .padding(16)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 24)
             }
+            .scrollIndicators(.hidden)
         case .aiModels:
             SettingsForm {
                 Section {
@@ -198,19 +381,35 @@ struct SettingsWindowPrototypeView: View {
                 } header: { Text("官方账号与 API 供应商") }
             }
         case .appSettings:
+            // 1:1 还原真实 AppPreferencesView.swift
             SettingsForm {
                 Section {
-                    SettingsSegmentedPicker(
-                        title: "外观模式",
-                        selection: $state.darkMode,
-                        options: [
-                            SettingsPickerOption(false, "浅色"),
-                            SettingsPickerOption(true, "深色"),
-                        ],
-                        compact: true
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("外观").font(.system(size: 13, weight: .semibold))
+                        HStack(spacing: 10) {
+                            ForEach([("跟随系统", "desktopcomputer"), ("浅色", "sun.max"), ("深色", "moon")], id: \.0) { item in
+                                Button {
+                                    state.appAppearanceMode = item.0
+                                    if item.0 == "深色" { state.darkMode = true }
+                                    if item.0 == "浅色" { state.darkMode = false }
+                                } label: {
+                                    Label(item.0, systemImage: item.1).frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SettingsActionStyle(prominent: state.appAppearanceMode == item.0))
+                            }
+                        }
+                    }
+                }
+                Section {
+                    SettingsDropdownPicker(
+                        title: "界面语言",
+                        selection: $state.appLanguage,
+                        options: ["简体中文", "繁體中文", "English"].map { SettingsPickerOption($0, $0) }
                     )
-                    LabeledContent("界面语言") { Text("简体中文（同步校验 English.swift）") }
-                } header: { Text("外观与语言") }
+                }
+                Section {
+                    Toggle("开机自启", isOn: $state.launchAtLogin)
+                } header: { Text("启动") }
             }
         case .authorization:
             SettingsForm {
@@ -218,23 +417,186 @@ struct SettingsWindowPrototypeView: View {
                     LabeledContent("辅助功能") { Text("已授权").foregroundStyle(.green) }
                     LabeledContent("屏幕录制") { Text("已授权").foregroundStyle(.green) }
                     LabeledContent("通知与日历") { Text("已授权").foregroundStyle(.green) }
+                    LabeledContent("文件夹快速查看扩展") { Text("由 macOS 系统设置管理").foregroundStyle(.secondary) }
                     LabeledContent("输入监控") { Text("不需要（严格遵守零输入监控红线）").foregroundStyle(.secondary) }
                 } header: { Text("系统权限与扩展") }
             }
-        case .iCloud:
-            SettingsForm {
-                Section {
-                    Toggle("自动备份配置至 iCloud Drive", isOn: $state.iCloudBackupEnabled)
-                    LabeledContent("备份目录") { Text("iCloud Drive/app/oneboard") }
-                } header: { Text("配置备份与恢复") }
+        case .storage, .iCloud:
+            // 1:1 还原真实 StorageManagementSettingsView（本机数据）+ CloudSyncSettingsView（iCloud 备份）合并页
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    SettingsCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("本机数据")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(String(format: "共占用 %.1f MB", state.dbSizeMB + state.screenshotSizeMB + state.captureSizeMB + state.cacheSizeMB))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+
+                            let total = max(1, state.dbSizeMB + state.screenshotSizeMB + state.captureSizeMB + state.cacheSizeMB)
+                            GeometryReader { geo in
+                                HStack(spacing: 2) {
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.blue)
+                                        .frame(width: max(8, geo.size.width * (state.dbSizeMB / total)))
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.indigo)
+                                        .frame(width: max(8, geo.size.width * (state.screenshotSizeMB / total)))
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.teal)
+                                        .frame(width: max(8, geo.size.width * (state.captureSizeMB / total)))
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.6))
+                                        .frame(width: max(6, geo.size.width * (state.cacheSizeMB / total)))
+                                }
+                            }
+                            .frame(height: 10)
+                            .clipShape(Capsule())
+
+                            HStack(spacing: 14) {
+                                storageLegend("主数据库", state.dbSizeMB, .blue)
+                                storageLegend("截图与录屏", state.screenshotSizeMB, .indigo)
+                                storageLegend("抓包数据", state.captureSizeMB, .teal)
+                                storageLegend("临时缓存", state.cacheSizeMB, .gray)
+                            }
+
+                            Divider().opacity(0.45)
+
+                            HStack(spacing: 8) {
+                                Text(state.storageActionMessage)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                Spacer(minLength: 8)
+                                Button("在 Finder 中显示") {
+                                    state.storageActionMessage = "已在 Finder 中显示"
+                                }
+                                .buttonStyle(SettingsActionStyle())
+                                Button("清理临时缓存") {
+                                    state.clearTemporaryCaches()
+                                }
+                                .buttonStyle(SettingsActionStyle())
+                                Button("压缩整理数据库") {
+                                    state.vacuumDatabase()
+                                }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 存储统一收口")
+
+                    SettingsCard {
+                        VStack(spacing: 0) {
+                            backupRow {
+                                HStack(spacing: 10) {
+                                    Toggle("自动备份到 iCloud", isOn: $state.iCloudBackupEnabled)
+                                    Spacer(minLength: 8)
+                                    Text(state.iCloudBackupEnabled ? "已开启" : "未开启")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(state.iCloudBackupEnabled ? SettingsPalette.teal : .secondary)
+                                }
+                            }
+
+                            backupDivider
+
+                            backupRow {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("备份位置").font(.system(size: 12.5, weight: .medium))
+                                        Text("iCloud Drive/app/oneboard")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button("更改") {}
+                                    Button { } label: { Image(systemName: "folder").frame(width: 16, height: 16) }
+                                    Button("断开") {}
+                                }
+                            }
+
+                            backupDivider
+
+                            backupRow {
+                                HStack(spacing: 10) {
+                                    Button("立即备份") {}
+                                    Button("从备份恢复") {}
+                                    Spacer(minLength: 8)
+                                    Text("上次备份 2026/12/4 04:09")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            backupDivider
+
+                            backupRow {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 10) {
+                                        Toggle("端到端加密", isOn: $state.iCloudEncryptionEnabled)
+                                        Spacer(minLength: 8)
+                                        Text(state.iCloudEncryptionEnabled ? "已加密" : "未加密")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(state.iCloudEncryptionEnabled ? SettingsPalette.teal : .secondary)
+                                    }
+                                    Text(state.iCloudEncryptionEnabled
+                                         ? "备份用你的主密码加密，只有这台设备能解开。"
+                                         : "开启后备份内容加密，别人拿到文件也打不开。")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            if state.iCloudEncryptionEnabled {
+                                backupDivider
+
+                                backupRow {
+                                    HStack(spacing: 8) {
+                                        Text("恢复密钥").font(.system(size: 12.5))
+                                        Text(state.showRecoveryKeySheet ? state.recoveryKeyText : "OBRK-••••-••••-••••-••••-••••")
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                        Spacer(minLength: 8)
+                                        Button(state.showRecoveryKeySheet ? "隐藏" : "查看") {
+                                            state.showRecoveryKeySheet.toggle()
+                                        }
+                                        Button("复制") {}
+                                    }
+                                }
+
+                                backupDivider
+
+                                backupRow {
+                                    HStack {
+                                        Button("修改主密码") { state.showMasterPasswordSheet.toggle() }
+                                        Spacer()
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 端到端加密")
+
+                    Text("备份只包含设置与配置，不含截图、录屏和抓包内容。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
             }
+            .scrollIndicators(.hidden)
+            .toggleStyle(SettingsToggleStyle())
         case .about:
             SettingsForm {
                 Section {
                     VStack(spacing: 10) {
                         SettingsBadgeIcon(symbol: "square.stack.3d.up.fill", color: SettingsPalette.accent, size: 52)
                         Text("OneBoard").font(.system(size: 22, weight: .bold))
-                        Text("v1.0.6 → v1.1.0 高保真原型样板间")
+                        Text("v1.0.7 → v1.1.0 全模块高保真原型样板间")
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(SettingsPalette.accent)
                         Toggle("每 6 小时自动检查 GitHub Releases 更新", isOn: $state.autoCheckUpdates)
@@ -245,6 +607,57 @@ struct SettingsWindowPrototypeView: View {
                 }
             }
         }
+    }
+
+    private func gatewayMetric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 12, weight: .medium, design: .monospaced)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private func gatewayProfileRow(_ title: String, _ summary: String, active: Bool, onSwitch: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            SettingsBadgeIcon(symbol: "network", color: active ? SettingsPalette.accent : .gray, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).font(.system(size: 13.5, weight: .semibold))
+                    if active {
+                        Text("使用中").font(.system(size: 10, weight: .semibold)).foregroundStyle(.teal)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Color.teal.opacity(0.12), in: Capsule())
+                    }
+                }
+                Text(summary).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !active { Button("切换", action: onSwitch) }
+            Button("编辑") {}
+        }
+        .padding(11)
+        .background(active ? SettingsPalette.accent.opacity(0.04) : SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(active ? SettingsPalette.accent.opacity(0.4) : SettingsPalette.border))
+    }
+
+    private func storageLegend(_ title: String, _ mb: Double, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text(String(format: "%.1f MB", mb)).font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+        }
+    }
+
+    private var backupDivider: some View {
+        Divider().opacity(0.45).padding(.horizontal, 20)
+    }
+
+    private func backupRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 13)
     }
 
     // MARK: - 1:1 还原真实「设置 → 快捷键」+ 模块七增量改造

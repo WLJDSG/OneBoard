@@ -177,11 +177,7 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
     // MARK: - Helpers
 
     private static func updatesCacheDirectory() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
-        return base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("Updates", isDirectory: true)
+        AppStoragePaths.updateDownloadsDir
     }
 
     private func verifySHA256(fileURL: URL, shaAssetURL: URL) async throws {

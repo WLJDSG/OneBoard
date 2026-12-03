@@ -93,4 +93,20 @@ final class TextToolsViewModelTests: XCTestCase {
         model.close()
         XCTAssertTrue(model.input.isEmpty); XCTAssertTrue(model.output.isEmpty)
     }
+
+    /// 组合模型串必须整串交给选择服务，不能退化成 UUID 请求（否则会用回翻译旧键并提示未选择模型）。
+    @MainActor
+    func testCompositeModelSelectionKeepsAccountAndModel() async {
+        let account = UUID().uuidString
+        let model = TextToolsViewModel(tool: .polish, input: "把这句话说得顺一点") { _, _ in
+            XCTFail("组合模型串不应走纯 UUID 请求")
+            return ""
+        }
+        model.providerID = "deepseek-model::\(account)::deepseek-flash"
+        model.run()
+        for _ in 0..<200 where model.busy { await Task.yield() }
+        XCTAssertFalse(model.busy)
+        XCTAssertEqual(model.error, "所选 DeepSeek 账号已移除，请重新选择")
+        model.close()
+    }
 }

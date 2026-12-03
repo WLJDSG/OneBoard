@@ -31,13 +31,18 @@ CLANG_MODULE_CACHE_PATH="$output_dir/module-cache" xcrun swiftc \
   -o "$BIN"
 
 if [ "${1:-}" = "--render-all" ]; then
+  rm -f "$page_dir/预览/"*.png
   "$BIN" --surface settings --tab hotkeys --render "$page_dir/预览/01-设置窗口-快捷键增强-浅色.png"
-  "$BIN" --surface settings --tab hotkeys --dark --render "$page_dir/预览/01-设置窗口-快捷键增强-深色.png"
-  "$BIN" --surface textTools --render "$page_dir/预览/02-开发工具箱-新增6项工具.png"
-  "$BIN" --surface launcherAndMenu --render "$page_dir/预览/03-菜单栏浮窗-命令面板-启动台.png"
-  "$BIN" --surface clipboardAndShelf --render "$page_dir/预览/04-剪贴板OCR-刘海暂存批处理.png"
-  "$BIN" --surface scheduleWidgetsRecording --render "$page_dir/预览/05-日程状态-待办小组件-录屏后处理.png"
-  echo "Rendered all 6 Hi-Fi prototype previews into $page_dir/预览/"
+  "$BIN" --surface settings --tab hotkeys --dark --render "$page_dir/预览/02-设置窗口-快捷键增强-深色.png"
+  "$BIN" --surface settings --tab storage --render "$page_dir/预览/03-设置窗口-数据与备份.png"
+  "$BIN" --surface textTools --render "$page_dir/预览/04-开发工具箱-分类切换.png"
+  "$BIN" --surface launcherAndMenu --render "$page_dir/预览/05-菜单栏浮窗-命令面板-启动台.png"
+  "$BIN" --surface clipboardAndShelf --render "$page_dir/预览/06-剪贴板面板-OCR.png"
+  "$BIN" --surface notchShelf --dark --render "$page_dir/预览/07-刘海暂存区.png"
+  "$BIN" --surface fileProcessing --render "$page_dir/预览/08-文件处理窗口.png"
+  "$BIN" --surface scheduleWidgetsRecording --render "$page_dir/预览/09-日程状态-待办小组件-录屏裁剪.png"
+  "$BIN" --surface networkAndCapture --render "$page_dir/预览/10-抓包工作台.png"
+  echo "Rendered all 10 Hi-Fi prototype previews into $page_dir/预览/"
   exit 0
 fi
 

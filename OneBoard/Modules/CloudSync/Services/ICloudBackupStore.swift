@@ -1,4 +1,261 @@
+import CommonCrypto
+import CryptoKit
 import Foundation
+
+// MARK: - iCloud 备份端到端加密（E2EE：PBKDF2-HMAC-SHA256 + AES-256-GCM + 双槽位恢复密钥）
+
+enum CloudBackupEncryptionError: LocalizedError, Equatable {
+    case passphraseRequired
+    case invalidPassphrase
+    case invalidEnvelope
+    case keyDerivationFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .passphraseRequired:
+            return L10n.tr("备份已开启端到端加密，请输入主密码或恢复密钥解锁。")
+        case .invalidPassphrase:
+            return L10n.tr("主密码或恢复密钥不正确，无法解密备份。")
+        case .invalidEnvelope:
+            return L10n.tr("加密备份文件格式损坏或不受支持。")
+        case .keyDerivationFailed:
+            return L10n.tr("派生加密密钥失败，请重试。")
+        }
+    }
+}
+
+struct CloudBackupKeySlot: Codable, Equatable, Sendable {
+    let saltBase64: String
+    let iterations: Int
+    let nonceBase64: String
+    let wrappedDEKBase64: String
+}
+
+struct CloudBackupEnvelope: Codable, Equatable, Sendable {
+    static let currentVersion = 1
+    let formatVersion: Int
+    let kdf: String
+    let cipher: String
+    let passphraseSlot: CloudBackupKeySlot
+    let recoverySlot: CloudBackupKeySlot
+    let payloadNonceBase64: String
+    let ciphertextBase64: String
+}
+
+enum CloudBackupEnvelopeCodec {
+    static let pbkdf2Iterations = 600_000
+    private static let aadString = "OneBoard.CloudBackup.E2EE.v1"
+
+    static func generateRecoveryKey() -> String {
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        var groups: [String] = []
+        for _ in 0..<5 {
+            var part = ""
+            for _ in 0..<4 {
+                let idx = Int.random(in: 0..<alphabet.count)
+                part.append(alphabet[idx])
+            }
+            groups.append(part)
+        }
+        return "OBRK-" + groups.joined(separator: "-")
+    }
+
+    static func seal(
+        plaintext: Data,
+        passphrase: String,
+        recoveryKey: String,
+        iterations: Int = pbkdf2Iterations
+    ) throws -> Data {
+        let trimmedPass = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRec = recoveryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPass.isEmpty, !trimmedRec.isEmpty else {
+            throw CloudBackupEncryptionError.passphraseRequired
+        }
+
+        let dek = SymmetricKey(size: .bits256)
+        let dekData = dek.withUnsafeBytes { Data($0) }
+
+        let passSlot = try wrapDEK(dekData, secret: trimmedPass, iterations: iterations)
+        let recSlot = try wrapDEK(dekData, secret: trimmedRec, iterations: iterations)
+
+        let payloadNonce = AES.GCM.Nonce()
+        let sealed = try AES.GCM.seal(plaintext, using: dek, nonce: payloadNonce, authenticating: Data(aadString.utf8))
+        let combinedCipher = sealed.ciphertext + sealed.tag
+
+        let envelope = CloudBackupEnvelope(
+            formatVersion: CloudBackupEnvelope.currentVersion,
+            kdf: "PBKDF2-HMAC-SHA256",
+            cipher: "AES-256-GCM",
+            passphraseSlot: passSlot,
+            recoverySlot: recSlot,
+            payloadNonceBase64: Data(payloadNonce).base64EncodedString(),
+            ciphertextBase64: combinedCipher.base64EncodedString()
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(envelope)
+    }
+
+    static func open(envelopeData: Data, secret: String) throws -> Data {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CloudBackupEncryptionError.passphraseRequired }
+        guard let envelope = try? JSONDecoder().decode(CloudBackupEnvelope.self, from: envelopeData),
+              envelope.formatVersion == CloudBackupEnvelope.currentVersion else {
+            throw CloudBackupEncryptionError.invalidEnvelope
+        }
+
+        let dekData: Data
+        if let unwrapped = try? unwrapDEK(slot: envelope.passphraseSlot, secret: trimmed) {
+            dekData = unwrapped
+        } else if let unwrapped = try? unwrapDEK(slot: envelope.recoverySlot, secret: trimmed) {
+            dekData = unwrapped
+        } else {
+            throw CloudBackupEncryptionError.invalidPassphrase
+        }
+
+        guard let nonceData = Data(base64Encoded: envelope.payloadNonceBase64),
+              let nonce = try? AES.GCM.Nonce(data: nonceData),
+              let combined = Data(base64Encoded: envelope.ciphertextBase64),
+              combined.count >= 16 else {
+            throw CloudBackupEncryptionError.invalidEnvelope
+        }
+        let ciphertext = combined.dropLast(16)
+        let tag = combined.suffix(16)
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+        do {
+            return try AES.GCM.open(box, using: SymmetricKey(data: dekData), authenticating: Data(aadString.utf8))
+        } catch {
+            throw CloudBackupEncryptionError.invalidPassphrase
+        }
+    }
+
+    private static func wrapDEK(_ dekData: Data, secret: String, iterations: Int) throws -> CloudBackupKeySlot {
+        let salt = randomBytes(count: 32)
+        let kek = try deriveKey(secret: secret, salt: salt, iterations: iterations)
+        let nonce = AES.GCM.Nonce()
+        let sealed = try AES.GCM.seal(dekData, using: kek, nonce: nonce)
+        let combined = sealed.ciphertext + sealed.tag
+        return CloudBackupKeySlot(
+            saltBase64: salt.base64EncodedString(),
+            iterations: iterations,
+            nonceBase64: Data(nonce).base64EncodedString(),
+            wrappedDEKBase64: combined.base64EncodedString()
+        )
+    }
+
+    private static func unwrapDEK(slot: CloudBackupKeySlot, secret: String) throws -> Data {
+        guard let salt = Data(base64Encoded: slot.saltBase64),
+              let nonceData = Data(base64Encoded: slot.nonceBase64),
+              let nonce = try? AES.GCM.Nonce(data: nonceData),
+              let combined = Data(base64Encoded: slot.wrappedDEKBase64),
+              combined.count >= 16 else {
+            throw CloudBackupEncryptionError.invalidEnvelope
+        }
+        let kek = try deriveKey(secret: secret, salt: salt, iterations: max(10_000, slot.iterations))
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: combined.dropLast(16), tag: combined.suffix(16))
+        return try AES.GCM.open(box, using: kek)
+    }
+
+    private static func deriveKey(secret: String, salt: Data, iterations: Int) throws -> SymmetricKey {
+        let secretData = Data(secret.utf8)
+        var derived = Data(count: 32)
+        let status: Int32 = derived.withUnsafeMutableBytes { derivedPtr in
+            salt.withUnsafeBytes { saltPtr in
+                secretData.withUnsafeBytes { passPtr in
+                    CCKeyDerivationPBKDF(
+                        CCPBKDFAlgorithm(kCCPBKDF2),
+                        passPtr.baseAddress?.assumingMemoryBound(to: Int8.self),
+                        secretData.count,
+                        saltPtr.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                        salt.count,
+                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                        UInt32(iterations),
+                        derivedPtr.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                        32
+                    )
+                }
+            }
+        }
+        guard status == kCCSuccess else { throw CloudBackupEncryptionError.keyDerivationFailed }
+        return SymmetricKey(data: derived)
+    }
+
+    private static func randomBytes(count: Int) -> Data {
+        var bytes = [UInt8](repeating: 0, count: count)
+        _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        return Data(bytes)
+    }
+}
+
+/// 本机端到端加密状态与主密码管理（主密码仅保存在本机 0600 私有文件中，永不随配置快照上传 iCloud）。
+final class CloudBackupEncryptionStore: @unchecked Sendable {
+    static let shared = CloudBackupEncryptionStore()
+
+    private struct LocalMaterial: Codable {
+        var enabled: Bool
+        var passphrase: String
+        var recoveryKey: String
+    }
+
+    private let lock = NSLock()
+
+    private var fileURL: URL {
+        AppStoragePaths.applicationSupportRoot.appendingPathComponent(".cloud_e2ee_local.json", isDirectory: false)
+    }
+
+    var isEnabled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return loadMaterial()?.enabled ?? false
+    }
+
+    var currentPassphrase: String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let m = loadMaterial(), m.enabled, !m.passphrase.isEmpty else { return nil }
+        return m.passphrase
+    }
+
+    var currentRecoveryKey: String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let m = loadMaterial(), m.enabled, !m.recoveryKey.isEmpty else { return nil }
+        return m.recoveryKey
+    }
+
+    @discardableResult
+    func enable(passphrase: String) throws -> String {
+        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else { throw CloudBackupEncryptionError.passphraseRequired }
+        let recovery = CloudBackupEnvelopeCodec.generateRecoveryKey()
+        lock.lock(); defer { lock.unlock() }
+        try saveMaterial(LocalMaterial(enabled: true, passphrase: trimmed, recoveryKey: recovery))
+        return recovery
+    }
+
+    func updatePassphrase(_ newPassphrase: String) throws {
+        let trimmed = newPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else { throw CloudBackupEncryptionError.passphraseRequired }
+        lock.lock(); defer { lock.unlock() }
+        let existingRecovery = loadMaterial()?.recoveryKey ?? CloudBackupEnvelopeCodec.generateRecoveryKey()
+        try saveMaterial(LocalMaterial(enabled: true, passphrase: trimmed, recoveryKey: existingRecovery))
+    }
+
+    func disable() {
+        lock.lock(); defer { lock.unlock() }
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    private func loadMaterial() -> LocalMaterial? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return try? JSONDecoder().decode(LocalMaterial.self, from: data)
+    }
+
+    private func saveMaterial(_ material: LocalMaterial) throws {
+        let dir = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let data = try JSONEncoder().encode(material)
+        try data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
 
 /// 重装恢复用途：本机配置是日常备份源，首次启用或显式恢复才读取云端。
 struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
@@ -70,33 +327,38 @@ struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
     }
     let directory: URL
     private let authorization: AuthorizedFolder?
-    init(directory: URL = Self.directory, authorization: AuthorizedFolder? = nil) {
-        self.directory = directory; self.authorization = authorization
+    private let overrideSecret: String?
+    init(directory: URL = Self.directory, authorization: AuthorizedFolder? = nil, overrideSecret: String? = nil) {
+        self.directory = directory; self.authorization = authorization; self.overrideSecret = overrideSecret
     }
     var file: URL { directory.appendingPathComponent("configuration.json") }
+    var encryptedFile: URL { directory.appendingPathComponent("oneboard_backup.enc.json") }
 
     func load() async throws -> ConfigurationSnapshot? {
         try await Task.detached { [self] in
             defer { withExtendedLifetime(authorization) {} }
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".oneboard_backup.enc.json.icloud").path) {
+                try FileManager.default.startDownloadingUbiquitousItem(at: encryptedFile)
+                throw FolderSyncError.downloading
+            }
+            if FileManager.default.fileExists(atPath: encryptedFile.path) {
+                let raw = try readCoordinatedData(at: encryptedFile)
+                guard let secret = overrideSecret ?? CloudBackupEncryptionStore.shared.currentPassphrase else {
+                    throw CloudBackupEncryptionError.passphraseRequired
+                }
+                let decrypted = try CloudBackupEnvelopeCodec.open(envelopeData: raw, secret: secret)
+                let snapshot = try JSONDecoder().decode(ConfigurationSnapshot.self, from: decrypted)
+                guard snapshot.schema == ConfigurationSnapshot.schemaVersion else { throw ConfigurationSyncError.invalidSnapshot }
+                return snapshot
+            }
             if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".configuration.json.icloud").path) {
                 try FileManager.default.startDownloadingUbiquitousItem(at: file)
                 throw FolderSyncError.downloading
             }
             guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-            if (try? directory.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) != true {
-                let snapshot = try JSONDecoder().decode(ConfigurationSnapshot.self, from: Data(contentsOf: file))
-                guard snapshot.schema == ConfigurationSnapshot.schemaVersion else { throw ConfigurationSyncError.invalidSnapshot }
-                return snapshot
-            }
-            var error: NSError?
-            var result: Result<ConfigurationSnapshot, Error>?
-            NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &error) { url in
-                result = Result { try JSONDecoder().decode(ConfigurationSnapshot.self, from: Data(contentsOf: url)) }
-            }
-            if let error { throw error }
-            guard let snapshot = try result?.get(), snapshot.schema == ConfigurationSnapshot.schemaVersion else {
-                throw ConfigurationSyncError.invalidSnapshot
-            }
+            let raw = try readCoordinatedData(at: file)
+            let snapshot = try JSONDecoder().decode(ConfigurationSnapshot.self, from: raw)
+            guard snapshot.schema == ConfigurationSnapshot.schemaVersion else { throw ConfigurationSyncError.invalidSnapshot }
             return snapshot
         }.value
     }
@@ -107,35 +369,63 @@ struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let payload = try encoder.encode(snapshot)
-            if (try? directory.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) != true {
-                try Self.write(payload, to: directory)
+            let plainPayload = try encoder.encode(snapshot)
+
+            let encryptionEnabled = CloudBackupEncryptionStore.shared.isEnabled
+            if encryptionEnabled,
+               let pass = CloudBackupEncryptionStore.shared.currentPassphrase,
+               let recovery = CloudBackupEncryptionStore.shared.currentRecoveryKey {
+                let sealedPayload = try CloudBackupEnvelopeCodec.seal(plaintext: plainPayload, passphrase: pass, recoveryKey: recovery)
+                _ = try CloudBackupEnvelopeCodec.open(envelopeData: sealedPayload, secret: pass)
+                try writeCoordinated(sealedPayload, fileName: "oneboard_backup.enc.json", backupName: "oneboard_backup.previous.enc.json")
+                try? FileManager.default.removeItem(at: file)
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent("configuration.previous.json"))
                 return
             }
-            var error: NSError?
-            var result: Result<Void, Error>?
-            NSFileCoordinator().coordinate(writingItemAt: directory, options: .forMerging, error: &error) { coordinatedDirectory in
-                result = Result {
-                    let url = coordinatedDirectory.appendingPathComponent("configuration.json")
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        let previous = try Data(contentsOf: url)
-                        if previous == payload { return }
-                        try previous.write(to: coordinatedDirectory.appendingPathComponent("configuration.previous.json"), options: .atomic)
-                    }
-                    try payload.write(to: url, options: .atomic)
-                }
-            }
-            if let error { throw error }
-            try result?.get()
+
+            try writeCoordinated(plainPayload, fileName: "configuration.json", backupName: "configuration.previous.json")
+            // 关闭 E2EE 后清掉云端遗留密文，避免下次读取时仍要求已废弃的主密码
+            try? FileManager.default.removeItem(at: encryptedFile)
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("oneboard_backup.previous.enc.json"))
         }.value
     }
 
-    private static func write(_ payload: Data, to directory: URL) throws {
-        let url = directory.appendingPathComponent("configuration.json")
+    private func readCoordinatedData(at targetURL: URL) throws -> Data {
+        if (try? directory.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) != true {
+            return try Data(contentsOf: targetURL)
+        }
+        var error: NSError?
+        var result: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: targetURL, options: [], error: &error) { url in
+            result = Result { try Data(contentsOf: url) }
+        }
+        if let error { throw error }
+        guard let result else { throw CocoaError(.fileReadUnknown) }
+        return try result.get()
+    }
+
+    private func writeCoordinated(_ payload: Data, fileName: String, backupName: String) throws {
+        if (try? directory.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) != true {
+            try Self.write(payload, to: directory, fileName: fileName, backupName: backupName)
+            return
+        }
+        var error: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: directory, options: .forMerging, error: &error) { coordinatedDirectory in
+            result = Result {
+                try Self.write(payload, to: coordinatedDirectory, fileName: fileName, backupName: backupName)
+            }
+        }
+        if let error { throw error }
+        try result?.get()
+    }
+
+    private static func write(_ payload: Data, to directory: URL, fileName: String, backupName: String) throws {
+        let url = directory.appendingPathComponent(fileName)
         if FileManager.default.fileExists(atPath: url.path) {
             let previous = try Data(contentsOf: url)
             if previous == payload { return }
-            try previous.write(to: directory.appendingPathComponent("configuration.previous.json"), options: .atomic)
+            try previous.write(to: directory.appendingPathComponent(backupName), options: .atomic)
         }
         try payload.write(to: url, options: .atomic)
     }

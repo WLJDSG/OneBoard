@@ -13,10 +13,15 @@ struct TextToolsView: View {
     var body: some View {
         HStack(spacing: 0) {
                 sidebar
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     HStack(spacing: 12) {
                         SettingsBadgeIcon(symbol: icon(model.tool), color: toolColor(model.tool), size: 28)
-                        Text(L10n.tr(model.tool.rawValue)).font(.system(size: 20, weight: .semibold))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(currentCategory.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(L10n.tr(model.tool.rawValue)).font(.system(size: 20, weight: .semibold))
+                        }
                         Spacer()
                         if model.tool == .ip {
                             if model.networkBusy { ProgressView().controlSize(.small) }
@@ -38,7 +43,7 @@ struct TextToolsView: View {
                             }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
                                 .keyboardShortcut(.return, modifiers: .command)
                         }
-                    }.padding(.bottom, 2)
+                    }
                     if model.tool == .ip { ipContent }
                     else if model.tool.usesDedicatedWorkbench { DeveloperToolsWorkbenchView(tool: model.tool) }
                     else {
@@ -73,18 +78,70 @@ struct TextToolsView: View {
             .task(id: model.tool) { if model.tool == .ip { await model.refreshIP() } }
     }
 
+    private var currentCategory: TextToolCategory {
+        TextToolCategory.category(for: model.tool)
+    }
+
+    /// 选中的分类在侧栏就地展开工具：工具始终只隔一次点击，不额外占用一行胶囊。
+    private func toolRow(_ tool: TextTool) -> some View {
+        let selected = model.tool == tool
+        return Button {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            model.tool = tool
+        } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(selected ? SettingsPalette.accent : Color.clear)
+                    .frame(width: 2, height: 12)
+                Text(L10n.tr(tool.rawValue))
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? SettingsPalette.accent : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 10)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSidebarBrand()
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(TextTool.allCases) { tool in
-                        if tool == .polish || tool == .jwt || tool == .ip {
-                            Text(tool == .polish ? L10n.tr("AI 文本") : tool == .jwt ? L10n.tr("开发工具") : L10n.tr("网络"))
-                                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
+                    Text(L10n.tr("分类"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
+                    ForEach(TextToolCategory.allCases) { category in
+                        let isCurrent = currentCategory == category
+                        VStack(alignment: .leading, spacing: 1) {
+                            WorkspaceNavigationItem(
+                                title: category.title,
+                                icon: categoryIcon(category),
+                                iconColor: categoryColor(category),
+                                selected: isCurrent
+                            ) {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
+                                if !category.tools.contains(model.tool), let first = category.tools.first {
+                                    model.tool = first
+                                }
+                            }
+                            if isCurrent {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(category.tools) { tool in
+                                        toolRow(tool)
+                                    }
+                                }
+                                .padding(.top, 1)
+                                .padding(.bottom, 6)
+                            }
                         }
-                        WorkspaceNavigationItem(title: L10n.tr(tool.rawValue), icon: icon(tool), iconColor: toolColor(tool), selected: model.tool == tool) { NSApp.keyWindow?.makeFirstResponder(nil); model.tool = tool }
                     }
                 }
             }.scrollIndicators(.hidden)
@@ -95,6 +152,22 @@ struct TextToolsView: View {
             }.padding(12)
         }.padding(14).padding(.top, 14).frame(width: 214).featureCardStyle()
             .padding(.leading, 18).padding(.top, 18).padding(.bottom, 18)
+    }
+
+    private func categoryIcon(_ category: TextToolCategory) -> String {
+        switch category {
+        case .ai: return "sparkles"
+        case .developer: return "curlybraces"
+        case .network: return "network"
+        }
+    }
+
+    private func categoryColor(_ category: TextToolCategory) -> Color {
+        switch category {
+        case .ai: return .purple
+        case .developer: return .indigo
+        case .network: return .cyan
+        }
     }
 
     private var inputPane: some View {

@@ -73,6 +73,88 @@ struct DiskCapacity {
     }
 }
 
+/// 近 24 小时滚动窗口的应用网络流量累计器（按 5 分钟分桶，支持进程退出后保留 24h 内流量）。
+struct Rolling24HourTrafficTracker: Sendable {
+    static let windowSeconds: TimeInterval = 24 * 3600
+    static let bucketSeconds: TimeInterval = 300
+
+    private struct AppBucketEntry: Sendable {
+        var resolved: ResolvedNetworkApp
+        var received: UInt64
+        var sent: UInt64
+    }
+
+    private var lastRawCounters: [String: (received: UInt64, sent: UInt64)] = [:]
+    private var buckets: [Int64: [String: AppBucketEntry]] = [:]
+
+    mutating func recordSample(
+        rawRows: [(rawID: String, received: UInt64, sent: UInt64, resolved: ResolvedNetworkApp)],
+        at now: Date
+    ) -> [String: (resolved: ResolvedNetworkApp, received: UInt64, sent: UInt64, deltaReceived: UInt64, deltaSent: UInt64)] {
+        let bucketKey = Int64(floor(now.timeIntervalSince1970 / Self.bucketSeconds))
+        let cutoffKey = Int64(floor(now.addingTimeInterval(-Self.windowSeconds).timeIntervalSince1970 / Self.bucketSeconds))
+
+        var currentDeltas: [String: (resolved: ResolvedNetworkApp, deltaReceived: UInt64, deltaSent: UInt64)] = [:]
+        var seenRawIDs = Set<String>()
+
+        for row in rawRows {
+            seenRawIDs.insert(row.rawID)
+            let deltaRx: UInt64
+            let deltaTx: UInt64
+            if let prev = lastRawCounters[row.rawID] {
+                deltaRx = row.received >= prev.received ? (row.received - prev.received) : row.received
+                deltaTx = row.sent >= prev.sent ? (row.sent - prev.sent) : row.sent
+            } else {
+                // 首次观测到该进程，仅建立基线不计入历史累计值
+                deltaRx = 0
+                deltaTx = 0
+            }
+            lastRawCounters[row.rawID] = (row.received, row.sent)
+
+            var appDelta = currentDeltas[row.resolved.id] ?? (row.resolved, 0, 0)
+            appDelta.deltaReceived &+= deltaRx
+            appDelta.deltaSent &+= deltaTx
+            currentDeltas[row.resolved.id] = appDelta
+
+            if deltaRx > 0 || deltaTx > 0 {
+                var bucket = buckets[bucketKey] ?? [:]
+                var entry = bucket[row.resolved.id] ?? AppBucketEntry(resolved: row.resolved, received: 0, sent: 0)
+                entry.resolved = row.resolved
+                entry.received &+= deltaRx
+                entry.sent &+= deltaTx
+                bucket[row.resolved.id] = entry
+                buckets[bucketKey] = bucket
+            }
+        }
+
+        // 清理已退出进程的原始计数器（不影响 24h 分桶中的累计流量）
+        if lastRawCounters.count > seenRawIDs.count + 64 {
+            lastRawCounters = lastRawCounters.filter { seenRawIDs.contains($0.key) }
+        }
+
+        // 淘汰超过 24 小时的旧分桶
+        buckets = buckets.filter { $0.key >= cutoffKey }
+
+        // 汇总 24 小时内各应用累计流量
+        var totals: [String: (resolved: ResolvedNetworkApp, received: UInt64, sent: UInt64, deltaReceived: UInt64, deltaSent: UInt64)] = [:]
+        for bucket in buckets.values {
+            for (appID, entry) in bucket {
+                var agg = totals[appID] ?? (entry.resolved, 0, 0, 0, 0)
+                agg.received &+= entry.received
+                agg.sent &+= entry.sent
+                totals[appID] = agg
+            }
+        }
+        for (appID, delta) in currentDeltas {
+            var agg = totals[appID] ?? (delta.resolved, 0, 0, 0, 0)
+            agg.deltaReceived = delta.deltaReceived
+            agg.deltaSent = delta.deltaSent
+            totals[appID] = agg
+        }
+        return totals
+    }
+}
+
 @MainActor
 final class MacStatusModel: ObservableObject {
     static let shared = MacStatusModel()
@@ -92,8 +174,7 @@ final class MacStatusModel: ObservableObject {
     @Published var battery = "无电池信息"
     private var ticks: [UInt64]?
     private var network: (UInt64, UInt64, Date)?
-    private var baselines: [String: (UInt64, UInt64)] = [:]
-    private var previousAppTotals: [String: (received: UInt64, sent: UInt64)] = [:]
+    private var trafficTracker = Rolling24HourTrafficTracker()
     private var lastAppSampleDate: Date?
     private var pidAppCache: [Int32: ResolvedNetworkApp] = [:]
     private var interfaceTypeCache: [String: String] = [:]
@@ -270,22 +351,11 @@ final class MacStatusModel: ObservableObject {
         let now = Date()
         let elapsed = lastAppSampleDate.map { max(0.5, now.timeIntervalSince($0)) }
 
-        struct AggregatedBucket {
-            let resolved: ResolvedNetworkApp
-            var received: UInt64 = 0
-            var sent: UInt64 = 0
-        }
-
-        var buckets: [String: AggregatedBucket] = [:]
+        var rawRows: [(rawID: String, received: UInt64, sent: UInt64, resolved: ResolvedNetworkApp)] = []
         for line in output.split(separator: "\n") {
             let fields = line.split(separator: ",", omittingEmptySubsequences: false)
             guard fields.count >= 3, let received = UInt64(fields[1]), let sent = UInt64(fields[2]) else { continue }
             let rawID = String(fields[0])
-            let old = baselines[rawID] ?? (received, sent)
-            baselines[rawID] = old
-            let deltaReceived = received >= old.0 ? received - old.0 : 0
-            let deltaSent = sent >= old.1 ? sent - old.1 : 0
-
             let resolved: ResolvedNetworkApp
             if let pid = rawID.split(separator: ".").last.flatMap({ Int32($0) }) {
                 if let cached = pidAppCache[pid] {
@@ -300,42 +370,29 @@ final class MacStatusModel: ObservableObject {
                 let name = rawID.split(separator: ".").dropLast().joined(separator: ".")
                 resolved = ResolvedNetworkApp(id: rawID, name: name.isEmpty ? rawID : name, appURL: nil, isSystemService: true)
             }
-
-            var bucket = buckets[resolved.id] ?? AggregatedBucket(resolved: resolved)
-            bucket.received &+= deltaReceived
-            bucket.sent &+= deltaSent
-            buckets[resolved.id] = bucket
+            rawRows.append((rawID: rawID, received: received, sent: sent, resolved: resolved))
         }
 
-        var nextTotals: [String: (received: UInt64, sent: UInt64)] = [:]
+        let aggregated = trafficTracker.recordSample(rawRows: rawRows, at: now)
         var values: [AppNetworkUsage] = []
-        for (id, bucket) in buckets {
-            nextTotals[id] = (bucket.received, bucket.sent)
-            let dlRate: Double
-            let ulRate: Double
-            if let elapsed, let prev = previousAppTotals[id] {
-                dlRate = Double(bucket.received >= prev.received ? bucket.received - prev.received : 0) / elapsed
-                ulRate = Double(bucket.sent >= prev.sent ? bucket.sent - prev.sent : 0) / elapsed
-            } else {
-                dlRate = 0
-                ulRate = 0
-            }
+        for (id, item) in aggregated {
+            let dlRate = elapsed.map { Double(item.deltaReceived) / $0 } ?? 0
+            let ulRate = elapsed.map { Double(item.deltaSent) / $0 } ?? 0
             values.append(AppNetworkUsage(
                 id: id,
-                name: bucket.resolved.name,
-                appURL: bucket.resolved.appURL,
-                received: bucket.received,
-                sent: bucket.sent,
+                name: item.resolved.name,
+                appURL: item.resolved.appURL,
+                received: item.received,
+                sent: item.sent,
                 downloadRate: dlRate,
                 uploadRate: ulRate,
-                isSystemService: bucket.resolved.isSystemService
+                isSystemService: item.resolved.isSystemService
             ))
         }
-        previousAppTotals = nextTotals
         lastAppSampleDate = now
         apps = values.filter { $0.total > 0 || $0.totalRate > 0 }
             .sorted { $0.total > $1.total }
-        networkStatus = output.isEmpty ? "应用用量暂不可用" : "按应用归并 · 每 5 秒更新"
+        networkStatus = output.isEmpty ? "应用用量暂不可用" : L10n.tr("近 24 小时 · 按应用归并 · 每 5 秒更新")
     }
 
     private func interfaceDisplayLabel(forBSDName bsdName: String) -> String {

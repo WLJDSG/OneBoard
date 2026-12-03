@@ -74,6 +74,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     @Published var stagingError: String?
     @Published var isBatchProcessing = false
     @Published var batchStatusText: String?
+    /// 从暂存区向外拖文件时置位，避免鼠标离开面板后 0.15 秒自动收起中断拖拽会话。
+    @Published var isDraggingOut = false
 
     private let repository: FileStagingRepository
     private let thumbnailQueue: FileThumbnailQueue
@@ -136,7 +138,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             notchCenterX: screen.auxiliaryTopLeftArea.map { $0.maxX + notchWidth / 2 })
         let action = hoverState.update(now: Date.timeIntervalSinceReferenceDate,
             inHotspot: hotspot.contains(point), inShelf: floatingWindow?.frame.contains(point) == true,
-            visible: isShelfVisible, sharing: isSharing, draggingFile: DragDetector.shared.isFileDragActive)
+            visible: isShelfVisible, sharing: isSharing,
+            draggingFile: DragDetector.shared.isFileDragActive || isDraggingOut)
         switch action {
         case .show: showFloatingShelf()
         case .hide: hideFloatingShelf()
@@ -228,24 +231,50 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - 轻量批处理（ZIP / 图片压缩转格式 / 批量去 EXIF）
+    // MARK: - 多格式快压与媒体提取（图片/视频/音频/PDF/GIF/ZIP/.tar.xz/清 EXIF）
 
     var hasStagedImages: Bool {
         stagedFiles.contains { StagedFileBatchProcessor.isSupportedImageURL(URL(fileURLWithPath: $0.fileURL)) }
     }
 
-    func packStagedFilesAsZip() {
-        let urls = stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
-        guard !urls.isEmpty, !isBatchProcessing else { return }
+    var hasStagedMedia: Bool {
+        stagedFiles.contains {
+            let url = URL(fileURLWithPath: $0.fileURL)
+            return StagedFileBatchProcessor.isSupportedVideoURL(url) || StagedFileBatchProcessor.isSupportedAudioURL(url)
+        }
+    }
+
+    var hasStagedPDFOrImages: Bool {
+        stagedFiles.contains {
+            let url = URL(fileURLWithPath: $0.fileURL)
+            return StagedFileBatchProcessor.isSupportedPDFURL(url) || StagedFileBatchProcessor.isSupportedImageURL(url)
+        }
+    }
+
+    var stagedURLs: [URL] {
+        stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
+    }
+
+    /// 批处理产物单独成列，不再混入“拖入的暂存文件”，窗口关闭后仍可回到这里取用。
+    @Published private(set) var processingOutputs: [StagedProcessingOutput] = []
+
+    func clearProcessingOutputs() {
+        for output in processingOutputs {
+            StagedFileBatchProcessor.cleanupManagedOutputIfNeeded(for: output.url)
+        }
+        processingOutputs.removeAll()
+    }
+
+    private func runBatch(workingText: String, operation: @escaping () async throws -> StagedBatchResult) {
+        guard !isBatchProcessing else { return }
         isBatchProcessing = true
-        batchStatusText = L10n.tr("正在打包 ZIP...")
+        batchStatusText = workingText
         Task { [weak self] in
             guard let self else { return }
             defer { self.isBatchProcessing = false }
             do {
-                let result = try await StagedFileBatchProcessor.createZipArchive(from: urls)
-                result.outputURLs.forEach { self.addFile(url: $0) }
-                self.batchStatusText = result.summaryText
+                let result = try await operation()
+                self.record(result)
             } catch {
                 self.batchStatusText = nil
                 self.stagingError = error.localizedDescription
@@ -253,45 +282,75 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         }
     }
 
-    func compressStagedImages(format: StagedImageFormat = .webp, quality: Double = 0.78) {
-        let urls = stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
-        guard !urls.isEmpty, !isBatchProcessing else { return }
-        isBatchProcessing = true
-        batchStatusText = L10n.format("正在转换为 %@...", format.rawValue)
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.isBatchProcessing = false }
-            do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try StagedFileBatchProcessor.convertImages(from: urls, format: format, quality: quality)
-                }.value
-                result.outputURLs.forEach { self.addFile(url: $0) }
-                self.batchStatusText = result.summaryText
-            } catch {
-                self.batchStatusText = nil
-                self.stagingError = error.localizedDescription
-            }
+    private func record(_ result: StagedBatchResult) {
+        batchStatusText = result.summaryText
+        var known = Set(processingOutputs.map { $0.url.standardizedFileURL.path })
+        for url in result.outputURLs {
+            let path = url.standardizedFileURL.path
+            guard !known.contains(path) else { continue }
+            known.insert(path)
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+            processingOutputs.insert(
+                StagedProcessingOutput(url: url, title: url.lastPathComponent, byteCount: bytes, createdAt: Date()),
+                at: 0
+            )
+        }
+        if processingOutputs.count > 24 {
+            processingOutputs.removeLast(processingOutputs.count - 24)
         }
     }
 
-    func stripStagedImagesMetadata() {
-        let urls = stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
-        guard !urls.isEmpty, !isBatchProcessing else { return }
-        isBatchProcessing = true
-        batchStatusText = L10n.tr("正在清除 EXIF 隐私信息...")
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.isBatchProcessing = false }
-            do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try StagedFileBatchProcessor.stripImageMetadata(from: urls)
-                }.value
-                result.outputURLs.forEach { self.addFile(url: $0) }
-                self.batchStatusText = result.summaryText
-            } catch {
-                self.batchStatusText = nil
-                self.stagingError = error.localizedDescription
-            }
+    func compressStagedFiles(preset: StagedCompressionPreset, urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.format("正在%@…", L10n.tr(preset.rawValue))) {
+            try await StagedFileBatchProcessor.compressMixedFiles(from: targets, preset: preset)
+        }
+    }
+
+    func extractAudioFromStagedMedia(urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.tr("正在抽取 M4A 音频…")) {
+            try await StagedFileBatchProcessor.extractAudioToM4A(from: targets)
+        }
+    }
+
+    func mergeStagedToPDF(urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.tr("正在合并 PDF…")) {
+            try await Task.detached(priority: .userInitiated) {
+                try StagedFileBatchProcessor.mergeToPDF(from: targets)
+            }.value
+        }
+    }
+
+    func packStagedFilesAsZip(urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.tr("正在打包 ZIP…")) {
+            try await StagedFileBatchProcessor.createZipArchive(from: targets)
+        }
+    }
+
+    func compressStagedImages(format: StagedImageFormat = .jpeg, quality: Double = 0.78, urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.format("正在转换为 %@…", format.rawValue)) {
+            try await Task.detached(priority: .userInitiated) {
+                try StagedFileBatchProcessor.convertImages(from: targets, format: format, quality: quality)
+            }.value
+        }
+    }
+
+    func stripStagedImagesMetadata(urls: [URL]? = nil) {
+        let targets = urls ?? stagedURLs
+        guard !targets.isEmpty else { return }
+        runBatch(workingText: L10n.tr("正在清除 EXIF 隐私信息…")) {
+            try await Task.detached(priority: .userInitiated) {
+                try StagedFileBatchProcessor.stripImageMetadata(from: targets)
+            }.value
         }
     }
 

@@ -11,6 +11,9 @@ struct DeveloperToolsWorkbenchView: View {
     @State private var diffModified = ""
     @State private var diffIgnoreCase = false
     @State private var diffIgnoreBlank = false
+    @State private var diffUnified = true
+    /// 已展开的折叠块，键是未变更段的首行下标。
+    @State private var expandedFolds: Set<Int> = []
 
     // Regex 状态
     @State private var regexPattern = #"(\d{4}-\d{2}-\d{2})"#
@@ -71,71 +74,358 @@ struct DeveloperToolsWorkbenchView: View {
             ignoreCase: diffIgnoreCase,
             ignoreBlankLines: diffIgnoreBlank
         )
+        let rows = diffDisplayRows(diffRows(result))
+
         return VStack(spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Toggle(L10n.tr("忽略大小写"), isOn: $diffIgnoreCase).toggleStyle(.checkbox).controlSize(.small)
                 Toggle(L10n.tr("忽略空白行"), isOn: $diffIgnoreBlank).toggleStyle(.checkbox).controlSize(.small)
                 Spacer()
-                Text("+\(result.addedCount)  -\(result.removedCount)")
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Button(L10n.tr("复制 Unified Diff")) {
-                    copyText(result.unifiedText)
+                Picker("", selection: $diffUnified) {
+                    Text(L10n.tr("统一视图")).tag(true)
+                    Text(L10n.tr("左右分栏")).tag(false)
                 }
-                .disabled(result.unifiedText.isEmpty)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 156)
+                diffStat(result)
+                Button(L10n.tr("复制 Unified Diff")) { copyText(result.unifiedText) }
+                    .disabled(result.unifiedText.isEmpty)
             }
-            .padding(12)
+            .padding(10)
             .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
 
-            HSplitView {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr("原始文本")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-                    TextEditor(text: $diffOriginal)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(6)
-                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                }
-                .padding(10)
-                .featureCardStyle()
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr("修改后文本")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-                    TextEditor(text: $diffModified)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(6)
-                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                }
-                .padding(10)
-                .featureCardStyle()
+            HStack(alignment: .top, spacing: 10) {
+                diffInputCard(title: L10n.tr("原始文本"), text: $diffOriginal)
+                diffInputCard(title: L10n.tr("修改后文本"), text: $diffModified)
             }
-            .frame(minHeight: 160, maxHeight: 220)
+            .frame(height: 128)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.tr("差异对比结果")).font(.system(size: 12, weight: .semibold))
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(result.lines) { line in
-                            let prefix = line.kind == .added ? "+ " : (line.kind == .removed ? "- " : "  ")
-                            Text(prefix + line.text)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(line.kind == .added ? .green : (line.kind == .removed ? .red : .primary))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    line.kind == .added ? Color.green.opacity(0.10)
-                                    : (line.kind == .removed ? Color.red.opacity(0.10) : .clear),
-                                    in: RoundedRectangle(cornerRadius: 4)
-                                )
-                                .textSelection(.enabled)
-                        }
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Text(L10n.tr("差异结果")).font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
+                    Text(diffUnified ? L10n.tr("双行号 · 改动精确到字符") : L10n.tr("左侧原始 / 右侧修改后"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Divider().opacity(0.4)
+
+                if rows.isEmpty {
+                    diffEmptyState
+                } else if diffUnified {
+                    unifiedDiff(rows)
+                } else {
+                    splitDiff(rows)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(SettingsPalette.border)
+            )
+        }
+    }
+
+    private func diffInputCard(title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            TextEditor(text: text)
+                .font(.system(size: 11.5, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(5)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(SettingsPalette.border)
+        )
+    }
+
+    private func diffStat(_ result: TextDiffResult) -> some View {
+        let added = result.addedCount
+        let removed = result.removedCount
+        let total = max(added + removed, 1)
+        let greenSlots = Int((Double(added) / Double(total) * 5).rounded())
+        return HStack(spacing: 7) {
+            Text("+\(added)").foregroundStyle(Color.green)
+            Text("−\(removed)").foregroundStyle(Color.red)
+            HStack(spacing: 2) {
+                ForEach(0..<5, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(statBarColor(index: index, greenSlots: greenSlots, removed: removed))
+                        .frame(width: 7, height: 7)
+                }
+            }
+        }
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+    }
+
+    private func statBarColor(index: Int, greenSlots: Int, removed: Int) -> Color {
+        if index < greenSlots { return Color.green.opacity(0.7) }
+        if index < greenSlots + min(5 - greenSlots, removed) { return Color.red.opacity(0.6) }
+        return Color.secondary.opacity(0.16)
+    }
+
+    private var diffEmptyState: some View {
+        VStack(spacing: 5) {
+            Image(systemName: "text.magnifyingglass")
+                .font(.system(size: 20, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(L10n.tr("把两段文本贴进上面的框")).font(.system(size: 12, weight: .medium))
+            Text(L10n.tr("差异按行号逐行标出，改到的字符会加深高亮"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 18)
+    }
+
+    // MARK: 统一视图
+
+    private func unifiedDiff(_ rows: [DiffRow]) -> some View {
+        ScrollView([.vertical, .horizontal]) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row in
+                    switch row.kind {
+                    case .fold:
+                        foldRow(row)
+                    case .hunk:
+                        Text(row.text)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 7)
+                            .padding(.bottom, 3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SettingsPalette.canvas.opacity(0.75))
+                    default:
+                        unifiedRow(row)
                     }
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .featureCardStyle()
+            .padding(.bottom, 6)
         }
+    }
+
+    private func unifiedRow(_ row: DiffRow) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(row.oldNumber.map(String.init) ?? "")
+                    .frame(width: 30, alignment: .trailing)
+                Text(row.newNumber.map(String.init) ?? "")
+                    .frame(width: 30, alignment: .trailing)
+                    .padding(.trailing, 7)
+            }
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .background(SettingsPalette.canvas.opacity(0.7))
+
+            Rectangle().fill(SettingsPalette.border).frame(width: 1, height: 20)
+            Text(row.sign)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(row.kind == .added ? Color.green : Color.red)
+                .frame(width: 16)
+            Text(attributed(row))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SettingsPalette.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.trailing, 14)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 21)
+        .background(rowBackground(row.kind))
+        .textSelection(.enabled)
+    }
+
+    // MARK: 左右分栏
+
+    private func splitDiff(_ rows: [DiffRow]) -> some View {
+        let body = rows.filter { $0.kind != .hunk && $0.kind != .fold }
+        return ScrollView([.vertical, .horizontal]) {
+            HStack(alignment: .top, spacing: 0) {
+                splitColumn(title: L10n.tr("原始"), rows: body, isLeft: true)
+                Rectangle().fill(SettingsPalette.border).frame(width: 1)
+                splitColumn(title: L10n.tr("修改后"), rows: body, isLeft: false)
+            }
+        }
+    }
+
+    private func splitColumn(title: String, rows: [DiffRow], isLeft: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SettingsPalette.canvas.opacity(0.75))
+            ForEach(rows) { row in
+                splitRow(row, isLeft: isLeft)
+            }
+        }
+        .frame(width: 300, alignment: .leading)
+    }
+
+    private func splitRow(_ row: DiffRow, isLeft: Bool) -> some View {
+        let shows: Bool = {
+            switch (isLeft, row.kind) {
+            case (true, .removed), (false, .added): return true
+            case (_, .context): return true
+            default: return false
+            }
+        }()
+        return HStack(spacing: 0) {
+            Text((isLeft ? row.oldNumber : row.newNumber).map(String.init) ?? "")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .trailing)
+                .padding(.trailing, 6)
+            if shows {
+                Text(attributed(row))
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(SettingsPalette.ink)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 21)
+        .background(shows ? rowBackground(row.kind) : SettingsPalette.canvas.opacity(0.55))
+    }
+
+    private func foldRow(_ row: DiffRow) -> some View {
+        Button {
+            if expandedFolds.contains(row.foldAnchor) {
+                expandedFolds.remove(row.foldAnchor)
+            } else {
+                expandedFolds.insert(row.foldAnchor)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "ellipsis").font(.system(size: 9, weight: .semibold))
+                Text(L10n.format("展开 %@ 行未变更内容", String(row.foldCount)))
+                    .font(.system(size: 10.5))
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 20)
+            .background(SettingsPalette.canvas.opacity(0.55))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowBackground(_ kind: DiffRow.Kind) -> Color {
+        switch kind {
+        case .added: return Color.green.opacity(0.075)
+        case .removed: return Color.red.opacity(0.06)
+        default: return .clear
+        }
+    }
+
+    private func attributed(_ row: DiffRow) -> AttributedString {
+        let segments = row.segments.isEmpty
+            ? [TextDiffSegment(text: row.text, changed: false)]
+            : row.segments
+        var out = AttributedString()
+        for segment in segments {
+            var piece = AttributedString(segment.text.isEmpty ? " " : segment.text)
+            if segment.changed {
+                piece.backgroundColor = row.kind == .added
+                    ? Color.green.opacity(0.42)
+                    : Color.red.opacity(0.38)
+            }
+            out.append(piece)
+        }
+        return out
+    }
+
+    // MARK: diff 行模型
+
+    private struct DiffRow: Identifiable {
+        enum Kind { case context, removed, added, hunk, fold }
+        let id = UUID()
+        let kind: Kind
+        let oldNumber: Int?
+        let newNumber: Int?
+        let sign: String
+        let segments: [TextDiffSegment]
+        let text: String
+        var foldAnchor: Int = 0
+        var foldCount: Int = 0
+    }
+
+    /// 把行级结果包成带 hunk 头的展示行。
+    private func diffRows(_ result: TextDiffResult) -> [DiffRow] {
+        var rows: [DiffRow] = []
+        var index = 0
+        let lines = result.lines
+        while index < lines.count {
+            let line = lines[index]
+            if line.kind == .context {
+                rows.append(DiffRow(kind: .context, oldNumber: line.oldLineNumber, newNumber: line.newLineNumber,
+                                    sign: " ", segments: line.segments, text: line.text))
+                index += 1
+                continue
+            }
+            var block: [TextDiffLine] = []
+            while index < lines.count, lines[index].kind != .context {
+                block.append(lines[index])
+                index += 1
+            }
+            let oldStart = block.first?.oldLineNumber ?? ((rows.last?.oldNumber ?? 0) + 1)
+            let newStart = block.first?.newLineNumber ?? ((rows.last?.newNumber ?? 0) + 1)
+            let removed = block.filter { $0.kind == .removed }.count
+            let added = block.filter { $0.kind == .added }.count
+            rows.append(DiffRow(kind: .hunk, oldNumber: nil, newNumber: nil, sign: "",
+                                segments: [], text: "@@ -\(oldStart),\(removed) +\(newStart),\(added) @@"))
+            for item in block {
+                rows.append(DiffRow(kind: item.kind == .removed ? .removed : .added,
+                                    oldNumber: item.oldLineNumber, newNumber: item.newLineNumber,
+                                    sign: item.kind == .removed ? "-" : "+",
+                                    segments: item.segments, text: item.text))
+            }
+        }
+        return rows
+    }
+
+    /// 连续未变更超过 6 行时只留首尾各 2 行，中间折成可点开的一行，长文件不至于滚到失去上下文。
+    private func diffDisplayRows(_ rows: [DiffRow]) -> [DiffRow] {
+        var out: [DiffRow] = []
+        var index = 0
+        while index < rows.count {
+            guard rows[index].kind == .context else {
+                out.append(rows[index]); index += 1; continue
+            }
+            var end = index
+            while end < rows.count, rows[end].kind == .context { end += 1 }
+            let count = end - index
+            if count > 6, !expandedFolds.contains(index) {
+                out.append(rows[index])
+                out.append(rows[index + 1])
+                out.append(DiffRow(kind: .fold, oldNumber: nil, newNumber: nil, sign: "",
+                                   segments: [], text: "", foldAnchor: index, foldCount: count - 4))
+                out.append(rows[end - 2])
+                out.append(rows[end - 1])
+            } else {
+                out.append(contentsOf: rows[index..<end])
+            }
+            index = end
+        }
+        return out
     }
 
     // MARK: - 2. 正则实时测试

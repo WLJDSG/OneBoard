@@ -35,7 +35,13 @@ ONEBOARD_BUILD_LOCK_HELD=1 "$ROOT_DIR/script/build_app_bundle.sh"
 if [ ! -x "$DMG_PYTHON" ]; then
     python3 -m venv "$WORK_DIR/dmg-tools"
 fi
-"$DMG_PYTHON" -m pip install --disable-pip-version-check -r "$ROOT_DIR/script/dmg-requirements.txt"
+# 依赖已装好就不再联网查索引；ONEBOARD_FORCE_PIP=1 可在 requirements 变更后强制重装。
+if [ "${ONEBOARD_FORCE_PIP:-0}" = "1" ] \
+    || ! "$DMG_PYTHON" -c "import dmgbuild, ds_store, mac_alias" >/dev/null 2>&1; then
+    "$DMG_PYTHON" -m pip install --disable-pip-version-check -r "$ROOT_DIR/script/dmg-requirements.txt"
+else
+    echo "DMG tooling dependencies already installed; skipping pip."
+fi
 
 rm -rf "$DMG_ARTWORK" "$STAGED_DMG"
 mkdir -p "$DMG_ARTWORK"
@@ -45,12 +51,15 @@ tiffutil -cathidpicheck "$DMG_ARTWORK/installer.png" "$DMG_ARTWORK/installer@2x.
     -out "$DMG_ARTWORK/installer.tiff"
 "$DMG_PYTHON" "$ROOT_DIR/script/build_dmg.py" "$STAGED_DMG"
 
-hdiutil verify "$STAGED_DMG"
-bash "$ROOT_DIR/script/verify_dmg.sh" "$STAGED_DMG"
+if [ "${ONEBOARD_SKIP_DMG_VERIFY:-0}" = "1" ]; then
+    echo "Warning: ONEBOARD_SKIP_DMG_VERIFY=1 skips DMG verification. Use it for local iteration only; never for a release." >&2
+else
+    hdiutil verify "$STAGED_DMG"
+    bash "$ROOT_DIR/script/verify_dmg.sh" "$STAGED_DMG"
+fi
 mv -f "$STAGED_DMG" "$DMG_PATH"
 
-# 清理发布临时产物，保留编译缓存以便下次增量构建。
+# 清理发布临时产物，保留编译缓存与扩展二进制，让下次打包能跳过未改动的扩展编译。
 rm -rf "$DMG_ARTWORK" "$APP_DIR"
-rm -f "$WORK_DIR/OneBoardFinderSync"
 
 echo "Packaged $DMG_PATH"

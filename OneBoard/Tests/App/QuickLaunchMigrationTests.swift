@@ -58,9 +58,17 @@ final class QuickLaunchMigrationTests: XCTestCase {
         XCTAssertEqual(migrated["A"]?.target, existing["A"]?.target)
         XCTAssertTrue(migrated.values.contains { $0.target == "https://example.com" })
         XCTAssertNil(migrated["-"])
-        for tool in QuickLaunchBindings.tools.prefix(7) {
-            XCTAssertEqual(migrated.values.filter { $0.kind == "tool" && $0.target == tool.0 }.count, 1)
+        for target in ["clipboard", "screenshot", "translate", "gateway", "todo", "addTodo"] {
+            XCTAssertEqual(migrated.values.filter { $0.kind == "tool" && $0.target == target }.count, 1)
         }
+        // 截图历史与录屏由启动阶段的独立迁移补齐，不归 migrate() 负责。
+        QuickLaunchBindings.migrateScreenshotHistoryDefault(defaults: defaults)
+        QuickLaunchBindings.migrateScreenRecordingDefault(defaults: defaults)
+        let withDefaults = QuickLaunchBindings.load(defaults: defaults)
+        XCTAssertEqual(withDefaults["H"]?.target, "screenshotHistory")
+        XCTAssertEqual(withDefaults["R"]?.target, "screenRecording")
+        XCTAssertEqual(withDefaults.values.filter { $0.kind == "tool" && $0.target == "screenshotHistory" }.count, 1)
+        XCTAssertEqual(withDefaults.values.filter { $0.kind == "tool" && $0.target == "screenRecording" }.count, 1)
         let data = defaults.data(forKey: QuickLaunchBindings.storageKey)
         QuickLaunchBindings.migrate(defaults: defaults)
         XCTAssertEqual(defaults.data(forKey: QuickLaunchBindings.storageKey), data)

@@ -134,3 +134,65 @@ public extension Notification.Name {
     static let oneBoardConfigurationDidSync = Notification.Name(Constants.NotificationNames.configurationDidSync)
     static let oneBoardPrivateConfigurationDidChange = Notification.Name(Constants.NotificationNames.privateConfigurationDidChange)
 }
+
+/// OneBoard 本机数据与缓存路径单一注册表（按 macOS 规范分为持久层、缓存层与扩展共享层）。
+public enum AppStoragePaths {
+    public static let finderSyncGroupID = Constants.appGroupIdentifier
+    public static let widgetsGroupID = "2P7R7KYFWG.com.oneboard.mac.widgets"
+
+    /// 核心持久层根目录：`~/Library/Application Support/OneBoard`
+    public static var applicationSupportRoot: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent(Constants.appName, isDirectory: true)
+    }
+
+    public static var databaseFile: URL {
+        applicationSupportRoot.appendingPathComponent(Constants.databaseFileName, isDirectory: false)
+    }
+
+    public static var screenshotHistoryDir: URL {
+        applicationSupportRoot.appendingPathComponent("screenshot_history", isDirectory: true)
+    }
+
+    public static var networkCaptureDir: URL {
+        applicationSupportRoot.appendingPathComponent("NetworkCapture", isDirectory: true)
+    }
+
+    public static var antigravityAccountsDir: URL {
+        applicationSupportRoot.appendingPathComponent("antigravity-accounts", isDirectory: true)
+    }
+
+    public static var menuBarRecoveryDir: URL {
+        applicationSupportRoot.appendingPathComponent("MenuBarRecovery", isDirectory: true)
+    }
+
+    /// 可清理缓存层根目录：`~/Library/Caches/OneBoard`
+    public static var cachesRoot: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent(Constants.appName, isDirectory: true)
+    }
+
+    public static var stagedOutputsDir: URL {
+        cachesRoot.appendingPathComponent("StagedOutputs", isDirectory: true)
+    }
+
+    public static var updateDownloadsDir: URL {
+        cachesRoot.appendingPathComponent("Updates", isDirectory: true)
+    }
+
+    public static var singleInstanceLockFile: URL {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        return cachesRoot.appendingPathComponent("\(bundleID).instance.lock", isDirectory: false)
+    }
+
+    /// 桌面小组件 App Group 共享容器目录
+    public static var widgetsContainerDir: URL {
+        if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: widgetsGroupID) {
+            return url
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Group Containers/\(widgetsGroupID)", isDirectory: true)
+    }
+}

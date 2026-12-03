@@ -354,6 +354,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
         menu.addItem(actionItem(L10n.tr("日程…"), icon: "calendar.badge.clock", action: #selector(openTodoPanel)))
         menu.addItem(tools)
+        menu.addItem(actionItem(L10n.tr("文件处理…"), icon: "wand.and.stars", action: #selector(openFileProcessing)))
         menu.addItem(actionItem(L10n.tr("网络抓包…"), icon: "network", action: #selector(openNetworkCapture)))
         menu.addItem(desktop)
         menu.addItem(.separator())
@@ -401,6 +402,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openFileShelf() {
         Task { @MainActor in FileStagingViewModel.shared.showFloatingShelf() }
+    }
+
+    @objc private func openFileProcessing() {
+        Task { @MainActor in FileProcessingWindowManager.shared.show() }
     }
 
     @objc private func openCalendar() {
@@ -788,8 +793,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         done
 
         /bin/rm -rf "$HOME/Library/Group Containers/group.com.oneboard.mac" >/dev/null 2>&1
+        /bin/rm -rf "$HOME/Library/Group Containers/2P7R7KYFWG.com.oneboard.mac.widgets" >/dev/null 2>&1
         /bin/rm -rf "$HOME/Library/Application Scripts/group.com.oneboard.mac" >/dev/null 2>&1
         /bin/rm -rf "$HOME/Library/Application Support/OneBoard" >/dev/null 2>&1
+        /bin/rm -rf "$HOME/Library/Caches/OneBoard" >/dev/null 2>&1
 
         # 注意：iCloud 中的配置备份（CloudKit 私有库 app/oneboard）刻意保留，
         # 不删除任何 Mobile Documents / CloudKit / iCloud 容器路径，重装后可用于恢复。

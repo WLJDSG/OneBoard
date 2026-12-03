@@ -115,9 +115,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         if let rootDirectory {
             self.rootDirectory = rootDirectory
         } else {
-            let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-            self.rootDirectory = appSupport.appendingPathComponent("OneBoard/screenshot_history", isDirectory: true)
+            self.rootDirectory = AppStoragePaths.screenshotHistoryDir
         }
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
         reload()

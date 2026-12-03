@@ -26,6 +26,8 @@ nice -n 10 swift test -j 4 --disable-sandbox --filter ScreenshotSelectionTests
 
 将示例中的测试类替换为本次受影响的测试。必要时运行 `nice -n 10 swift build -j 4 --disable-sandbox`；需要全量测试时运行 `nice -n 10 swift test -j 4 --disable-sandbox`。标准打包脚本已包含 Release 构建，准备打包时无需预先重复执行同一构建；单独验证 Release 时使用 `nice -n 10 swift build -c release -j 4 --disable-sandbox`。
 
+日常编译验证走默认 debug（按文件增量，改一个 OneBoardKit 文件约 10 秒）；Release 走整模块 WMO，改单文件约 100~165 秒，只在出包和性能、内存、并发时序相关验收时使用，不能用 debug 结果代替。需要在本机看到界面时用 `bash script/dev_app.sh`（debug 增量编译 + 复用上次 app 骨架，改一行约 17 秒），加 `--install` 会覆盖 `/Applications/OneBoard.app`，交付前必须重新 `script/package_app.sh`；刚跑过打包的第一次 `dev_app.sh` 会重编一遍 debug（约 70 秒），属配置切换的正常代价。打包脚本的扩展编译、缓存位置与 DMG 校验开关见[构建提速清单](../../.planning/2026-12-04-build-speedup/plan.md)。
+
 修改 Rust 代理时，在仓库根目录补充：
 
 ```bash

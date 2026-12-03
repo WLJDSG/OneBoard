@@ -80,14 +80,31 @@ final class DatabaseManager {
         self.dbWriter = pool
     }
 
+    /// 执行 WAL Checkpoint + VACUUM 回收已删除记录占用的磁盘空间，返回压缩前后总字节数。
+    func vacuumAndCheckpoint() throws -> (beforeBytes: Int64, afterBytes: Int64) {
+        let dbPath = databasePath()
+        let before = Self.databaseTotalBytes(at: dbPath)
+        let writer = try queue
+        try writer.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+            try db.execute(sql: "VACUUM")
+        }
+        try secureDatabaseFiles(at: dbPath)
+        let after = Self.databaseTotalBytes(at: dbPath)
+        return (before, after)
+    }
+
+    static func databaseTotalBytes(at databasePath: String = AppStoragePaths.databaseFile.path) -> Int64 {
+        let fm = FileManager.default
+        return [databasePath, databasePath + "-wal", databasePath + "-shm"].reduce(0) { sum, path in
+            let size = (try? fm.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+            return sum + size
+        }
+    }
+
     /// 数据库文件路径
     private func databasePath() -> String {
-        let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first!
-
-        let appFolder = appSupport.appendingPathComponent(Constants.appName)
+        let appFolder = AppStoragePaths.applicationSupportRoot
         try? FileManager.default.createDirectory(
             at: appFolder,
             withIntermediateDirectories: true,
@@ -95,7 +112,7 @@ final class DatabaseManager {
         )
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: appFolder.path)
 
-        return appFolder.appendingPathComponent(Constants.databaseFileName).path
+        return AppStoragePaths.databaseFile.path
     }
 
     private func secureDatabaseFiles(at databasePath: String) throws {

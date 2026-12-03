@@ -85,43 +85,238 @@ struct CaptureOverview: View {
 }
 
 struct CaptureComparisonView: View {
+    enum DiffTab: String, CaseIterable, Identifiable {
+        case responseBody = "响应正文"
+        case requestBody = "请求正文"
+        case headers = "请求/响应头"
+        case overview = "概览对比"
+        var id: String { rawValue }
+    }
+
     let flows: [CaptureFlow]
-    @State private var differencesOnly = true
+    var onExplainWithAI: ((String) -> Void)? = nil
+    @State private var selectedTab: DiffTab = .responseBody
+    @State private var ignoreNoiseFields = true
+    @State private var changesOnly = false
+    @State private var copiedUnified = false
+
     var body: some View {
         if flows.count == 2 {
-            let fields = CaptureComparison.fields(flows[0], flows[1])
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("\(fields.filter { $0.left != $0.right }.count) 项不同").foregroundStyle(.secondary)
-                    Spacer()
-                    Toggle("只看差异", isOn: $differencesOnly).toggleStyle(.switch).controlSize(.small)
+            let leftFlow = flows[0]
+            let rightFlow = flows[1]
+            let pair = formattedTexts(left: leftFlow, right: rightFlow)
+            let diffResult = TextDiffService.diff(original: pair.left, modified: pair.right)
+            let visibleLines = changesOnly ? diffResult.lines.filter { $0.kind != .context } : diffResult.lines
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    flowPill(label: "A", flow: leftFlow, accent: Color.red)
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    flowPill(label: "B", flow: rightFlow, accent: Color.green)
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        ForEach(fields.filter { !differencesOnly || $0.left != $0.right }) { field in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(field.name, systemImage: field.left == field.right ? "equal" : "arrow.left.arrow.right")
-                                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(field.left == field.right ? SettingsPalette.muted : SettingsPalette.accent)
-                                HStack(alignment: .top, spacing: 16) {
-                                    value(field.left)
-                                    Divider()
-                                    value(field.right)
-                                }
-                            }.padding(12).featureCardStyle()
-                        }
-                        if differencesOnly && fields.allSatisfy({ $0.left == $0.right }) { Text("请求与响应内容一致").foregroundStyle(.secondary).padding(24) }
+
+                HStack(spacing: 10) {
+                    SettingsSegmentedPicker(
+                        selection: $selectedTab,
+                        options: DiffTab.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                        compact: true
+                    )
+
+                    Spacer(minLength: 4)
+
+                    if selectedTab != .overview {
+                        Toggle(L10n.tr("忽略动态噪点"), isOn: $ignoreNoiseFields)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .help(L10n.tr("自动屏蔽 timestamp / ts / requestId / traceId / Date / ETag 等动态字段"))
+                        Toggle(L10n.tr("仅看差异行"), isOn: $changesOnly)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
                     }
+                }
+
+                if selectedTab == .overview {
+                    overviewDiffView(left: leftFlow, right: rightFlow)
+                } else {
+                    HStack(spacing: 8) {
+                        Text("+\(diffResult.addedCount)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                        Text("-\(diffResult.removedCount)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Color.red.opacity(0.12), in: Capsule())
+                        if diffResult.addedCount == 0 && diffResult.removedCount == 0 {
+                            Text(L10n.tr("当前视图完全一致"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(copiedUnified ? L10n.tr("已复制 Diff") : L10n.tr("复制 Unified Diff")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(diffResult.unifiedText, forType: .string)
+                            copiedUnified = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedUnified = false }
+                        }
+                        if let onExplainWithAI {
+                            Button {
+                                onExplainWithAI(diffResult.unifiedText)
+                            } label: {
+                                Label(L10n.tr("AI 解释变化"), systemImage: "sparkles")
+                            }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                            .disabled(diffResult.addedCount == 0 && diffResult.removedCount == 0)
+                        }
+                    }
+
+                    ScrollView([.vertical, .horizontal]) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if visibleLines.isEmpty {
+                                Text(L10n.tr("没有差异行"))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .padding(24)
+                            } else {
+                                ForEach(visibleLines) { line in
+                                    HStack(spacing: 8) {
+                                        Text(line.oldLineNumber.map(String.init) ?? "")
+                                            .frame(width: 34, alignment: .trailing)
+                                            .foregroundStyle(.tertiary)
+                                        Text(line.newLineNumber.map(String.init) ?? "")
+                                            .frame(width: 34, alignment: .trailing)
+                                            .foregroundStyle(.tertiary)
+                                        Text(prefix(for: line.kind))
+                                            .frame(width: 12, alignment: .center)
+                                            .foregroundStyle(foreground(for: line.kind))
+                                        Text(line.text)
+                                            .foregroundStyle(line.kind == .context ? .primary : foreground(for: line.kind))
+                                            .textSelection(.enabled)
+                                    }
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(background(for: line.kind))
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(SettingsPalette.border))
                 }
             }
         }
     }
-    private func value(_ text: String) -> some View {
-        Text(text.isEmpty ? "∅" : text).font(.system(size: 11, design: .monospaced))
-            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
+
+    private func flowPill(label: String, flow: CaptureFlow, accent: Color) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(accent.opacity(0.85), in: Circle())
+            Text(flow.method)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(SettingsPalette.accent)
+            Text(flow.path.isEmpty ? flow.url : flow.path)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Text(flow.completed == false ? "—" : "\(flow.status)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(flow.hasFailure ? .orange : SettingsPalette.teal)
+            Text("\(Int(flow.duration))ms")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .featureCardStyle()
+    }
+
+    private func overviewDiffView(left: CaptureFlow, right: CaptureFlow) -> some View {
+        let fields = CaptureComparison.fields(left, right)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(fields) { field in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L10n.tr(field.name), systemImage: field.left == field.right ? "equal" : "arrow.left.arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(field.left == field.right ? SettingsPalette.muted : SettingsPalette.accent)
+                        HStack(alignment: .top, spacing: 12) {
+                            Text(field.left.isEmpty ? "∅" : field.left)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                            Divider()
+                            Text(field.right.isEmpty ? "∅" : field.right)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    }
+                    .padding(10)
+                    .featureCardStyle()
+                }
+            }
+        }
+    }
+
+    private func formattedTexts(left: CaptureFlow, right: CaptureFlow) -> (left: String, right: String) {
+        switch selectedTab {
+        case .responseBody:
+            return (
+                CaptureComparison.body(left.responseDecoded ?? left.responseBody, stripNoise: ignoreNoiseFields),
+                CaptureComparison.body(right.responseDecoded ?? right.responseBody, stripNoise: ignoreNoiseFields)
+            )
+        case .requestBody:
+            return (
+                CaptureComparison.body(left.requestDecoded ?? left.requestBody, stripNoise: ignoreNoiseFields),
+                CaptureComparison.body(right.requestDecoded ?? right.requestBody, stripNoise: ignoreNoiseFields)
+            )
+        case .headers:
+            let l = CaptureComparison.formatHeaders(request: left.requestHeaders, response: left.responseHeaders, stripNoise: ignoreNoiseFields)
+            let r = CaptureComparison.formatHeaders(request: right.requestHeaders, response: right.responseHeaders, stripNoise: ignoreNoiseFields)
+            return (l, r)
+        case .overview:
+            return ("", "")
+        }
+    }
+
+    private func prefix(for kind: TextDiffLine.Kind) -> String {
+        switch kind {
+        case .added: return "+"
+        case .removed: return "-"
+        case .context: return " "
+        }
+    }
+
+    private func foreground(for kind: TextDiffLine.Kind) -> Color {
+        switch kind {
+        case .added: return .green
+        case .removed: return .red
+        case .context: return .secondary
+        }
+    }
+
+    private func background(for kind: TextDiffLine.Kind) -> Color {
+        switch kind {
+        case .added: return Color.green.opacity(0.10)
+        case .removed: return Color.red.opacity(0.10)
+        case .context: return .clear
+        }
     }
 }
 
-/// 正文中的 JSON 先规范化，避免仅因格式和键顺序不同而产生伪差异。
+/// 正文中的 JSON 先规范化（键排序 + 可选动态噪点字段屏蔽），避免因键顺序或时间戳产生伪差异。
 enum CaptureComparison {
     struct Field: Identifiable {
         var name: String
@@ -129,33 +324,73 @@ enum CaptureComparison {
         var right: String
         var id: String { name }
     }
+
+    private static let noiseJSONKeys: Set<String> = [
+        "timestamp", "ts", "time", "requestid", "request_id", "traceid", "trace_id", "spanid", "span_id", "nonce"
+    ]
+
+    private static let noiseHeaderKeys: Set<String> = [
+        "date", "etag", "x-request-id", "x-trace-id", "x-amzn-trace-id", "cf-ray", "age", "expires"
+    ]
+
     static func fields(_ a: CaptureFlow, _ b: CaptureFlow) -> [Field] {
-        func header(_ values: [CaptureHeader]) -> String {
-            // 同名 Header 的顺序和重复值保留。
-            values.enumerated().sorted {
-                let left = $0.element.name.lowercased(), right = $1.element.name.lowercased()
-                return left == right ? $0.offset < $1.offset : left < right
-            }.map { "\($0.element.name.lowercased()): \($0.element.value)" }.joined(separator: "\n")
-        }
         return [
             Field(name: "方法", left: a.method, right: b.method),
             Field(name: "URL", left: a.url, right: b.url),
             Field(name: "状态", left: a.completed == false ? "进行中" : String(a.status), right: b.completed == false ? "进行中" : String(b.status)),
             Field(name: "耗时", left: "\(Int(a.duration)) ms", right: "\(Int(b.duration)) ms"),
-            Field(name: "请求头", left: header(a.requestHeaders), right: header(b.requestHeaders)),
+            Field(name: "请求头", left: formatHeaderList(a.requestHeaders, stripNoise: false), right: formatHeaderList(b.requestHeaders, stripNoise: false)),
             Field(name: "请求正文", left: body(a.requestDecoded ?? a.requestBody), right: body(b.requestDecoded ?? b.requestBody)),
-            Field(name: "响应头", left: header(a.responseHeaders), right: header(b.responseHeaders)),
+            Field(name: "响应头", left: formatHeaderList(a.responseHeaders, stripNoise: false), right: formatHeaderList(b.responseHeaders, stripNoise: false)),
             Field(name: "响应正文", left: body(a.responseDecoded ?? a.responseBody), right: body(b.responseDecoded ?? b.responseBody)),
             Field(name: "错误", left: a.error, right: b.error),
             Field(name: "正文完整性", left: a.truncated ? "已截断" : "完整", right: b.truncated ? "已截断" : "完整")
         ]
     }
-    static func body(_ data: Data) -> String {
-        if let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-           let output = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]) {
-            return String(decoding: output, as: UTF8.self)
+
+    static func formatHeaders(request: [CaptureHeader], response: [CaptureHeader], stripNoise: Bool) -> String {
+        let reqText = formatHeaderList(request, stripNoise: stripNoise)
+        let resText = formatHeaderList(response, stripNoise: stripNoise)
+        return "[Request Headers]\n\(reqText)\n\n[Response Headers]\n\(resText)"
+    }
+
+    private static func formatHeaderList(_ values: [CaptureHeader], stripNoise: Bool) -> String {
+        values.enumerated()
+            .filter { !stripNoise || !noiseHeaderKeys.contains($0.element.name.lowercased()) }
+            .sorted {
+                let left = $0.element.name.lowercased(), right = $1.element.name.lowercased()
+                return left == right ? $0.offset < $1.offset : left < right
+            }
+            .map { "\($0.element.name.lowercased()): \($0.element.value)" }
+            .joined(separator: "\n")
+    }
+
+    static func body(_ data: Data, stripNoise: Bool = false) -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+            let normalized = stripNoise ? stripNoiseFromJSON(object) : object
+            if let output = try? JSONSerialization.data(withJSONObject: normalized, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]) {
+                return String(decoding: output, as: UTF8.self)
+            }
         }
         // 二进制也保留完整区别，不将不同内容折叠成相同的占位文案。
         return String(data: data, encoding: .utf8) ?? "Base64\n" + data.base64EncodedString()
+    }
+
+    private static func stripNoiseFromJSON(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var filtered: [String: Any] = [:]
+            for (k, v) in dict {
+                if noiseJSONKeys.contains(k.lowercased()) {
+                    filtered[k] = "<ignored>"
+                } else {
+                    filtered[k] = stripNoiseFromJSON(v)
+                }
+            }
+            return filtered
+        }
+        if let array = value as? [Any] {
+            return array.map { stripNoiseFromJSON($0) }
+        }
+        return value
     }
 }

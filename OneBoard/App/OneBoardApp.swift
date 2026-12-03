@@ -29,6 +29,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case mouseScrolling
     case macStatus
     case launcher
+    case storage
     case iCloud
     case about
 
@@ -43,6 +44,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
             return .schedule
         case "folderPreview":
             return .authorization
+        case "iCloud":
+            return .storage
         default:
             return SettingsTab(rawValue: rawValue) ?? .history
         }
@@ -72,7 +75,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return L10n.tr("日历")
         case .macStatus: return L10n.tr("Mac 状态")
         case .launcher: return L10n.tr("启动器")
-        case .iCloud: return L10n.tr("iCloud 同步")
+        case .storage: return L10n.tr("数据与备份")
+        case .iCloud: return L10n.tr("iCloud 备份")
         case .about: return L10n.tr("关于")
         }
     }
@@ -101,6 +105,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
         case .launcher: return L10n.tr("配置快捷搜索、全屏启动台与触控板捏合手势。")
+        case .storage: return L10n.tr("查看本机占用，把设置备份到 iCloud。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
         }
@@ -130,6 +135,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .macStatus: return "cpu.fill"
         case .launcher: return "square.grid.3x3.fill"
+        case .storage: return "externaldrive.badge.icloud"
         case .iCloud: return "icloud.fill"
         case .about: return "info.circle.fill"
         }
@@ -159,6 +165,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .appSettings: return .gray
         case .hotkeys: return .purple
         case .authorization: return .blue
+        case .storage: return .blue
         case .iCloud: return .cyan
         case .about: return .gray
         }
@@ -264,7 +271,7 @@ struct SettingsView: View {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
-                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .iCloud, .about])
+                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
                     }
                 }.scrollIndicators(.hidden)
                 Spacer(minLength: 12)
@@ -354,8 +361,11 @@ struct SettingsView: View {
             MacStatusSettingsView()
         case .launcher:
             LauncherSettingsView()
+        case .storage:
+            StorageManagementSettingsView()
         case .iCloud:
-            CloudSyncSettingsView()
+            // 旧深链（iCloud 同步）已并入“数据与备份”，保留分支只做兼容跳转。
+            StorageManagementSettingsView()
         case .about:
             aboutView
         }

@@ -177,10 +177,17 @@ final class TextToolsViewModel: ObservableObject {
                 let result: String
                 if tool.usesAI {
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { throw TextToolError(message: "请先输入待处理文本") }
-                    if CodexModelSelection(selection) != nil {
-                        result = try await ConfiguredAISelectionService(selection: selection).complete(prompt: tool.prompt(for: text), images: images)
-                    } else if images.isEmpty { result = try await complete(tool.prompt(for: text), provider) }
-                    else { result = try await completeImages(tool.prompt(for: text) + "\n请结合附图解释报错，引用图片中可辨认的信息；看不清时说明，不猜测。", images, provider) }
+                    // 模型选择是 "deepseek-model::账号::模型" 这类组合串，只有整串交给选择服务才能带上账号与模型；
+                    // 拆成 UUID 会丢掉后缀，回落到翻译用的旧键并报「请先选择供应商模型」。
+                    let prompt = images.isEmpty ? tool.prompt(for: text)
+                        : tool.prompt(for: text) + "\n请结合附图解释报错，引用图片中可辨认的信息；看不清时说明，不猜测。"
+                    if provider == nil, !selection.isEmpty {
+                        guard BuiltInAISelectionTarget(rawValue: selection) != nil else {
+                            throw TextToolError(message: "所选模型已不可用，请在左上角重新选择")
+                        }
+                        result = try await ConfiguredAISelectionService(selection: selection).complete(prompt: prompt, images: images)
+                    } else if images.isEmpty { result = try await complete(prompt, provider) }
+                    else { result = try await completeImages(prompt, images, provider) }
                 } else {
                     result = try await Task.detached(priority: .userInitiated) {
                         switch tool {

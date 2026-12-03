@@ -23,5 +23,10 @@ if [ ! -d "$capture_runtime/mitmproxy.app" ]; then
   mkdir -p "$capture_runtime"
   tar -xzf "$capture_archive" -C "$capture_runtime"
 fi
+# 开发快速通道：已解压且校验和通过时，跳过对 139MB 运行时的深签名校验与版本探测。
+if [ "${ONEBOARD_SKIP_CAPTURE_VERIFY:-0}" = "1" ]; then
+  echo "Capture runtime already unpacked and checksum-verified; skipping deep signature check (development fast build)."
+  exit 0
+fi
 /usr/bin/codesign --verify --deep --strict "$capture_runtime/mitmproxy.app"
 "$capture_runtime/mitmproxy.app/Contents/MacOS/mitmdump" --version
