@@ -156,8 +156,13 @@ enum QuickLaunchBindings {
         ("screenshot", L10n.tr("截图"), "viewfinder"),
         ("screenshotHistory", L10n.tr("截图历史"), "clock.arrow.circlepath"),
         ("screenRecording", L10n.tr("录屏"), "record.circle.fill"),
+        ("screenMemory", L10n.tr("回想"), "sparkles"),
+        ("knowledgeBase", L10n.tr("个人知识库"), "brain.head.profile"),
+        ("fileIndex", L10n.tr("文件索引"), "folder.badge.magnifyingglass"),
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
         ("gateway", L10n.tr("网关"), "network"),
+        ("networkCapture", L10n.tr("网络抓包"), "antenna.radiowaves.left.and.right"),
+        ("fileProcessing", L10n.tr("文件处理"), "doc.badge.gearshape.fill"),
         ("todo", L10n.tr("日程"), "calendar.badge.clock"),
         ("addTodo", L10n.tr("选文到待办"), "plus.circle.fill"),
         ("calendar", L10n.tr("日程日历"), "calendar"),
@@ -180,14 +185,15 @@ enum QuickLaunchBindings {
         ("uuidUlid", L10n.tr("UUID / ULID"), "number.square"),
         ("qrGen", L10n.tr("二维码生成"), "qrcode"),
         ("qrScan", L10n.tr("二维码扫码"), "qrcode.viewfinder"),
+        ("privacyClean", L10n.tr("脱敏与洗表"), "checkmark.shield.fill"),
         ("commandPalette", L10n.tr("快捷搜索"), "magnifyingglass"),
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
     ]
 
-    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard"]
-    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "calendar", "status", "gateway"]
-    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "localIP"]
-    static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError"]
+    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex"]
+    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"]
+    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
+    static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError", "calendar"]
 
     static let toolCategories: [(title: String, ids: [String])] = [
         ("采集与历史", captureAndHistoryIDs),
@@ -220,8 +226,13 @@ enum QuickLaunchBindings {
         case "screenshot": return ("viewfinder", .blue)
         case "screenshotHistory": return ("clock.arrow.circlepath", .indigo)
         case "screenRecording": return ("record.circle.fill", .red)
+        case "screenMemory": return ("sparkles", .blue)
+        case "knowledgeBase": return ("brain.head.profile", .purple)
+        case "fileIndex": return ("folder.badge.magnifyingglass", .orange)
         case "translate": return ("character.bubble.fill", .teal)
         case "gateway": return ("network", .cyan)
+        case "networkCapture": return ("antenna.radiowaves.left.and.right", .teal)
+        case "fileProcessing": return ("doc.badge.gearshape.fill", .orange)
         case "todo": return ("calendar.badge.clock", .green)
         case "addTodo": return ("plus.circle.fill", .mint)
         case "calendar": return ("calendar", .red)
@@ -265,6 +276,7 @@ enum QuickLaunchBindings {
         case "uuidUlid": return .uuidUlid
         case "qrGen": return .qrGen
         case "qrScan": return .qrScan
+        case "privacyClean": return .privacyClean
         case "localIP": return .ip
         default: return nil
         }
@@ -577,6 +589,11 @@ enum QuickLaunchBindings {
             case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
             case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }
             case "translate": Task { await ScreenshotViewModel.shared.translateSelectedText() }
+            case "screenMemory": ScreenMemoryWindowManager.shared.show(initialTab: .qa)
+            case "knowledgeBase": ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
+            case "fileIndex": ScreenMemoryWindowManager.shared.show(initialTab: .files)
+            case "networkCapture": CaptureWindowManager.shared.show()
+            case "fileProcessing": FileProcessingWindowManager.shared.show()
             case "commandPalette": LauncherCoordinator.shared.toggleCommandPalette()
             case "launchpad": LauncherCoordinator.shared.toggleLaunchpad()
             default: break

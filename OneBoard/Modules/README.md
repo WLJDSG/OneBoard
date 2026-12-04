@@ -13,10 +13,12 @@
 | [FileStaging · 文件暂存](FileStaging/README.md) | 检测文件拖动，控制顶部暂存区，接收、展示、拖出和分享文件。 |
 | [Gateway · 网关与网络配置](Gateway/README.md) | 保存网络方案、检查网络状态，通过受控 Helper 切换网关与 DNS。 |
 | [GeminiAccounts · Gemini 账号](GeminiAccounts/README.md) | 负责 Google 官方 OAuth、本机 Gemini CLI 凭据同步切换及模型额度查询。 |
+| [LocalIntelligence · 本地知识库](LocalIntelligence/README.md) | 统一本地小模型与已配置云端 AI 路由、全系 M 芯片内存分级、电脑空闲自动分析调度与本地知识库设置页。 |
 | [Launcher · 命令面板与启动台](Launcher/README.md) | 提供全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势。 |
 | [MouseScrolling · 鼠标滚动](MouseScrolling/README.md) | 配置普通鼠标滚轮的平滑、方向、速度与缓动，管理事件接管生命周期。 |
 | [NetworkCapture · 网络抓包](NetworkCapture/README.md) | 管理抓包引擎、系统代理恢复、请求检查与重放、收藏会话及 AI 工程交付。 |
-| [ScreenRecording · 屏幕录制](ScreenRecording/README.md) | 框选区域或吸附窗口录制，支持系统声音、麦克风、暂停与录制中标注，输出 H.264 MP4。 |
+| [ScreenMemory · 屏幕时光机](ScreenMemory/README.md) | 事件驱动低功耗关键帧采集、FTS5 与轻量向量混合检索、隐私黑名单与 Local RAG 记忆抽取。 |
+| [ScreenRecording · 屏幕录制](ScreenRecording/README.md) | 框选区域或吸附窗口录制，支持系统声音、麦克风、暂停、录制中标注与带标注操作步骤自动生成。 |
 | [Screenshot · 截图、标注与翻译](Screenshot/README.md) | 负责分屏截图、窗口选区、标注、手动长截图、OCR、贴图和翻译窗口。 |
 | [SystemStatus · Mac 状态](SystemStatus/README.md) | 采集并展示网络、CPU、内存、磁盘、电池及进程信息。 |
 | [TextTools · 文本与密码工具箱](TextTools/README.md) | 提供 AI 文本处理、JSON、时间戳、编码、密码运算、JWT、本机 IP 与结果阅读。 |

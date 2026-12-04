@@ -90,6 +90,15 @@ final class PasteboardMonitor {
                     await ClipboardOCRIndexer.shared.enqueue(id: id, imageData: entry.data)
                 }
 
+                // 回想（统一记忆层）：纯文本条目镜像进屏幕记忆库，问答覆盖剪贴板内容。
+                if let plainText = entry.plainText, !plainText.isEmpty {
+                    ScreenMemoryClipboardBridge.record(
+                        text: plainText,
+                        sourceAppBundleID: entry.sourceAppBundleId,
+                        createdAt: entry.createdAt
+                    )
+                }
+
                 // 应用保留策略
                 await repository.applyRetentionPolicy()
 

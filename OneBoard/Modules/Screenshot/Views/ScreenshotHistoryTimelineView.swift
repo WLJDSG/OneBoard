@@ -727,6 +727,8 @@ final class RecordingPreviewWindowManager {
             backing: .buffered,
             defer: false
         )
+        // 同上：管理器持有 panel 强引用，必须自行管理生命周期。
+        panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -769,6 +771,7 @@ private struct RecordingPreviewPopupView: View {
     @State private var gifFPS: Int = 15
     @State private var gifMaxWidth: Int = 960
     @State private var wasPlayingBeforeScrub = false
+    @StateObject private var playback = TrimPlaybackController()
     @State private var isExportingGIF = false
     @State private var gifProgress: Double = 0
     @State private var gifTask: Task<Void, Never>?
@@ -872,9 +875,17 @@ private struct RecordingPreviewPopupView: View {
             }
         }
         .onDisappear {
+            playback.detach()
             gifTask?.cancel()
             gifTask = nil
         }
+        .onAppear {
+            playback.attach(player)
+            playback.rangeStart = trimStart
+            playback.rangeEnd = trimEnd
+        }
+        .onChange(of: trimStart) { _, value in playback.rangeStart = value }
+        .onChange(of: trimEnd) { _, value in playback.rangeEnd = value }
     }
 
     private var trimSection: some View {
@@ -884,20 +895,46 @@ private struct RecordingPreviewPopupView: View {
                 duration: videoDuration,
                 start: $trimStart,
                 end: $trimEnd,
+                playhead: playback.currentTime,
                 onPreview: previewFrame,
                 onCommit: {
                     if wasPlayingBeforeScrub {
                         wasPlayingBeforeScrub = false
-                        player.play()
+                        playback.playSelection()
                     }
                 }
             )
 
             HStack(spacing: 8) {
-                Text(L10n.tr("拖动两侧手柄选择区间，画面会实时预览"))
+                Button {
+                    playback.togglePlay()
+                } label: {
+                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help(playback.isPlaying ? L10n.tr("暂停") : L10n.tr("从起点播放选区"))
+
+                Text("\(formatClock(playback.currentTime)) / \(formatClock(videoDuration))")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+
+                Toggle(L10n.tr("循环选区"), isOn: $playback.loopSelection)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+
+                Text(playback.loopSelection
+                     ? L10n.tr("播放只走选区，到终点回到起点")
+                     : L10n.tr("播放只走选区，到终点即停"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
                 if isExportingTrim { ProgressView().controlSize(.small) }
                 Button {
                     runLosslessTrim()
@@ -919,8 +956,16 @@ private struct RecordingPreviewPopupView: View {
             wasPlayingBeforeScrub = true
             player.pause()
         }
+        playback.notePreview(seconds: seconds)
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: CMTime(value: 1, timescale: 30), toleranceAfter: CMTime(value: 1, timescale: 30))
+    }
+
+    private func formatClock(_ seconds: Double) -> String {
+        let clamped = max(0, seconds)
+        let mins = Int(clamped) / 60
+        let secs = clamped - Double(mins * 60)
+        return String(format: "%d:%04.1f", mins, secs)
     }
 
     private var gifControlBar: some View {
@@ -1039,6 +1084,98 @@ private struct RecordingPreviewPopupView: View {
                     statusMessage = error.localizedDescription
                 }
             }
+        }
+    }
+}
+
+/// 录屏预览的区间播放控制器：播放头、播放/暂停、循环都限定在裁剪区间内。
+/// 之前直接 `player.play()`，裁剪后仍从头播、过了终点也不停。
+final class TrimPlaybackController: ObservableObject {    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var isPlaying = false
+    @Published var loopSelection = false
+
+    var rangeStart: Double = 0
+    var rangeEnd: Double = 1
+
+    private weak var player: AVPlayer?
+    private var observer: Any?
+
+    func attach(_ player: AVPlayer) {
+        guard observer == nil else { return }
+        self.player = player
+        observer = player.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 30),
+            queue: .main
+        ) { [weak self] time in
+            MainActor.assumeIsolated {
+                self?.handleTick(time.seconds)
+            }
+        }
+    }
+
+    func detach() {
+        if let observer, let player {
+            player.removeTimeObserver(observer)
+        }
+        observer = nil
+        player = nil
+    }
+
+    func notePreview(seconds: Double) {
+        currentTime = max(0, seconds)
+        isPlaying = false
+    }
+
+    func togglePlay() {
+        guard let player else { return }
+        if player.timeControlStatus == .playing {
+            player.pause()
+            isPlaying = false
+            return
+        }
+        let now = player.currentTime().seconds
+        if !now.isFinite || now < rangeStart - 0.02 || now >= rangeEnd - 0.02 {
+            playSelection()
+        } else {
+            player.play()
+            isPlaying = true
+        }
+    }
+
+    func playSelection() {
+        guard let player, rangeEnd - rangeStart > 0.02 else { return }
+        player.seek(
+            to: CMTime(seconds: rangeStart, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+        player.play()
+        isPlaying = true
+        currentTime = rangeStart
+    }
+
+    private func handleTick(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        currentTime = seconds
+        guard let player else { return }
+        let playing = player.timeControlStatus == .playing
+        if isPlaying != playing { isPlaying = playing }
+        guard playing, rangeEnd - rangeStart > 0.05, seconds >= rangeEnd - 0.02 else { return }
+
+        if loopSelection {
+            player.seek(
+                to: CMTime(seconds: rangeStart, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+        } else {
+            player.pause()
+            isPlaying = false
+            player.seek(
+                to: CMTime(seconds: rangeEnd, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
         }
     }
 }

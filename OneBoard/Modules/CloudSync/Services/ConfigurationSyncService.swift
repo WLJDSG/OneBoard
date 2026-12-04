@@ -52,13 +52,21 @@ struct ConfigurationSyncService {
         let records = try repository.exportConfiguration()
         let change = defaults.object(forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange) as? Date ?? .distantPast
         let databaseChange = (records.privateRecords.map(\.updatedAt) + records.applicationState.map(\.updatedAt)).max() ?? .distantPast
+        let includeKnowledge = defaults.bool(forKey: Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase)
+        let knowledgeFacts: [ScreenMemoryFactRecord]? = includeKnowledge
+            ? (try? ScreenMemoryStore.shared.exportActiveFacts())
+            : nil
+        let knowledgeChange = knowledgeFacts?
+            .map { Date(timeIntervalSince1970: $0.lastConfirmedAt) }
+            .max() ?? .distantPast
         return ConfigurationSnapshot(
             schema: ConfigurationSnapshot.schemaVersion,
-            modifiedAt: max(change, databaseChange),
+            modifiedAt: max(max(change, databaseChange), knowledgeChange),
             standardDefaults: try ConfigurationSnapshotCodec.encodeDefaults(defaults, keys: ConfigurationSnapshotCodec.standardKeys),
             sharedDefaults: try ConfigurationSnapshotCodec.encodeDefaults(sharedDefaults, keys: ConfigurationSnapshotCodec.sharedKeys),
             privateRecords: records.privateRecords,
-            applicationState: records.applicationState
+            applicationState: records.applicationState,
+            knowledgeFacts: knowledgeFacts
         )
     }
 
@@ -67,6 +75,9 @@ struct ConfigurationSyncService {
         try ConfigurationSnapshotCodec.applyDefaults(snapshot.standardDefaults, to: defaults, keys: ConfigurationSnapshotCodec.standardKeys)
         try ConfigurationSnapshotCodec.applyDefaults(snapshot.sharedDefaults, to: sharedDefaults, keys: ConfigurationSnapshotCodec.sharedKeys)
         try repository.importConfiguration(privateRecords: snapshot.privateRecords, applicationState: snapshot.applicationState)
+        if let facts = snapshot.knowledgeFacts, !facts.isEmpty {
+            try ScreenMemoryStore.shared.importBackupFacts(facts)
+        }
         defaults.set(snapshot.modifiedAt, forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange)
         NotificationCenter.default.post(name: .oneBoardConfigurationDidSync, object: nil)
     }

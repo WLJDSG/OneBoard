@@ -7,6 +7,9 @@ REQUIRED_BUNDLES = (
     "GRDB_GRDB.bundle",
     "KeyboardShortcuts_KeyboardShortcuts.bundle",
     "LaunchAtLogin_LaunchAtLogin.bundle",
+    # mlx-swift 的 Metal 着色器库（default.metallib）：缺失时首次构建 BERT
+    # 编码器会因无法初始化 GPU 流直接 fatalError 启动崩溃。
+    "mlx-swift_Cmlx.bundle",
 )
 
 

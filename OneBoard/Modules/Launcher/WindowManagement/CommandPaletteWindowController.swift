@@ -90,7 +90,36 @@ final class CommandPaletteWindowController {
 
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        viewModel.requestSearchFocus()
+        claimSearchFocus(in: panel)
         installMonitors()
+    }
+
+    /// 把第一响应者交回搜索框：SwiftUI 的 @FocusState 在窗口重新 makeKey 后偶发不生效，
+    /// 这里补一层 AppKit 兜底，并重试几帧直到 NSTextField 真的拿到焦点（激活是异步的）。
+    private func claimSearchFocus(in panel: NSPanel, remaining: Int = 4) {
+        panel.makeKey()
+        if let field = Self.firstEditableTextField(in: panel.contentView),
+           panel.makeFirstResponder(field) {
+            return
+        }
+        guard remaining > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak panel] in
+            guard let self, let panel, panel.isVisible else { return }
+            self.claimSearchFocus(in: panel, remaining: remaining - 1)
+        }
+    }
+
+    private static func firstEditableTextField(in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField,
+           field.isEditable, !field.isHidden, field.alphaValue > 0.01 {
+            return field
+        }
+        for subview in view.subviews {
+            if let found = firstEditableTextField(in: subview) { return found }
+        }
+        return nil
     }
 
     func hide() {
@@ -234,7 +263,11 @@ final class CommandPaletteWindowController {
                 return event
             case 36, 76: // Return / Enter
                 if event.modifierFlags.contains(.command) {
-                    self.viewModel.revealSelectedInFinder()
+                    if self.viewModel.selectedItem?.kind == .screenMemory {
+                        self.viewModel.showSelectedScreenMemoryInWindow()
+                    } else {
+                        self.viewModel.revealSelectedInFinder()
+                    }
                     return nil
                 }
                 return event

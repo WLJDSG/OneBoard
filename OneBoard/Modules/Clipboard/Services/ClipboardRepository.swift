@@ -103,7 +103,7 @@ final class ClipboardRepository {
         }
     }
 
-    /// 更新剪贴板图片条目的后台 OCR 文本与状态
+    /// 更新剪贴板图片条目的后台 OCR 文本与状态，并同步镜像进回想库。
     func updateOCRResult(id: Int64, ocrText: String?, status: Int) async throws {
         let queue = try dbManager.queue
         try await queue.write { db in
@@ -111,6 +111,9 @@ final class ClipboardRepository {
                 sql: "UPDATE clipboard_history SET ocrText = ?, ocrStatus = ? WHERE id = ?",
                 arguments: [ocrText, status, id]
             )
+        }
+        if status == 1, let text = ocrText, !text.isEmpty {
+            ScreenMemoryClipboardBridge.recordImageOCR(ocrText: text, sourceAppBundleID: nil)
         }
     }
 

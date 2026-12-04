@@ -17,6 +17,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case gateway
     case aiModels
     case aiAccounts
+    case intelligence
     case claudeAccounts
     case codexAccounts
     case geminiAccounts
@@ -63,6 +64,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .gateway: return L10n.tr("网关")
         case .aiModels: return L10n.tr("Agent 客户端")
         case .aiAccounts: return L10n.tr("供应商")
+        case .intelligence: return L10n.tr("本地知识库")
         case .claudeAccounts: return L10n.tr("Claude Code 账号")
         case .codexAccounts: return L10n.tr("Codex 账号")
         case .geminiAccounts: return L10n.tr("Gemini 账号")
@@ -93,6 +95,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .gateway: return L10n.tr("查看网络状态，快速切换连接配置。")
         case .aiModels: return L10n.tr("为 ChatGPT、Claude Code、Antigravity 与内置功能选择供应商和模型。")
         case .aiAccounts: return L10n.tr("统一添加并管理各厂商官方账号与 API 供应商，查看实时额度与余额。")
+        case .intelligence: return L10n.tr("管理回想记录、本地模型、文件索引范围与隐私黑名单。")
         case .claudeAccounts: return L10n.tr("管理官方登录、切换账号与重新授权。")
         case .codexAccounts: return L10n.tr("统一管理账号、订阅和可用额度。")
         case .geminiAccounts: return L10n.tr("管理 Google 授权、订阅方案和模型额度。")
@@ -123,6 +126,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .gateway: return "network"
         case .aiModels: return "sparkles.rectangle.stack.fill"
         case .aiAccounts: return "square.stack.3d.up.fill"
+        case .intelligence: return "books.vertical.fill"
         case .claudeAccounts: return "bubble.left.and.text.bubble.right.fill"
         case .codexAccounts: return "terminal.fill"
         case .geminiAccounts: return "sparkles"
@@ -158,6 +162,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .gateway: return .cyan
         case .aiModels: return .indigo
         case .aiAccounts: return .blue
+        case .intelligence: return .purple
         case .codexAccounts: return .green
         case .claudeAccounts: return .orange
         case .geminiAccounts: return .blue
@@ -270,7 +275,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
-                        navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts])
+                        navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts, .intelligence])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
                     }
                 }.scrollIndicators(.hidden)
@@ -351,6 +356,8 @@ struct SettingsView: View {
             AIModelSettingsView()
         case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
             AIAccountsHubView()
+        case .intelligence:
+            LocalIntelligenceSettingsView()
         case .recognition, .translation:
             TranslationSettingsView()
         case .files:

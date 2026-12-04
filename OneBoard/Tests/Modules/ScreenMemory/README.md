@@ -1,0 +1,9 @@
+# Tests · Modules · ScreenMemory
+
+覆盖屏幕时光机查询解析与隐私拦截、端口急救箱解析与保护、L1 离线脱敏与洗表、步骤指南导出，以及全系 M 芯片硬件分级与空闲调度门禁测试。
+
+## 文件
+
+- [NextGenCapabilitiesTests.swift](NextGenCapabilitiesTests.swift) — 四大新模块的核心算法与安全门禁单元测试。
+
+[返回 Modules](../README.md) · [返回 Tests](../../README.md)

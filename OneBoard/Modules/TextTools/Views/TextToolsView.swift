@@ -351,6 +351,7 @@ struct TextToolsView: View {
         case .uuidUlid: return .teal
         case .qrGen: return .indigo
         case .qrScan: return .green
+        case .privacyClean: return .mint
         case .ip: return .blue
         }
     }
@@ -370,6 +371,7 @@ struct TextToolsView: View {
         case .uuidUlid: return "number.square"
         case .qrGen: return "qrcode"
         case .qrScan: return "qrcode.viewfinder"
+        case .privacyClean: return "checkmark.shield.fill"
         case .ip: return "network"
         }
     }

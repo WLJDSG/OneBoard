@@ -9,6 +9,26 @@ struct ConfigurationSnapshot: Codable, Equatable, Sendable {
     let sharedDefaults: Data
     let privateRecords: [PrivateConfigurationRecord]
     let applicationState: [ApplicationConfigurationRecord]
+    /// 可选：L3 个人知识库（开启「包含个人知识库」时随配置一同备份，兼容旧版无此字段的快照）。
+    let knowledgeFacts: [ScreenMemoryFactRecord]?
+
+    init(
+        schema: Int,
+        modifiedAt: Date,
+        standardDefaults: Data,
+        sharedDefaults: Data,
+        privateRecords: [PrivateConfigurationRecord],
+        applicationState: [ApplicationConfigurationRecord],
+        knowledgeFacts: [ScreenMemoryFactRecord]? = nil
+    ) {
+        self.schema = schema
+        self.modifiedAt = modifiedAt
+        self.standardDefaults = standardDefaults
+        self.sharedDefaults = sharedDefaults
+        self.privateRecords = privateRecords
+        self.applicationState = applicationState
+        self.knowledgeFacts = knowledgeFacts
+    }
 }
 
 enum ConfigurationSnapshotCodec {
@@ -32,6 +52,7 @@ enum ConfigurationSnapshotCodec {
         Constants.UserDefaultsKeys.calendarWeekStart,
         Constants.UserDefaultsKeys.calendarShowInMenuBar,
         Constants.UserDefaultsKeys.macStatusShowInMenuBar,
+        Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase,
         LauncherDefaultsKeys.commandPaletteEnabled,
         LauncherDefaultsKeys.launchpadEnabled,
         LauncherDefaultsKeys.columns,

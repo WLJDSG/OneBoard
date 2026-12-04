@@ -47,6 +47,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         PasteboardMonitor.shared.start()
         setupPasteboardObserver()
         DragDetector.shared.start()
+        ScreenMemoryCaptureScheduler.shared.startIfPermitted()
+        IdleIntelligenceScheduler.shared.start()
+        // 本地推理服务由 OneBoard 按需自动拉起，用户无需手动启动命令行。
+        Task { @MainActor in
+            guard IntelligenceBackendRouter.shared.mode != .cloudAI else { return }
+            await IntelligenceBackendRouter.shared.refreshLocalServiceStatus()
+        }
         // 设备电量采集不再依赖 Mac 状态浮窗首次打开；小组件和低电量提醒都需要后台持续轮询。
         // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证定时任务不被系统推迟到用户打开页面。
         updateBackgroundActivityAssertion(enabled: true)
@@ -253,6 +260,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
         updateBackgroundActivityAssertion(enabled: false)
         PasteboardMonitor.shared.stop()
+        ScreenMemoryCaptureScheduler.shared.stop()
+        IdleIntelligenceScheduler.shared.stop()
+        StepGuideRecorder.shared.stopRecording()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
         AppLogger.app.notice("[AppDelegate] OneBoard 已退出")
     }

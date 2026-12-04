@@ -34,6 +34,7 @@ final class CommandPaletteProviders {
     private var cachedTemplateItems: [IndexedTemplateItem] = []
     private var cachedToolItems: [IndexedToolItem] = []
     private var lastClipboardRefresh: Date = .distantPast
+    private var screenMemoryAppIcons: [String: NSImage] = [:]
 
     init(
         appIndex: InstalledAppIndex? = nil,
@@ -99,6 +100,9 @@ final class CommandPaletteProviders {
         query rawQuery: String,
         previousFrontmostApp: NSRunningApplication?,
         fileResults: [SpotlightFileEntry] = [],
+        portResults: [ListeningPortProcess] = [],
+        screenMemoryHits: [ScreenMemorySearchHit] = [],
+        knowledgeFacts: [ScreenMemoryFactRecord] = [],
         isPureFileMode: Bool = false,
         fileIconProvider: ((SpotlightFileEntry) -> NSImage)? = nil,
         dismissPalette: @escaping @MainActor () -> Void,
@@ -159,6 +163,88 @@ final class CommandPaletteProviders {
                     TodoListViewModel.shared.addTodo(text: todoText, showsFeedback: true)
                     dismissPalette()
                 }
+            ))
+        }
+
+        // 2.2 mem / 回忆 / 回想 快捷入口
+        if let memQuery = Self.extractScreenMemoryPrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "screenMemory.open.\(memQuery)",
+                kind: .oneboardAction,
+                title: memQuery.isEmpty ? L10n.tr("打开回想") : L10n.format("在回想中找回「%@」", memQuery),
+                subtitle: L10n.tr("检索画面、全盘文件、剪贴板与个人知识库"),
+                badge: L10n.tr("回想"),
+                icon: .symbol(name: "clock.arrow.trianglehead.counterclockwise.rotate.90", colorHex: 0x4F46E5),
+                score: 992,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: memQuery)
+                }
+            ))
+        }
+        // 2.25 kb / 知识库 / 关于我 直达个人知识库标签
+        if let kbQuery = Self.extractKnowledgePrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "screenMemory.kb.\(kbQuery)",
+                kind: .oneboardAction,
+                title: kbQuery.isEmpty ? L10n.tr("打开个人知识库（关于我）") : L10n.format("在知识库中查找「%@」", kbQuery),
+                subtitle: L10n.tr("查看、编辑或补充回想沉淀的长期个人知识"),
+                badge: L10n.tr("知识库"),
+                icon: .symbol(name: "brain.head.profile", colorHex: 0x7C3AED),
+                score: 994,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: kbQuery, initialTab: .knowledge)
+                }
+            ))
+        }
+        // 2.3 mem: / 问： 直达问答：打开窗口后自动提问并生成带证据的答案
+        if let askQuery = Self.extractDirectAskPrefix(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "screenMemory.ask.\(askQuery)",
+                kind: .oneboardAction,
+                title: askQuery.isEmpty ? L10n.tr("打开回想问答") : L10n.format("直接问回想：「%@」", askQuery),
+                subtitle: L10n.tr("结合个人知识库、全盘文件与画面直接生成答案"),
+                badge: L10n.tr("回想问答"),
+                icon: .symbol(name: "sparkles", colorHex: 0x4F46E5),
+                score: 993,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: askQuery, autoAsk: true)
+                }
+            ))
+        }
+        if trimmed.lowercased().hasPrefix("step") || trimmed.contains("步骤") {
+            let recording = StepGuideRecorder.shared.isRecording
+            items.append(CommandPaletteItem(
+                id: "stepGuide.toggle",
+                kind: .oneboardAction,
+                title: recording ? L10n.tr("停止步骤指南录制并编辑导出") : L10n.tr("开始录制带标注的操作步骤指南"),
+                subtitle: L10n.tr("自动捕获点击与控件名称，一键导出 Markdown / 图文 PDF"),
+                badge: L10n.tr("步骤指南"),
+                icon: .symbol(name: "list.number", colorHex: recording ? 0xDC2626 : 0x2563EB),
+                score: 985,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    if recording {
+                        StepGuideRecorder.shared.stopRecordingAndOpenEditor()
+                    } else {
+                        StepGuideRecorder.shared.startRecording()
+                    }
+                }
+            ))
+        }
+
+        // 2.3 port / 端口 监听进程急救箱
+        if !portResults.isEmpty {
+            items.append(contentsOf: buildPortProcessItems(
+                ports: portResults,
+                query: trimmed,
+                dismissPalette: dismissPalette
             ))
         }
 
@@ -247,7 +333,24 @@ final class CommandPaletteProviders {
             return seenIDs.insert(item.id).inserted
         }
 
-        // 9. 自然文本兜底快捷动作：当没有高置信度本地命中时，自动追加 4 项兜底动作（翻译 -> AI 润色 -> 添加待办 -> 浏览器搜索）
+        // 9. 个人知识库与回想内联结果：紧跟精确命中之后，避免被剪贴板长尾挤到列表底部
+        let factItems = buildKnowledgeFactItems(
+            facts: knowledgeFacts,
+            query: trimmed,
+            dismissPalette: dismissPalette
+        )
+        let memoryItems = buildScreenMemoryItems(
+            hits: screenMemoryHits,
+            query: trimmed,
+            dismissPalette: dismissPalette
+        )
+        let inlineKnowledgeAndMemory = factItems + memoryItems
+        if !inlineKnowledgeAndMemory.isEmpty {
+            let strongCount = items.prefix(while: { $0.score >= 86 }).count
+            items.insert(contentsOf: inlineKnowledgeAndMemory, at: min(strongCount, items.count))
+        }
+
+        // 10. 自然文本兜底快捷动作：当没有高置信度本地命中时，自动追加 4 项兜底动作（翻译 -> AI 润色 -> 添加待办 -> 浏览器搜索）
         let hasStrongMatch = items.contains { $0.score >= 85 }
         if !hasStrongMatch {
             items.append(contentsOf: buildFallbackItems(query: trimmed, dismissPalette: dismissPalette))
@@ -786,6 +889,245 @@ final class CommandPaletteProviders {
             return text.isEmpty ? nil : text
         }
         return nil
+    }
+
+    static func extractScreenMemoryPrefix(_ query: String) -> String? {
+        let lower = query.lowercased()
+        if lower == "mem" || query == "回忆" || query == "回想" || query == "时光机" { return "" }
+        if lower.hasPrefix("mem ") {
+            return String(query.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if query.hasPrefix("回忆 ") || query.hasPrefix("回想 ") {
+            return String(query.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    /// kb / 知识库 / 关于我 前缀 = 直达个人知识库标签页。
+    static func extractKnowledgePrefix(_ query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == "kb" || trimmed == "知识库" || trimmed == "关于我" { return "" }
+        if lower.hasPrefix("kb ") {
+            return String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.hasPrefix("知识库 ") || trimmed.hasPrefix("关于我 ") {
+            return String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    /// mem: / 问： 前缀 = 直达问答：打开回想窗口后自动提问并生成带证据的答案。
+    static func extractDirectAskPrefix(_ query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == "mem:" { return "" }
+        if lower.hasPrefix("mem:") {
+            return String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.hasPrefix("问：") || trimmed.hasPrefix("问:") {
+            return String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    static func extractPortFilter(_ query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == "port" || trimmed == "端口" { return "" }
+        if lower.hasPrefix("port ") {
+            return String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.hasPrefix("端口 ") {
+            return String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.count >= 4, trimmed.count <= 5, let num = Int(trimmed), (1024...65535).contains(num) {
+            return trimmed
+        }
+        return nil
+    }
+
+    private func buildPortProcessItems(
+        ports: [ListeningPortProcess],
+        query: String,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let lower = query.lowercased()
+        let isExplicitPrefix = lower == "port" || lower.hasPrefix("port ") || query == "端口" || query.hasPrefix("端口 ")
+        let baseScore: Double = isExplicitPrefix ? 990 : 88
+        return ports.prefix(12).enumerated().map { idx, entry in
+            let protectedTag = entry.isProtected ? " · " + L10n.tr("受保护") : ""
+            let subtitle = "PID \(entry.pid)\(protectedTag) · \(entry.command)"
+            return CommandPaletteItem(
+                id: "port.\(entry.pid).\(entry.port)",
+                kind: .inlineTool,
+                title: ":\(entry.port)  \(entry.processName)",
+                subtitle: subtitle,
+                badge: entry.isProtected ? L10n.tr("受保护") : L10n.tr("端口"),
+                icon: .symbol(name: "network.badge.shield.half.filled", colorHex: entry.isProtected ? 0xD97706 : 0x2563EB),
+                score: baseScore - Double(idx),
+                fileURL: entry.cwd.isEmpty ? nil : URL(fileURLWithPath: entry.cwd),
+                execute: {
+                    dismissPalette()
+                    PortInspectorService.presentActionDialog(for: entry)
+                }
+            )
+        }
+    }
+
+    // MARK: - Screen Memory & Knowledge Base Inline Results
+
+    /// 显式前缀命令、端口查询与短词不参与画面召回，避免干扰原有命中。
+    static func shouldSearchScreenMemoryInline(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return false }
+        if extractScreenMemoryPrefix(trimmed) != nil { return false }
+        if extractKnowledgePrefix(trimmed) != nil { return false }
+        if extractDirectAskPrefix(trimmed) != nil { return false }
+        if extractPortFilter(trimmed) != nil { return false }
+        if trimmed.hasPrefix("?") || trimmed.hasPrefix("？") { return false }
+
+        let lower = trimmed.lowercased()
+        let reservedPrefixes = ["todo ", "待办 ", "tr ", "翻译 ", "sh ", "cmd ", "cb ", "ai ", "gw ", "f ", "step", "步骤"]
+        if reservedPrefixes.contains(where: { lower.hasPrefix($0) }) { return false }
+        if ["ai", "gw", "cb", "sh", "cmd"].contains(lower) { return false }
+        return true
+    }
+
+    private func buildKnowledgeFactItems(
+        facts: [ScreenMemoryFactRecord],
+        query: String,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        guard !facts.isEmpty else { return [] }
+        return facts.prefix(3).enumerated().map { index, fact in
+            let cat = fact.categoryEnum
+            return CommandPaletteItem(
+                id: "screenMemory.fact.\(fact.id)",
+                kind: .screenMemory,
+                title: "\(fact.subject)：\(fact.fact)",
+                subtitle: L10n.format("%@ · 印证 %@ 次", L10n.tr(cat.displayName), String(fact.evidenceCount)),
+                badge: L10n.tr("个人知识"),
+                icon: .symbol(name: cat.symbolName, colorHex: 0x7C3AED),
+                score: 89 - Double(index) * 0.4,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: query, initialTab: .knowledge)
+                },
+                sectionHeader: index == 0 ? L10n.format("个人知识库 · 命中 %@ 条", String(facts.count)) : nil
+            )
+        }
+    }
+
+    private func buildScreenMemoryItems(
+        hits: [ScreenMemorySearchHit],
+        query: String,
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        guard !hits.isEmpty else { return [] }
+        let keywords = ScreenMemoryQueryParser.parse(query).keywords
+        var results: [CommandPaletteItem] = []
+
+        for (index, hit) in hits.prefix(6).enumerated() {
+            let frame = hit.frame
+            let timeLabel = Self.screenMemoryTimeLabel(frame.capturedAt)
+            let snippet = Self.screenMemorySnippet(for: hit, keywords: keywords)
+            let title = frame.windowTitle.isEmpty ? frame.appName : "\(frame.appName) · \(frame.windowTitle)"
+            let imageURL = ScreenMemoryStore.framesDirectory.appendingPathComponent(frame.imageRelPath)
+            let hasImage = !frame.imageRelPath.isEmpty && FileManager.default.fileExists(atPath: imageURL.path)
+            let localFileURL: URL? = (frame.sourceType == 1 && frame.urlOrPath.map { FileManager.default.fileExists(atPath: $0) } == true)
+                ? URL(fileURLWithPath: frame.urlOrPath!)
+                : nil
+            let badgeText: String
+            let fallbackIcon: CommandPaletteIcon
+            switch frame.sourceType {
+            case 1:
+                badgeText = L10n.tr("文件记忆")
+                fallbackIcon = .symbol(name: "doc.text.fill", colorHex: 0x2563EB)
+            case 2:
+                badgeText = L10n.tr("剪贴板记忆")
+                fallbackIcon = .symbol(name: "doc.on.clipboard.fill", colorHex: 0x0D9488)
+            default:
+                badgeText = L10n.tr("画面记忆")
+                fallbackIcon = screenMemoryIcon(forBundleID: frame.appBundleID)
+                    .map { CommandPaletteIcon.appIcon($0) }
+                    ?? .symbol(name: "clock.arrow.trianglehead.counterclockwise.rotate.90", colorHex: 0x4F46E5)
+            }
+            results.append(CommandPaletteItem(
+                id: "screenMemory.frame.\(frame.id)",
+                kind: .screenMemory,
+                title: title,
+                subtitle: snippet.isEmpty ? timeLabel : "\(timeLabel) · \(snippet)",
+                badge: badgeText,
+                icon: fallbackIcon,
+                score: 88 - Double(index) * 0.5,
+                fileURL: localFileURL ?? (hasImage ? imageURL : nil),
+                execute: {
+                    dismissPalette()
+                    if let localFileURL {
+                        NSWorkspace.shared.open(localFileURL)
+                    } else {
+                        ScreenMemoryWindowManager.shared.show(initialQuery: query, focusFrameID: frame.id)
+                    }
+                },
+                sectionHeader: index == 0 ? L10n.format("回想记忆 · 命中 %@ 条", String(hits.count)) : nil
+            ))
+        }
+
+        results.append(CommandPaletteItem(
+            id: "screenMemory.showAll",
+            kind: .screenMemory,
+            title: L10n.format("在回想中查看全部或直接提问（%@ 条）", String(hits.count)),
+            subtitle: L10n.tr("支持多轮追问、文件筛选与个人知识库"),
+            badge: L10n.tr("回想"),
+            icon: .symbol(name: "sparkles", colorHex: 0x4F46E5),
+            score: 80,
+            fileURL: nil,
+            execute: {
+                dismissPalette()
+                ScreenMemoryWindowManager.shared.show(initialQuery: query, autoAsk: true)
+            }
+        ))
+        return results
+    }
+
+    /// 命中片段：优先取 OCR 中包含关键词的那一行，其次回落到后台分析摘要。
+    private static func screenMemorySnippet(for hit: ScreenMemorySearchHit, keywords: [String]) -> String {
+        if let matched = hit.matchedSnippet {
+            return String(matched.prefix(72))
+        }
+        let ocrLines = (hit.frame.ocrText ?? "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        if !keywords.isEmpty,
+           let matched = ocrLines.first(where: { line in
+               keywords.contains { line.localizedCaseInsensitiveContains($0) }
+           }) {
+            return String(matched.prefix(72))
+        }
+        if let summary = hit.sessionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            return String(summary.prefix(72))
+        }
+        return ocrLines.first.map { String($0.prefix(72)) } ?? ""
+    }
+
+    private static func screenMemoryTimeLabel(_ timestamp: TimeInterval) -> String {
+        let date = Date(timeIntervalSince1970: timestamp)
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(date) { return L10n.format("今天 %@", time) }
+        if Calendar.current.isDateInYesterday(date) { return L10n.format("昨天 %@", time) }
+        return "\(date.formatted(.dateTime.month().day())) \(time)"
+    }
+
+    private func screenMemoryIcon(forBundleID bundleID: String) -> NSImage? {
+        if let cached = screenMemoryAppIcons[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        screenMemoryAppIcons[bundleID] = image
+        return image
     }
 
     private func extractShellPrefix(_ query: String) -> String? {

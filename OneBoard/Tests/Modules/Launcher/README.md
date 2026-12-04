@@ -2,6 +2,7 @@
 Launcher 模块的拼音模糊匹配、内联工具与持久化布局回归测试。
 ## 文件
 - [FuzzyPinyinMatcherTests.swift](FuzzyPinyinMatcherTests.swift) — 覆盖中文、全拼、拼音首字母、驼峰缩写与 Frecency 加权。
+- [CommandPaletteScreenMemoryTests.swift](CommandPaletteScreenMemoryTests.swift) — 覆盖命令面板内联屏幕记忆的触发门禁与 `mem` / `回忆` 前缀解析。
 - [InlineToolEvaluatorTests.swift](InlineToolEvaluatorTests.swift) — 覆盖递归下降计算器、时间戳、UUID、Base64/URL 与 JWT 解析。
 - [LauncherStoreTests.swift](LauncherStoreTests.swift) — 覆盖 GRDB `v12` 迁移、默认「实用工具」文件夹、增量应用同步与 CloudSync 往返。
 - [LaunchpadGridGeometryTests.swift](LaunchpadGridGeometryTests.swift) — 覆盖启动台网格数学坐标、非重叠槽位与合并热区命中测试。

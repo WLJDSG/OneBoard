@@ -102,6 +102,7 @@ public enum Constants {
         public static let iCloudSyncEnabled = "icloud_sync_enabled"
         public static let iCloudLastLocalChange = "icloud_last_local_change"
         public static let iCloudLastSync = "icloud_last_sync"
+        public static let iCloudIncludeKnowledgeBase = "icloud_include_knowledge_base"
         public static let calendarWeekStart = "calendar_week_start"
         public static let calendarShowInMenuBar = "calendar_show_in_menu_bar"
         public static let calendarSyncWithAppleCalendar = "calendar_sync_with_apple_calendar"
@@ -165,6 +166,16 @@ public enum AppStoragePaths {
 
     public static var menuBarRecoveryDir: URL {
         applicationSupportRoot.appendingPathComponent("MenuBarRecovery", isDirectory: true)
+    }
+
+    /// 回想画面（L1 原图）持久目录：`~/Library/Application Support/OneBoard/ScreenMemory`
+    public static var screenMemoryFramesDir: URL {
+        applicationSupportRoot.appendingPathComponent("ScreenMemory", isDirectory: true)
+    }
+
+    /// 本地 AI 模型持久目录（独立于 .app 包，覆盖/重装自动复用）：`~/Library/Application Support/OneBoard/Models`
+    public static var localModelsDir: URL {
+        applicationSupportRoot.appendingPathComponent("Models", isDirectory: true)
     }
 
     /// 可清理缓存层根目录：`~/Library/Caches/OneBoard`

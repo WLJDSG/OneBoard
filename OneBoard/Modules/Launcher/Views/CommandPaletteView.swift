@@ -42,6 +42,14 @@ struct CommandPaletteView: View {
                 isSearchFocused = true
             }
         }
+        .onChange(of: viewModel.focusRequestID) { _, _ in
+            // 窗口被 orderOut 再显示时，SwiftUI 的 @FocusState 不会重新下发响应者，
+            // 必须先置 false 再置 true 才会真正调用 makeFirstResponder。
+            isSearchFocused = false
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
     }
 
     private var searchHeader: some View {
@@ -51,7 +59,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(FeaturePalette.accent)
 
             TextField(
-                L10n.tr("搜索应用、文件（f ）、工具、剪贴板，或输入公式 / todo…"),
+                L10n.tr("搜索应用、文件（f ）、工具、剪贴板，或输入 问：/ 知识库 / todo…"),
                 text: $viewModel.query
             )
             .textFieldStyle(.plain)
@@ -151,16 +159,23 @@ struct CommandPaletteView: View {
     private var footerBar: some View {
         let selected = viewModel.selectedItem
         let isFile = selected?.kind == .file
-        let hasFileURL = selected?.fileURL != nil
+        let isMemory = selected?.kind == .screenMemory
+        let hasFileURL = selected?.fileURL != nil && !isMemory
+        let canPreview = viewModel.selectedPreviewURL != nil
 
         return HStack(spacing: 14) {
             hintTag("↑↓", label: L10n.tr("选择"))
-            hintTag("⏎", label: isFile ? L10n.tr("打开") : L10n.tr("执行 / 复制 / 粘贴"))
+            hintTag("⏎", label: isFile ? L10n.tr("打开") : (isMemory ? L10n.tr("打开该画面") : L10n.tr("执行 / 复制 / 粘贴")))
             if hasFileURL {
                 hintTag("⌘⏎", label: L10n.tr("在 Finder 中显示"))
             }
+            if isMemory {
+                hintTag("⌘⏎", label: L10n.tr("查看全部"))
+            }
             if isFile {
                 hintTag("⌘⇧C", label: L10n.tr("复制路径"))
+            }
+            if canPreview {
                 hintTag("⌘Y", label: L10n.tr("预览"))
             }
             Spacer()
@@ -195,6 +210,20 @@ private struct CommandPaletteRow: View {
     let colorScheme: ColorScheme
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let header = item.sectionHeader {
+                Text(header)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 3)
+            }
+            rowBody
+        }
+    }
+
+    private var rowBody: some View {
         HStack(spacing: 10) {
             rowIcon
 

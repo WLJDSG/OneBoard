@@ -577,14 +577,12 @@ final class ScreenshotViewModel: ObservableObject {
             backing: .buffered,
             defer: false
         )
-        let hostingView = NSHostingView(
-            rootView: PinnedScreenshotView(image: image) { [weak self, weak panel] in
-                panel?.close()
-                if let panel {
-                    self?.pinnedWindows.removeAll { $0 === panel }
-                }
+        let hostingView = PinnedScreenshotHostingView(image: image) { [weak self, weak panel] in
+            panel?.close()
+            if let panel {
+                self?.pinnedWindows.removeAll { $0 === panel }
             }
-        )
+        }
         // 初次挂载就提供截图逻辑尺寸，防止 hosting view 的理想尺寸参与缩放。
         hostingView.sizingOptions = []
         hostingView.frame = CGRect(origin: .zero, size: frame.size)

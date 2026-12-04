@@ -43,6 +43,14 @@ struct DeveloperToolsWorkbenchView: View {
     @State private var scanError: String?
     @State private var copiedHint: String?
 
+    // L1 离线脱敏与洗表状态
+    @State private var cleanInput = ""
+    @State private var cleanModeIsTable = false
+    @State private var maskPhoneEmail = true
+    @State private var maskSecrets = true
+    @State private var maskIPs = true
+    @State private var maskIDs = true
+
     var body: some View {
         Group {
             switch tool {
@@ -58,6 +66,8 @@ struct DeveloperToolsWorkbenchView: View {
                 qrGenView
             case .qrScan:
                 qrScanView
+            case .privacyClean:
+                privacyCleanView
             default:
                 EmptyView()
             }
@@ -802,6 +812,86 @@ struct DeveloperToolsWorkbenchView: View {
                 }
             } catch {
                 await MainActor.run { scanError = error.localizedDescription }
+            }
+        }
+    }
+
+    // MARK: - 7. L1 离线隐私脱敏与洗表
+
+    private var privacyCleanView: some View {
+        let options = LocalTextTransformService.RedactionOptions(
+            maskPhoneAndEmail: maskPhoneEmail,
+            maskSecretsAndTokens: maskSecrets,
+            maskIPAddresses: maskIPs,
+            maskIDAndBankCards: maskIDs
+        )
+        let redaction = LocalTextTransformService.redact(cleanInput, options: options)
+        let outputText = cleanModeIsTable
+            ? LocalTextTransformService.toMarkdownTable(cleanInput)
+            : redaction.output
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                SettingsSegmentedPicker(
+                    selection: $cleanModeIsTable,
+                    options: [
+                        SettingsPickerOption(false, L10n.tr("隐私脱敏")),
+                        SettingsPickerOption(true, L10n.tr("洗成 Markdown 表格")),
+                    ],
+                    compact: true
+                )
+                if !cleanModeIsTable {
+                    Toggle(L10n.tr("手机/邮箱"), isOn: $maskPhoneEmail).toggleStyle(.checkbox).controlSize(.small)
+                    Toggle(L10n.tr("密钥/JWT"), isOn: $maskSecrets).toggleStyle(.checkbox).controlSize(.small)
+                    Toggle(L10n.tr("IP 地址"), isOn: $maskIPs).toggleStyle(.checkbox).controlSize(.small)
+                    Toggle(L10n.tr("身份证"), isOn: $maskIDs).toggleStyle(.checkbox).controlSize(.small)
+                }
+                Spacer()
+                if !cleanModeIsTable && redaction.hitCount > 0 {
+                    Text(L10n.format("已脱敏 %@ 处", String(redaction.hitCount)))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.green)
+                }
+                Button(L10n.tr("复制结果")) { copyText(outputText) }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(outputText.isEmpty)
+            }
+            .padding(12)
+            .featureCardStyle()
+
+            HSplitView {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.tr("原始文本")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L10n.tr("粘贴")) {
+                            cleanInput = NSPasteboard.general.string(forType: .string) ?? ""
+                        }.controlSize(.small)
+                    }
+                    TextEditor(text: $cleanInput)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(6)
+                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .padding(10)
+                .featureCardStyle()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(cleanModeIsTable ? L10n.tr("Markdown 表格结果") : L10n.tr("脱敏后安全文本"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ScrollView {
+                        Text(outputText.isEmpty ? L10n.tr("粘贴日志、CSV、Tab 或键值文本即可离线实时处理") : outputText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(outputText.isEmpty ? .secondary : .primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .padding(10)
+                .featureCardStyle()
             }
         }
     }

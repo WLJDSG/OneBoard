@@ -75,6 +75,32 @@ final class DatabaseManager {
                 table.add(column: "ocrStatus", .integer).notNull().defaults(to: 0)
             }
         }
+        migrator.registerMigration("v15_screen_memory") { db in
+            try ScreenMemoryStore.migrate(db)
+        }
+        migrator.registerMigration("v16_clipboard_semantic_meta") { db in
+            try db.alter(table: "clipboard_history") { table in
+                table.add(column: "semanticTitle", .text)
+                table.add(column: "semanticTags", .text)
+                table.add(column: "semanticCategory", .text)
+                table.add(column: "semanticStatus", .integer).notNull().defaults(to: 0)
+            }
+        }
+        migrator.registerMigration("v17_screen_memory_input_index") { db in
+            try ScreenMemoryStore.migrateV17(db)
+        }
+        migrator.registerMigration("v18_screen_memory_display") { db in
+            try ScreenMemoryStore.migrateV18(db)
+        }
+        migrator.registerMigration("v19_screen_memory_semantic_vectors") { db in
+            try ScreenMemoryStore.migrateV19(db)
+        }
+        migrator.registerMigration("v20_screen_memory_multi_source") { db in
+            try ScreenMemoryStore.migrateV20(db)
+        }
+        migrator.registerMigration("v21_screen_memory_knowledge_base") { db in
+            try ScreenMemoryStore.migrateV21(db)
+        }
         try migrator.migrate(pool)
         try secureDatabaseFiles(at: dbPath)
         self.dbWriter = pool

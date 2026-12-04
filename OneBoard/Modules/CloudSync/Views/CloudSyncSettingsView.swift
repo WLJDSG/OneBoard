@@ -2,7 +2,9 @@ import SwiftUI
 
 /// iCloud 备份设置：作为“数据与备份”页的一张卡片，不再单独占一个设置页。
 struct CloudSyncSettingsView: View {
+    var embeddedInSettingsForm: Bool = false
     @AppStorage(Constants.UserDefaultsKeys.iCloudSyncEnabled) private var enabled = false
+    @AppStorage(Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase) private var includeKnowledgeBase = false
     @StateObject private var viewModel = CloudSyncViewModel.shared
     @State private var connectionError: String?
     @State private var confirmRestore = false
@@ -41,22 +43,31 @@ struct CloudSyncSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             row {
-                HStack(spacing: 10) {
-                    Toggle(L10n.tr("自动备份到 iCloud"), isOn: Binding(get: { enabled }, set: { setEnabled($0) }))
-                    Spacer(minLength: 8)
-                    Text(enabled ? L10n.tr("已开启") : L10n.tr("未开启"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(enabled ? SettingsPalette.teal : .secondary)
-                }
+                Toggle(L10n.tr("自动备份到 iCloud"), isOn: Binding(get: { enabled }, set: { setEnabled($0) }))
+            }
+
+            divider
+
+            row {
+                Toggle(
+                    L10n.tr("包含个人知识库"),
+                    isOn: Binding(
+                        get: { includeKnowledgeBase },
+                        set: { next in
+                            includeKnowledgeBase = next
+                            if enabled { viewModel.syncNow() }
+                        }
+                    )
+                )
             }
 
             divider
 
             row {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.tr("备份位置"))
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13))
                         Text(viewModel.backupFolderDisplayPath ?? L10n.tr("还没有选择 iCloud Drive 文件夹"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -103,39 +114,25 @@ struct CloudSyncSettingsView: View {
             divider
 
             row {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        Toggle(
-                            L10n.tr("端到端加密"),
-                            isOn: Binding(
-                                get: { encryptionEnabled },
-                                set: { next in
-                                    if next {
-                                        passphraseInput = ""
-                                        passphraseConfirm = ""
-                                        encryptionError = nil
-                                        showingPassphraseSheet = true
-                                    } else {
-                                        CloudBackupEncryptionStore.shared.disable()
-                                        encryptionEnabled = false
-                                        showRecoveryKey = false
-                                        if enabled { viewModel.syncNow() }
-                                    }
-                                }
-                            )
-                        )
-                        Spacer(minLength: 8)
-                        Text(encryptionEnabled ? L10n.tr("已加密") : L10n.tr("未加密"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(encryptionEnabled ? SettingsPalette.teal : .secondary)
-                    }
-
-                    Text(encryptionEnabled
-                         ? L10n.tr("备份用你的主密码加密，只有这台设备能解开。")
-                         : L10n.tr("开启后备份内容加密，别人拿到文件也打不开。"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                Toggle(
+                    L10n.tr("端到端加密"),
+                    isOn: Binding(
+                        get: { encryptionEnabled },
+                        set: { next in
+                            if next {
+                                passphraseInput = ""
+                                passphraseConfirm = ""
+                                encryptionError = nil
+                                showingPassphraseSheet = true
+                            } else {
+                                CloudBackupEncryptionStore.shared.disable()
+                                encryptionEnabled = false
+                                showRecoveryKey = false
+                                if enabled { viewModel.syncNow() }
+                            }
+                        }
+                    )
+                )
             }
 
             if encryptionEnabled {
@@ -185,6 +182,8 @@ struct CloudSyncSettingsView: View {
                 }
             }
         }
+        .padding(.vertical, embeddedInSettingsForm ? -14 : 0)
+        .toggleStyle(SettingsToggleStyle())
         .buttonStyle(SettingsActionStyle())
         .sheet(isPresented: $showingPassphraseSheet) {
             passphraseSheet
@@ -208,13 +207,13 @@ struct CloudSyncSettingsView: View {
     }
 
     private var divider: some View {
-        Divider().opacity(0.45).padding(.horizontal, 20)
+        Divider().opacity(0.45).padding(.horizontal, embeddedInSettingsForm ? 0 : 20)
     }
 
     private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, embeddedInSettingsForm ? 0 : 20)
             .padding(.vertical, 13)
     }
 

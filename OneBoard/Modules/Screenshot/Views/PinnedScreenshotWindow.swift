@@ -1,4 +1,38 @@
+import AppKit
 import SwiftUI
+
+/// 置顶贴图宿主视图：由 AppKit 直接处理左键拖动窗口和双击关闭，
+/// 避免 SwiftUI 的 onTapGesture 拦截 mouseDown 导致无边框贴图无法拖动。
+final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
+    private let onClose: () -> Void
+
+    init(image: NSImage, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        super.init(rootView: PinnedScreenshotView(image: image, onClose: onClose))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @available(*, unavailable)
+    required init(rootView: PinnedScreenshotView) {
+        fatalError("init(rootView:) has not been implemented")
+    }
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            onClose()
+            return
+        }
+        window?.performDrag(with: event)
+    }
+}
 
 /// 置顶贴图视图
 struct PinnedScreenshotView: View {
@@ -42,9 +76,6 @@ struct PinnedScreenshotView: View {
                         lastScale = 1.0
                     }
             )
-            .onTapGesture(count: 2) {
-                onClose()
-            }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

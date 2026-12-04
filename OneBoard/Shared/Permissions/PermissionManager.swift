@@ -46,8 +46,7 @@ final class PermissionManager {
             NSWorkspace.shared.open(url)
             returnToSettingsWhenSystemSettingsCloses()
             AppDragHelperPanel.shared.show(
-                title: L10n.tr("开启完全磁盘访问权限"),
-                guide: L10n.tr("把图标拖入右侧列表，然后打开开关")
+                settingName: OneBoardSystemManagedCapability.fullDiskAccess.title
             )
         }
     }
@@ -60,6 +59,7 @@ final class PermissionManager {
             if let url = kind.settingsURL {
                 NSWorkspace.shared.open(url)
                 returnToSettingsWhenSystemSettingsCloses()
+                AppDragHelperPanel.shared.show(settingName: kind.title)
             }
         case .finderExtension:
             openFinderExtensionSetting()
@@ -192,12 +192,9 @@ final class PermissionManager {
             NSWorkspace.shared.open(url)
             Task { @MainActor in
                 PermissionManager.shared.returnToSettingsWhenSystemSettingsCloses()
-                if kind == .accessibility || kind == .screenRecording,
+                if kind.supportsAppDrag,
                    !PermissionGuideWindowManager.shared.hasActiveFlow {
-                    AppDragHelperPanel.shared.show(
-                        title: L10n.format("管理 %@", L10n.tr(kind.title)),
-                        guide: L10n.tr("未列出时把图标拖入列表")
-                    )
+                    AppDragHelperPanel.shared.show(settingName: kind.systemSettingName)
                 }
             }
         }
@@ -389,6 +386,26 @@ enum OneBoardPermissionKind: Equatable {
         }
     }
 
+    /// 对应 macOS 系统设置页面中显示的权限名称，用于拖放引导文案。
+    var systemSettingName: String {
+        switch self {
+        case .accessibility: return "辅助功能"
+        case .screenRecording: return "录屏与系统录音"
+        case .notifications: return "通知"
+        case .calendar: return "日历"
+        case .reminders: return "提醒事项"
+        }
+    }
+
+    var supportsAppDrag: Bool {
+        switch self {
+        case .accessibility, .screenRecording:
+            return true
+        case .notifications, .calendar, .reminders:
+            return false
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .accessibility: return "accessibility"
@@ -412,6 +429,66 @@ enum OneBoardPermissionKind: Equatable {
         case .reminders:
             return "在系统设置里允许 OneBoard 访问提醒事项"
         }
+    }
+}
+
+// MARK: - 系统设置右下角贴靠定位
+
+@MainActor
+private enum PermissionGuideWindowAnchor {
+    static func origin(for panelSize: CGSize) -> NSPoint {
+        if let settingsFrame = systemSettingsWindowFrame() {
+            let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsFrame) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+            let visible = screen?.visibleFrame ?? settingsFrame
+            let desiredX = settingsFrame.maxX - panelSize.width - 20
+            let desiredY = settingsFrame.minY + 18
+            let clampedX = min(max(desiredX, visible.minX + 16), visible.maxX - panelSize.width - 16)
+            let clampedY = min(max(desiredY, visible.minY + 16), visible.maxY - panelSize.height - 16)
+            return NSPoint(x: clampedX, y: clampedY)
+        }
+
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return NSPoint(
+            x: visible.maxX - panelSize.width - 28,
+            y: visible.minY + 28
+        )
+    }
+
+    private static func systemSettingsWindowFrame() -> NSRect? {
+        guard let settingsApp = NSRunningApplication.runningApplications(
+            withBundleIdentifier: "com.apple.systempreferences"
+        ).first else {
+            return nil
+        }
+        let targetPID = settingsApp.processIdentifier
+        guard let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
+
+        var bestFrame: NSRect?
+        var bestArea: CGFloat = 0
+
+        for info in windowList {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == targetPID else { continue }
+            if let layer = info[kCGWindowLayer as String] as? Int, layer != 0 { continue }
+            guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let cgRect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  cgRect.width >= 380, cgRect.height >= 260 else { continue }
+            let area = cgRect.width * cgRect.height
+            if area > bestArea {
+                bestArea = area
+                let appKitY = primaryHeight - cgRect.origin.y - cgRect.height
+                bestFrame = NSRect(x: cgRect.origin.x, y: appKitY, width: cgRect.width, height: cgRect.height)
+            }
+        }
+        return bestFrame
     }
 }
 
@@ -471,11 +548,17 @@ final class PermissionGuideWindowManager {
     }
 
     private func showGuidePanel(kind: OneBoardPermissionKind) {
-        let view = NSHostingView(rootView: PermissionGuideView(kind: kind) { [weak self] in
-            self?.hide()
-        })
+        let size = kind.supportsAppDrag ? PermissionDragGuideCardView.size : PermissionGuideView.size
+        let rootView: AnyView = kind.supportsAppDrag
+            ? AnyView(PermissionDragGuideCardView(settingName: kind.systemSettingName) { [weak self] in
+                self?.hide()
+            })
+            : AnyView(PermissionGuideView(kind: kind) { [weak self] in
+                self?.hide()
+            })
+        let view = NSHostingView(rootView: rootView)
         let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: PermissionGuideView.size),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered, defer: false
         )
@@ -487,20 +570,18 @@ final class PermissionGuideWindowManager {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.contentView = view
-        positionGuidePanel(panel)
-        panel.makeKeyAndOrderFront(nil)
+        panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
         panel.orderFrontRegardless()
 
         self.panel?.close()
         self.panel = panel
-    }
 
-    private func positionGuidePanel(_ panel: NSPanel) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let frame = screen.visibleFrame
-        let x = frame.maxX - panel.frame.width - 28
-        let y = frame.maxY - panel.frame.height - 28
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        // 系统设置窗口可能稍晚出现，短暂延迟后再贴靠一次系统设置右下角。
+        let expectedGeneration = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak panel] in
+            guard let self, let panel, self.generation == expectedGeneration, self.panel === panel else { return }
+            panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
+        }
     }
 
     func hide() {
@@ -522,6 +603,7 @@ final class PermissionGuideWindowManager {
                 self?.checkPermission()
             }
         }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -554,9 +636,6 @@ final class PermissionGuideWindowManager {
         let completed = isRevoke ? !granted : granted
         guard completed else { return }
 
-        // revoke 模式还需要等用户关闭系统设置
-
-
         finishFlow()
     }
 
@@ -571,23 +650,23 @@ final class PermissionGuideWindowManager {
             NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
         }
     }
-
-
 }
 
 // MARK: - 拖拽授权小窗
 
-/// 打开系统权限列表时显示的可拖拽 OneBoard 图标，用于拖入“完全磁盘访问”等列表。
+/// 打开系统权限列表时显示的可拖拽 OneBoard 引导卡，贴靠系统设置右下角，支持将整个应用条直接拖入列表。
 @MainActor
 final class AppDragHelperPanel {
     static let shared = AppDragHelperPanel()
     private var panel: NSPanel?
+    private var generation = UUID()
     private init() {}
 
-    func show(title: String, guide: String) {
+    func show(settingName: String) {
         hide()
-        let size = CGSize(width: 260, height: 92)
-        let view = NSHostingView(rootView: AppDragHelperView(title: title, guide: guide, size: size) { [weak self] in
+        let currentGeneration = generation
+        let size = PermissionDragGuideCardView.size
+        let view = NSHostingView(rootView: PermissionDragGuideCardView(settingName: settingName) { [weak self] in
             self?.hide()
         })
         let panel = NSPanel(
@@ -603,98 +682,191 @@ final class AppDragHelperPanel {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.contentView = view
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
-            let frame = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: frame.maxX - size.width - 28, y: frame.maxY - size.height - 28))
-        }
+        panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
         panel.orderFrontRegardless()
         self.panel = panel
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak panel] in
+            guard let self, let panel, self.generation == currentGeneration, self.panel === panel else { return }
+            panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
+        }
     }
 
     func hide() {
+        generation = UUID()
         panel?.close()
         panel = nil
     }
 }
 
-private struct AppDragHelperView: View {
-    let title: String
-    let guide: String
-    let size: CGSize
+/// 系统设置右下角拖放授权浮窗卡片：蓝色向上箭头 + 清晰提示语 + 整行可拖拽 OneBoard 应用卡片。
+struct PermissionDragGuideCardView: View {
+    static let size = CGSize(width: 316, height: 136)
+
+    let settingName: String
     let onClose: () -> Void
 
+    @State private var isDragRowHovered = false
+    @State private var isCloseHovered = false
+
+    private var appDisplayName: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? "OneBoard"
+    }
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.top, 2)
+
+                Text(L10n.format("拖放应用，以允许“%@”使用“%@”设置", appDisplayName, L10n.tr(settingName)))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2.5)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 4)
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isCloseHovered ? .primary : .secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Circle()
+                                .fill(isCloseHovered ? Color.primary.opacity(0.08) : .clear)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isCloseHovered = $0 }
+            }
+
+            HStack(spacing: 10) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
                     .resizable()
-                    .frame(width: 48, height: 48)
-                    .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
-                    .help(L10n.tr("拖动图标到系统设置列表"))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 13, weight: .semibold))
-                    Text(guide).font(.system(size: 11)).foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                    .frame(width: 26, height: 26)
+
+                Text(appDisplayName)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.primary)
+
                 Spacer(minLength: 0)
             }
-            .padding(14)
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.primary.opacity(isDragRowHovered ? 0.08 : 0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isDragRowHovered ? 0.18 : 0.10), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .onHover { hovering in
+                isDragRowHovered = hovering
+                if hovering {
+                    NSCursor.openHand.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
             }
-            .buttonStyle(.plain)
-            .padding(8)
+            .onDrag {
+                NSItemProvider(object: Bundle.main.bundleURL as NSURL)
+            }
+            .help(L10n.tr("拖动图标到系统设置列表"))
         }
-        .frame(width: size.width, height: size.height)
-        .featurePanelStyle()
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onDisappear {
+            if isDragRowHovered {
+                isDragRowHovered = false
+                NSCursor.arrow.set()
+            }
+        }
     }
 }
 
-// MARK: - 权限引导视图
+// MARK: - 权限引导视图（非拖放类权限：通知、日历、提醒事项）
 
 struct PermissionGuideView: View {
-    static let size = CGSize(width: 280, height: 140)
+    static let size = CGSize(width: 316, height: 128)
     let kind: OneBoardPermissionKind
     let onClose: () -> Void
 
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                    .resizable()
-                    .frame(width: 48, height: 48)
-                    .onDrag {
-                        NSItemProvider(object: Bundle.main.bundleURL as NSURL)
-                    }
+    @State private var isCloseHovered = false
 
-                VStack(alignment: .leading, spacing: 6) {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: kind.systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 3) {
                     Text(L10n.tr("开启") + " " + L10n.tr(kind.title))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text(L10n.tr(kind.guideText))
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button(L10n.tr("打开设置")) { PermissionManager.shared.openPrivacySetting(for: kind) }
-                        Button(L10n.tr("返回")) {
-                            onClose()
-                            SettingsWindowManager.shared.bringToFront()
-                            NotificationCenter.default.post(name: .permissionFlowCompleted, object: nil)
-                        }
-                    }.buttonStyle(SettingsActionStyle()).controlSize(.small)
+                }
+
+                Spacer(minLength: 4)
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isCloseHovered ? .primary : .secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Circle()
+                                .fill(isCloseHovered ? Color.primary.opacity(0.08) : .clear)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isCloseHovered = $0 }
+            }
+
+            HStack(spacing: 8) {
+                Button(L10n.tr("打开设置")) { PermissionManager.shared.openPrivacySetting(for: kind) }
+                Button(L10n.tr("返回")) {
+                    onClose()
+                    SettingsWindowManager.shared.bringToFront()
+                    NotificationCenter.default.post(name: .permissionFlowCompleted, object: nil)
                 }
             }
-            .padding(14)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .padding(8)
+            .buttonStyle(SettingsActionStyle())
+            .controlSize(.small)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(width: Self.size.width, height: Self.size.height)
-        .featurePanelStyle()
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

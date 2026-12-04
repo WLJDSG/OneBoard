@@ -81,16 +81,18 @@ struct HistorySettingsView: View {
     }
 }
 
-// MARK: - 本机数据与存储管理（设置 → 应用 → 数据与存储）
+// MARK: - 本机数据与存储管理（设置 → 应用 → 数据与备份）
 
 struct StorageUsageSnapshot: Equatable, Sendable {
     let databaseBytes: Int64
     let screenshotBytes: Int64
     let captureBytes: Int64
+    let screenMemoryFrameBytes: Int64
+    let localModelBytes: Int64
     let cacheBytes: Int64
 
     var totalBytes: Int64 {
-        databaseBytes + screenshotBytes + captureBytes + cacheBytes
+        databaseBytes + screenshotBytes + captureBytes + screenMemoryFrameBytes + localModelBytes + cacheBytes
     }
 }
 
@@ -99,12 +101,16 @@ enum StorageManagementService {
         let dbBytes = DatabaseManager.databaseTotalBytes()
         let screenshotBytes = directoryByteSize(at: AppStoragePaths.screenshotHistoryDir)
         let captureBytes = directoryByteSize(at: AppStoragePaths.networkCaptureDir)
+        let screenMemoryFrameBytes = screenMemoryFramesByteSize(at: AppStoragePaths.screenMemoryFramesDir)
+        let localModelBytes = directoryByteSize(at: AppStoragePaths.localModelsDir)
         let cacheBytes = directoryByteSize(at: AppStoragePaths.stagedOutputsDir)
             + directoryByteSize(at: AppStoragePaths.updateDownloadsDir)
         return StorageUsageSnapshot(
             databaseBytes: dbBytes,
             screenshotBytes: screenshotBytes,
             captureBytes: captureBytes,
+            screenMemoryFrameBytes: screenMemoryFrameBytes,
+            localModelBytes: localModelBytes,
             cacheBytes: cacheBytes
         )
     }
@@ -126,6 +132,26 @@ enum StorageManagementService {
             }
         }
         return freed
+    }
+
+    /// 仅统计 L1 回想画面原图体积（排除历史遗留的 model/ 子目录，避免与本地 AI 模型重复统计）。
+    private static func screenMemoryFramesByteSize(at root: URL) -> Int64 {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return 0 }
+        guard let items = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for item in items {
+            guard let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+        }
+        return total
     }
 
     private static func directoryByteSize(at root: URL) -> Int64 {
@@ -157,9 +183,22 @@ enum StorageManagementService {
 }
 
 struct StorageManagementSettingsView: View {
-    @State private var usage = StorageUsageSnapshot(databaseBytes: 0, screenshotBytes: 0, captureBytes: 0, cacheBytes: 0)
+    @AppStorage(Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase) private var includeKnowledgeBase = false
+    @AppStorage(ScreenMemoryCaptureScheduler.retentionDaysDefaultsKey) private var frameRetentionDays = 7
+    @AppStorage(ScreenMemoryCaptureScheduler.sessionRetentionDaysDefaultsKey) private var sessionRetentionDays = 180
+    @State private var usage = StorageUsageSnapshot(
+        databaseBytes: 0,
+        screenshotBytes: 0,
+        captureBytes: 0,
+        screenMemoryFrameBytes: 0,
+        localModelBytes: 0,
+        cacheBytes: 0
+    )
+    @State private var factCount = 0
     @State private var isLoading = true
     @State private var isCompacting = false
+    @State private var isClearingFrames = false
+    @State private var confirmClearFrames = false
     @State private var statusMessage: String?
 
     private func formatBytes(_ value: Int64) -> String {
@@ -167,124 +206,226 @@ struct StorageManagementSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.tr("本机数据"))
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text(L10n.format("共占用 %@", formatBytes(usage.totalBytes)))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if isLoading {
-                                ProgressView().controlSize(.small)
-                            }
-                        }
-
-                        usageBar
-
-                        HStack(spacing: 14) {
-                            storageLegend(L10n.tr("主数据库"), usage.databaseBytes, .blue)
-                            storageLegend(L10n.tr("截图与录屏"), usage.screenshotBytes, .indigo)
-                            storageLegend(L10n.tr("抓包数据"), usage.captureBytes, .teal)
-                            storageLegend(L10n.tr("临时缓存"), usage.cacheBytes, .gray)
-                        }
-
-                        Divider().opacity(0.45)
-
-                        HStack(spacing: 8) {
-                            if let statusMessage {
-                                Text(statusMessage)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer(minLength: 8)
-                            Button(L10n.tr("在 Finder 中显示")) {
-                                NSWorkspace.shared.activateFileViewerSelecting([AppStoragePaths.applicationSupportRoot])
-                            }
-                            .buttonStyle(SettingsActionStyle())
-
-                            Button(L10n.tr("清理临时缓存")) {
-                                clearCaches()
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                            .disabled(isCompacting)
-
-                            Button(isCompacting ? L10n.tr("正在整理…") : L10n.tr("压缩整理数据库")) {
-                                compactDatabase()
-                            }
-                            .buttonStyle(SettingsActionStyle(prominent: true))
-                            .disabled(isCompacting)
+        SettingsForm {
+            // MARK: - 本机数据
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(L10n.tr("已占用空间"))
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(formatBytes(usage.totalBytes))
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         }
                     }
-                    .padding(16)
+
+                    usageBar
+
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), alignment: .leading),
+                            GridItem(.flexible(), alignment: .leading),
+                            GridItem(.flexible(), alignment: .leading),
+                        ],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        storageLegend(L10n.tr("主数据库"), usage.databaseBytes, .blue)
+                        storageLegend(L10n.tr("截图与录屏"), usage.screenshotBytes, .indigo)
+                        storageLegend(L10n.tr("抓包数据"), usage.captureBytes, .teal)
+                        storageLegend(L10n.tr("回想原图"), usage.screenMemoryFrameBytes, .orange)
+                        storageLegend(L10n.tr("本地模型"), usage.localModelBytes, .purple)
+                        storageLegend(L10n.tr("临时缓存"), usage.cacheBytes, .gray)
+                    }
                 }
 
-                SettingsCard {
-                    CloudSyncSettingsView()
-                }
+                HStack(spacing: 8) {
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button(L10n.tr("打开目录")) {
+                        NSWorkspace.shared.activateFileViewerSelecting([AppStoragePaths.applicationSupportRoot])
+                    }
+                    .buttonStyle(SettingsActionStyle())
 
-                Text(L10n.tr("备份只包含设置与配置，不含截图、录屏和抓包内容。"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                    Button(L10n.tr("清理缓存")) {
+                        clearCaches()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(isCompacting || isClearingFrames)
+
+                    Button(isCompacting ? L10n.tr("整理中…") : L10n.tr("整理数据库")) {
+                        compactDatabase()
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(isCompacting || isClearingFrames)
+                }
+            } header: {
+                Text(L10n.tr("本机数据"))
             }
-            .padding(.horizontal, InterfaceMetrics.pageInset)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
+
+            // MARK: - 回想存储
+            Section {
+                SettingsDropdownPicker(
+                    title: L10n.tr("原图保留"),
+                    selection: $frameRetentionDays,
+                    options: [
+                        SettingsPickerOption(3, L10n.tr("3 天")),
+                        SettingsPickerOption(7, L10n.tr("7 天")),
+                        SettingsPickerOption(14, L10n.tr("14 天")),
+                        SettingsPickerOption(30, L10n.tr("30 天")),
+                    ],
+                    width: 108
+                )
+
+                SettingsDropdownPicker(
+                    title: L10n.tr("摘要保留"),
+                    selection: $sessionRetentionDays,
+                    options: [
+                        SettingsPickerOption(90, L10n.tr("90 天")),
+                        SettingsPickerOption(180, L10n.tr("180 天")),
+                        SettingsPickerOption(365, L10n.tr("365 天")),
+                    ],
+                    width: 108
+                )
+
+                HStack(spacing: 10) {
+                    Text(L10n.tr("回想原图"))
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 8)
+                    Text(formatBytes(usage.screenMemoryFrameBytes))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button(isClearingFrames ? L10n.tr("清理中…") : L10n.tr("清理")) {
+                        confirmClearFrames = true
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(isClearingFrames || usage.screenMemoryFrameBytes == 0)
+                }
+
+                HStack(spacing: 10) {
+                    Text(L10n.tr("本地模型"))
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 8)
+                    Text(formatBytes(usage.localModelBytes))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button(L10n.tr("打开目录")) {
+                        revealModelsDirectory()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                }
+
+                Button {
+                    ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("个人知识库"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(L10n.format("%@ 条", String(factCount)))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text(L10n.tr("回想存储"))
+            }
+
+            // MARK: - iCloud 备份
+            Section {
+                CloudSyncSettingsView(embeddedInSettingsForm: true)
+            } header: {
+                Text(L10n.tr("iCloud 备份"))
+            } footer: {
+                Text(L10n.tr("备份不含截图、录屏与回想原图。"))
+            }
         }
-        .scrollIndicators(.hidden)
+        .confirmationDialog(
+            L10n.tr("清理全部回想原图？"),
+            isPresented: $confirmClearFrames,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.tr("清理回想原图"), role: .destructive) {
+                clearScreenMemoryFrames()
+            }
+            Button(L10n.tr("取消"), role: .cancel) {}
+        } message: {
+            Text(L10n.tr("删除已保存的回想原图以释放空间。"))
+        }
         .task { await reloadUsage() }
+        .onReceive(NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)) { _ in
+            Task { await reloadUsage() }
+        }
     }
 
     private var usageBar: some View {
         let total = max(1.0, Double(usage.totalBytes))
         return GeometryReader { geo in
-            HStack(spacing: 2) {
+            HStack(spacing: 1.5) {
                 if usage.databaseBytes > 0 {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.blue)
-                        .frame(width: max(6, geo.size.width * (Double(usage.databaseBytes) / total)))
+                    Rectangle().fill(Color.blue.opacity(0.85))
+                        .frame(width: max(4, geo.size.width * (Double(usage.databaseBytes) / total)))
                 }
                 if usage.screenshotBytes > 0 {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.indigo)
-                        .frame(width: max(6, geo.size.width * (Double(usage.screenshotBytes) / total)))
+                    Rectangle().fill(Color.indigo.opacity(0.8))
+                        .frame(width: max(4, geo.size.width * (Double(usage.screenshotBytes) / total)))
                 }
                 if usage.captureBytes > 0 {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.teal)
-                        .frame(width: max(6, geo.size.width * (Double(usage.captureBytes) / total)))
+                    Rectangle().fill(Color.teal.opacity(0.8))
+                        .frame(width: max(4, geo.size.width * (Double(usage.captureBytes) / total)))
+                }
+                if usage.screenMemoryFrameBytes > 0 {
+                    Rectangle().fill(Color.orange.opacity(0.85))
+                        .frame(width: max(4, geo.size.width * (Double(usage.screenMemoryFrameBytes) / total)))
+                }
+                if usage.localModelBytes > 0 {
+                    Rectangle().fill(Color.purple.opacity(0.8))
+                        .frame(width: max(4, geo.size.width * (Double(usage.localModelBytes) / total)))
                 }
                 if usage.cacheBytes > 0 {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.6))
-                        .frame(width: max(6, geo.size.width * (Double(usage.cacheBytes) / total)))
+                    Rectangle().fill(Color.gray.opacity(0.45))
+                        .frame(width: max(4, geo.size.width * (Double(usage.cacheBytes) / total)))
                 }
                 if usage.totalBytes == 0 {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08))
+                    Rectangle().fill(Color.primary.opacity(0.08))
                 }
             }
         }
-        .frame(height: 10)
+        .frame(height: 7)
         .clipShape(Capsule())
     }
 
     private func storageLegend(_ title: String, _ value: Int64, _ color: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary)
-            Text(formatBytes(value)).font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+        HStack(spacing: 5) {
+            Circle().fill(color.opacity(0.85)).frame(width: 7, height: 7)
+            Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+            Text(formatBytes(value)).font(.system(size: 11.5, weight: .medium, design: .monospaced))
         }
     }
 
     private func reloadUsage() async {
         isLoading = true
-        let snapshot = await Task.detached(priority: .utility) {
+        async let snapshotTask = Task.detached(priority: .utility) {
             StorageManagementService.measureUsage()
         }.value
+        async let progressTask = ScreenMemoryStore.shared.indexProgressAsync()
+        let (snapshot, progress) = await (snapshotTask, progressTask)
         usage = snapshot
+        factCount = progress.factCount
         isLoading = false
     }
 
@@ -301,6 +442,29 @@ struct StorageManagementSettingsView: View {
                 : L10n.tr("暂无可清理的临时缓存")
             await reloadUsage()
         }
+    }
+
+    private func clearScreenMemoryFrames() {
+        isClearingFrames = true
+        Task {
+            do {
+                let result = try await ScreenMemoryStore.shared.clearL1FramesOnlyAsync()
+                ScreenMemoryCaptureScheduler.refreshDirectoryBytes()
+                statusMessage = result.deletedFiles > 0
+                    ? L10n.format("已清理 %@ 张回想原图，释放 %@（知识库与文件索引不受影响）", String(result.deletedFiles), formatBytes(result.freedBytes))
+                    : L10n.tr("暂无可清理的回想原图")
+            } catch {
+                statusMessage = L10n.format("清理回想原图失败：%@", error.localizedDescription)
+            }
+            isClearingFrames = false
+            await reloadUsage()
+        }
+    }
+
+    private func revealModelsDirectory() {
+        let dir = AppStoragePaths.localModelsDir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        NSWorkspace.shared.activateFileViewerSelecting([dir])
     }
 
     private func compactDatabase() {

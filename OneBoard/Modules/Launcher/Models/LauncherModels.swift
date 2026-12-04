@@ -143,6 +143,7 @@ enum CommandPaletteItemKind: String, Sendable {
     case clipboard
     case aiAccount
     case gateway
+    case screenMemory
     case fallback
 
     var badgeTitle: String {
@@ -155,6 +156,7 @@ enum CommandPaletteItemKind: String, Sendable {
         case .clipboard: return L10n.tr("剪贴板")
         case .aiAccount: return L10n.tr("AI 账号")
         case .gateway: return L10n.tr("网关")
+        case .screenMemory: return L10n.tr("画面记忆")
         case .fallback: return L10n.tr("快捷操作")
         }
     }
@@ -205,6 +207,8 @@ struct CommandPaletteItem: Identifiable {
     let score: Double
     let fileURL: URL?
     let execute: @MainActor () -> Void
+    /// 非空时在该行上方渲染一个分组标题（仅第一行需要设置，标题本身不可选中）。
+    var sectionHeader: String? = nil
 }
 
 enum LauncherDefaultsKeys {

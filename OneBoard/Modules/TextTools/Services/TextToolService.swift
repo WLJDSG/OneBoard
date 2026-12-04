@@ -6,11 +6,11 @@ import CryptoBridge
 enum TextTool: String, CaseIterable, Identifiable {
     case polish = "润色", summarize = "摘要", explainError = "解释报错"
     case jwt = "JWT", json = "JSON 格式化", timestamp = "时间戳转换", crypto = "加解密与编码"
-    case diff = "文本 Diff 对比", regex = "正则实时测试", cron = "Cron 表达式解析", uuidUlid = "UUID / ULID", qrGen = "二维码生成", qrScan = "二维码扫码"
+    case diff = "文本 Diff 对比", regex = "正则实时测试", cron = "Cron 表达式解析", uuidUlid = "UUID / ULID", qrGen = "二维码生成", qrScan = "二维码扫码", privacyClean = "脱敏与洗表"
     case ip = "本机 IP"
     var id: String { rawValue }
     var usesAI: Bool { [.polish, .summarize, .explainError].contains(self) }
-    var usesDedicatedWorkbench: Bool { [.diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan].contains(self) }
+    var usesDedicatedWorkbench: Bool { [.diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan, .privacyClean].contains(self) }
     func prompt(for text: String) -> String {
         let instruction: String
         switch self {
@@ -44,7 +44,7 @@ enum TextToolCategory: String, CaseIterable, Identifiable {
     var tools: [TextTool] {
         switch self {
         case .ai: return [.polish, .summarize, .explainError]
-        case .developer: return [.jwt, .json, .timestamp, .crypto, .diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan]
+        case .developer: return [.jwt, .json, .timestamp, .crypto, .diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan, .privacyClean]
         case .network: return [.ip]
         }
     }

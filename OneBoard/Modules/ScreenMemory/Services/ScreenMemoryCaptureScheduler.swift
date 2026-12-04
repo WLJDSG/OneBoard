@@ -1,0 +1,721 @@
+import AppKit
+import Foundation
+import ImageIO
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+/// 屏幕时光机低功耗事件驱动采集器：
+/// - 绝不固定 FPS 轮询，仅在前台应用切换或定时静默检查（带 3s 最小间隔）时触发
+/// - 先算 64-bit 感知哈希，汉明距离 < 6 直接丢弃
+/// - 严格跳过 OneBoard 自身窗口、密码安全输入态、无痕浏览器窗口及隐私 App 黑名单
+@MainActor
+final class ScreenMemoryCaptureScheduler: ObservableObject {
+    static let shared = ScreenMemoryCaptureScheduler()
+
+    nonisolated static let enabledDefaultsKey = "screenMemory.enabled"
+    nonisolated static let retentionDaysDefaultsKey = "screenMemory.retentionDays"
+    nonisolated static let sessionRetentionDaysDefaultsKey = "screenMemory.sessionRetentionDays"
+    nonisolated static let blacklistDefaultsKey = "screenMemory.blacklistBundleIDs"
+    // 自适应探测与存储闸门（全部可在设置页覆盖）
+    nonisolated static let probeIdleIntervalKey = "screenMemory.probeIdleInterval"      // 静止探测间隔，默认 20s
+    nonisolated static let probeActiveIntervalKey = "screenMemory.probeActiveInterval"  // 变化探测间隔，默认 1s
+    nonisolated static let dailyBudgetMBKey = "screenMemory.dailyBudgetMB"              // 日预算，默认 120MB
+    nonisolated static let hardCapGBKey = "screenMemory.hardCapGB"                      // 硬上限，默认 2GB
+    nonisolated static let captureQualityKey = "screenMemory.captureQuality"            // HEIC 质量，默认 0.55
+    nonisolated static let inputIntentEnabledKey = "screenMemory.inputIntentEnabled"    // 输入意图采集，默认开
+    nonisolated static let inputBurstGapKey = "screenMemory.inputBurstGap"              // 连续操作判定间隔，默认 3s
+    nonisolated static let fastScrollThresholdKey = "screenMemory.fastScrollThreshold"  // 快滑位移阈值，默认 12
+
+    nonisolated static func probeIdleInterval() -> TimeInterval {
+        let v = UserDefaults.standard.double(forKey: probeIdleIntervalKey)
+        return v > 0 ? v : 20
+    }
+    nonisolated static func probeActiveInterval() -> TimeInterval {
+        let v = UserDefaults.standard.double(forKey: probeActiveIntervalKey)
+        return v > 0 ? v : 1
+    }
+    nonisolated static func inputBurstGap() -> TimeInterval {
+        let v = UserDefaults.standard.double(forKey: inputBurstGapKey)
+        return v > 0 ? v : 3
+    }
+    nonisolated static func fastScrollThreshold() -> Int {
+        let v = UserDefaults.standard.integer(forKey: fastScrollThresholdKey)
+        return v > 0 ? v : 12
+    }
+
+    nonisolated static let defaultBlacklist: Set<String> = [
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.apple.keychainaccess",
+        "com.apple.systempreferences",
+        "com.bitwarden.desktop",
+    ]
+
+    /// OneBoard 自身及开发签名的 Bundle ID：自身窗口（启动器、时光机搜索框等）
+    /// 不进画面库，否则搜索词会被记录并在下次搜索时优先命中这次搜索本身。
+    nonisolated private static let selfBundleIDs: Set<String> = [
+        "com.oneboard.mac",
+        "com.oneboard.mac.dev",
+        "com.oneboard.mac.dev2",
+    ]
+
+    nonisolated static func isOwnAppBundleID(_ bundleID: String) -> Bool {
+        let lower = bundleID.lowercased()
+        if let own = Bundle.main.bundleIdentifier?.lowercased(), own == lower { return true }
+        return selfBundleIDs.contains(lower)
+    }
+
+    @Published var isEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: Self.enabledDefaultsKey)
+            if isEnabled { startIfPermitted() } else { stop() }
+        }
+    }
+    @Published private(set) var pausedUntil: Date?
+    @Published private(set) var lastCapturedAt: Date?
+
+    private var appSwitchObserver: NSObjectProtocol?
+    private var settleTimer: Timer?
+    private var pruneTimer: Timer?
+    private var probeTimer: Timer?
+    private var lastCaptureTimestamp: Date = .distantPast
+    private var lastHashes: [CGDirectDisplayID: UInt64] = [:]
+    private var lastProbeHashes: [CGDirectDisplayID: UInt64] = [:]
+    private var ocrQueueTask: Task<Void, Never>?
+    /// 等待 OCR 的任务数：链式串行队列没有背压，采集快于识别时链条会无限增长并持有 NSImage。
+    nonisolated(unsafe) private static var pendingOCRCount = 0
+
+    // 自适应：连续变化计数决定探测频率；快滑/慢滑判定；输入突发段。
+    private var consecutiveChanges = 0
+    private var isScrolling = false
+    private var slowScrollFrames: [(image: CGImage, hash: UInt64)] = []
+    private var lastScrollDirectionChange: Date = .distantPast
+    private var lastScrollHash: UInt64 = 0
+    private var inputBurstStart: Date?
+    private var lastInputEvent: Date = .distantPast
+    private var pendingInputText: String = ""
+    private var inputEventTap: CFMachPort?
+    private var inputTapRunLoopSource: CFRunLoopSource?
+    nonisolated(unsafe) private static var writeDayStamp: String = ""
+    nonisolated(unsafe) private static var writtenTodayBytes: Int64 = 0
+    nonisolated(unsafe) private static var cachedDirectoryBytes: Int64 = 0
+
+    private init() {
+        self.isEnabled = UserDefaults.standard.bool(forKey: Self.enabledDefaultsKey)
+    }
+
+    var isPaused: Bool {
+        guard let pausedUntil else { return false }
+        return pausedUntil > Date()
+    }
+
+    func pause(minutes: Int) {
+        pausedUntil = Date().addingTimeInterval(Double(max(1, minutes) * 60))
+        AppLogger.shared.info("[ScreenMemory] 已暂停记录 \(minutes) 分钟")
+    }
+
+    func resume() {
+        pausedUntil = nil
+    }
+
+    /// 设置页改动采集参数后调用，重建定时器与事件监听。
+    func restartIfPermitted() {
+        guard isEnabled else { return }
+        startIfPermitted()
+    }
+
+    func startIfPermitted() {
+        guard isEnabled else { return }
+        guard PermissionManager.shared.hasScreenRecordingPermission else { return }
+        stop()
+        Self.refreshDirectoryBytes() // 启动时建立存储占用基线，之后增量维护
+
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleSettledCapture(delay: 1.8)
+            }
+        }
+
+        // 自适应探测：静止用低频间隔，连续变化自动切到高频，只算缩略图哈希不落盘。
+        scheduleNextProbe(interval: Self.probeIdleInterval())
+
+        // 输入意图：监听键盘/鼠标突发段，静默后抓当前画面并记录输入文字。
+        if UserDefaults.standard.object(forKey: Self.inputIntentEnabledKey) as? Bool ?? true {
+            installInputMonitor()
+        }
+
+        // 启动热点目录（桌面/文稿/下载）FSEvents 实时监听，新保存的文档秒级增量入库。
+        ScreenMemoryFileIndexer.shared.startHotspotWatcher()
+
+        let pTimer = Timer(timeInterval: 3600, repeats: true) { _ in
+            Task.detached(priority: .background) {
+                let rawDays = UserDefaults.standard.integer(forKey: Self.retentionDaysDefaultsKey)
+                let frameDays = rawDays > 0 ? rawDays : 7
+                let rawSessionDays = UserDefaults.standard.integer(forKey: Self.sessionRetentionDaysDefaultsKey)
+                let sessionDays = rawSessionDays > 0 ? rawSessionDays : 180
+                try? ScreenMemoryStore.shared.pruneExpired(retentionDays: frameDays, sessionRetentionDays: sessionDays)
+            }
+        }
+        pTimer.tolerance = 300
+        RunLoop.main.add(pTimer, forMode: .common)
+        pruneTimer = pTimer
+    }
+
+    func stop() {
+        if let appSwitchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appSwitchObserver)
+            self.appSwitchObserver = nil
+        }
+        settleTimer?.invalidate()
+        settleTimer = nil
+        pruneTimer?.invalidate()
+        pruneTimer = nil
+        probeTimer?.invalidate()
+        probeTimer = nil
+        if let inputEventTap {
+            CGEvent.tapEnable(tap: inputEventTap, enable: false)
+            CFMachPortInvalidate(inputEventTap)
+        }
+        if let inputTapRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), inputTapRunLoopSource, .commonModes)
+        }
+        inputEventTap = nil
+        inputTapRunLoopSource = nil
+        pendingInputText = ""
+        ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
+    }
+
+    private func scheduleSettledCapture(delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            Task { @MainActor in
+                await self?.captureIfChanged(intent: 0)
+            }
+        }
+    }
+
+    private func scheduleNextProbe(interval: TimeInterval) {
+        probeTimer?.invalidate()
+        let timer = Timer(timeInterval: max(0.5, interval), repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                await self?.probeOnce()
+            }
+        }
+        timer.tolerance = interval * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        probeTimer = timer
+    }
+
+    // MARK: - ScreenCaptureKit 内容缓存
+
+    // SCShareableContent 枚举是重操作（可达百毫秒级），自适应探测每秒执行绝不能重复枚举。
+    // display 级 filter 不持有窗口快照，短暂陈旧不影响截图正确性，只需按 TTL 偶尔刷新
+    // 以跟上显示器增减与屏幕会话变化。
+    nonisolated(unsafe) private static var cachedFilterEntries: [(displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)] = []
+    nonisolated(unsafe) private static var contentRefreshedAt: TimeInterval = 0
+
+    /// 获取全部显示器的采集过滤器（带 TTL 缓存）。探测用 30s、落盘用 5s。
+    private static func currentFilters(maxAge: TimeInterval) async throws -> [(displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)] {
+        let now = Date().timeIntervalSince1970
+        if !cachedFilterEntries.isEmpty, now - contentRefreshedAt < maxAge {
+            return cachedFilterEntries
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let entries = content.displays.map {
+            (displayID: $0.displayID, filter: SCContentFilter(display: $0, excludingWindows: []), width: $0.width, height: $0.height)
+        }
+        cachedFilterEntries = entries
+        contentRefreshedAt = now
+        return entries
+    }
+
+    /// L0 轻量探测：抓各显示器 320×200 缩略图算哈希，只决定是否加速/落盘，不写文件。
+    private func probeOnce() async {
+        guard isEnabled, !isPaused else {
+            scheduleNextProbe(interval: Self.probeIdleInterval())
+            return
+        }
+        guard ProcessInfo.processInfo.thermalState != .critical else {
+            scheduleNextProbe(interval: Self.probeIdleInterval() * 2)
+            return
+        }
+        let hashes = await captureThumbnailHashes()
+        var changed = false
+        if let hashes, !hashes.isEmpty {
+            if !lastProbeHashes.isEmpty {
+                // 任一显示器画面变化超过阈值即判定「在变化」。
+                for (displayID, hash) in hashes {
+                    if let prev = lastProbeHashes[displayID],
+                       PerceptualHash64.hammingDistance(prev, hash) >= Self.fastScrollThreshold() {
+                        changed = true
+                        break
+                    }
+                }
+                if changed {
+                    consecutiveChanges += 1
+                    lastScrollDirectionChange = Date()
+                } else {
+                    consecutiveChanges = max(0, consecutiveChanges - 1)
+                }
+            }
+            lastProbeHashes = hashes
+        }
+
+        if changed {
+            // 连续变化 → 进入滚动判定；否则按普通关键帧落盘。
+            await captureIfChanged(intent: 0)
+            scheduleNextProbe(interval: Self.probeActiveInterval())
+        } else if consecutiveChanges > 0, Date().timeIntervalSince(lastScrollDirectionChange) < 1.5 {
+            // 急停：刚还在滚动、现在画面稳定 → 补一张高清帧作为「找到了」的瞬间。
+            await captureIfChanged(intent: 4)
+            consecutiveChanges = 0
+            scheduleNextProbe(interval: Self.probeIdleInterval())
+        } else {
+            scheduleNextProbe(interval: Self.probeIdleInterval())
+        }
+    }
+
+    /// 抓低分辨率缩略图算感知哈希，成本远低于全分辨率截图 + OCR。
+    private nonisolated func captureThumbnailHashes() async -> [CGDirectDisplayID: UInt64]? {
+        do {
+            let entries = try await Self.currentFilters(maxAge: 30)
+            var result: [CGDirectDisplayID: UInt64] = [:]
+            for entry in entries {
+                let config = SCStreamConfiguration()
+                config.width = 320
+                config.height = 200
+                config.showsCursor = false
+                let image = try await SCScreenshotManager.captureImage(contentFilter: entry.filter, configuration: config)
+                result[entry.displayID] = PerceptualHash64.compute(from: image)
+            }
+            return result
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - 输入意图采集
+
+    /// listen-only 会话级 CGEventTap：复用辅助功能权限观察全局按键（不弹 Input Monitoring 授权框），
+    /// 模式与录屏按键回显 KeystrokeOverlayMonitor 一致；无辅助功能权限时静默降级不安装。
+    private func installInputMonitor() {
+        guard AXIsProcessTrusted() else {
+            AppLogger.shared.info("[ScreenMemory] 未授予辅助功能权限，输入意图采集不安装")
+            return
+        }
+        let mask = CGEventMask(
+            (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue)
+            | (1 << CGEventType.scrollWheel.rawValue)
+        )
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: { _, type, event, userInfo in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+                let scheduler = Unmanaged<ScreenMemoryCaptureScheduler>.fromOpaque(userInfo).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    Task { @MainActor in
+                        scheduler.reEnableInputTapIfNeeded()
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                let nsType: NSEvent.EventType
+                switch type {
+                case .keyDown: nsType = .keyDown
+                case .leftMouseDown: nsType = .leftMouseDown
+                default: nsType = .scrollWheel
+                }
+                let characters: String? = type == .keyDown ? NSEvent(cgEvent: event)?.characters : nil
+                Task { @MainActor in
+                    scheduler.noteInputEvent(type: nsType, characters: characters)
+                }
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: refcon
+        ) else {
+            AppLogger.shared.warning("[ScreenMemory] 输入意图 CGEventTap 创建失败，已自动降级")
+            return
+        }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        inputEventTap = tap
+        inputTapRunLoopSource = source
+    }
+
+    private func reEnableInputTapIfNeeded() {
+        guard let tap = inputEventTap else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    /// 私有用区字符（方向键/功能键的 F700–F8FF）不进入输入文本。
+    private static func isTextCharacters(_ chars: String) -> Bool {
+        !chars.unicodeScalars.contains { $0.value >= 0xF700 && $0.value <= 0xF8FF }
+    }
+
+    private func noteInputEvent(type: NSEvent.EventType, characters: String?) {
+        let now = Date()
+        let gap = now.timeIntervalSince(lastInputEvent)
+        if gap > Self.inputBurstGap() {
+            // 新突发段开始：先把上一段收尾。
+            finishInputBurst()
+            inputBurstStart = now
+            pendingInputText = ""
+        }
+        lastInputEvent = now
+
+        guard type == .keyDown else { return }
+        // 安全输入态下完全不记录任何输入内容。
+        guard !SecureInputMonitor.inspectSystemState().isLocked else { return }
+        // OneBoard 自身窗口（启动器/时光机搜索框等）里的输入不算输入意图：
+        // 否则搜索词会被绑定到画面上，下次搜索第一条就是这次搜索本身。
+        if let front = NSWorkspace.shared.frontmostApplication,
+           Self.isOwnAppBundleID(front.bundleIdentifier ?? "") {
+            pendingInputText = ""
+            return
+        }
+        if let chars = characters, !chars.isEmpty, Self.isTextCharacters(chars) {
+            if chars == "\u{0D}" || chars == "\u{03}" {
+                // 回车/发送：抓一张，并把这段输入文字绑定上去。
+                let text = pendingInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                pendingInputText = ""
+                if !text.isEmpty {
+                    Task { @MainActor in
+                        await self.captureIfChanged(intent: 1, inputText: text)
+                    }
+                }
+            } else if chars == "\u{08}" {
+                if !pendingInputText.isEmpty { pendingInputText.removeLast() }
+            } else {
+                pendingInputText += chars
+            }
+        }
+    }
+
+    private func finishInputBurst() {
+        guard inputBurstStart != nil else { return }
+        inputBurstStart = nil
+        pendingInputText = ""
+    }
+
+    /// 从焦点输入框读真实文字（不受输入法合成事件影响），用于 AX 兜底。
+    private nonisolated func focusedTextFieldValue() -> String? {
+        guard PermissionManager.shared.hasAccessibilityPermission else { return nil }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.2)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let element = focusedRef else { return nil }
+        let el = element as! AXUIElement
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+        guard let role = roleRef as? String, role == kAXTextFieldRole || role == kAXTextAreaRole else { return nil }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &valueRef) == .success,
+              let value = valueRef as? String else { return nil }
+        // 密码框即使拿到值也不记录。
+        var protectedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, "AXProtected" as CFString, &protectedRef) == .success,
+           let protected = protectedRef as? Bool, protected { return nil }
+        return value
+    }
+
+    /// 隐私判定：OneBoard 自身、密码框、无痕浏览器或黑名单 App 一律跳过。
+    nonisolated static func shouldSkipCapture(bundleID: String, windowTitle: String, isSecureInput: Bool, customBlacklist: Set<String> = []) -> Bool {
+        if isOwnAppBundleID(bundleID) { return true }
+        if isSecureInput { return true }
+        let lowerBID = bundleID.lowercased()
+        let combined = defaultBlacklist.union(customBlacklist).map { $0.lowercased() }
+        if combined.contains(lowerBID) { return true }
+
+        let lowerTitle = windowTitle.lowercased()
+        let privateMarkers = ["incognito", "inprivate", "private browsing", "无痕", "私人浏览", "隐私浏览"]
+        if privateMarkers.contains(where: { lowerTitle.contains($0) }) {
+            return true
+        }
+        return false
+    }
+
+    private func captureIfChanged(intent: Int = 0, inputText: String? = nil) async {
+        guard isEnabled, !isPaused else { return }
+        guard Date().timeIntervalSince(lastCaptureTimestamp) >= 3.0 else { return }
+        guard ProcessInfo.processInfo.thermalState != .critical else { return }
+        guard passesStorageGate() else {
+            AppLogger.shared.info("[ScreenMemory] 存储闸门拦截：已达预算上限，只探测不落盘")
+            return
+        }
+
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return }
+        let bundleID = frontApp.bundleIdentifier ?? ""
+        let appName = frontApp.localizedName ?? "macOS"
+        let windowTitle = Self.frontmostWindowTitle(pid: frontApp.processIdentifier) ?? ""
+
+        let customList = Set(UserDefaults.standard.stringArray(forKey: Self.blacklistDefaultsKey) ?? [])
+        if Self.shouldSkipCapture(
+            bundleID: bundleID,
+            windowTitle: windowTitle,
+            isSecureInput: SecureInputMonitor.inspectSystemState().isLocked,
+            customBlacklist: customList
+        ) {
+            return
+        }
+
+        lastCaptureTimestamp = Date()
+
+        do {
+            let entries = try await Self.currentFilters(maxAge: 5)
+            guard !entries.isEmpty else { return }
+
+            // AX 兜底读输入框真实文字（比 CGEvent 字符拼接近真实）+ URL/路径解析：
+            // AX 调用是同步的，放后台执行避免阻塞主线程。
+            let resolvedInput = await Task.detached(priority: .utility) { [self] () -> String? in
+                let raw = inputText ?? (intent == 1 ? self.focusedTextFieldValue() : nil)
+                return raw.map(ScreenMemoryInputSanitizer.sanitize)
+            }.value
+            let resolvedURL = await Task.detached(priority: .utility) { () -> String? in
+                Self.resolveURLOrPath(bundleID: bundleID, pid: frontApp.processIdentifier)
+            }.value
+
+            // 多显示器逐屏采集：每屏独立哈希去重与落盘（intent=1 输入帧例外，画面没变也存）。
+            for entry in entries {
+                let config = SCStreamConfiguration()
+                config.width = min(entry.width, 1440)
+                config.height = min(entry.height, 900)
+                config.showsCursor = false
+
+                let cgImage = try await SCScreenshotManager.captureImage(contentFilter: entry.filter, configuration: config)
+                let hash = PerceptualHash64.compute(from: cgImage)
+                if intent != 1, let prev = lastHashes[entry.displayID], prev != 0,
+                   PerceptualHash64.hammingDistance(prev, hash) < 6 {
+                    continue
+                }
+                lastHashes[entry.displayID] = hash
+
+                let frameID = UUID().uuidString
+                let colors = DominantColorClassifier.extractTags(from: cgImage)
+                let fileName = "\(Int(Date().timeIntervalSince1970))_\(frameID.prefix(8)).heic"
+                let destURL = ScreenMemoryStore.framesDirectory.appendingPathComponent(fileName)
+                let quality = UserDefaults.standard.object(forKey: Self.captureQualityKey) as? Double ?? 0.55
+
+                let saved = await Task.detached(priority: .utility) { () -> (ok: Bool, encrypted: Bool) in
+                    Self.writeFrame(cgImage: cgImage, to: destURL, quality: quality)
+                }.value
+                guard saved.ok else { continue }
+                if let size = try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber {
+                    Self.recordWrittenBytes(size.int64Value)
+                }
+
+                let record = ScreenMemoryFrameRecord(
+                    id: frameID,
+                    capturedAt: Date().timeIntervalSince1970,
+                    sessionId: nil,
+                    appBundleID: bundleID,
+                    appName: appName,
+                    windowTitle: windowTitle,
+                    urlOrPath: resolvedURL,
+                    imageRelPath: fileName,
+                    dominantColors: colors,
+                    ocrText: nil,
+                    ocrStatus: 0,
+                    embedding: nil,
+                    isEncrypted: saved.encrypted ? 1 : 0,
+                    inputText: resolvedInput,
+                    captureIntent: intent,
+                    displayID: Int(entry.displayID)
+                )
+                try await ScreenMemoryStore.shared.saveFrameAsync(record)
+                lastCapturedAt = Date()
+
+                // 低优先级后台 Vision OCR + 轻量向量索引（与近 20 帧去重，带积压上限）
+                let imageCopy = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+                enqueueOCR(frameID: frameID, appName: appName, windowTitle: windowTitle, image: imageCopy)
+            }
+        } catch {
+            AppLogger.shared.debug("[ScreenMemory] 关键帧采集跳过: \(error.localizedDescription)")
+        }
+    }
+
+    /// 存储闸门：日预算 + 硬上限。总大小用增量缓存，避免每次落盘都全目录枚举（帧多了会是 O(n) 磁盘扫描）。
+    private nonisolated func passesStorageGate() -> Bool {
+        let dailyCap = Int64(max(10, UserDefaults.standard.integer(forKey: Self.dailyBudgetMBKey) == 0 ? 120 : UserDefaults.standard.integer(forKey: Self.dailyBudgetMBKey))) * 1_048_576
+        let hardCapGB = Int64(max(1, UserDefaults.standard.integer(forKey: Self.hardCapGBKey) == 0 ? 2 : UserDefaults.standard.integer(forKey: Self.hardCapGBKey)))
+        let hardCap = hardCapGB * 1_073_741_824
+
+        let today = Self.todayStamp()
+        if Self.writeDayStamp != today {
+            Self.writeDayStamp = today
+            Self.writtenTodayBytes = 0
+            Self.refreshDirectoryBytes() // 跨天/首次：全量扫一次建立基线
+        }
+        return Self.writtenTodayBytes < dailyCap && Self.cachedDirectoryBytes < hardCap
+    }
+
+    /// 全量扫描一次目录总字节（仅启动/跨天/删除后调用）。
+    nonisolated static func refreshDirectoryBytes() {
+        let dir = ScreenMemoryStore.framesDirectory
+        var total: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let fileURL as URL in enumerator {
+                total += Int64((try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }
+        cachedDirectoryBytes = total
+    }
+
+    private nonisolated static func recordWrittenBytes(_ bytes: Int64) {
+        writtenTodayBytes += bytes
+        cachedDirectoryBytes += bytes // 增量累加，无需再扫目录
+    }
+
+    private nonisolated static func todayStamp() -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
+
+    private func enqueueOCR(frameID: String, appName: String, windowTitle: String, image: NSImage) {
+        // 背压：识别速度跟不上采集速度时丢弃中间帧的 OCR（图片保留、标记跳过），
+        // 否则串行链条会无限增长，每个节点还持有一份全尺寸 NSImage。
+        guard Self.pendingOCRCount < 8 else {
+            try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 3, embedding: nil)
+            return
+        }
+        Self.pendingOCRCount += 1
+        let previous = ocrQueueTask
+        ocrQueueTask = Task.detached(priority: .background) {
+            defer { Self.pendingOCRCount -= 1 }
+            _ = await previous?.value
+            guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            do {
+                let text = try await OCRServiceFactory.create().recognizeText(in: image, language: "zh-Hans")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                // 增量去重：与最近 20 帧 OCR 高度重叠说明没有新信息，跳过（保留帧但不重复索引文本）。
+                if !text.isEmpty {
+                    let recent = (try? ScreenMemoryStore.shared.recentOCRTexts(limit: 20, excluding: frameID)) ?? []
+                    let isRedundant = recent.contains { ScreenMemoryTextIndex.overlap($0, text) > 0.8 }
+                    if isRedundant {
+                        try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: text, status: 1, embedding: nil)
+                        return
+                    }
+                }
+
+                let combined = "\(appName) \(windowTitle)\n\(text)"
+                let embedding = LightweightTextEmbedder.embed(combined)
+                try ScreenMemoryStore.shared.updateFrameOCR(
+                    frameID: frameID,
+                    ocrText: text.isEmpty ? nil : text,
+                    status: text.isEmpty ? 2 : 1,
+                    embedding: embedding
+                )
+                // Tier 1 语义向量：模型已装才算（查询/回填路径不会触发下载），失败静默留给空闲回填。
+                if await ScreenMemorySemanticEmbedder.shared.isAvailable {
+                    let embedText = String("\(appName)\n\(windowTitle)\n\(text)".prefix(1200))
+                    if let vector = await ScreenMemorySemanticEmbedder.shared.embed(embedText) {
+                        try? ScreenMemoryStore.shared.saveModelVector(frameID: frameID, vector: vector)
+                    }
+                }
+            } catch {
+                try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 2, embedding: nil)
+            }
+        }
+    }
+
+    /// HEIC 编码 + 落盘加密。密钥可用时密文写盘并标记 encrypted，
+    /// Keychain 不可用（极端情况）降级明文落盘，保证采集不中断。
+    private nonisolated static func writeFrame(cgImage: CGImage, to url: URL, quality: CGFloat) -> (ok: Bool, encrypted: Bool) {
+        let typeIdentifier = UTType.heic.identifier as CFString
+        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        if ScreenMemoryFileVault.isAvailable {
+            let data = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(data, typeIdentifier, 1, nil) else { return (false, false) }
+            CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
+            guard CGImageDestinationFinalize(dest), let plain = data as Data?,
+                  let cipher = try? ScreenMemoryFileVault.encrypt(plain),
+                  (try? cipher.write(to: url, options: [.atomic])) != nil else {
+                return (false, false)
+            }
+            return (true, true)
+        }
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, typeIdentifier, 1, nil) else { return (false, false) }
+        CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
+        return (CGImageDestinationFinalize(dest), false)
+    }
+
+    // MARK: - urlOrPath 解析
+
+    /// 尽力解析当前画面的浏览器 URL 或 Finder 选中路径，失败返回 nil 不影响采集。
+    /// 通过 AX 属性（AXURL / 选中元素）读取，覆盖 Finder、Safari 与暴露 AXURL 的网页区域。
+    private nonisolated static func resolveURLOrPath(bundleID: String, pid: pid_t) -> String? {
+        let lower = bundleID.lowercased()
+        let isFinder = lower == "com.apple.finder"
+        let isKnownBrowser = ["com.apple.safari", "com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.arc", "com.vivaldi.vivaldi"].contains(lower)
+        guard isFinder || isKnownBrowser else { return nil }
+        guard AXIsProcessTrusted() else { return nil }
+
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+
+        if isFinder {
+            // Finder：主窗口 → 选中元素 → AXURL / AXValue（文件路径）。
+            var windowRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &windowRef) == .success,
+                  let window = windowRef else { return nil }
+            var selectionRef: CFTypeRef?
+            // 「AXSelectedElements」无 Swift 导出常量，直接用属性名字符串。
+            guard AXUIElementCopyAttributeValue(window as! AXUIElement, "AXSelectedElements" as CFString, &selectionRef) == .success,
+                  let selection = selectionRef as? [AXUIElement], let first = selection.first else { return nil }
+            if let url = axStringAttribute(first, "AXURL") { return url }
+            if let value = axStringAttribute(first, kAXValueAttribute as String) { return value }
+            return nil
+        }
+
+        // 浏览器：窗口 → 深度受限查找带 AXURL 的元素（Safari 网页区域暴露 AXURL）。
+        var windowRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &windowRef) == .success,
+              let window = windowRef as! AXUIElement? else { return nil }
+        return findURLAttribute(in: window, depth: 4)
+    }
+
+    private nonisolated static func axStringAttribute(_ element: AXUIElement, _ name: String) -> String? {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &valueRef) == .success, let valueRef else { return nil }
+        if let url = valueRef as? URL { return url.absoluteString }
+        if let str = valueRef as? String { return str }
+        return nil
+    }
+
+    private nonisolated static func findURLAttribute(in element: AXUIElement, depth: Int) -> String? {
+        if let url = axStringAttribute(element, "AXURL") { return url }
+        guard depth > 0 else { return nil }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement] else { return nil }
+        for child in children {
+            if let url = findURLAttribute(in: child, depth: depth - 1) { return url }
+        }
+        return nil
+    }
+
+    private static func frontmostWindowTitle(pid: pid_t) -> String? {
+        guard PermissionManager.shared.hasAccessibilityPermission else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        var winRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let winRef else { return nil }
+        var titleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(winRef as! AXUIElement, kAXTitleAttribute as CFString, &titleRef) == .success,
+           let title = titleRef as? String {
+            return title
+        }
+        return nil
+    }
+}

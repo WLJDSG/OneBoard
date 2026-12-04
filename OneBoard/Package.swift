@@ -1,4 +1,5 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
+// 语言模式保持 Swift 5，避免存量代码被迫做严格并发迁移。
 import PackageDescription
 import Foundation
 
@@ -44,78 +45,101 @@ let hostDocumentation = documentation(
 let testDocumentation = documentation(in: ["Tests"])
     .map { $0.hasPrefix("Tests/") ? String($0.dropFirst("Tests/".count)) : $0 }
 
+// 拆分子表达式：清单以 Swift 6 编译，巨型字面量会导致 type-check 超时。
+let packagePlatforms: [SupportedPlatform] = [.macOS("15.0")]
+
+let packageDependencies: [Package.Dependency] = [
+    .package(url: "https://github.com/6tail/lunar-swift.git", revision: "a7ec0e9b29f84a5d98b09b9ffd31145f17470d56"),
+    .package(url: "https://github.com/groue/GRDB.swift", from: "6.29.0"),
+    .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", from: "2.0.0"),
+    .package(url: "https://github.com/sindresorhus/LaunchAtLogin", from: "4.0.0"),
+    // MLX：Apple 官方 M 芯片推理框架，屏幕时光机本地语义嵌入用。≥0.32.3 含旧系统启动崩溃修复。
+    .package(url: "https://github.com/ml-explore/mlx-swift.git", from: "0.32.3"),
+]
+
+let cryptoBridgeTarget = Target.target(
+    name: "CryptoBridge",
+    path: "CryptoBridge",
+    exclude: ["README.md"],
+    publicHeadersPath: "include",
+    cSettings: [.unsafeFlags(["-I" + opensslRoot + "/include"])],
+    linkerSettings: [.unsafeFlags([opensslRoot + "/lib/libcrypto.a"])]
+)
+
+let appExecutableTarget = Target.executableTarget(
+    name: "OneBoard",
+    dependencies: ["OneBoardKit"],
+    path: ".",
+    exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge"],
+    sources: ["App_minimal"]
+)
+
+let coreTarget = Target.target(
+    name: "OneBoardCore",
+    path: "Core",
+    exclude: [
+        "README.md",
+        "Database",
+        "Theme",
+        "OneBoardCoreExports.swift",
+        "Localization/README.md",
+        "Extensions/README.md",
+        "Utilities/README.md",
+    ],
+    sources: ["Localization", "Extensions", "Utilities"],
+    linkerSettings: [
+        .linkedFramework("LocalAuthentication"),
+        .linkedFramework("QuickLookThumbnailing"),
+    ]
+)
+
+let kitDependencies: [Target.Dependency] = [
+    "OneBoardCore",
+    "CryptoBridge",
+    .product(name: "LunarSwift", package: "lunar-swift"),
+    .product(name: "GRDB", package: "GRDB.swift"),
+    .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+    .product(name: "LaunchAtLogin", package: "LaunchAtLogin"),
+    .product(name: "MLX", package: "mlx-swift"),
+    .product(name: "MLXNN", package: "mlx-swift"),
+]
+
+let kitLinkerSettings: [LinkerSetting] = [
+    .linkedFramework("LocalAuthentication"),
+    .linkedFramework("Security"),
+    .linkedFramework("CloudKit"),
+    .linkedFramework("EventKit"),
+    .linkedFramework("ScreenCaptureKit"),
+    .linkedFramework("AVFoundation"),
+    .linkedFramework("AVKit"),
+    .linkedFramework("CoreMedia"),
+    .linkedFramework("QuickLookUI"),
+    .linkedFramework("WidgetKit"),
+]
+
+// 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
+let kitTarget = Target.target(
+    name: "OneBoardKit",
+    dependencies: kitDependencies,
+    path: ".",
+    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+    sources: ["App", "Core", "Modules", "Shared"],
+    linkerSettings: kitLinkerSettings
+)
+
+let testsTarget = Target.testTarget(
+    name: "OneBoardTests",
+    dependencies: ["OneBoardKit", "OneBoardCore"],
+    path: "Tests",
+    exclude: testDocumentation
+)
+
+let packageTargets: [Target] = [cryptoBridgeTarget, appExecutableTarget, coreTarget, kitTarget, testsTarget]
+
 let package = Package(
     name: "OneBoard",
-    platforms: [
-        .macOS("15.0")
-    ],
-    dependencies: [
-        .package(url: "https://github.com/6tail/lunar-swift.git", revision: "a7ec0e9b29f84a5d98b09b9ffd31145f17470d56"),
-        .package(url: "https://github.com/groue/GRDB.swift", from: "6.29.0"),
-        .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", from: "2.0.0"),
-        .package(url: "https://github.com/sindresorhus/LaunchAtLogin", from: "4.0.0"),
-    ],
-    targets: [
-        .target(name: "CryptoBridge", path: "CryptoBridge", exclude: ["README.md"], publicHeadersPath: "include",
-                cSettings: [.unsafeFlags(["-I" + opensslRoot + "/include"])],
-                linkerSettings: [.unsafeFlags([opensslRoot + "/lib/libcrypto.a"])]),
-        .executableTarget(
-            name: "OneBoard",
-            dependencies: ["OneBoardKit"],
-            path: ".",
-            exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge"],
-            sources: ["App_minimal"]
-        ),
-        .target(
-            name: "OneBoardCore",
-            path: "Core",
-            exclude: [
-                "README.md",
-                "Database",
-                "Theme",
-                "OneBoardCoreExports.swift",
-                "Localization/README.md",
-                "Extensions/README.md",
-                "Utilities/README.md",
-            ],
-            sources: ["Localization", "Extensions", "Utilities"],
-            linkerSettings: [
-                .linkedFramework("LocalAuthentication"),
-                .linkedFramework("QuickLookThumbnailing"),
-            ]
-        ),
-        .target(
-            name: "OneBoardKit",
-            dependencies: [
-                "OneBoardCore",
-                "CryptoBridge",
-                .product(name: "LunarSwift", package: "lunar-swift"),
-                .product(name: "GRDB", package: "GRDB.swift"),
-                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
-                .product(name: "LaunchAtLogin", package: "LaunchAtLogin"),
-            ],
-            path: ".",
-            // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。
-            exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
-            sources: ["App", "Core", "Modules", "Shared"],
-            linkerSettings: [
-                .linkedFramework("LocalAuthentication"),
-                .linkedFramework("Security"),
-                .linkedFramework("CloudKit"),
-                .linkedFramework("EventKit"),
-                .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("AVFoundation"),
-                .linkedFramework("AVKit"),
-                .linkedFramework("CoreMedia"),
-                .linkedFramework("QuickLookUI"),
-                .linkedFramework("WidgetKit"),
-            ]
-        ),
-        .testTarget(
-            name: "OneBoardTests",
-            dependencies: ["OneBoardKit", "OneBoardCore"],
-            path: "Tests",
-            exclude: testDocumentation
-        )
-    ]
+    platforms: packagePlatforms,
+    dependencies: packageDependencies,
+    targets: packageTargets,
+    swiftLanguageModes: [.v5]
 )

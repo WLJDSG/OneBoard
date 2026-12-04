@@ -3,6 +3,7 @@
 ## 默认规则
 
 - 开工确认 cwd、仓库、分支及已有改动；仅修改请求范围，不覆盖未提交工作，不顺带清理用户数据。
+- 动手改代码前，先排查与当前修改、新增或删除功能有关联性的全部功能与入口（如侧边栏、菜单栏、快捷键、快捷搜索、本地化文案、测试与文档），避免漏掉关联部分。
 - 沿用 SwiftUI/AppKit、SwiftPM、GRDB 和现有命名；UI 遵循 `@MainActor`，数据库沿用异步接口与事务，保留迁移和协议兼容。
 - 生产代码日志统一使用 `AppLogger`（不新增裸 `print()`）；常驻 `Timer` 必须按需启停并设置 `tolerance`，禁止在主线程执行同步文件读取或子进程 `waitUntilExit`，外部子进程优先使用带超时保护的 `ProcessRunner`。
 - SwiftPM 根目录为 `OneBoard/`，正式 Bundle ID 为 `com.oneboard.mac`。主目标 macOS 15，资源仍有 14 声明，不能据此宣称兼容 14。
@@ -72,6 +73,9 @@
 - 代码修改按 [开发流程](docs/开发步骤/README.md#验证代码) 根据影响范围验证，不默认全量测试；发布按 [打包流程](docs/打包与修复流程/README.md)。真实鼠标、窗口、权限及拖放不能只靠构建或单测验收。
 - `swift build` / `swift test` 默认使用降优先级并限核执行（`nice -n 10 ... -j 4`），避免打满 CPU；禁止在多个会话中同时对同一仓库并发执行构建、测试或打包。
 - 代码修改完成并通过验证后，默认直接按打包流程生成并校验 `build/OneBoard.dmg`，交付安装包，无需再次询问是否打包；除非用户明确要求不打包或仅做分析、文档修改。打包失败须说明阻塞原因，不得把旧安装包当作本次产物。校验通过后默认直接退出运行中的 OneBoard、用新镜像覆盖替换 `/Applications/OneBoard.app`（不执行卸载或重置权限）、校验深度签名并重新启动；除非用户明确要求不替换。
+- 安装/更新一律直接把新 app 覆盖到 `/Applications/OneBoard.app`，不把旧 app 移入废纸篓，也不使用 Pearcleaner 等工具的卸载流程做更新。清理工具移入废纸篓后运行中的进程会继续挂在废纸篓副本上，且 `open` 同 bundle id 只会激活旧实例——安装重启后必须用 `lsof -a -p <PID> -d txt` 确认运行进程的可执行文件路径来自 `/Applications`，不能只看 `open`/`pgrep` 成功就当作新版本已生效。
+- 同一 DMG 镜像重复挂载会报「资源忙」：安装前先查 `hdiutil info` 清理本镜像的历史挂载；安装命令不得静默吞掉 `hdiutil attach` 的失败（`>/dev/null 2>&1` + `&&` 链断裂后 codesign 校验的是没被替换的旧 app，INSTALL_OK 会假阳性）。替换后必须对 `/Applications/OneBoard.app/Contents/MacOS/OneBoard` grep 本次改动的特有字符串（如新增界面文案）做内容级验证，`lsof` 路径检查与 `codesign` 通过都不代表新二进制已生效。注意 Swift 会把 ≤15 字节的字符串字面量编码为 small string，二进制里 grep 不到——内容验证要选 ≥16 字节（约 5 个以上汉字）的文案做标记。
+- 用户机器上的清理工具会把 `/Applications/OneBoard.app` 移入废纸篓（目录名带时间戳如 `OneBoard.app 23-57-01-049.app`），运行中的进程会继续挂在废纸篓副本上，且 `open` 同 bundle id 只会激活旧实例而不启动新副本。安装后 lsof 若显示进程 txt 指向 `.Trash` 等非 `/Applications` 路径，必须按 PID `kill -9` 全部实例后重新 `open`，并把 lsof 显示的可执行文件大小与 `/Applications` 二进制比对一致才算完成。
 - `build/` 只交付 `OneBoard.dmg`。缓存保留在 `.build-work/` 及工具默认目录；打包先校验临时镜像，再替换最终包并清理发布临时文件。保持现有开发证书。
 - 每条规则只维护一处：本文件放全局约定，专题文档放功能约束，模块 README 放职责，日志放验证与历史。仅同步受影响文档，不向所有规范重复追加同一段内容。
 - 最终说明改动、验证结果与未完成验收；文档整理不冒充功能修复或重打包。未经请求不提交或推送。
