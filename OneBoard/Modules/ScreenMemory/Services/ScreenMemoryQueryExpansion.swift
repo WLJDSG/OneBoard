@@ -25,7 +25,56 @@ enum ScreenMemoryQueryExpansion {
         "siri": ["apple", "ai"],
         "ollama": ["ai", "大模型", "llm"],
         "cursor": ["ai", "编辑器"],
+        "hashmap": ["哈希表", "散列表", "hashtable"],
+        "hashtable": ["哈希表", "散列表", "hashmap"],
+        "哈希表": ["hashmap", "hashtable", "散列表"],
+        "散列表": ["hashmap", "哈希表"],
+        "threadpool": ["线程池", "threadpoolexecutor"],
+        "线程池": ["threadpool", "threadpoolexecutor"],
+        "jvm": ["虚拟机", "java虚拟机"],
+        "gc": ["垃圾回收", "垃圾收集"],
+        "redis": ["缓存"],
+        "mysql": ["innodb"],
+        "spring": ["ioc", "aop"],
+        "lock": ["锁", "reentrantlock", "synchronized"],
     ]
+
+    /// 跨语言技术主体同义词表（用于检索主体词召回与过滤，避免搜英文词时误杀纯中文技术笔记）。
+    private static let subjectSynonyms: [String: [String]] = [
+        "hashmap": ["哈希表", "散列表", "hashtable"],
+        "hashtable": ["哈希表", "散列表", "hashmap"],
+        "哈希表": ["hashmap", "hashtable", "散列表"],
+        "散列表": ["hashmap", "哈希表"],
+        "threadpool": ["线程池", "threadpoolexecutor"],
+        "线程池": ["threadpool", "threadpoolexecutor"],
+        "jvm": ["虚拟机", "java虚拟机"],
+        "gc": ["垃圾回收", "垃圾收集"],
+        "redis": ["缓存"],
+        "mysql": ["innodb"],
+        "spring": ["ioc", "aop"],
+        "lock": ["锁", "reentrantlock", "synchronized"],
+    ]
+
+    /// 泛化高频词：AI 扩词若仅返回这些无主体修饰的停用词，会严重稀释 OR 召回质量。
+    private static let genericExpansionNoise: Set<String> = [
+        "工作", "方式", "内部", "机制", "介绍", "原理", "使用", "方法", "相关", "问题", "内容", "详情", "过程", "情况",
+    ]
+
+    /// 返回英文/技术主体词对应的跨语言同义词（去重保序，小写化）。
+    static func subjectEquivalents(for tokens: [String]) -> [String] {
+        var seen = Set(tokens.map { $0.lowercased() })
+        var result: [String] = []
+        for token in tokens {
+            guard let equivalents = subjectSynonyms[token.lowercased()] else { continue }
+            for eq in equivalents {
+                let lowered = eq.lowercased()
+                if seen.insert(lowered).inserted {
+                    result.append(lowered)
+                }
+            }
+        }
+        return result
+    }
 
     /// 返回与查询 token 匹配的联想词集合（不含原词）。
     static func associatedTerms(for tokens: [String]) -> Set<String> {
@@ -54,8 +103,10 @@ enum ScreenMemoryQueryExpansion {
             term = term.trimmingCharacters(in: CharacterSet(charactersIn: " .。、·-•\"“”'"))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !term.isEmpty, term.count <= 20 else { continue }
-            guard term.lowercased() != loweredQuery else { continue }
-            guard seen.insert(term.lowercased()).inserted else { continue }
+            let lowered = term.lowercased()
+            guard lowered != loweredQuery else { continue }
+            guard !genericExpansionNoise.contains(lowered) else { continue }
+            guard seen.insert(lowered).inserted else { continue }
             result.append(term)
         }
         return Array(result.prefix(limit))

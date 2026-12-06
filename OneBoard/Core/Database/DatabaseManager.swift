@@ -101,6 +101,9 @@ final class DatabaseManager {
         migrator.registerMigration("v21_screen_memory_knowledge_base") { db in
             try ScreenMemoryStore.migrateV21(db)
         }
+        migrator.registerMigration("v22_screen_memory_file_index") { db in
+            try ScreenMemoryStore.migrateV22(db)
+        }
         try migrator.migrate(pool)
         try secureDatabaseFiles(at: dbPath)
         self.dbWriter = pool
@@ -114,6 +117,8 @@ final class DatabaseManager {
         try writer.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
             try db.execute(sql: "VACUUM")
+            // VACUUM 在 WAL 模式下会把重写页写入 -wal，必须再次截断才能真正释放磁盘空间。
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
         }
         try secureDatabaseFiles(at: dbPath)
         let after = Self.databaseTotalBytes(at: dbPath)

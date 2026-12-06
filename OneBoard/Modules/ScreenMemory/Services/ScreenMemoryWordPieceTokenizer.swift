@@ -85,11 +85,11 @@ struct ScreenMemoryWordPieceTokenizer {
         }
         // 小写化 + NFD 分解去音调符号。
         let lowered = cleaned.lowercased().folding(options: .diacriticInsensitive, locale: nil)
-        // CJK 每字两侧加空格，再按空白切。
+        // CJK 每字及标点符号两侧均加空格，与 HF BasicTokenizer 对齐，消除 (hashmap) / java/util/HashMap 子词错位。
         var spaced = ""
         spaced.reserveCapacity(lowered.count * 2)
         for scalar in lowered.unicodeScalars {
-            if Self.isCJK(scalar.value) {
+            if Self.isCJK(scalar.value) || Self.isPunctuation(scalar) {
                 spaced.append(" ")
                 spaced.unicodeScalars.append(scalar)
                 spaced.append(" ")
@@ -108,6 +108,14 @@ struct ScreenMemoryWordPieceTokenizer {
 
     private static func isCJK(_ value: UInt32) -> Bool {
         cjkRanges.contains { value >= $0.0 && value <= $0.1 }
+    }
+
+    private static func isPunctuation(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if (v >= 33 && v <= 47) || (v >= 58 && v <= 64) || (v >= 91 && v <= 96) || (v >= 123 && v <= 126) {
+            return true
+        }
+        return CharacterSet.punctuationCharacters.contains(scalar)
     }
 
     // MARK: - WordPiece

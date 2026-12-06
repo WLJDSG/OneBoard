@@ -9,8 +9,8 @@ actor ScreenMemorySemanticEmbedder {
     nonisolated static let shared = ScreenMemorySemanticEmbedder()
 
     /// 向量表 modelTag：换模型时旧向量不清库，按 tag 区分。
-    nonisolated static let modelTag = "bge-small-zh-v1.5-f16"
-    nonisolated static let embeddingDim = 512
+    nonisolated static var modelTag: String { LocalEmbeddingModelOption.current.modelTag }
+    nonisolated static var embeddingDim: Int { LocalEmbeddingModelOption.current.embeddingDim }
 
     private enum LoadState {
         case idle
@@ -24,9 +24,16 @@ actor ScreenMemorySemanticEmbedder {
     private var downloadFailedThisSession = false
     private var downloadInFlight = false
 
-    /// 统一存放在 ~/Library/Application Support/OneBoard/Models/bge-small-zh-v1.5（独立于 .app 包，重装自动复用）。
+    /// 统一存放在 ~/Library/Application Support/OneBoard/Models/<folderName>（独立于 .app 包，重装自动复用）。
     nonisolated static var modelDirectoryURL: URL {
-        AppStoragePaths.localModelsDir.appendingPathComponent("bge-small-zh-v1.5", isDirectory: true)
+        LocalEmbeddingModelOption.current.directoryURL
+    }
+
+    func reloadForActiveModelChange() {
+        state = .idle
+        downloadFailedThisSession = false
+        uninstallTask?.cancel()
+        uninstallTask = nil
     }
 
     private nonisolated static var legacyModelDirectoryURL: URL {
@@ -91,6 +98,21 @@ actor ScreenMemorySemanticEmbedder {
         touch()
         let input = tokenizer.encode(text)
         return runInference(model: model, input: input)
+    }
+
+    /// 检索查询专用的嵌入编码：对中文 BGE 模型自动拼接官方检索指令前缀，提升短问句对长段落的区分度。
+    func embedQuery(_ text: String) async -> [Float]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let current = LocalEmbeddingModelOption.current
+        let queryText: String
+        if current.id.contains("bge") && current.id.contains("zh") {
+            let instruction = "为这个句子生成表示以用于检索相关文章："
+            queryText = trimmed.hasPrefix(instruction) ? trimmed : (instruction + trimmed)
+        } else {
+            queryText = trimmed
+        }
+        return await embed(queryText)
     }
 
     /// 批量嵌入（写入路径与空闲回填用）。低电量模式跳过——OCR 队列同样策略。
@@ -207,7 +229,8 @@ actor ScreenMemorySemanticEmbedder {
             var lastError: Error?
             var success = false
             for base in endpoints {
-                let url = URL(string: "\(base)/BAAI/bge-small-zh-v1.5/resolve/main/\(file)")!
+                let repoID = LocalEmbeddingModelOption.current.repoID
+                let url = URL(string: "\(base)/\(repoID)/resolve/main/\(file)")!
                 do {
                     let (tempURL, response) = try await URLSession.shared.download(from: url)
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {

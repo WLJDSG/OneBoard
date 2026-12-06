@@ -7,6 +7,7 @@ struct LocalIntelligenceSettingsView: View {
     @ObservedObject private var idleScheduler = IdleIntelligenceScheduler.shared
     @ObservedObject private var memoryScheduler = ScreenMemoryCaptureScheduler.shared
     @ObservedObject private var modelManager = LocalModelManager.shared
+    @ObservedObject private var backendRouter = IntelligenceBackendRouter.shared
 
     @AppStorage(ScreenMemoryFileIndexer.enabledDefaultsKey) private var fileIndexEnabled = true
     @AppStorage(ScreenMemoryFileIndexer.scopeModeDefaultsKey) private var fileIndexScopeRaw = ScreenMemoryFileIndexScopeMode.fullHome.rawValue
@@ -23,6 +24,9 @@ struct LocalIntelligenceSettingsView: View {
     @State private var networkPathMessageIsError = false
     @State private var customBlacklist: [String] = []
     @State private var showingDownloadConfirm = false
+    @State private var showingBlacklistPicker = false
+    @State private var showingCustomDirPicker = false
+    @State private var showingNetworkDirPicker = false
 
     private func formatBytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: max(0, value), countStyle: .file)
@@ -65,8 +69,14 @@ struct LocalIntelligenceSettingsView: View {
 
             // MARK: - 2. 本地模型
             Section {
-                ForEach(modelManager.descriptors) { desc in
-                    modelStatusRow(desc)
+                hardwareRecommendationBanner
+
+                embeddingModelPickerRow
+
+                inferenceModelPickerRow
+
+                if backendRouter.activeInferenceOption.backend == .ollama {
+                    localRuntimeRow
                 }
 
                 HStack(spacing: 8) {
@@ -157,42 +167,11 @@ struct LocalIntelligenceSettingsView: View {
                             Text(L10n.tr("NAS 目录"))
                                 .font(.system(size: 13, weight: .medium))
                             Spacer()
-                            Button(L10n.tr("输入路径…")) {
-                                showNetworkPathInput.toggle()
-                                networkPathMessage = nil
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                            .controlSize(.small)
                             Button(L10n.tr("+ 添加目录")) {
                                 chooseNetworkDirectories()
                             }
                             .buttonStyle(SettingsActionStyle())
                             .controlSize(.small)
-                        }
-
-                        if showNetworkPathInput {
-                            HStack(spacing: 8) {
-                                TextField(L10n.tr("smb://服务器/共享 或 /Volumes/共享"), text: $networkPathInput)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 12))
-                                    .onSubmit(submitNetworkPathInput)
-                                    .disabled(networkPathChecking)
-                                Button(networkPathChecking ? L10n.tr("校验中…") : L10n.tr("确认添加")) {
-                                    submitNetworkPathInput()
-                                }
-                                .buttonStyle(SettingsActionStyle(prominent: true))
-                                .controlSize(.small)
-                                .disabled(networkPathChecking || networkPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                            if let message = networkPathMessage {
-                                Text(message)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(networkPathMessageIsError ? Color.orange : Color.green)
-                            } else {
-                                Text(L10n.tr("支持 smb:// / nfs:// / webdav:// 链接或已挂载的本地路径，回车即添加"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
                         }
 
                         let unaddedMounted = mountedNASVolumes.filter { vol in
@@ -311,6 +290,7 @@ struct LocalIntelligenceSettingsView: View {
             mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
             refreshNASOnlineStatus()
             loadCustomBlacklist()
+            Task { await backendRouter.refreshLocalServiceStatus() }
         }
         .sheet(isPresented: $showingDownloadConfirm) {
             LocalModelDownloadConfirmSheet(
@@ -324,9 +304,299 @@ struct LocalIntelligenceSettingsView: View {
                 }
             )
         }
+        .sheet(isPresented: $showingBlacklistPicker) {
+            BlacklistAppPickerSheet(selectedBundleIDs: $customBlacklist)
+        }
+        .sheet(isPresented: $showingCustomDirPicker) {
+            DirectoryBrowserSheet(
+                title: L10n.tr("选择本机扫描目录"),
+                initiallySelectedPaths: Set(customDirectories.map { $0.standardizedFileURL.path })
+            ) { urls in
+                var dirs = ScreenMemoryFileIndexer.customDirectories
+                for url in urls where !dirs.contains(url) {
+                    dirs.append(url)
+                }
+                ScreenMemoryFileIndexer.customDirectories = dirs
+                customDirectories = dirs
+                Task.detached(priority: .utility) {
+                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+                }
+            }
+        }
+        .sheet(isPresented: $showingNetworkDirPicker) {
+            DirectoryBrowserSheet(
+                title: L10n.tr("选择 NAS / 网络目录"),
+                initialDirectory: URL(fileURLWithPath: "/Volumes", isDirectory: true),
+                initiallySelectedPaths: Set(networkDirectories.map { $0.standardizedFileURL.path }),
+                showLocalQuickLocations: false
+            ) { urls in
+                var dirs = ScreenMemoryFileIndexer.networkDirectories
+                for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
+                    dirs.append(url)
+                }
+                ScreenMemoryFileIndexer.networkDirectories = dirs
+                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+                mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+                refreshNASOnlineStatus()
+                Task.detached(priority: .utility) {
+                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+                }
+            }
+        }
     }
 
     // MARK: - 模型状态行
+
+    private var hardwareRecommendationBanner: some View {
+        let profile = backendRouter.hardwareProfile
+        let recommended = modelManager.recommendedInferenceModel(for: profile)
+        let archLabel = profile.isAppleSilicon ? "Apple Silicon" : "Intel Mac"
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.format("%@ · %@ GB 内存", archLabel, String(profile.physicalMemoryGB)))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(L10n.format("推荐模型：%@（%@）", recommended.displayName, L10n.tr(recommended.backend.displayName)))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if backendRouter.selectedInferenceModelID != recommended.id {
+                Button(L10n.tr("切换到推荐")) {
+                    backendRouter.selectInferenceModel(recommended)
+                }
+                .buttonStyle(SettingsActionStyle())
+                .controlSize(.small)
+            } else {
+                Text(L10n.tr("已匹配推荐"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SettingsPalette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
+            }
+        }
+        .padding(10)
+        .background(SettingsPalette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var embeddingModelPickerRow: some View {
+        let active = modelManager.activeEmbeddingOption
+        let state = modelManager.embeddingOptionStates[active.id] ?? .notInstalled
+        let options = modelManager.embeddingCatalog.map { option in
+            let installed = (modelManager.embeddingOptionStates[option.id]?.isInstalled == true)
+            let tag = option.id == "bge-small-zh-v1.5" ? L10n.tr("推荐") : (installed ? L10n.tr("已下载") : L10n.tr(option.estimatedSizeLabel))
+            return SettingsPickerOption(option.id, "\(option.displayName)（\(tag)）")
+        }
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("语义嵌入模型"))
+                    .font(.system(size: 13, weight: .medium))
+                Text(L10n.tr(active.summary))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            SettingsDropdownPicker(
+                title: "",
+                selection: $modelManager.selectedEmbeddingModelID,
+                options: options,
+                width: 230
+            )
+            .fixedSize()
+
+            switch state {
+            case .installed(let bytes):
+                Text(L10n.format("已就绪 · %@", formatBytes(bytes)))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.green)
+                    .fixedSize()
+            case .downloading(let progress):
+                HStack(spacing: 6) {
+                    ProgressView(value: progress).frame(width: 48)
+                    Button(L10n.tr("取消")) {
+                        modelManager.cancelEmbeddingDownload(active.id)
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                }
+            case .failed:
+                Button(L10n.tr("重试")) {
+                    modelManager.downloadEmbeddingOption(active)
+                }
+                .buttonStyle(SettingsActionStyle())
+                .controlSize(.small)
+            case .notInstalled:
+                Button(L10n.tr("下载")) {
+                    modelManager.downloadEmbeddingOption(active)
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var inferenceModelPickerRow: some View {
+        let active = backendRouter.activeInferenceOption
+        let recommendedID = modelManager.recommendedInferenceModel(for: backendRouter.hardwareProfile).id
+        let mlxState = modelManager.optionStates[active.id] ?? .notInstalled
+        let options = modelManager.inferenceCatalog.map { option in
+            let suffix = option.id == recommendedID
+                ? "\(L10n.tr(option.backend.displayName)) · \(L10n.tr("推荐"))"
+                : L10n.tr(option.backend.displayName)
+            return SettingsPickerOption(option.id, "\(option.displayName)（\(suffix)）")
+        }
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("推理生成模型"))
+                    .font(.system(size: 13, weight: .medium))
+                Text(L10n.tr(active.summary))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            SettingsDropdownPicker(
+                title: "",
+                selection: Binding(
+                    get: { backendRouter.selectedInferenceModelID },
+                    set: { nextID in
+                        if let option = modelManager.inferenceOption(for: nextID) {
+                            backendRouter.selectInferenceModel(option)
+                        }
+                    }
+                ),
+                options: options,
+                width: 230
+            )
+            .fixedSize()
+
+            if active.backend == .mlx {
+                switch mlxState {
+                case .installed(let bytes):
+                    Text(L10n.format("使用中 · %@", formatBytes(bytes)))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.green)
+                        .fixedSize()
+                case .downloading(let progress):
+                    HStack(spacing: 6) {
+                        ProgressView(value: progress).frame(width: 48)
+                        Button(L10n.tr("取消")) {
+                            modelManager.cancelOptionDownload(active.id)
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                case .failed:
+                    Button(L10n.tr("重试")) {
+                        modelManager.downloadAndActivateMLXOption(active)
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                case .notInstalled:
+                    Button(L10n.tr("下载")) {
+                        modelManager.downloadAndActivateMLXOption(active)
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .controlSize(.small)
+                }
+            } else {
+                Text(L10n.tr("已选中"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var localRuntimeRow: some View {
+        let runtimeInstalled = backendRouter.isLocalRuntimeInstalled
+        let modelReady = backendRouter.isLocalModelReady
+        let allReady = runtimeInstalled && modelReady
+        return HStack(spacing: 9) {
+            Circle()
+                .fill(allReady ? Color.green : SettingsPalette.accent.opacity(0.6))
+                .frame(width: 7, height: 7)
+            Text(L10n.tr("本地推理引擎"))
+                .font(.system(size: 13, weight: .medium))
+            Spacer(minLength: 8)
+            if !runtimeInstalled {
+                switch backendRouter.runtimeInstallState {
+                case .installed:
+                    Text(L10n.tr("已就绪"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.green)
+                case .downloading(let progress):
+                    HStack(spacing: 6) {
+                        ProgressView(value: progress)
+                            .frame(width: 64)
+                        Button(L10n.tr("取消")) {
+                            backendRouter.cancelRuntimeInstall()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                case .failed(let message):
+                    HStack(spacing: 6) {
+                        Text(message)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                        Button(L10n.tr("下载引擎")) {
+                            backendRouter.installLocalRuntime()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                case .notInstalled:
+                    Button(L10n.tr("下载引擎")) {
+                        backendRouter.installLocalRuntime()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                }
+            } else if modelReady {
+                Text(L10n.tr("已就绪"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.green)
+            } else {
+                switch backendRouter.modelPullState {
+                case .downloading:
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(L10n.tr("正在拉取模型…"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Button(L10n.tr("取消")) {
+                            backendRouter.cancelModelPull()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                case .failed(let message):
+                    HStack(spacing: 6) {
+                        Text(message)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                        Button(L10n.tr("拉取推理模型")) {
+                            backendRouter.pullLocalModel()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                default:
+                    Button(L10n.tr("拉取推理模型")) {
+                        backendRouter.pullLocalModel()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
 
     private func modelStatusRow(_ desc: LocalMLXModelDescriptor) -> some View {
         let state = modelManager.states[desc.kind] ?? .notInstalled
@@ -371,40 +641,11 @@ struct LocalIntelligenceSettingsView: View {
     }
 
     private func chooseCustomScanDirectories() {
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            var dirs = ScreenMemoryFileIndexer.customDirectories
-            for url in panel.urls where !dirs.contains(url) {
-                dirs.append(url)
-            }
-            ScreenMemoryFileIndexer.customDirectories = dirs
-            customDirectories = dirs
-        }
+        showingCustomDirPicker = true
     }
 
     private func chooseNetworkDirectories() {
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        // 不把面板根目录指向 /Volumes：里面可能有 Time Machine 备份卷与
-        // 离线 SMB/NAS 卷，面板逐卷探测元数据会长时间阻塞模态会话。
-        // 挂载卷用上方「已发现挂载卷」一键添加，其他路径在面板内手动导航。
-        if panel.runModal() == .OK {
-            var dirs = ScreenMemoryFileIndexer.networkDirectories
-            for url in panel.urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
-                dirs.append(url)
-            }
-            ScreenMemoryFileIndexer.networkDirectories = dirs
-            networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-            mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
-            refreshNASOnlineStatus()
-        }
+        showingNetworkDirPicker = true
     }
 
     /// 后台探测 NAS 目录在线状态，避免在视图渲染路径上做网络路径 stat。
@@ -455,6 +696,9 @@ struct LocalIntelligenceSettingsView: View {
             networkDirectories = ScreenMemoryFileIndexer.networkDirectories
         }
         refreshNASOnlineStatus()
+        Task.detached(priority: .utility) {
+            _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: [url], limit: 64)
+        }
     }
 
     private func removeNetworkDirectory(_ url: URL) {
@@ -471,24 +715,7 @@ struct LocalIntelligenceSettingsView: View {
     }
 
     private func chooseBlacklistApp() {
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.allowedContentTypes = [.application]
-        if panel.runModal() == .OK {
-            var set = Set(customBlacklist)
-            for url in panel.urls {
-                if let bundleID = Bundle(url: url)?.bundleIdentifier, !bundleID.isEmpty {
-                    set.insert(bundleID)
-                }
-            }
-            let updated = Array(set).sorted()
-            customBlacklist = updated
-            UserDefaults.standard.set(updated, forKey: ScreenMemoryCaptureScheduler.blacklistDefaultsKey)
-        }
+        showingBlacklistPicker = true
     }
 
     private func removeBlacklistBundleID(_ bundleID: String) {

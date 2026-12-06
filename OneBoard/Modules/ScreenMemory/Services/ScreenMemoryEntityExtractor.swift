@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// 实体抽取与存储模型：把窗口标题、URL/路径里的强信号抽成结构化实体行，
@@ -80,11 +81,11 @@ enum ScreenMemoryEntityExtractor {
         if !title.isEmpty, !isGenericTitle(title) {
             let isChatApp = isChatApp(appName: appName, bundleID: appBundleID, title: title)
             if isChatApp {
-                // 聊天/邮件窗口标题 = 联系人（可能带邮箱、群名后缀）。
-                for candidate in personCandidates(fromChatTitle: title) {
+                // 聊天/邮件窗口标题 = 联系人（可能带邮箱、群名后缀），过滤掉软件名本身与通用界面词。
+                for candidate in personCandidates(fromChatTitle: title) where !isLikelyNonPersonName(candidate, appName: appName) {
                     append(.person, candidate)
                 }
-            } else if let name = personNameFromSeparatedTitle(title) {
+            } else if let name = personNameFromSeparatedTitle(title), !isLikelyNonPersonName(name, appName: appName) {
                 // 「朋友 - 吴林鑫」「吴林鑫 · 项目群」式分隔标题，分隔符左侧短人名。
                 append(.person, name)
             }
@@ -166,8 +167,13 @@ enum ScreenMemoryEntityExtractor {
     private static func looksLikePersonName(_ part: String) -> Bool {
         let lower = part.lowercased()
         let stopWords: Set<String> = [
-            "wechat", "qq", "safari", "chrome", "files", "finder", "notes", "notes", "mail",
-            "preview", "terminal", "word", "excel", "powerpoint", "keynote", "pdf",
+            "wechat", "微信", "企业微信", "qq", "飞书", "feishu", "lark", "钉钉", "dingtalk",
+            "slack", "discord", "telegram", "messages", "信息", "outlook", "safari", "chrome",
+            "files", "finder", "notes", "mail", "邮件", "preview", "terminal", "word", "excel",
+            "powerpoint", "keynote", "pdf", "gemini", "chatgpt", "claude", "copilot",
+            "antigravity", "workbuddy", "cursor", "oneboard", "ollama", "deepseek", "qwen",
+            "perplexity", "grok", "poe", "kimi", "doubao", "豆包", "google", "github",
+            "文件传输助手", "订阅号", "服务号", "公众号", "聊天", "群聊", "朋友圈", "通讯录", "搜索", "设置", "工作台",
         ]
         if stopWords.contains(lower) { return false }
         if part.range(of: #"\.(com|cn|net|org|io|pdf|xlsx|docx|md|txt)$"#, options: [.regularExpression, .caseInsensitive]) != nil {
@@ -175,5 +181,61 @@ enum ScreenMemoryEntityExtractor {
         }
         if part.range(of: #"[\u4e00-\u9fa5]{2,}"#, options: .regularExpression) != nil { return true }
         return part.range(of: #"^[A-Z][A-Za-z0-9\s]{1,11}$"#, options: .regularExpression) != nil
+    }
+
+    private static let cachedSystemAndInstalledAppNames: Set<String> = {
+        var names: Set<String> = []
+        let fm = FileManager.default
+        let appDirs = [
+            "/Applications",
+            "/System/Applications",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,
+        ]
+        for dir in appDirs {
+            guard let items = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for item in items where item.hasSuffix(".app") {
+                let raw = String(item.dropLast(4)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !raw.isEmpty { names.insert(raw) }
+                let url = URL(fileURLWithPath: dir).appendingPathComponent(item)
+                if let bundle = Bundle(url: url) {
+                    if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
+                        let clean = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if !clean.isEmpty { names.insert(clean) }
+                    }
+                    if let bundleName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String {
+                        let clean = bundleName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if !clean.isEmpty { names.insert(clean) }
+                    }
+                }
+            }
+        }
+        return names
+    }()
+
+    /// 动态过滤本机已安装/运行中的应用名与通用聊天界面词，避免把「微信」「Gemini」等软件名当作真人联系人。
+    static func isLikelyNonPersonName(_ raw: String, appName: String = "") -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let lower = trimmed.lowercased()
+        let appLower = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !appLower.isEmpty && lower == appLower { return true }
+        if cachedSystemAndInstalledAppNames.contains(lower) { return true }
+        for running in NSWorkspace.shared.runningApplications {
+            if let rName = running.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !rName.isEmpty, rName == lower {
+                return true
+            }
+        }
+        let nonPersons: Set<String> = [
+            "微信", "wechat", "企业微信", "wecom", "qq", "tim", "飞书", "feishu", "lark",
+            "钉钉", "dingtalk", "slack", "discord", "telegram", "whatsapp", "line",
+            "邮件", "mail", "outlook", "messages", "信息", "facetime",
+            "gemini", "chatgpt", "claude", "copilot", "antigravity", "workbuddy",
+            "cursor", "oneboard", "ollama", "deepseek", "qwen", "perplexity",
+            "grok", "poe", "kimi", "doubao", "豆包", "google", "github", "finder", "safari", "chrome",
+            "文件传输助手", "订阅号", "服务号", "公众号", "聊天", "群聊", "朋友圈", "通讯录",
+            "搜索", "设置", "主页", "工作台", "新建标签页", "无标题", "untitled",
+        ]
+        return nonPersons.contains(lower)
     }
 }

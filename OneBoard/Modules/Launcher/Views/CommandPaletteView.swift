@@ -59,7 +59,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(FeaturePalette.accent)
 
             TextField(
-                L10n.tr("搜索应用、文件（f ）、工具、剪贴板，或输入 问：/ 知识库 / todo…"),
+                L10n.tr("搜索应用、文件（f ）、工具，或输入 问：/ 知识库 / todo…"),
                 text: $viewModel.query
             )
             .textFieldStyle(.plain)
@@ -160,12 +160,19 @@ struct CommandPaletteView: View {
         let selected = viewModel.selectedItem
         let isFile = selected?.kind == .file
         let isMemory = selected?.kind == .screenMemory
+        let isRecallAsk = selected?.id == "screenMemory.askInline" || selected?.id == "screenMemory.showAll"
         let hasFileURL = selected?.fileURL != nil && !isMemory
         let canPreview = viewModel.selectedPreviewURL != nil
+        let enterLabel: String = {
+            if isFile { return L10n.tr("打开") }
+            if isRecallAsk { return L10n.tr("直接提问") }
+            if isMemory { return L10n.tr("打开该画面") }
+            return L10n.tr("执行 / 复制 / 粘贴")
+        }()
 
         return HStack(spacing: 14) {
             hintTag("↑↓", label: L10n.tr("选择"))
-            hintTag("⏎", label: isFile ? L10n.tr("打开") : (isMemory ? L10n.tr("打开该画面") : L10n.tr("执行 / 复制 / 粘贴")))
+            hintTag("⏎", label: enterLabel)
             if hasFileURL {
                 hintTag("⌘⏎", label: L10n.tr("在 Finder 中显示"))
             }

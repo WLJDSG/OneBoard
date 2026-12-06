@@ -106,7 +106,7 @@ final class TopAcrylicClipboardWindowManager {
     func prewarm() {
         Task {
             await viewModel.loadEntries()
-            let imageEntries = viewModel.entries.filter(\.isImage).prefix(10)
+            let imageEntries = viewModel.entries.filter(\.isImage).prefix(20)
             for entry in imageEntries {
                 if TopClipboardImageCache.shared.image(for: entry.id) != nil { continue }
                 let rawData = entry.data
@@ -148,6 +148,7 @@ final class TopAcrylicClipboardWindowManager {
         )
         panel.setFrame(frame, display: false)
 
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(nil)
@@ -940,8 +941,8 @@ private struct RopeClipboardNode: View {
         .frame(width: 216, height: 142)
         .clipped()
         .background(
-            AcrylicVisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.46))
+            Color(nsColor: .windowBackgroundColor).opacity(0.62)
+                .background(.ultraThinMaterial)
         )
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(
@@ -951,7 +952,8 @@ private struct RopeClipboardNode: View {
                     lineWidth: isSelected ? 1.6 : 0.85
                 )
         )
-        .shadow(color: .black.opacity(isSelected || hovered ? 0.24 : 0.14), radius: isSelected || hovered ? 14 : 9, y: 4)
+        .compositingGroup()
+        .shadow(color: .black.opacity(isSelected || hovered ? 0.20 : 0.12), radius: isSelected || hovered ? 9 : 5, y: 3)
     }
 }
 

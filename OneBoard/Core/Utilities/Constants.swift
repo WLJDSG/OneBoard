@@ -128,12 +128,14 @@ public enum Constants {
         public static let hotkeyShowFileShelf = "OneBoardHotkeyShowFileShelf"
         public static let configurationDidSync = "OneBoardConfigurationDidSync"
         public static let privateConfigurationDidChange = "OneBoardPrivateConfigurationDidChange"
+        public static let willActivateAuxiliaryWindow = "OneBoardWillActivateAuxiliaryWindow"
     }
 }
 
 public extension Notification.Name {
     static let oneBoardConfigurationDidSync = Notification.Name(Constants.NotificationNames.configurationDidSync)
     static let oneBoardPrivateConfigurationDidChange = Notification.Name(Constants.NotificationNames.privateConfigurationDidChange)
+    static let oneBoardWillActivateAuxiliaryWindow = Notification.Name(Constants.NotificationNames.willActivateAuxiliaryWindow)
 }
 
 /// OneBoard 本机数据与缓存路径单一注册表（按 macOS 规范分为持久层、缓存层与扩展共享层）。
@@ -176,6 +178,11 @@ public enum AppStoragePaths {
     /// 本地 AI 模型持久目录（独立于 .app 包，覆盖/重装自动复用）：`~/Library/Application Support/OneBoard/Models`
     public static var localModelsDir: URL {
         applicationSupportRoot.appendingPathComponent("Models", isDirectory: true)
+    }
+
+    /// 本地推理引擎与运行目录（独立于 /Applications，全部自包含在 OneBoard 数据目录）：`~/Library/Application Support/OneBoard/LocalIntelligence`
+    public static var localIntelligenceRuntimeDir: URL {
+        applicationSupportRoot.appendingPathComponent("LocalIntelligence", isDirectory: true)
     }
 
     /// 可清理缓存层根目录：`~/Library/Caches/OneBoard`

@@ -237,9 +237,7 @@ final class CommandPaletteViewModel: ObservableObject {
     }
 
     private nonisolated static func searchScreenMemory(query: String, extraTerms: [String] = []) async -> [ScreenMemorySearchHit] {
-        await Task.detached(priority: .utility) {
-            (try? ScreenMemoryStore.shared.search(query: query, extraExpandedTerms: extraTerms, limit: 6)) ?? []
-        }.value
+        (try? await ScreenMemoryStore.shared.searchAsync(query: query, extraExpandedTerms: extraTerms, limit: 6)) ?? []
     }
 
     /// 用本地/已配置的 AI 对查询做联想扩展（同义、品牌、产品、界面文字）；失败或超时返回 nil 走纯规则。
@@ -262,11 +260,22 @@ final class CommandPaletteViewModel: ObservableObject {
         }
     }
 
-    /// 快速探测本地推理服务是否在线（0.6s 超时），避免 sidecar 未启动时每次查询等 8 秒。
+    /// 快速探测本地推理服务是否在线（优先检查 MLX 本地模型，再按 0.6s 超时探测 Ollama）。
     private nonisolated static func isLocalModelAvailable() async -> Bool {
-        let mode = await MainActor.run { IntelligenceBackendRouter.shared.mode }
+        let (mode, activeOption, port) = await MainActor.run {
+            (
+                IntelligenceBackendRouter.shared.mode,
+                IntelligenceBackendRouter.shared.activeInferenceOption,
+                IntelligenceBackendRouter.shared.localPort
+            )
+        }
         guard mode != .cloudAI else { return true }
-        let port = await MainActor.run { IntelligenceBackendRouter.shared.localPort }
+        if activeOption.backend == .mlx {
+            let installed = await MainActor.run {
+                LocalModelManager.shared.optionStates[activeOption.id]?.isInstalled == true
+            }
+            if installed { return true }
+        }
         guard let url = URL(string: "http://127.0.0.1:\(port)/api/tags") else { return false }
         var request = URLRequest(url: url)
         request.timeoutInterval = 0.6

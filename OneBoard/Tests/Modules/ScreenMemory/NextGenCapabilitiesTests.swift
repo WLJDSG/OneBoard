@@ -163,6 +163,9 @@ final class NextGenCapabilitiesTests: XCTestCase {
         let expression = ScreenMemoryTextIndex.ftsExpression(for: tokens)
         XCTAssertNotNil(expression)
         XCTAssertTrue(expression!.contains("\"siri\""))
+
+        let questionTokens = ScreenMemoryTextIndex.tokens(for: "wine怎么用")
+        XCTAssertEqual(questionTokens, ["wine"])
     }
 
     func testQueryParserKeepsChineseKeywords() {

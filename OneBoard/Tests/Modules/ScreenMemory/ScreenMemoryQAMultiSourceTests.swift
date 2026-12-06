@@ -20,6 +20,7 @@ final class ScreenMemoryQAMultiSourceTests: XCTestCase {
             try ScreenMemoryStore.migrateV19(db)
             try ScreenMemoryStore.migrateV20(db)
             try ScreenMemoryStore.migrateV21(db)
+            try ScreenMemoryStore.migrateV22(db)
         }
         store = ScreenMemoryStore(dbProvider: { queue })
     }
@@ -529,5 +530,253 @@ final class ScreenMemoryQAMultiSourceTests: XCTestCase {
         XCTAssertTrue(ScreenMemoryFileIndexer.isExcludedPath("/Users/demo/Documents/hexhub-recovery-key-2026.txt"))
         XCTAssertTrue(ScreenMemoryFileIndexer.isExcludedPath("/Users/demo/Documents/wallet-mnemonic.md"))
         XCTAssertFalse(ScreenMemoryFileIndexer.isExcludedPath("/Users/demo/Documents/api-security-guide.md"))
+    }
+
+    func testFileEvidenceFullChunkAndBareTitleDetection() {
+        let longBody = String(repeating: "前置说明内容。", count: 100) + "\n5.安装 Wine：brew install --cask wine-stable\n7.运行程序：wine app.exe"
+        let fileFrame = ScreenMemoryFrameRecord(
+            id: "file-wine-1", capturedAt: Date().timeIntervalSince1970, sessionId: nil,
+            appBundleID: "", appName: "文件", windowTitle: "如何安装和使用 wine.txt（片段 1/2）",
+            urlOrPath: "/Users/demo/如何安装和使用 wine.txt", imageRelPath: "", dominantColors: "",
+            ocrText: longBody, ocrStatus: 1, embedding: nil, isEncrypted: 0,
+            inputText: nil, captureIntent: 0, displayID: 0, sourceType: 1
+        )
+        let hit = ScreenMemorySearchHit(
+            frame: fileFrame, sessionSummary: nil, expandedTags: nil,
+            score: 4.5, matchReason: "文字命中", matchedSnippet: nil, matchSource: nil, groupedCount: 0
+        )
+
+        let context = ScreenMemoryQAComposer.composeEvidenceContext(hits: [hit], entities: [])
+        XCTAssertTrue(context.contains("brew install --cask wine-stable"))
+        XCTAssertTrue(context.contains("wine app.exe"))
+
+        XCTAssertTrue(ScreenMemoryQAComposer.looksLikeBareTitleOnly("如何安装和使用 wine.txt\n来源：2025年2月9日 文件 - 如何安装和使用 wine.txt", hits: [hit]))
+        XCTAssertTrue(ScreenMemoryQAComposer.looksLikeBareTitleOnly("如何安装和使用 wine", hits: [hit]))
+        XCTAssertFalse(ScreenMemoryQAComposer.looksLikeBareTitleOnly("使用 brew install --cask wine-stable 安装后，通过 wine app.exe 运行程序。\n来源：如何安装和使用 wine.txt", hits: [hit]))
+
+        // 兜底摘要应优先本地文件并剔除同查询画面噪音，且跳过续接分块首行残片
+        let screenNoise = ScreenMemoryFrameRecord(
+            id: "scr-noise", capturedAt: Date().timeIntervalSince1970, sessionId: "s-1",
+            appBundleID: "com.antigravity", appName: "Antigravity", windowTitle: "对话",
+            urlOrPath: nil, imageRelPath: "a.heic", dominantColors: "",
+            ocrText: "回想窗口搜索 wine 怎么使用", ocrStatus: 1, embedding: nil, isEncrypted: 0,
+            inputText: nil, captureIntent: 0, displayID: 0, sourceType: 0
+        )
+        let chunk2 = ScreenMemoryFrameRecord(
+            id: "file-wine-1#1", capturedAt: Date().timeIntervalSince1970, sessionId: nil,
+            appBundleID: "", appName: "文件", windowTitle: "如何安装和使用 wine.txt（片段 2/2）",
+            urlOrPath: "/Users/demo/如何安装和使用 wine.txt", imageRelPath: "", dominantColors: "",
+            ocrText: "ork 4.8\n11.wine安装的软件在哪里：~/.wine/drive_c/", ocrStatus: 1, embedding: nil, isEncrypted: 0,
+            inputText: nil, captureIntent: 0, displayID: 0, sourceType: 1
+        )
+        let fallback = ScreenMemoryQAComposer.deterministicEvidenceFallbackAnswer(
+            question: "wine怎么使用",
+            hits: [
+                ScreenMemorySearchHit(frame: screenNoise, sessionSummary: nil, expandedTags: nil, score: 5.0, matchReason: "文字命中", matchedSnippet: nil, matchSource: nil, groupedCount: 0),
+                hit,
+                ScreenMemorySearchHit(frame: chunk2, sessionSummary: nil, expandedTags: nil, score: 3.5, matchReason: "文字命中", matchedSnippet: nil, matchSource: nil, groupedCount: 0),
+            ],
+            facts: [],
+            unavailableReason: nil
+        )
+        XCTAssertFalse(fallback.contains("Antigravity"))
+        XCTAssertFalse(fallback.contains("ork 4.8"))
+        XCTAssertTrue(fallback.contains("11.wine安装的软件在哪里"))
+    }
+
+    func testSearchRelevantFactsIgnoresGenericQuestionStopwords() throws {
+        _ = try store.upsertFact(category: .project, subject: "api-security-guide.md（片段 1/16）", fact: "API 传输安全模块使用指南")
+        _ = try store.upsertFact(category: .project, subject: "wine-notes.txt", fact: "使用 winecfg 配置 Windows 版本")
+
+        let matched = try store.searchRelevantFacts(query: "wine怎么使用", limit: 6)
+        XCTAssertTrue(matched.contains { $0.subject.contains("wine-notes") })
+        XCTAssertFalse(matched.contains { $0.subject.contains("api-security-guide") })
+    }
+
+    func testExactCorePhraseBeatsPartialMatchAndRecency() throws {
+        let now = Date().timeIntervalSince1970
+        let physics = ScreenMemoryFrameRecord(
+            id: "file-physics", capturedAt: now - 36_000, sessionId: nil,
+            appBundleID: "", appName: "文件", windowTitle: "物理常数与航天笔记.md",
+            urlOrPath: "/Users/demo/物理常数与航天笔记.md", imageRelPath: "", dominantColors: "",
+            ocrText: "- 地球第一宇宙速度（环绕速度）：7.9 km/s（物体紧贴地球表面做圆周运动所需的最小速度）",
+            ocrStatus: 1, embedding: nil, isEncrypted: 0, inputText: nil, captureIntent: 0, displayID: 0, sourceType: 1
+        )
+        let readme = ScreenMemoryFrameRecord(
+            id: "file-readme", capturedAt: now - 36_000, sessionId: nil,
+            appBundleID: "", appName: "文件", windowTitle: "README.md",
+            urlOrPath: "/Users/demo/README.md", imageRelPath: "", dominantColors: "",
+            ocrText: "- 物理常数与航天笔记.md — 地球第一/二/三宇宙速度（7.9 / 11.2 / 16.7 km/s）",
+            ocrStatus: 1, embedding: nil, isEncrypted: 0, inputText: nil, captureIntent: 0, displayID: 0, sourceType: 1
+        )
+        let partialRecent = ScreenMemoryFrameRecord(
+            id: "file-partial-recent", capturedAt: now - 60, sessionId: nil,
+            appBundleID: "", appName: "文件", windowTitle: "合成第一集.py",
+            urlOrPath: "/Users/demo/合成第一集.py", imageRelPath: "", dominantColors: "",
+            ocrText: "直接完成第一集合成输出",
+            ocrStatus: 1, embedding: nil, isEncrypted: 0, inputText: nil, captureIntent: 0, displayID: 0, sourceType: 1
+        )
+        try store.saveFrame(physics)
+        try store.saveFrame(readme)
+        try store.saveFrame(partialRecent)
+
+        let hits = try store.search(query: "第一宇宙速度是多少", limit: 5)
+        XCTAssertEqual(hits.first?.frame.id, "file-physics")
+    }
+
+    func testFollowUpRewritePreservesSubjectTokenAndFiltersUnrelatedNoise() throws {
+        let rewritten = ScreenMemoryQAComposer.rewriteFollowUpQuery(
+            followUp: "那他是怎么通过哈希索引到数据的呢？相同的元素会变成一个列表，那是不是变成列表要从头到尾扫描了？",
+            previousQuestion: "hashmap的原理是什么",
+            previousAnswer: "HashMap 通过哈希函数映射到数组位置。\n来源：Java集合笔记.md"
+        )
+        XCTAssertTrue(rewritten.lowercased().contains("hashmap"))
+
+        try frame(
+            id: "doc-hashmap",
+            hoursAgo: 10,
+            appName: "文件",
+            windowTitle: "Java集合笔记.md",
+            ocrText: "HashMap 通过 hash(key) & (n - 1) 定位数组桶，冲突元素组成链表，长度>=8转红黑树。",
+            urlOrPath: "/Users/demo/Java集合笔记.md",
+            sourceType: 1
+        )
+        try frame(
+            id: "doc-vue-noise",
+            hoursAgo: 1,
+            appName: "文件",
+            windowTitle: "day02-JavaScript-Vue.md",
+            ocrText: "var 变量名 = new Array(元素列表);",
+            urlOrPath: "/Users/demo/day02-JavaScript-Vue.md",
+            sourceType: 1
+        )
+        let hits = try store.search(query: rewritten, limit: 5)
+        XCTAssertEqual(hits.first?.frame.id, "doc-hashmap")
+        XCTAssertFalse(hits.contains { $0.frame.id == "doc-vue-noise" })
+    }
+
+    func testValidateAnswerSupportsMultiLineMarkdownAndLastSourceLine() {
+        let multiLine = """
+        HashMap 先计算哈希定位数组桶，冲突后链表会顺序扫描，超长转红黑树：
+        - **桶定位**：`hash(key) & (n - 1)` 直接映射到数组下标。
+        - **链表扫描**：同桶元素顺序比对（`O(n)`），长度 >= 8 转红黑树（`O(log n)`）。
+        来源：Java集合笔记.md，面试高频基础整理.md
+        """
+        let validation = ScreenMemoryQAComposer.validateAnswer(multiLine)
+        XCTAssertFalse(validation.notFound)
+        XCTAssertFalse(validation.onlySources)
+        XCTAssertTrue(validation.conclusion.contains("桶定位"))
+        XCTAssertEqual(validation.sources, ["Java集合笔记.md", "面试高频基础整理.md"])
+    }
+
+    func testValidateAnswerExtractsOnlySourceLineWhenGeneralKnowledgeFollows() {
+        let raw = """
+        - **重点**：数值类型、字符串类型和日期时间类型。
+        来源：数据库-MySQL-01.md (片段 12/16)
+
+        **通用知识参考（非本机记录）**
+        MySQL 中的数据类型主要分为三类：数值类型、字符串类型和日期时间类型。数值类型包括整数（如 int）和浮点数（如 float、double）。
+        """
+        let validation = ScreenMemoryQAComposer.validateAnswer(raw)
+        XCTAssertFalse(validation.notFound)
+        XCTAssertFalse(validation.onlySources)
+        XCTAssertEqual(validation.sources, ["数据库-MySQL-01.md (片段 12/16)"])
+        XCTAssertTrue(validation.conclusion.contains("数值类型、字符串类型和日期时间类型"))
+        XCTAssertTrue(validation.conclusion.contains("通用知识参考（非本机记录）"))
+        XCTAssertTrue(validation.conclusion.contains("float、double"))
+    }
+
+    func testListIndexedFilesReturnsCountAndFirstChunkSnippetWithV22Index() throws {
+        try frame(
+            id: "file-a#0",
+            hoursAgo: 2,
+            appName: "文件",
+            windowTitle: "notes.md（片段 1/2）",
+            ocrText: "第一段核心内容：HashMap 源码解析",
+            urlOrPath: "/Users/demo/notes.md",
+            sourceType: 1
+        )
+        try frame(
+            id: "file-a#1",
+            hoursAgo: 2,
+            appName: "文件",
+            windowTitle: "notes.md（片段 2/2）",
+            ocrText: "第二段续接内容",
+            urlOrPath: "/Users/demo/notes.md",
+            sourceType: 1
+        )
+        let summary = try store.indexedFilesSummary()
+        XCTAssertEqual(summary.totalFiles, 1)
+        XCTAssertEqual(summary.totalChunks, 2)
+
+        let items = try store.listIndexedFiles(limit: 20)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.chunkCount, 2)
+        XCTAssertTrue(items.first?.snippet.contains("HashMap") ?? false)
+    }
+
+    func testClipboardSelfEchoAndUIOCRFiltering() {
+        XCTAssertTrue(ScreenMemoryClipboardBridge.isOwnScreenMemoryUIOCR("回想 隐私清理 问一句 已直接为你提取最相关的本地文档"))
+        XCTAssertFalse(ScreenMemoryClipboardBridge.isOwnScreenMemoryUIOCR("HashMap 底层通过数组和链表实现哈希冲突处理"))
+    }
+
+    func testFileIndexerNoiseExclusionAndPDFTOCLeaderCleaning() {
+        XCTAssertTrue(ScreenMemoryFileIndexer.shouldExcludeFile(url: URL(fileURLWithPath: "/Users/demo/project/echarts.min.js")))
+        XCTAssertTrue(ScreenMemoryFileIndexer.shouldExcludeFile(url: URL(fileURLWithPath: "/Users/demo/logs/jvm.log")))
+        XCTAssertTrue(ScreenMemoryFileIndexer.isLikelyMinifiedContent(String(repeating: "var a=1;", count: 100), ext: "js"))
+        XCTAssertFalse(ScreenMemoryFileIndexer.isLikelyMinifiedContent("func hello() {\n  print(1)\n}", ext: "swift"))
+
+        let tocWithDots = "56、HashMap 和 Hashtable 的区别" + String(repeating: ".", count: 80) + " 68\n正文：HashMap 允许 null 键。"
+        let cleaned = ScreenMemoryFileIndexer.normalizeExtractedText(tocWithDots, limit: 160_000)
+        XCTAssertFalse(cleaned.contains("........"))
+        XCTAssertTrue(cleaned.contains("正文：HashMap 允许 null 键。"))
+    }
+
+    func testPruneNonPersonContactsAndPollutedFactsWithoutEntityIDColumn() throws {
+        try frame(id: "f-person", hoursAgo: 1, appName: "微信", windowTitle: "微信", ocrText: "聊天记录")
+        _ = try store.upsertFact(category: .person, subject: "微信", fact: "近期经常联系或沟通的对象")
+        _ = try store.upsertFact(category: .docKnowledge, subject: "github-recovery-codes.txt", fact: "a2f89-e3f84")
+        _ = try store.upsertFact(category: .docKnowledge, subject: "ScreenMemoryWindow.swift（片段 1/16）", fact: "import AppKit")
+        _ = try store.upsertFact(category: .docKnowledge, subject: "Java集合笔记.md", fact: "HashMap 扩容阈值为负载因子 0.75", pinned: true)
+
+        XCTAssertNoThrow(try store.pruneNonPersonContacts())
+        let removed = try store.prunePollutedFacts()
+        XCTAssertGreaterThanOrEqual(removed, 2)
+
+        let remaining = try store.fetchFacts(limit: 20)
+        XCTAssertFalse(remaining.contains { $0.subject == "微信" })
+        XCTAssertFalse(remaining.contains { $0.subject.contains("recovery-codes") })
+        XCTAssertFalse(remaining.contains { $0.fact == "import AppKit" })
+        XCTAssertTrue(remaining.contains { $0.subject == "Java集合笔记.md" })
+    }
+
+    func testWordPiecePunctuationSplitAndBERTEncoderPositionIDs() throws {
+        XCTAssertNil(ScreenMemoryBERTEncoder.mappedKey(for: "bert.embeddings.position_ids"))
+        XCTAssertNil(ScreenMemoryBERTEncoder.mappedKey(for: "embeddings.position_ids"))
+        XCTAssertEqual(ScreenMemoryBERTEncoder.mappedKey(for: "bert.encoder.layer.0.attention.self.query.weight"), "encoder.layers.0.attention.self_attention.query.weight")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wp-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vocabLines = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "(", ")", "has", "##hm", "##ap"]
+        try vocabLines.joined(separator: "\n").write(to: dir.appendingPathComponent("vocab.txt"), atomically: true, encoding: .utf8)
+        let tokenizer = try XCTUnwrap(ScreenMemoryWordPieceTokenizer(modelDirectory: dir))
+        let plain = tokenizer.encode("hashmap").tokenIDs
+        let wrapped = tokenizer.encode("(hashmap)").tokenIDs
+        // (hashmap) 切出 ( 与 ) 后，中间词干 token ID 与 hashmap 完全一致
+        XCTAssertEqual(Array(plain[1..<(plain.count - 1)]), Array(wrapped[2..<(wrapped.count - 2)]))
+    }
+
+    func testTemplateLeakDoesNotFalsePositiveAndDecision1AGeneralFallbackPreserved() {
+        XCTAssertFalse(ScreenMemoryQAComposer.looksLikeTemplateLeak("例如：HashMap 通过数组加链表存储元素，禁止空指针异常。"))
+        let answer1A = """
+        本机仅记录了 HashMap 的基础创建用法，未直接说明底层原理。
+        **通用知识参考（非本机记录）**
+        - **数组+链表+红黑树**：JDK 1.8 通过哈希值定位桶下标。
+        来源：哈希表的用法.txt
+        """
+        let validation = ScreenMemoryQAComposer.validateAnswer(answer1A)
+        XCTAssertFalse(validation.notFound)
+        XCTAssertFalse(validation.templateLeak)
     }
 }

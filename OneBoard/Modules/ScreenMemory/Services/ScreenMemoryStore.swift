@@ -168,6 +168,15 @@ final class ScreenMemoryStore: @unchecked Sendable {
             """)
     }
 
+    /// v22：为文件索引列表与统计补充 (sourceType, urlOrPath, capturedAt) 联合索引，避免全表扫描。
+    static func migrateV22(_ db: Database) throws {
+        guard try db.tableExists("screen_memory_frames") else { return }
+        try db.execute(sql: """
+            CREATE INDEX IF NOT EXISTS idx_screen_memory_frames_source_path_time
+            ON screen_memory_frames(sourceType, urlOrPath, capturedAt DESC)
+            """)
+    }
+
     nonisolated private static func upsertFTSStatic(_ db: Database, frame: ScreenMemoryFrameRecord, summary: String?, expandedTags: String?) throws {
         // urlOrPath 参与索引（percent 解码后进 bigram 词表）：文件名是最强检索信号，
         // 搜「季度预算.xlsx」应直接命中对应帧。
@@ -467,6 +476,82 @@ final class ScreenMemoryStore: @unchecked Sendable {
         return nil
     }
 
+    /// 剥离问句末尾常见疑问词（如「是多少」「怎么使用」「是什么」），提取核心检索短语以提升精确直击排序。
+    nonisolated static func extractCoreSearchPhrase(from rawQuery: String) -> String {
+        var phrase = rawQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "?？!！。.,，"))
+        let suffixes = [
+            "是多少", "是什么", "怎么使用", "如何使用", "怎么用", "如何用", "怎么办",
+            "有哪些", "是什么时候", "在哪里", "在哪", "是什么样", "怎么样", "怎样",
+            "吗", "呢", "啊"
+        ]
+        for suffix in suffixes where phrase.hasSuffix(suffix) && phrase.count > suffix.count + 1 {
+            phrase = String(phrase.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        return phrase
+    }
+
+    /// 提取查询中的强主体词（如英文技术名词 `java`/`wine`/`mysql` 等），用于防止泛化词（如「数据类型」）压过主体。
+    nonisolated static func extractSubjectTokens(from rawQuery: String) -> [String] {
+        let lower = rawQuery.lowercased()
+        guard let regex = try? NSRegularExpression(pattern: #"[a-z][a-z0-9_+-]{1,23}"#) else { return [] }
+        let range = NSRange(lower.startIndex..., in: lower)
+        var seen: Set<String> = []
+        var result: [String] = []
+        for match in regex.matches(in: lower, range: range) {
+            guard let r = Range(match.range, in: lower) else { continue }
+            let token = String(lower[r])
+            if ScreenMemoryTextIndex.stopWords.contains(token) || seen.contains(token) { continue }
+            seen.insert(token)
+            result.append(token)
+        }
+        return result
+    }
+
+    /// 判断查询是否显式指向代码/源码/配置文件/报错日志。
+    nonisolated static func isExplicitCodeQuery(_ rawQuery: String) -> Bool {
+        let lower = rawQuery.lowercased()
+        let markers = [".swift", ".java", ".js", ".ts", ".py", ".go", ".rs", ".json", ".yaml", ".xml", ".log", "代码", "源码", "函数", "方法", "报错", "异常", "stack", "error"]
+        return markers.contains { lower.contains($0) }
+    }
+
+    /// 识别测试源码路径（覆盖 Swift `/Tests/` 与 Java `/src/test/`、`*Tests.java`、`Test*.java` 等）。
+    nonisolated static func isTestSourcePath(_ lowerPath: String) -> Bool {
+        if lowerPath.contains("/tests/") || lowerPath.contains("/src/test/") { return true }
+        let name = URL(fileURLWithPath: lowerPath).lastPathComponent
+        if name.hasSuffix("tests.swift") || name.hasSuffix("test.swift")
+            || name.hasSuffix("tests.java") || name.hasSuffix("test.java")
+            || name.hasPrefix("test") && name.hasSuffix(".java")
+            || name.hasPrefix("stub") || name.hasPrefix("mock") {
+            return true
+        }
+        return false
+    }
+
+    /// 识别与当前问句高度同构的短剪贴板记录，防止「复制问句 → 剪贴板入库 → 下次检索自回声」循环。
+    nonisolated static func isQueryEchoClipboard(
+        frame: ScreenMemoryFrameRecord,
+        rawQuery: String,
+        queryTokens: Set<String>
+    ) -> Bool {
+        guard frame.sourceType == 2 else { return false }
+        let rawText = (frame.ocrText ?? frame.windowTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawText.isEmpty, rawText.count <= 64 else { return false }
+        let stripSet = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let normText = rawText.lowercased().components(separatedBy: stripSet).joined()
+        let normQuery = rawQuery.lowercased().components(separatedBy: stripSet).joined()
+        guard !normText.isEmpty, !normQuery.isEmpty else { return false }
+        if normText == normQuery { return true }
+        if (normText.count >= 4 && normQuery.contains(normText)) || (normQuery.count >= 4 && normText.contains(normQuery)) {
+            return true
+        }
+        let clipTokens = Set(ScreenMemoryTextIndex.tokens(for: rawText))
+        guard !clipTokens.isEmpty, !queryTokens.isEmpty else { return false }
+        return ScreenMemoryTextIndex.jaccardSimilarity(clipTokens, queryTokens) >= 0.70
+    }
+
     /// 混合检索：时间范围 + 主色调过滤 + 语义联想（离线词表 + AI 改写） + FTS5 关键词召回 + 向量余弦融合。
     /// 向量通道三级回退：Tier 1 本地嵌入模型（queryModelVector 非空时启用，跨同义词检索）
     /// → Tier 3 hash bucket 词袋（始终可用）→ 仅 FTS。联想命中权重（0.5/词）低于原词直击（0.8/词）。
@@ -486,6 +571,15 @@ final class ScreenMemoryStore: @unchecked Sendable {
     ) throws -> [ScreenMemorySearchHit] {
         let parsed = ScreenMemoryQueryParser.parse(query)
         let queryTokens = Set(parsed.keywords)
+        // 提取核心短语（剥离末尾疑问词，如「第一宇宙速度是多少」→「第一宇宙速度」），用于精确短语直击加权
+        let corePhrase = Self.extractCoreSearchPhrase(from: parsed.rawQuery)
+        let subjectTokens = Self.extractSubjectTokens(from: parsed.rawQuery)
+        let subjectEquivalents = ScreenMemoryQueryExpansion.subjectEquivalents(for: subjectTokens)
+        let effectiveSubjectTerms = Array(Set(subjectTokens + subjectEquivalents))
+        let isExplicitTestQuery = parsed.rawQuery.localizedCaseInsensitiveContains("test")
+            || parsed.rawQuery.contains("测试")
+        let isExplicitCodeQuery = Self.isExplicitCodeQuery(parsed.rawQuery)
+        let isDirectClipboardQuery = ScreenMemoryQAComposer.isDirectClipboardQuestion(parsed.rawQuery)
         // 语义联想：离线词表 + AI 改写扩展词。联想命中权重低于原词直击，避免关联噪声压过直接命中。
         let expansionTerms = ScreenMemoryQueryExpansion.associatedTerms(for: Array(queryTokens))
             .union(ScreenMemoryTextIndex.tokens(for: extraExpandedTerms.joined(separator: " ")))
@@ -500,14 +594,48 @@ final class ScreenMemoryStore: @unchecked Sendable {
             // 否则行序是写入序，ftsRank 分数会失真。
             var ftsRank: [String: Int] = [:]
             var inputHitFrames: Set<String> = []
+            // 1. 精准 AND 合取召回：只要核心词 >= 2（含中英混排，如 ["hashmap", "原理"]），始终优先执行。
+            if queryTokens.count >= 2 {
+                let focused = Array(parsed.keywords.filter { $0.count >= 2 }.prefix(3))
+                if focused.count >= 2, let andExpr = ScreenMemoryTextIndex.ftsAndExpression(for: focused) {
+                    let andRows = try Row.fetchAll(
+                        db,
+                        sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 80",
+                        arguments: [andExpr]
+                    )
+                    for (idx, row) in andRows.enumerated() {
+                        if let fid: String = row["frameId"], ftsRank[fid] == nil {
+                            ftsRank[fid] = idx + 1
+                        }
+                    }
+                }
+            }
+            // 2. 主体词 + 跨语言同义词召回（如 hashmap / 哈希表 / 散列表），防止泛化 OR 词挤掉主体文档。
+            if !effectiveSubjectTerms.isEmpty, let subjExpr = ScreenMemoryTextIndex.ftsExpression(for: effectiveSubjectTerms) {
+                let baseRank = ftsRank.count
+                let subjRows = try Row.fetchAll(
+                    db,
+                    sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 100",
+                    arguments: [subjExpr]
+                )
+                for (idx, row) in subjRows.enumerated() {
+                    if let fid: String = row["frameId"], ftsRank[fid] == nil {
+                        ftsRank[fid] = baseRank + idx + 1
+                    }
+                }
+            }
+
             if let ftsExpr = ScreenMemoryTextIndex.ftsExpression(for: allTerms) {
+                let baseRank = ftsRank.count
                 let rows = try Row.fetchAll(
                     db,
                     sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 160",
                     arguments: [ftsExpr]
                 )
                 for (idx, row) in rows.enumerated() {
-                    if let fid: String = row["frameId"] { ftsRank[fid] = idx + 1 }
+                    if let fid: String = row["frameId"], ftsRank[fid] == nil {
+                        ftsRank[fid] = baseRank + idx + 1
+                    }
                 }
                 // 用户亲手输入的文字单独召回（权重更高）。
                 let inputRows = try Row.fetchAll(
@@ -541,9 +669,44 @@ final class ScreenMemoryStore: @unchecked Sendable {
             }
 
             var candidates = try applyFilters(ScreenMemoryFrameRecord.order(Column("capturedAt").desc)).limit(300).fetchAll(db)
-            // 解除 300 帧截断：把 FTS / 输入命中 / 实体命中里超出最新 300 帧的历史记录与旧文件并入候选。
+            // Tier 1 全库 Top-K 语义向量召回：突破「仅最新 300 帧」限制，让历史文档也能凭语义命中。
+            let semanticThreshold = relaxedThresholds ? 0.30 : 0.42
+            var modelVectors: [String: [Float]] = [:]
+            var frameModelSims: [String: Float] = [:]
+            var semanticTopIDs: Set<String> = []
+            if let qv = queryModelVector, qv.count == ScreenMemorySemanticEmbedder.embeddingDim {
+                var topMatches: [(id: String, sim: Float)] = []
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: "SELECT frameId, vector FROM screen_memory_vectors WHERE modelTag = ?",
+                    arguments: [ScreenMemorySemanticEmbedder.modelTag]
+                )
+                while let row = try rows.next() {
+                    guard let fid: String = row["frameId"],
+                          let blob: Data = row["vector"],
+                          let vec = ScreenMemoryVectorCodec.decode(blob) else { continue }
+                    let sim = ScreenMemoryVectorCodec.cosine(qv, vec)
+                    modelVectors[fid] = vec
+                    frameModelSims[fid] = sim
+                    if sim >= Float(semanticThreshold) {
+                        topMatches.append((fid, sim))
+                    }
+                }
+                if topMatches.count > 40 {
+                    topMatches.sort { $0.sim > $1.sim }
+                    semanticTopIDs = Set(topMatches.prefix(40).map(\.id))
+                } else {
+                    semanticTopIDs = Set(topMatches.map(\.id))
+                }
+            }
+
+            // 解除 300 帧截断：把 FTS / 输入命中 / 实体命中 / 全库向量 Top-40 中超出最新 300 帧的历史记录与旧文件并入候选。
             let loadedIDs = Set(candidates.map(\.id))
-            let extraIDs = Set(ftsRank.keys).union(inputHitFrames).union(boostFrameIDs).subtracting(loadedIDs)
+            let extraIDs = Set(ftsRank.keys)
+                .union(inputHitFrames)
+                .union(boostFrameIDs)
+                .union(semanticTopIDs)
+                .subtracting(loadedIDs)
             if !extraIDs.isEmpty {
                 let extraFrames = try applyFilters(ScreenMemoryFrameRecord.filter(extraIDs.contains(Column("id")))).fetchAll(db)
                 candidates.append(contentsOf: extraFrames)
@@ -560,32 +723,6 @@ final class ScreenMemoryStore: @unchecked Sendable {
             if !sessionIDs.isEmpty {
                 let sessions = try ScreenMemorySessionRecord.filter(sessionIDs.contains(Column("id"))).fetchAll(db)
                 for s in sessions { sessionMap[s.id] = s }
-            }
-
-            // Tier 1：候选帧的模型向量（按 modelTag 取，换模型后旧向量天然不干扰）。
-            let semanticThreshold = relaxedThresholds ? 0.30 : 0.42
-            var modelVectors: [String: [Float]] = [:]
-            var frameModelSims: [String: Float] = [:]
-            if let qv = queryModelVector, qv.count == ScreenMemorySemanticEmbedder.embeddingDim {
-                let ids = candidates.map(\.id)
-                var strideStart = 0
-                while strideStart < ids.count {
-                    let slice = Array(ids[strideStart..<min(strideStart + 200, ids.count)])
-                    let placeholders = slice.map { _ in "?" }.joined(separator: ",")
-                    let rows = try Row.fetchAll(
-                        db,
-                        sql: "SELECT frameId, vector FROM screen_memory_vectors WHERE modelTag = ? AND frameId IN (\(placeholders))",
-                        arguments: StatementArguments([ScreenMemorySemanticEmbedder.modelTag] + slice)
-                    )
-                    for row in rows {
-                        guard let fid: String = row["frameId"],
-                              let blob: Data = row["vector"],
-                              let vec = ScreenMemoryVectorCodec.decode(blob) else { continue }
-                        modelVectors[fid] = vec
-                        frameModelSims[fid] = ScreenMemoryVectorCodec.cosine(qv, vec)
-                    }
-                    strideStart += 200
-                }
             }
 
             var scored: [ScreenMemorySearchHit] = []
@@ -640,6 +777,10 @@ final class ScreenMemoryStore: @unchecked Sendable {
             }
 
             for frame in candidates {
+                if !allTerms.isEmpty, !isDirectClipboardQuery,
+                   Self.isQueryEchoClipboard(frame: frame, rawQuery: parsed.rawQuery, queryTokens: queryTokens) {
+                    continue
+                }
                 let session = frame.sessionId.flatMap { sessionMap[$0] }
                 let ftsHit = ftsRank[frame.id]
                 let inputHit = inputHitFrames.contains(frame.id)
@@ -688,7 +829,41 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 }
                 if directMatches.count > 0 {
                     score += Double(directMatches.count) * 0.8
+                    let coverage = Double(directMatches.count) / Double(max(1, queryTokens.count))
+                    score += coverage * 2.5
+                    if queryTokens.count >= 2 && directMatches.count == queryTokens.count {
+                        score += 2.5
+                    }
                     if reason == "时间轴" { reason = "关键词命中" }
+                }
+                if corePhrase.count >= 2 {
+                    let haystack = [frame.windowTitle, frame.ocrText ?? "", frame.inputText ?? ""].joined(separator: "\n")
+                    if haystack.localizedCaseInsensitiveContains(corePhrase) {
+                        score += 6.0
+                        if reason == "时间轴" { reason = "文字命中" }
+                    }
+                }
+                if !effectiveSubjectTerms.isEmpty {
+                    let searchable = [frame.windowTitle, frame.urlOrPath ?? "", frame.ocrText ?? "", frame.inputText ?? ""]
+                        .joined(separator: "\n")
+                        .lowercased()
+                    let matchedPrimarySubjects = subjectTokens.filter { searchable.contains($0) }.count
+                    let matchedAnySubject = effectiveSubjectTerms.contains { searchable.contains($0) }
+                    if matchedPrimarySubjects == subjectTokens.count && !subjectTokens.isEmpty {
+                        score += 4.0
+                    } else if matchedAnySubject {
+                        score += 2.8
+                    } else {
+                        // 查询带有明确英文/技术主体词（如 java），完全不含该主体词及同义词的记录大幅降权
+                        score *= 0.25
+                    }
+
+                    let titleAndName = ([frame.windowTitle, frame.urlOrPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? ""])
+                        .joined(separator: " ")
+                        .lowercased()
+                    if effectiveSubjectTerms.contains(where: { titleAndName.contains($0) }) {
+                        score += 3.0
+                    }
                 }
                 if fuzzyCount > 0 {
                     score += fuzzyWeight
@@ -709,15 +884,32 @@ final class ScreenMemoryStore: @unchecked Sendable {
                     score += (vecSim - vectorThreshold) * 2.0
                     if source == nil { source = "ocr" }
                 }
+                if frame.sourceType == 1, let path = frame.urlOrPath {
+                    let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+                    let lowerPath = path.lowercased()
+                    if lowerPath.hasSuffix(".min.js") || lowerPath.hasSuffix(".min.css")
+                        || lowerPath.hasSuffix(".bundle.js") || ext == "log" {
+                        score *= 0.15
+                    } else if !isExplicitTestQuery && Self.isTestSourcePath(lowerPath) {
+                        score *= 0.25
+                    } else if ScreenMemoryFileIndexer.documentExtensions.contains(ext) {
+                        score *= 1.35
+                    } else if !isExplicitCodeQuery && ScreenMemoryFileIndexer.codeAndConfigExtensions.contains(ext) {
+                        score *= 0.45
+                    }
+                }
                 if frame.captureIntent == 1 || frame.captureIntent == 4 { score += 0.3 }
                 if parsed.colorFilter != nil { score += 0.35 }
                 if allTerms.isEmpty {
                     score = frame.capturedAt / 1_000_000_000.0
                 } else if !(!ignoreTimeFilter && parsed.isExplicitHistoricalTime) {
-                    // 新近度加成：以 6 小时为尺度指数衰减，最多 +1.2。
-                    // 显式查询历史时间（昨天/前天/上周/上个月）时关闭近因加成，避免无关新帧顶掉历史精确命中。
+                    // 新近度加成：画面/剪贴板以 6 小时为尺度最多 +1.2；知识类文档大幅弱化近因，避免刚编辑的源码顶掉老笔记。
                     let ageHours = max(0, (Date().timeIntervalSince1970 - frame.capturedAt) / 3600)
-                    score += 1.2 * exp(-ageHours / 6)
+                    if frame.sourceType == 1 {
+                        score += 0.25 * exp(-ageHours / 24)
+                    } else {
+                        score += 1.2 * exp(-ageHours / 6)
+                    }
                 }
 
                 let snippetTerms = allTerms + Array(approximateWeights.keys.prefix(20))
@@ -797,37 +989,87 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 }
             }
 
+            // 若查询带有明确的英文/技术主体词（如 hashmap），且命中结果中已有包含该主体词或跨语言同义词的记录，
+            // 则过滤掉完全不含任何主体词的噪音记录，避免无关文档污染问答上下文。
+            if !effectiveSubjectTerms.isEmpty && !scored.isEmpty {
+                func matchesAnySubject(_ hit: ScreenMemorySearchHit) -> Bool {
+                    let haystack = [
+                        hit.frame.windowTitle,
+                        hit.frame.urlOrPath ?? "",
+                        hit.frame.ocrText ?? "",
+                        hit.frame.inputText ?? ""
+                    ].joined(separator: "\n").lowercased()
+                    return effectiveSubjectTerms.contains { haystack.contains($0) }
+                }
+                let subjectMatched = scored.filter(matchesAnySubject)
+                if !subjectMatched.isEmpty {
+                    scored = subjectMatched
+                }
+            }
+
             scored.sort { lhs, rhs in
                 if lhs.score != rhs.score { return lhs.score > rhs.score }
                 return lhs.frame.capturedAt > rhs.frame.capturedAt
             }
 
-            // MMR 去冗余：同一会话/高度重叠的帧只保留代表帧，其余折叠计数。
+            // MMR 去冗余：同文件多分块、同屏幕会话、高度重叠文本分别精确折叠到对应的代表帧。
             var result: [ScreenMemorySearchHit] = []
             var keptTokens: [Set<String>] = []
+            var keptFilePaths: [String: Int] = [:]
+            func foldIntoResult(at targetIndex: Int, from duplicate: ScreenMemorySearchHit) {
+                result[targetIndex] = ScreenMemorySearchHit(
+                    frame: result[targetIndex].frame,
+                    sessionSummary: result[targetIndex].sessionSummary,
+                    expandedTags: result[targetIndex].expandedTags,
+                    score: max(result[targetIndex].score, duplicate.score),
+                    matchReason: result[targetIndex].matchReason,
+                    matchedSnippet: result[targetIndex].matchedSnippet,
+                    matchSource: result[targetIndex].matchSource,
+                    groupedCount: result[targetIndex].groupedCount + 1
+                )
+            }
             for hit in scored {
-                let text = [hit.frame.inputText ?? "", hit.frame.ocrText ?? ""].joined(separator: " ")
-                let tokens = Set(ScreenMemoryTextIndex.tokens(for: text))
-                let isSameSession = result.last?.frame.sessionId == hit.frame.sessionId
-                    && result.last.map { abs($0.frame.capturedAt - hit.frame.capturedAt) < 180 } ?? false
-                let redundancy = keptTokens.reduce(0.0) { max($0, Double(tokens.intersection($1).count) / Double(max(1, min(tokens.count, $1.count)))) }
-                if redundancy > 0.72 || isSameSession {
-                    if let lastIndex = result.indices.last {
-                        result[lastIndex] = ScreenMemorySearchHit(
-                            frame: result[lastIndex].frame,
-                            sessionSummary: result[lastIndex].sessionSummary,
-                            expandedTags: result[lastIndex].expandedTags,
-                            score: max(result[lastIndex].score, hit.score),
-                            matchReason: result[lastIndex].matchReason,
-                            matchedSnippet: result[lastIndex].matchedSnippet,
-                            matchSource: result[lastIndex].matchSource,
-                            groupedCount: result[lastIndex].groupedCount + 1
-                        )
-                    }
+                if hit.frame.sourceType == 1,
+                   let path = hit.frame.urlOrPath?.lowercased(), !path.isEmpty,
+                   let existingIdx = keptFilePaths[path] {
+                    foldIntoResult(at: existingIdx, from: hit)
                     continue
                 }
+
+                let text = [hit.frame.inputText ?? "", hit.frame.ocrText ?? ""].joined(separator: " ")
+                let tokens = Set(ScreenMemoryTextIndex.tokens(for: text))
+
+                if hit.frame.sourceType == 0, let sid = hit.frame.sessionId, !sid.isEmpty,
+                   let sessionIdx = result.lastIndex(where: {
+                       $0.frame.sourceType == 0 && $0.frame.sessionId == sid && abs($0.frame.capturedAt - hit.frame.capturedAt) < 180
+                   }) {
+                    foldIntoResult(at: sessionIdx, from: hit)
+                    continue
+                }
+
+                var bestMatchIdx: Int?
+                var bestRedundancy = 0.0
+                for (idx, kept) in keptTokens.enumerated() {
+                    let sameSource = result[idx].frame.sourceType == hit.frame.sourceType
+                    // 短文本（token < 8）且跨来源不做内容吞噬，防止 2-token 剪贴板吞掉长文档
+                    guard sameSource || (tokens.count >= 8 && kept.count >= 8) else { continue }
+                    let sim = ScreenMemoryTextIndex.jaccardSimilarity(tokens, kept)
+                    if sim > bestRedundancy {
+                        bestRedundancy = sim
+                        bestMatchIdx = idx
+                    }
+                }
+                if bestRedundancy > 0.72, let matchIdx = bestMatchIdx {
+                    foldIntoResult(at: matchIdx, from: hit)
+                    continue
+                }
+
+                let newIndex = result.count
                 result.append(hit)
                 keptTokens.append(tokens)
+                if hit.frame.sourceType == 1, let path = hit.frame.urlOrPath?.lowercased(), !path.isEmpty {
+                    keptFilePaths[path] = newIndex
+                }
                 if result.count >= limit { break }
             }
             return result
@@ -991,8 +1233,7 @@ final class ScreenMemoryStore: @unchecked Sendable {
         Self.notifyChange()
     }
 
-    /// 空闲回填：找有识别文本但没有当前模型向量的帧（新→旧），返回 (frameID, 嵌入文本)。
-    /// 嵌入文本截断到 1200 字符，超出部分由分词器按 512 token 截断兜底。
+    /// 空闲回填：优先回填个人知识文档（sourceType=1），再按新→旧补齐画面与剪贴板，避免老笔记长期饿死。
     func framesPendingEmbedding(limit: Int = 8) throws -> [(frameID: String, text: String)] {
         let writer = try dbProvider()
         return try writer.read { db in
@@ -1001,7 +1242,7 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 FROM screen_memory_frames f
                 WHERE f.ocrStatus = 1
                   AND f.id NOT IN (SELECT frameId FROM screen_memory_vectors WHERE modelTag = ?)
-                ORDER BY f.capturedAt DESC
+                ORDER BY CASE WHEN f.sourceType = 1 THEN 0 ELSE 1 END ASC, f.capturedAt DESC
                 LIMIT ?
                 """, arguments: [ScreenMemorySemanticEmbedder.modelTag, limit])
             return rows.compactMap { row -> (String, String)? in
@@ -1027,7 +1268,7 @@ final class ScreenMemoryStore: @unchecked Sendable {
         boostFrameIDs: Set<String> = [],
         sourceTypes: Set<Int>? = nil
     ) async throws -> [ScreenMemorySearchHit] {
-        let queryVector = await ScreenMemorySemanticEmbedder.shared.embed(query)
+        let queryVector = await ScreenMemorySemanticEmbedder.shared.embedQuery(query)
         return try search(
             query: query,
             extraExpandedTerms: extraExpandedTerms,
@@ -1047,7 +1288,7 @@ final class ScreenMemoryStore: @unchecked Sendable {
         boostFrameIDs: Set<String> = [],
         sourceTypes: Set<Int>? = nil
     ) async throws -> (hits: [ScreenMemorySearchHit], usedRelaxed: Bool) {
-        let queryVector = await ScreenMemorySemanticEmbedder.shared.embed(query)
+        let queryVector = await ScreenMemorySemanticEmbedder.shared.embedQuery(query)
         let strict = try search(
             query: query,
             extraExpandedTerms: extraExpandedTerms,
@@ -1294,6 +1535,18 @@ final class ScreenMemoryStore: @unchecked Sendable {
         }
     }
 
+    /// 返回某文件当前已入库的分块数（用于判断旧 16 块上限截断的 PDF 是否需重扫）。
+    func fileChunkCount(path: String) throws -> Int {
+        let writer = try dbProvider()
+        return try writer.read { db in
+            try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?",
+                arguments: [path]
+            ) ?? 0
+        }
+    }
+
     /// 写入/更新文件索引条目（兼容单文本调用）。
     func saveFileFrame(path: String, fileName: String, modifiedAt: TimeInterval, text: String) throws {
         try saveFileChunks(path: path, fileName: fileName, modifiedAt: modifiedAt, chunks: [text])
@@ -1385,6 +1638,44 @@ final class ScreenMemoryStore: @unchecked Sendable {
         }
     }
 
+    /// 清理历史已入库但不再符合当前索引规则的文件帧（如压缩 JS、日志、敏感恢复码、关闭源码开关后的代码文件）。
+    @discardableResult
+    func pruneExcludedFileFrames(includeCodeFiles: Bool, documentExtensions: Set<String>) throws -> Int {
+        let writer = try dbProvider()
+        var removed = 0
+        try writer.write { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT id, urlOrPath FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath IS NOT NULL"
+            )
+            for row in rows {
+                guard let id: String = row["id"], let path: String = row["urlOrPath"] else { continue }
+                let url = URL(fileURLWithPath: path)
+                let ext = url.pathExtension.lowercased()
+                let shouldRemove = ScreenMemoryFileIndexer.shouldExcludeFile(url: url)
+                    || (!includeCodeFiles && !documentExtensions.contains(ext))
+                guard shouldRemove else { continue }
+                try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM memory_entities WHERE frameId = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE id = ?", arguments: [id])
+                removed += 1
+            }
+        }
+        if removed > 0 { Self.notifyChange() }
+        return removed
+    }
+
+    /// 清理孤儿语义向量（对应帧已被删除或清理）。
+    @discardableResult
+    func pruneOrphanVectors() throws -> Int {
+        let writer = try dbProvider()
+        return try writer.write { db in
+            try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId NOT IN (SELECT id FROM screen_memory_frames)")
+            return db.changesCount
+        }
+    }
+
     /// 已索引文件统计（供「文件与范围」标签页展示）。
     func indexedFilesSummary() throws -> ScreenMemoryFileIndexSummary {
         let writer = try dbProvider()
@@ -1418,62 +1709,89 @@ final class ScreenMemoryStore: @unchecked Sendable {
     }
 
     func indexedFilesSummaryAsync() async -> ScreenMemoryFileIndexSummary {
-        await withCheckedContinuation { cont in
-            Self.ioQueue.async { [self] in
-                cont.resume(returning: (try? indexedFilesSummary()) ?? ScreenMemoryFileIndexSummary())
-            }
-        }
+        await Task.detached(priority: .userInitiated) { [self] in
+            (try? indexedFilesSummary()) ?? ScreenMemoryFileIndexSummary()
+        }.value
     }
 
-    /// 列出已索引文档（按修改时间倒序，支持关键词过滤）。
-    func listIndexedFiles(query: String = "", limit: Int = 200) throws -> [ScreenMemoryIndexedFileItem] {
+    /// 列出已索引文档（按修改时间倒序，支持关键词过滤与分页）。
+    /// 先走覆盖索引分组分页并取首块 ID，再仅对当前页最多 `limit` 条查 snippet，避免 `MIN(ocrText)` 全表大文本比较。
+    func listIndexedFiles(query: String = "", limit: Int = 50, offset: Int = 0) throws -> [ScreenMemoryIndexedFileItem] {
         let writer = try dbProvider()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let safeLimit = max(1, limit)
+        let safeOffset = max(0, offset)
         return try writer.read { db in
-            let rows = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT urlOrPath, COUNT(*) AS chunks, MAX(capturedAt) AS latestAt, MIN(ocrText) AS snippet
-                    FROM screen_memory_frames
-                    WHERE sourceType = 1 AND urlOrPath IS NOT NULL
-                    GROUP BY urlOrPath
-                    ORDER BY latestAt DESC
-                    LIMIT ?
-                    """,
-                arguments: [trimmed.isEmpty ? limit : 1000]
-            )
-            var items: [ScreenMemoryIndexedFileItem] = []
-            for row in rows {
-                guard let path: String = row["urlOrPath"], !path.isEmpty else { continue }
-                let url = URL(fileURLWithPath: path)
-                let name = url.lastPathComponent
-                let snippet: String = row["snippet"] ?? ""
-                if !trimmed.isEmpty {
-                    let match = name.lowercased().contains(trimmed)
-                        || path.lowercased().contains(trimmed)
-                        || snippet.lowercased().contains(trimmed)
-                    if !match { continue }
+            let rows: [Row]
+            if trimmed.isEmpty {
+                rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT urlOrPath, COUNT(*) AS chunks, MAX(capturedAt) AS latestAt, MIN(id) AS firstId
+                        FROM screen_memory_frames
+                        WHERE sourceType = 1 AND urlOrPath IS NOT NULL
+                        GROUP BY urlOrPath
+                        ORDER BY latestAt DESC
+                        LIMIT ? OFFSET ?
+                        """,
+                    arguments: [safeLimit, safeOffset]
+                )
+            } else {
+                let escaped = trimmed
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "%", with: "\\%")
+                    .replacingOccurrences(of: "_", with: "\\_")
+                let pattern = "%\(escaped)%"
+                rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT urlOrPath, COUNT(*) AS chunks, MAX(capturedAt) AS latestAt, MIN(id) AS firstId
+                        FROM screen_memory_frames
+                        WHERE sourceType = 1 AND urlOrPath IS NOT NULL
+                          AND (LOWER(urlOrPath) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(ocrText, '')) LIKE ? ESCAPE '\\')
+                        GROUP BY urlOrPath
+                        ORDER BY latestAt DESC
+                        LIMIT ? OFFSET ?
+                        """,
+                    arguments: [pattern, pattern, safeLimit, safeOffset]
+                )
+            }
+            let firstIDs: [String] = rows.compactMap { $0["firstId"] as String? }
+            var snippetByID: [String: String] = [:]
+            if !firstIDs.isEmpty {
+                let placeholders = firstIDs.map { _ in "?" }.joined(separator: ",")
+                let snippetRows = try Row.fetchAll(
+                    db,
+                    sql: "SELECT id, substr(COALESCE(ocrText, ''), 1, 160) AS snippet FROM screen_memory_frames WHERE id IN (\(placeholders))",
+                    arguments: StatementArguments(firstIDs)
+                )
+                for row in snippetRows {
+                    if let id: String = row["id"] {
+                        snippetByID[id] = row["snippet"] ?? ""
+                    }
                 }
-                items.append(ScreenMemoryIndexedFileItem(
+            }
+            return rows.compactMap { row in
+                guard let path: String = row["urlOrPath"], !path.isEmpty else { return nil }
+                let url = URL(fileURLWithPath: path)
+                let firstID: String? = row["firstId"]
+                let snippet = firstID.flatMap { snippetByID[$0] } ?? ""
+                return ScreenMemoryIndexedFileItem(
                     path: path,
-                    fileName: name,
+                    fileName: url.lastPathComponent,
                     fileExtension: url.pathExtension.lowercased(),
                     modifiedAt: row["latestAt"] ?? 0,
                     chunkCount: row["chunks"] ?? 1,
-                    snippet: String(snippet.prefix(160))
-                ))
-                if items.count >= limit { break }
+                    snippet: snippet
+                )
             }
-            return items
         }
     }
 
-    func listIndexedFilesAsync(query: String = "", limit: Int = 200) async -> [ScreenMemoryIndexedFileItem] {
-        await withCheckedContinuation { cont in
-            Self.ioQueue.async { [self] in
-                cont.resume(returning: (try? listIndexedFiles(query: query, limit: limit)) ?? [])
-            }
-        }
+    func listIndexedFilesAsync(query: String = "", limit: Int = 50, offset: Int = 0) async -> [ScreenMemoryIndexedFileItem] {
+        await Task.detached(priority: .userInitiated) { [self] in
+            (try? listIndexedFiles(query: query, limit: limit, offset: offset)) ?? []
+        }.value
     }
 
     /// 读取近期已分析的会话（供空闲期提炼个人知识库用）。
@@ -1488,15 +1806,31 @@ final class ScreenMemoryStore: @unchecked Sendable {
         }
     }
 
-    /// 读取近期修改过的文件首块（供空闲期提炼文档知识用）。
+    /// 读取近期修改过的个人文档首块（供空闲期提炼文档知识用；严格排除源码、日志、README/CHANGELOG 与高敏文件）。
     func recentFileFramesForDistillation(limit: Int = 6) throws -> [ScreenMemoryFrameRecord] {
         let writer = try dbProvider()
         return try writer.read { db in
-            try ScreenMemoryFrameRecord
+            let candidates = try ScreenMemoryFrameRecord
                 .filter(Column("sourceType") == 1 && !Column("id").like("%#%"))
                 .order(Column("capturedAt").desc)
-                .limit(limit)
+                .limit(max(limit * 6, 36))
                 .fetchAll(db)
+            var filtered: [ScreenMemoryFrameRecord] = []
+            for frame in candidates {
+                guard let path = frame.urlOrPath else { continue }
+                let url = URL(fileURLWithPath: path)
+                let ext = url.pathExtension.lowercased()
+                guard ScreenMemoryFileIndexer.documentExtensions.contains(ext) else { continue }
+                guard !ScreenMemoryFileIndexer.shouldExcludeFile(url: url) else { continue }
+                let lowerName = url.lastPathComponent.lowercased()
+                if lowerName == "readme.md" || lowerName == "changelog.md"
+                    || lowerName.contains("password") || lowerName.contains("secret") || lowerName.contains("key") {
+                    continue
+                }
+                filtered.append(frame)
+                if filtered.count >= limit { break }
+            }
+            return filtered
         }
     }
 
@@ -1618,6 +1952,81 @@ final class ScreenMemoryStore: @unchecked Sendable {
         Self.notifyChange()
     }
 
+    /// 清理历史误判为联系人的非真人条目（如「微信」「Gemini」等应用名）。
+    func pruneNonPersonContacts() throws {
+        let writer = try dbProvider()
+        var deletedAny = false
+        try writer.write { db in
+            let personFacts = try Row.fetchAll(db, sql: "SELECT id, subject FROM memory_facts WHERE category = 'person'")
+            for row in personFacts {
+                guard let id: String = row["id"], let subject: String = row["subject"] else { continue }
+                if ScreenMemoryEntityExtractor.isLikelyNonPersonName(subject) {
+                    try db.execute(sql: "DELETE FROM memory_facts_fts WHERE factId = ?", arguments: [id])
+                    try db.execute(sql: "DELETE FROM memory_facts WHERE id = ?", arguments: [id])
+                    deletedAny = true
+                }
+            }
+            let personEntities = try Row.fetchAll(db, sql: "SELECT rowid, value FROM memory_entities WHERE type = 'person'")
+            for row in personEntities {
+                guard let rowid: Int64 = row["rowid"], let value: String = row["value"] else { continue }
+                if ScreenMemoryEntityExtractor.isLikelyNonPersonName(value) {
+                    try db.execute(sql: "DELETE FROM memory_entities WHERE rowid = ?", arguments: [rowid])
+                }
+            }
+        }
+        if deletedAny { Self.notifyChange() }
+    }
+
+    /// 精确清理历史误入知识库的敏感文件（如 recovery-codes/recovery-key）、源码首行（如 import AppKit）与非真人条目。
+    /// 仅清理未钉选（`pinned = 0`）的活跃条目，保留用户手动钉选或正常沉淀的个人知识。
+    @discardableResult
+    func prunePollutedFacts() throws -> Int {
+        let writer = try dbProvider()
+        var removed = 0
+        let sensitiveMarkers = [
+            "recovery-key", "recovery_key", "recovery-code", "recovery_code",
+            "recovery-codes", "recovery_codes", "backup-code", "backup_code",
+            "private-key", "private_key", "seed-phrase", "seed_phrase", ".env",
+        ]
+        let codeExtensions: Set<String> = ["swift", "java", "js", "ts", "tsx", "jsx", "py", "go", "rs", "log"]
+        let codeLinePrefixes = ["import ", "// swift-tools-version", "package ", "#include ", "#!/", "<dependency_failed"]
+
+        try writer.write { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT id, category, subject, fact, sourceRefs FROM memory_facts WHERE status = 'active' AND pinned = 0"
+            )
+            for row in rows {
+                guard let id: String = row["id"],
+                      let category: String = row["category"],
+                      let subject: String = row["subject"],
+                      let fact: String = row["fact"] else { continue }
+                let sourceRefs: String = row["sourceRefs"] ?? ""
+                let lowerSubject = subject.lowercased()
+                let lowerRefs = sourceRefs.lowercased()
+                let trimmedFact = fact.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowerFact = trimmedFact.lowercased()
+
+                let isSensitive = sensitiveMarkers.contains { lowerSubject.contains($0) || lowerRefs.contains($0) }
+                let isNonPerson = category == "person" && ScreenMemoryEntityExtractor.isLikelyNonPersonName(subject)
+                let subjectExt = URL(fileURLWithPath: lowerSubject.components(separatedBy: "（").first ?? lowerSubject).pathExtension
+                let isCodeArtifact = category == "doc_knowledge" && (
+                    codeExtensions.contains(subjectExt)
+                    || codeLinePrefixes.contains { lowerFact.hasPrefix($0) }
+                    || lowerSubject == "readme.md"
+                    || lowerSubject.hasPrefix("readme.md（")
+                )
+
+                guard isSensitive || isNonPerson || isCodeArtifact else { continue }
+                try db.execute(sql: "DELETE FROM memory_facts_fts WHERE factId = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM memory_facts WHERE id = ?", arguments: [id])
+                removed += 1
+            }
+        }
+        if removed > 0 { Self.notifyChange() }
+        return removed
+    }
+
     /// 将已被新事实取代的旧知识标记为 superseded，并移出 FTS 检索索引。
     func supersedeFact(id: String) throws {
         let writer = try dbProvider()
@@ -1659,7 +2068,15 @@ final class ScreenMemoryStore: @unchecked Sendable {
         let writer = try dbProvider()
         return try writer.read { db in
             guard try db.tableExists("memory_facts") else { return [] }
-            let tokens = ScreenMemoryTextIndex.tokens(for: trimmed)
+            let rawTokens = ScreenMemoryTextIndex.tokens(for: trimmed)
+            let factStopwords: Set<String> = [
+                "怎么", "如何", "使用", "什么", "为什么", "哪里", "哪些", "可以", "能否",
+                "安装", "配置", "设置", "查看", "打开", "介绍", "说明", "指南", "方法", "步骤", "教程",
+                "的", "了", "吗", "呢", "是", "在", "有", "和", "与",
+                "how", "use", "using", "what", "why", "where", "when", "guide", "install"
+            ]
+            let focusedTokens = rawTokens.filter { !factStopwords.contains($0.lowercased()) }
+            let tokens = focusedTokens.isEmpty ? rawTokens : focusedTokens
             var matchedIDs: [String] = []
             if let ftsExpr = ScreenMemoryTextIndex.ftsExpression(for: tokens) {
                 let rows = try Row.fetchAll(
@@ -1669,6 +2086,7 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 )
                 matchedIDs = rows.compactMap { $0["factId"] as String? }
             }
+            let subjectTokens = Self.extractSubjectTokens(from: trimmed)
             var results: [ScreenMemoryFactRecord] = []
             if !matchedIDs.isEmpty {
                 let fetched = try ScreenMemoryFactRecord
@@ -1676,6 +2094,12 @@ final class ScreenMemoryStore: @unchecked Sendable {
                     .fetchAll(db)
                 let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
                 results = matchedIDs.compactMap { byID[$0] }
+                if !subjectTokens.isEmpty {
+                    results = results.filter { item in
+                        let text = (item.subject + "\n" + item.fact).lowercased()
+                        return subjectTokens.contains { text.contains($0) }
+                    }
+                }
             }
             let selfMarkers = ["关于我", "我平时", "我最近", "我常", "我喜欢", "我习惯", "我在做", "我的项目", "我的工作", "我是谁"]
             if results.count < limit && (selfMarkers.contains(where: { trimmed.contains($0) }) || trimmed.isEmpty) {

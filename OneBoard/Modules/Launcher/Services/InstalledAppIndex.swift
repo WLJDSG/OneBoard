@@ -12,6 +12,7 @@ final class InstalledAppIndex: ObservableObject {
     private var scanTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var lastScanAt: Date = .distantPast
 
     private init() {
         iconCache.countLimit = 400
@@ -37,8 +38,22 @@ final class InstalledAppIndex: ObservableObject {
         refreshNow()
     }
 
+    /// 打开启动台或面板时做轻量过期检查：立即剔除已被卸载的 App，并在超过阈值后后台重扫。
+    func refreshIfStale(maxAge: TimeInterval = 15) {
+        let fm = FileManager.default
+        let filtered = apps.filter { fm.fileExists(atPath: $0.appURL.path) }
+        if filtered.count != apps.count {
+            apps = filtered
+            byBundleID = Dictionary(uniqueKeysWithValues: filtered.map { ($0.bundleID, $0) })
+        }
+        if scanTask == nil && Date().timeIntervalSince(lastScanAt) > maxAge {
+            refreshNow()
+        }
+    }
+
     func refreshNow() {
         scanTask?.cancel()
+        lastScanAt = Date()
         scanTask = Task { [weak self] in
             let scanned = await Task.detached(priority: .utility) {
                 Self.scanInstalledApps()

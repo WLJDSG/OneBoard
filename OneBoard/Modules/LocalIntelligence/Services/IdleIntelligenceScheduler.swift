@@ -135,10 +135,10 @@ final class IdleIntelligenceScheduler: ObservableObject {
             let batchStart = Date()
 
             // -1. 语义模型向量回填（仅在用户已确认下载模型时执行；首次安装绝不静默下载，未下载前自动降级为 FTS5 + 实体规则直答）：
-            //     插电且温控正常时放宽到 32 条/轮加速全盘文件向量化，否则 8 条/轮；低电量跳过。
+            //     插电且温控正常时放宽到 96 条/轮加速全盘文件向量化，否则 8 条/轮；低电量跳过。
             if !ProcessInfo.processInfo.isLowPowerModeEnabled,
                await ScreenMemorySemanticEmbedder.shared.isAvailable {
-                let embedLimit = (Self.isPowerPluggedIn() && ProcessInfo.processInfo.thermalState == .nominal) ? 32 : 8
+                let embedLimit = (Self.isPowerPluggedIn() && ProcessInfo.processInfo.thermalState == .nominal) ? 96 : 8
                 let pendingEmbeddings = await Task.detached(priority: .utility) {
                     (try? ScreenMemoryStore.shared.framesPendingEmbedding(limit: embedLimit)) ?? []
                 }.value
@@ -154,10 +154,11 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 }
             }
 
-            // -0.5 文件索引器增量扫描（P1#5）：纯本地解析，不耗模型配额；单轮限量 24 个文件。
+            // -0.5 文件索引器增量扫描（P1#5）：纯本地解析，不耗模型配额；插电时单轮放宽到 64 个文件。
             if ScreenMemoryFileIndexer.isEnabled {
+                let fileScanLimit = (Self.isPowerPluggedIn() && ProcessInfo.processInfo.thermalState == .nominal) ? 64 : 24
                 let indexedFiles = await Task.detached(priority: .utility) {
-                    (try? ScreenMemoryFileIndexer.shared.scanIncremental(limit: 24)) ?? 0
+                    (try? ScreenMemoryFileIndexer.shared.scanIncremental(limit: fileScanLimit)) ?? 0
                 }.value
                 processed += indexedFiles
             }
@@ -302,44 +303,53 @@ final class IdleIntelligenceScheduler: ObservableObject {
 
     /// 从近期已分析会话与已索引核心文件提炼 L3 长期事实（带入已有事实支持冲突覆写/淘汰；模型不可用时降级为规则提炼）。
     private func distillKnowledgeFacts(isBackgroundIdle: Bool) async -> Int {
-        let since = Date().timeIntervalSince1970 - 7 * 86_400
+        let since = Date().timeIntervalSince1970 - 14 * 86_400
         let (sessions, files, recentPersons, existingFacts) = await Task.detached(priority: .utility) {
-            let s = (try? ScreenMemoryStore.shared.recentAnalyzedSessions(since: since, limit: 20)) ?? []
-            let f = (try? ScreenMemoryStore.shared.recentFileFramesForDistillation(limit: 6)) ?? []
-            let p = (try? ScreenMemoryStore.shared.recentEntities(types: [.person], limit: 5)) ?? []
-            let e = (try? ScreenMemoryStore.shared.fetchFacts(limit: 20)) ?? []
+            try? ScreenMemoryStore.shared.pruneNonPersonContacts()
+            _ = try? ScreenMemoryStore.shared.prunePollutedFacts()
+            _ = try? ScreenMemoryStore.shared.pruneOrphanVectors()
+            _ = try? ScreenMemoryStore.shared.pruneExcludedFileFrames(
+                includeCodeFiles: ScreenMemoryFileIndexer.includeCodeFiles,
+                documentExtensions: ScreenMemoryFileIndexer.documentExtensions
+            )
+            let s = (try? ScreenMemoryStore.shared.recentAnalyzedSessions(since: since, limit: 24)) ?? []
+            let f = (try? ScreenMemoryStore.shared.recentFileFramesForDistillation(limit: 12)) ?? []
+            let p = (try? ScreenMemoryStore.shared.recentEntities(types: [.person], limit: 8)) ?? []
+            let e = (try? ScreenMemoryStore.shared.fetchFacts(limit: 25)) ?? []
             return (s, f, p, e)
         }.value
 
         guard !sessions.isEmpty || !files.isEmpty || !recentPersons.isEmpty else { return 0 }
 
         var materialLines: [String] = []
-        for s in sessions.prefix(12) {
+        for s in sessions.prefix(24) {
             if let summary = s.summary, !summary.isEmpty {
                 materialLines.append("[会话:\(s.id)] \(s.appName) - \(s.windowTitle)：\(summary)")
             }
         }
-        for f in files.prefix(6) {
+        for f in files.prefix(12) {
             let path = f.urlOrPath ?? f.windowTitle
-            let preview = String((f.ocrText ?? "").prefix(260)).replacingOccurrences(of: "\n", with: " ")
+            let preview = String((f.ocrText ?? "").prefix(320)).replacingOccurrences(of: "\n", with: " ")
             materialLines.append("[文件:\(path)] \(f.windowTitle)：\(preview)")
         }
 
-        let existingLines = existingFacts.prefix(15).map { item in
+        let existingLines = existingFacts.prefix(20).map { item in
             "[\(item.id)] (\(item.category)) \(item.subject)：\(item.fact)"
         }.joined(separator: "\n")
 
         var saved = 0
         if !materialLines.isEmpty {
             let prompt = """
-            根据以下用户近期的电脑活动摘要与本机文档片段，维护用户的长期个人知识库（最多输出 5 条变更）。
+            根据以下用户近期的电脑活动摘要与本机文档片段，维护用户的长期个人知识库（最多输出 12 条有价值的变更）。
             若新素材与下方「已有知识」矛盾或已过时，请使用 action="supersede" 并填 targetId 淘汰旧条，再新增新条；若只是补充或新事实，用 action="add"。
+            分类（category）请从以下 10 类中选择最贴切的一项：
+            project|person|preference|skill_tool|doc_knowledge|decision|learning_note|schedule_todo|life_finance|account_env
             输出严格 JSON 数组，不要其他解释：
-            [{"action":"add|supersede","targetId":"旧条ID(仅supersede必填)","category":"project|person|preference|skill_tool|doc_knowledge|decision","subject":"简短主题","fact":"一句具体事实(<=40字)","source":"对应来源路径或应用名"}]
+            [{"action":"add|supersede","targetId":"旧条ID(仅supersede必填)","category":"上述分类之一","subject":"简短主题","fact":"具体事实或步骤要点(<=120字)","source":"对应来源路径或应用名"}]
             已有知识：
             \(existingLines.isEmpty ? "（暂无）" : existingLines)
             最新素材：
-            \(materialLines.joined(separator: "\n").prefix(2000))
+            \(materialLines.joined(separator: "\n").prefix(3500))
             """
             if let raw = try? await IntelligenceBackendRouter.shared.complete(
                 prompt: prompt,
@@ -355,6 +365,10 @@ final class IdleIntelligenceScheduler: ObservableObject {
                                 try? ScreenMemoryStore.shared.supersedeFact(id: item.targetId)
                             }
                             guard item.fact.count >= 4 else { continue }
+                            if item.category == .person,
+                               ScreenMemoryEntityExtractor.isLikelyNonPersonName(item.subject) {
+                                continue
+                            }
                             let isFile = item.source.contains("/")
                             let refs = item.source.isEmpty ? [] : [item.source]
                             if (try? ScreenMemoryStore.shared.upsertFact(
@@ -377,31 +391,13 @@ final class IdleIntelligenceScheduler: ObservableObject {
         if saved == 0 {
             saved = await Task.detached(priority: .utility) {
                 var count = 0
-                for person in recentPersons.prefix(3) {
+                for person in recentPersons where !ScreenMemoryEntityExtractor.isLikelyNonPersonName(person.value) {
                     if (try? ScreenMemoryStore.shared.upsertFact(
                         category: .person,
                         subject: person.value,
                         fact: "近期经常联系或沟通的对象",
                         sourceType: "session",
                         sourceRefs: [],
-                        confidence: 0.65
-                    )) != nil {
-                        count += 1
-                    }
-                }
-                for f in files.prefix(3) {
-                    let path = f.urlOrPath ?? ""
-                    let firstLine = (f.ocrText ?? "")
-                        .components(separatedBy: .newlines)
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .first(where: { $0.count >= 8 }) ?? ""
-                    guard !firstLine.isEmpty else { continue }
-                    if (try? ScreenMemoryStore.shared.upsertFact(
-                        category: .docKnowledge,
-                        subject: f.windowTitle,
-                        fact: String(firstLine.prefix(60)),
-                        sourceType: "file",
-                        sourceRefs: path.isEmpty ? [] : [path],
                         confidence: 0.65
                     )) != nil {
                         count += 1

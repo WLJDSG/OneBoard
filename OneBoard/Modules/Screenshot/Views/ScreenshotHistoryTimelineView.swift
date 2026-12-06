@@ -89,6 +89,8 @@ private final class HorizontalWheelScrollController {
     private var lastTickTime: CFTimeInterval = 0
     private var timer: Timer?
     private var isAnimating = false
+    private var isPreciseScrolling = false
+    private var preciseScrollIdleWorkItem: DispatchWorkItem?
     private let onDiscreteScrollActivityChanged: ((Bool) -> Void)?
 
     init(panel: NSPanel, onDiscreteScrollActivityChanged: ((Bool) -> Void)?) {
@@ -100,6 +102,7 @@ private final class HorizontalWheelScrollController {
         guard let panel, panel.isVisible, event.window === panel else { return event }
         if abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) {
             cancelAnimation()
+            updatePreciseScrollActivity(for: event)
             return event
         }
         guard let scrollView = resolveScrollView() else { return event }
@@ -115,6 +118,7 @@ private final class HorizontalWheelScrollController {
 
         if event.hasPreciseScrollingDeltas {
             cancelAnimation()
+            updatePreciseScrollActivity(for: event)
             var origin = clip.bounds.origin
             origin.x = min(maxX, max(0, origin.x - event.scrollingDeltaY))
             clip.scroll(to: origin)
@@ -148,10 +152,40 @@ private final class HorizontalWheelScrollController {
     func cancelAnimation() {
         timer?.invalidate()
         timer = nil
-        if isAnimating {
+        preciseScrollIdleWorkItem?.cancel()
+        preciseScrollIdleWorkItem = nil
+        if isAnimating || isPreciseScrolling {
             isAnimating = false
+            isPreciseScrolling = false
             onDiscreteScrollActivityChanged?(false)
         }
+    }
+
+    private func updatePreciseScrollActivity(for event: NSEvent) {
+        let ended = event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended
+        if ended {
+            preciseScrollIdleWorkItem?.cancel()
+            preciseScrollIdleWorkItem = nil
+            if isPreciseScrolling {
+                isPreciseScrolling = false
+                if !isAnimating { onDiscreteScrollActivityChanged?(false) }
+            }
+            return
+        }
+        if !isPreciseScrolling {
+            isPreciseScrolling = true
+            onDiscreteScrollActivityChanged?(true)
+        }
+        preciseScrollIdleWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isPreciseScrolling else { return }
+            self.isPreciseScrolling = false
+            if !self.isAnimating {
+                self.onDiscreteScrollActivityChanged?(false)
+            }
+        }
+        preciseScrollIdleWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
     }
 
     private func startTimerIfNeeded() {
@@ -325,6 +359,7 @@ final class ScreenshotHistoryTimelineWindowManager {
         panel.hasShadow = false
         panel.contentView = hostingView
 
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
@@ -742,6 +777,7 @@ final class RecordingPreviewWindowManager {
                 onClose: { [weak self] in self?.close() }
             )
         )
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel

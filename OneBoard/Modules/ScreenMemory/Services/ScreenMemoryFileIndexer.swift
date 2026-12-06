@@ -37,23 +37,49 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     static let shared = ScreenMemoryFileIndexer()
 
     static let enabledDefaultsKey = "screenMemoryFileIndexEnabled"
+    static let includeCodeFilesDefaultsKey = "screenMemoryFileIndexIncludeCode"
     static let scopeModeDefaultsKey = "screenMemoryFileIndexScopeMode"
     static let directoriesDefaultsKey = "screenMemoryFileIndexDirectories"
     static let networkDirectoriesDefaultsKey = "screenMemoryFileIndexNetworkDirectories"
     static let lastScanAtDefaultsKey = "screenMemoryFileIndexLastScanAt"
+    private static let pdfRescanV2DefaultsKey = "screenMemoryFileIndex.pdfRescanV2Done"
 
-    /// 支持解析的扩展名。
-    static let supportedExtensions: Set<String> = [
-        "txt", "md", "markdown", "csv", "tsv", "json", "log", "rtf", "pdf", "docx", "xlsx", "pptx",
+    /// 个人文档与笔记扩展名（默认索引范围）。
+    static let documentExtensions: Set<String> = [
+        "txt", "md", "markdown", "rst", "org", "rtf", "pdf", "docx", "xlsx", "pptx", "csv", "tsv",
     ]
-    /// 单文件解析上限（超过跳过，避免巨型文件拖垮空闲批次）。
-    private static let maxFileSizeBytes: UInt64 = 20 * 1024 * 1024
-    /// 单文件抽取文本上限（拆块入库）。
-    private static let maxTextLength = 24_000
-    /// 单块最大字符数与重叠字符数。
+    /// 代码与配置文件扩展名（仅当开启「包含代码与配置」时纳入索引，移出 `.log`）。
+    static let codeAndConfigExtensions: Set<String> = [
+        "swift", "py", "js", "ts", "tsx", "jsx", "go", "rs", "java", "sh",
+        "json", "jsonl", "yaml", "yml", "toml", "xml", "ini", "conf", "sql", "html", "htm",
+    ]
+    /// 当前生效的可索引扩展名集合。
+    static var activeSupportedExtensions: Set<String> {
+        includeCodeFiles ? documentExtensions.union(codeAndConfigExtensions) : documentExtensions
+    }
+    /// 兼容旧引用：返回当前生效的可索引扩展名集合。
+    static var supportedExtensions: Set<String> { activeSupportedExtensions }
+
+    /// 是否同时索引代码与配置文件（默认关闭，仅索引个人文档与笔记）。
+    static var includeCodeFiles: Bool {
+        get { UserDefaults.standard.bool(forKey: includeCodeFilesDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: includeCodeFilesDefaultsKey) }
+    }
+
+    /// 单文件解析上限（100 MB；抽取文本仍受 maxDocumentTextLength / maxCodeTextLength 保护）。
+    private static let maxFileSizeBytes: UInt64 = 100 * 1024 * 1024
+    /// 个人文档抽取上限（足够覆盖长篇 PDF/MD 书籍与笔记）。
+    private static let maxDocumentTextLength = 160_000
+    static let maxDocumentChunksPerFile = 120
+    private static let maxPDFPages = 400
+    /// 代码/配置抽取上限。
+    private static let maxCodeTextLength = 16_000
+    static let maxCodeChunksPerFile = 12
+    /// 单块最大字符数与重叠字符数（保留 default 兼容旧调用）。
+    private static let maxTextLength = maxDocumentTextLength
     static let defaultChunkChars = 1_200
     static let defaultChunkOverlap = 120
-    static let maxChunksPerFile = 16
+    static let maxChunksPerFile = maxDocumentChunksPerFile
     /// 单轮扫描候选文件上限（本机 / 网络存储分别限流，避免海量目录拖垮扫描）。
     private static let maxCandidatesPerScan = 40_000
     private static let maxNetworkCandidatesPerScan = 4_000
@@ -81,7 +107,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         "recovery-key", "recovery_key", "recovery-code", "recovery_code",
         "recovery-codes", "recovery_codes", "backup-code", "backup_code",
         "backup-codes", "backup_codes", "private-key", "private_key",
-        "seed-phrase", "seed_phrase", "mnemonic",
+        "seed-phrase", "seed_phrase", "mnemonic", "recovery", "secret-key", "secret_key",
     ]
     private static let excludedFileExtensions: Set<String> = [
         "pem", "key", "p12", "pfx", "jks", "keystore", "kdbx", "1pux",
@@ -259,28 +285,50 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         let offlineNetworkPrefixes = Set(networkRoots.filter { !Self.isNetworkDirectoryOnline($0) }.map(\.path))
 
         // 本机目录在全主目录模式优先用 Spotlight 快速发现；网络存储卷不依赖 Spotlight，直接安全枚举。
+        // 若存在在线 NAS 目录，将网络候选交错排入前部，避免被海量本机候选挤占限额。
         let useSpotlight = (dirs == nil && Self.scopeMode == .fullHome)
-        var candidates = Self.collectCandidates(in: localRoots, preferSpotlight: useSpotlight)
+        let localCandidates = Self.collectCandidates(in: localRoots, preferSpotlight: useSpotlight)
+        var candidates: [URL] = []
         if !onlineNetworkRoots.isEmpty {
             let netCandidates = Self.collectCandidatesViaEnumerator(
                 in: onlineNetworkRoots,
                 maxCandidates: Self.maxNetworkCandidatesPerScan
             )
-            var seen = Set(candidates.map(\.path))
-            for item in netCandidates where seen.insert(item.path).inserted {
-                candidates.append(item)
+            var seen = Set<String>()
+            let maxPairs = max(localCandidates.count, netCandidates.count)
+            for idx in 0..<maxPairs {
+                if idx < netCandidates.count {
+                    let net = netCandidates[idx]
+                    if seen.insert(net.path).inserted { candidates.append(net) }
+                }
+                if idx < localCandidates.count {
+                    let loc = localCandidates[idx]
+                    if seen.insert(loc.path).inserted { candidates.append(loc) }
+                }
             }
+        } else {
+            candidates = localCandidates
         }
         var indexed = 0
+        var seenContentHashes: Set<String> = []
+        let needPDFRescan = !UserDefaults.standard.bool(forKey: Self.pdfRescanV2DefaultsKey)
 
         for file in candidates {
             if indexed >= limit { break }
             let path = file.path
+            guard !Self.shouldExcludeFile(url: file) else { continue }
+            let ext = file.pathExtension.lowercased()
             let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
             guard mtime > 0 else { continue }
-            if try store.fileFrameExists(path: path, modifiedAt: mtime) { continue }
+            let forcePDFRescan = needPDFRescan && ext == "pdf" && ((try? store.fileChunkCount(path: path)) == 16)
+            if !forcePDFRescan, try store.fileFrameExists(path: path, modifiedAt: mtime) { continue }
             guard let text = Self.extractText(from: file), !text.isEmpty else { continue }
-            let chunks = Self.chunkText(text)
+            if text.count >= 200 {
+                let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                if !seenContentHashes.insert(hash).inserted { continue }
+            }
+            let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
+            let chunks = Self.chunkText(text, maxChunks: maxChunks)
             try store.saveFileChunks(
                 path: path,
                 fileName: file.lastPathComponent,
@@ -289,11 +337,18 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             )
             indexed += 1
         }
+        if needPDFRescan && fullList {
+            UserDefaults.standard.set(true, forKey: Self.pdfRescanV2DefaultsKey)
+        }
 
         if fullList {
             let validPaths = Set(candidates.map(\.path))
             try store.pruneFileIndex(validPaths: validPaths, preservingPrefixes: offlineNetworkPrefixes)
         }
+        _ = try? store.pruneExcludedFileFrames(
+            includeCodeFiles: Self.includeCodeFiles,
+            documentExtensions: Self.documentExtensions
+        )
         if dirs == nil {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastScanAtDefaultsKey)
         }
@@ -338,6 +393,38 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             if excludedFolderNames.contains(c) { return true }
         }
         return false
+    }
+
+    /// 排除压缩前端产物、构建输出目录、Axure 原型机器脚本及日志文件。
+    static func shouldExcludeFile(url: URL) -> Bool {
+        let path = url.path
+        if isExcludedPath(path) { return true }
+        let lowerPath = path.lowercased()
+        let fileName = url.lastPathComponent.lowercased()
+        let ext = url.pathExtension.lowercased()
+        if ext == "log" { return true }
+        let noisySuffixes = [
+            ".min.js", ".min.css", ".bundle.js", ".chunk.js", ".temp.js", ".map", ".d.ts",
+        ]
+        if noisySuffixes.contains(where: { fileName.hasSuffix($0) }) { return true }
+        if fileName == "package-lock.json" || fileName == "yarn.lock" || fileName == "pnpm-lock.yaml" {
+            return true
+        }
+        let noisyPathMarkers = ["/resources/scripts/", "/data/document.js", "/dist/", "/out/", "/target/"]
+        if noisyPathMarkers.contains(where: { lowerPath.contains($0) }) { return true }
+        return false
+    }
+
+    /// 检测压缩代码（无换行或单行极长的 JS/CSS/HTML/JSON/XML）。
+    static func isLikelyMinifiedContent(_ text: String, ext: String) -> Bool {
+        let codeOrWeb: Set<String> = ["js", "css", "html", "htm", "json", "xml"]
+        guard codeOrWeb.contains(ext.lowercased()) else { return false }
+        let head = String(text.prefix(2000))
+        if head.count >= 450 && !head.contains("\n") { return true }
+        let lines = head.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return false }
+        let avgLen = Double(head.count) / Double(lines.count)
+        return avgLen > 400
     }
 
     /// 收集候选文件（mtime 新→旧）：始终执行目录枚举并与 Spotlight 结果合并去重，不再因 mdfind 返回少量结果就漏扫。
@@ -399,39 +486,33 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     /// Spotlight 快速发现：按扩展名在主目录下查近期文档，毫秒级、避免全盘递归。
     private static func collectCandidatesViaSpotlight(in roots: [URL]) -> [URL]? {
         guard FileManager.default.fileExists(atPath: "/usr/bin/mdfind") else { return nil }
-        let extExpr = supportedExtensions.sorted().map { "kMDItemFSName == '*.\($0)'c" }.joined(separator: " || ")
+        let allowed = activeSupportedExtensions
+        let extExpr = allowed.sorted().map { "kMDItemFSName == '*.\($0)'c" }.joined(separator: " || ")
         var found: [(url: URL, mtime: Date)] = []
         var seen = Set<String>()
 
         for root in roots {
             guard FileManager.default.fileExists(atPath: root.path) else { continue }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-            process.arguments = ["-onlyin", root.path, extExpr]
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            do {
-                try process.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0,
-                      let output = String(data: data, encoding: .utf8) else { continue }
-                for line in output.split(separator: "\n") {
-                    if found.count >= maxCandidatesPerScan { break }
-                    let path = String(line)
-                    guard !path.isEmpty, !seen.contains(path), !isExcludedPath(path) else { continue }
-                    let url = URL(fileURLWithPath: path)
-                    guard supportedExtensions.contains(url.pathExtension.lowercased()) else { continue }
-                    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
-                    guard values?.isDirectory != true else { continue }
-                    let size = UInt64(values?.fileSize ?? 0)
-                    guard size > 0, size <= maxFileSizeBytes else { continue }
-                    seen.insert(path)
-                    found.append((url, values?.contentModificationDate ?? .distantPast))
-                }
-            } catch {
-                return nil
+            let result = ProcessRunner.run(
+                executablePath: "/usr/bin/mdfind",
+                arguments: ["-onlyin", root.path, extExpr],
+                timeout: 12
+            )
+            guard !result.timedOut, result.exitCode == 0 else { continue }
+            let output = result.stdoutString
+            for line in output.split(separator: "\n") {
+                if found.count >= maxCandidatesPerScan { break }
+                let path = String(line)
+                guard !path.isEmpty, !seen.contains(path) else { continue }
+                let url = URL(fileURLWithPath: path)
+                guard !shouldExcludeFile(url: url),
+                      allowed.contains(url.pathExtension.lowercased()) else { continue }
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
+                guard values?.isDirectory != true else { continue }
+                let size = UInt64(values?.fileSize ?? 0)
+                guard size > 0, size <= maxFileSizeBytes else { continue }
+                seen.insert(path)
+                found.append((url, values?.contentModificationDate ?? .distantPast))
             }
         }
         return found.sorted { $0.mtime > $1.mtime }.map(\.url)
@@ -439,6 +520,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     private static func collectCandidatesViaEnumerator(in roots: [URL], maxCandidates: Int = maxCandidatesPerScan) -> [URL] {
         var found: [(url: URL, mtime: Date)] = []
+        let allowed = activeSupportedExtensions
         for root in roots {
             guard FileManager.default.fileExists(atPath: root.path) else { continue }
             let enumerator = FileManager.default.enumerator(
@@ -459,8 +541,8 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                     }
                     continue
                 }
-                if isExcludedPath(path) { continue }
-                guard supportedExtensions.contains(item.pathExtension.lowercased()) else { continue }
+                if shouldExcludeFile(url: item) { continue }
+                guard allowed.contains(item.pathExtension.lowercased()) else { continue }
                 let size = UInt64(values?.fileSize ?? 0)
                 guard size > 0, size <= maxFileSizeBytes else { continue }
                 found.append((item, values?.contentModificationDate ?? .distantPast))
@@ -513,30 +595,34 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     // MARK: - 文本抽取
 
-    /// 按扩展名分发解析，抽不出文本返回 nil（不索引）。
+    /// 按扩展名分发解析，抽不出文本或命中压缩代码特征返回 nil（不索引）。
     static func extractText(from url: URL) -> String? {
-        switch url.pathExtension.lowercased() {
-        case "txt", "csv", "tsv", "json", "log":
-            return extractPlainText(url)
+        let ext = url.pathExtension.lowercased()
+        let limit = documentExtensions.contains(ext) ? maxDocumentTextLength : maxCodeTextLength
+        switch ext {
+        case "txt", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "xml",
+             "ini", "conf", "sql", "html", "htm", "rst", "org",
+             "swift", "py", "js", "ts", "tsx", "jsx", "go", "rs", "java", "sh":
+            return extractPlainText(url, ext: ext, limit: limit)
         case "md", "markdown":
-            return extractMarkdown(url)
+            return extractMarkdown(url, limit: limit)
         case "rtf":
-            return extractRTF(url)
+            return extractRTF(url, limit: limit)
         case "pdf":
-            return extractPDF(url)
+            return extractPDF(url, limit: limit)
         case "docx":
-            return extractDocx(url)
+            return extractDocx(url, limit: limit)
         case "xlsx":
-            return extractXlsx(url)
+            return extractXlsx(url, limit: limit)
         case "pptx":
-            return extractPptx(url)
+            return extractPptx(url, limit: limit)
         default:
             return nil
         }
     }
 
-    private static func extractMarkdown(_ url: URL) -> String? {
-        guard let raw = extractPlainText(url) else { return nil }
+    private static func extractMarkdown(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
+        guard let raw = extractPlainText(url, ext: "md", limit: limit) else { return nil }
         let stripped = raw
             .components(separatedBy: .newlines)
             .map { line in
@@ -549,10 +635,10 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             }
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
-        return stripped.isEmpty ? nil : stripped
+        return stripped.isEmpty ? nil : String(stripped.prefix(limit))
     }
 
-    private static func extractPlainText(_ url: URL) -> String? {
+    private static func extractPlainText(_ url: URL, ext: String = "", limit: Int = maxDocumentTextLength) -> String? {
         // 网络卷（SMB/NFS/WebDAV）禁用 mmap，避免网络波动断连触发 SIGBUS。
         let options: Data.ReadingOptions = isNetworkPath(url.path) ? [] : .mappedIfSafe
         guard let data = try? Data(contentsOf: url, options: options), !data.isEmpty else { return nil }
@@ -562,36 +648,43 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         guard let text = String(data: data, encoding: .utf8)
             ?? String(data: data, encoding: .utf16)
             ?? String(data: data, encoding: gb18030) else { return nil }
-        return clean(text)
+        let effectiveExt = ext.isEmpty ? url.pathExtension.lowercased() : ext
+        if isLikelyMinifiedContent(text, ext: effectiveExt) { return nil }
+        return normalizeExtractedText(text, limit: limit)
     }
 
-    private static func extractRTF(_ url: URL) -> String? {
+    private static func extractRTF(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
         guard let attr = try? NSAttributedString(
             url: url,
             options: [:],
             documentAttributes: nil
         ) else { return nil }
-        return clean(attr.string)
+        return normalizeExtractedText(attr.string, limit: limit)
     }
 
-    private static func extractPDF(_ url: URL) -> String? {
+    private static func extractPDF(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
         guard let doc = PDFDocument(url: url) else { return nil }
         var chunks: [String] = []
-        for i in 0..<min(doc.pageCount, 200) {
-            guard let page = doc.page(at: i), let text = page.string, !text.isEmpty else { continue }
-            chunks.append(text)
-            if chunks.joined().count >= maxTextLength { break }
+        var totalChars = 0
+        for i in 0..<min(doc.pageCount, maxPDFPages) {
+            guard let page = doc.page(at: i), let raw = page.string, !raw.isEmpty else { continue }
+            let cleanedPage = cleanTOCLeaderDots(raw)
+            guard !cleanedPage.isEmpty else { continue }
+            chunks.append(cleanedPage)
+            totalChars += cleanedPage.count + 1
+            if totalChars >= limit { break }
         }
-        return clean(chunks.joined(separator: "\n"))
+        let merged = normalizeExtractedText(chunks.joined(separator: "\n"), limit: limit)
+        return merged.isEmpty ? nil : merged
     }
 
-    static func extractDocx(_ url: URL) -> String? {
+    static func extractDocx(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
         guard let xml = unzipEntry(entry: "word/document.xml", from: url) else { return nil }
         let paragraphs = xml.replacingOccurrences(of: "</w:p>", with: "\n")
-        return clean(stripXMLTags(paragraphs))
+        return normalizeExtractedText(stripXMLTags(paragraphs), limit: limit)
     }
 
-    static func extractXlsx(_ url: URL) -> String? {
+    static func extractXlsx(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
         guard let xml = unzipEntry(entry: "xl/sharedStrings.xml", from: url) else { return nil }
         var texts: [String] = []
         let scanner = Scanner(string: xml)
@@ -601,26 +694,18 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                   let content = scanner.scanUpToString("</t>") else { break }
             texts.append(content)
         }
-        return clean(texts.joined(separator: "\n"))
+        return normalizeExtractedText(texts.joined(separator: "\n"), limit: limit)
     }
 
     private static func unzipEntry(entry: String, from url: URL) -> String? {
         guard FileManager.default.fileExists(atPath: "/usr/bin/unzip") else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-p", url.path, entry]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0, !data.isEmpty else { return nil }
-            return String(data: data, encoding: .utf8)
-        } catch {
-            return nil
-        }
+        let result = ProcessRunner.run(
+            executablePath: "/usr/bin/unzip",
+            arguments: ["-p", url.path, entry],
+            timeout: 10
+        )
+        guard !result.timedOut, result.exitCode == 0, !result.stdoutData.isEmpty else { return nil }
+        return result.stdoutString
     }
 
     private static func stripXMLTags(_ xml: String) -> String {
@@ -631,47 +716,70 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         return text.replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
     }
 
-    private static func clean(_ text: String) -> String {
-        let collapsed = text
+    /// 清洗目录引导点线（`.....` / `……` / `-----`）并压缩空白，避免长 PDF 被目录耗尽字数配额。
+    static func cleanTOCLeaderDots(_ text: String) -> String {
+        let patterns = [
+            #"\.{4,}"#,
+            #"…{2,}"#,
+            #"·{4,}"#,
+            #"-{6,}"#,
+            #"_{6,}"#,
+        ]
+        var result = text
+        for pattern in patterns {
+            result = result.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        }
+        return result
+    }
+
+    static func normalizeExtractedText(_ text: String, limit: Int = maxDocumentTextLength) -> String {
+        let withoutDots = cleanTOCLeaderDots(text)
+        let collapsed = withoutDots
             .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .map { line in
+                line.trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+            }
+            .filter { line in
+                guard !line.isEmpty else { return false }
+                let stripped = line.trimmingCharacters(in: CharacterSet(charactersIn: ".…·-_=* "))
+                return !stripped.isEmpty
+            }
             .joined(separator: "\n")
-        return String(collapsed.prefix(maxTextLength))
+        return String(collapsed.prefix(limit))
+    }
+
+    private static func clean(_ text: String) -> String {
+        normalizeExtractedText(text, limit: maxDocumentTextLength)
     }
 
     /// pptx：列出 `ppt/slides/slide*.xml` 并抽取每页幻灯片正文文本。
-    static func extractPptx(_ url: URL) -> String? {
+    static func extractPptx(_ url: URL, limit: Int = maxDocumentTextLength) -> String? {
         guard FileManager.default.fileExists(atPath: "/usr/bin/unzip") else { return nil }
-        let listProc = Process()
-        listProc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        listProc.arguments = ["-Z1", url.path]
-        let pipe = Pipe()
-        listProc.standardOutput = pipe
-        listProc.standardError = FileHandle.nullDevice
-        var slideEntries: [String] = []
-        do {
-            try listProc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            listProc.waitUntilExit()
-            guard listProc.terminationStatus == 0, let listing = String(data: data, encoding: .utf8) else { return nil }
-            slideEntries = listing
-                .components(separatedBy: .newlines)
-                .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
-                .sorted()
-        } catch {
-            return nil
-        }
+        let listResult = ProcessRunner.run(
+            executablePath: "/usr/bin/unzip",
+            arguments: ["-Z1", url.path],
+            timeout: 10
+        )
+        guard !listResult.timedOut, listResult.exitCode == 0 else { return nil }
+        let slideEntries = listResult.stdoutString
+            .components(separatedBy: .newlines)
+            .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
+            .sorted()
         guard !slideEntries.isEmpty else { return nil }
         var slidesText: [String] = []
-        for entry in slideEntries.prefix(60) {
+        var totalChars = 0
+        for entry in slideEntries.prefix(120) {
             guard let xml = unzipEntry(entry: entry, from: url) else { continue }
             let paragraphs = xml.replacingOccurrences(of: "</a:p>", with: "\n")
             let stripped = stripXMLTags(paragraphs)
-            if !stripped.isEmpty { slidesText.append(stripped) }
-            if slidesText.joined().count >= maxTextLength { break }
+            if !stripped.isEmpty {
+                slidesText.append(stripped)
+                totalChars += stripped.count + 1
+            }
+            if totalChars >= limit { break }
         }
-        let merged = clean(slidesText.joined(separator: "\n"))
+        let merged = normalizeExtractedText(slidesText.joined(separator: "\n"), limit: limit)
         return merged.isEmpty ? nil : merged
     }
 
@@ -683,34 +791,14 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     private var pendingWatchPaths: Set<String> = []
     private var watchDebounceWork: DispatchWorkItem?
 
-    /// 启动本机高频目录（桌面/文稿/下载 + 自定义目录 + 主目录非系统一级目录）FSEvents 监听，刚保存的文档几秒内自动增量入库。
+    /// 根据当前 `scopeMode` 启动热点目录 FSEvents 监听，刚保存的文档几秒内自动增量入库。
     func startHotspotWatcher() {
         guard Self.isEnabled else { return }
         watcherLock.lock()
         defer { watcherLock.unlock() }
         guard fsEventStream == nil else { return }
 
-        let fm = FileManager.default
-        var watchSet = Set<String>()
-        for kind: FileManager.SearchPathDirectory in [.desktopDirectory, .documentDirectory, .downloadsDirectory] {
-            if let url = fm.urls(for: kind, in: .userDomainMask).first,
-               fm.fileExists(atPath: url.path) {
-                watchSet.insert(url.standardizedFileURL.path)
-            }
-        }
-        for dir in Self.customDirectories where fm.fileExists(atPath: dir.path) {
-            watchSet.insert(dir.standardizedFileURL.path)
-        }
-        let home = fm.homeDirectoryForCurrentUser
-        if let children = try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for child in children {
-                let name = child.lastPathComponent.lowercased()
-                guard name != "library", name != "applications", !Self.excludedFolderNames.contains(name) else { continue }
-                let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                if isDir { watchSet.insert(child.standardizedFileURL.path) }
-            }
-        }
-        let watchDirs = Array(watchSet).sorted()
+        let watchDirs = Self.watchedDirectoriesForCurrentScope()
         guard !watchDirs.isEmpty else { return }
 
         var context = FSEventStreamContext(
@@ -741,6 +829,50 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         fsEventStream = stream
     }
 
+    /// 计算当前 `scopeMode` 下应当监听的目录列表（公开给单测验证）。
+    static func watchedDirectoriesForCurrentScope() -> [String] {
+        let fm = FileManager.default
+        var watchSet = Set<String>()
+        switch scopeMode {
+        case .commonFolders:
+            for kind: FileManager.SearchPathDirectory in [.desktopDirectory, .documentDirectory, .downloadsDirectory] {
+                if let url = fm.urls(for: kind, in: .userDomainMask).first,
+                   fm.fileExists(atPath: url.path) {
+                    watchSet.insert(url.standardizedFileURL.path)
+                }
+            }
+        case .custom:
+            for dir in customDirectories where fm.fileExists(atPath: dir.path) {
+                watchSet.insert(dir.standardizedFileURL.path)
+            }
+        case .fullHome:
+            for kind: FileManager.SearchPathDirectory in [.desktopDirectory, .documentDirectory, .downloadsDirectory] {
+                if let url = fm.urls(for: kind, in: .userDomainMask).first,
+                   fm.fileExists(atPath: url.path) {
+                    watchSet.insert(url.standardizedFileURL.path)
+                }
+            }
+            for dir in customDirectories where fm.fileExists(atPath: dir.path) {
+                watchSet.insert(dir.standardizedFileURL.path)
+            }
+            let home = fm.homeDirectoryForCurrentUser
+            if let children = try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                for child in children {
+                    let name = child.lastPathComponent.lowercased()
+                    guard name != "library", name != "applications", !excludedFolderNames.contains(name) else { continue }
+                    let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    if isDir { watchSet.insert(child.standardizedFileURL.path) }
+                }
+            }
+        }
+        return Array(watchSet).sorted()
+    }
+
+    func restartHotspotWatcher() {
+        stopHotspotWatcher()
+        startHotspotWatcher()
+    }
+
     func stopHotspotWatcher() {
         watcherLock.lock()
         defer { watcherLock.unlock() }
@@ -759,10 +891,12 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         guard Self.isEnabled else { return }
         watcherQueue.async { [weak self] in
             guard let self else { return }
+            let allowed = Self.activeSupportedExtensions
             for path in paths {
-                guard !Self.isExcludedPath(path) else { continue }
-                let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
-                guard Self.supportedExtensions.contains(ext) else { continue }
+                let url = URL(fileURLWithPath: path)
+                guard !Self.shouldExcludeFile(url: url) else { continue }
+                let ext = url.pathExtension.lowercased()
+                guard allowed.contains(ext) else { continue }
                 self.pendingWatchPaths.insert(path)
             }
             guard !self.pendingWatchPaths.isEmpty else { return }
@@ -784,13 +918,19 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                 try? store.deleteFileIndex(path: path)
                 continue
             }
+            guard !Self.shouldExcludeFile(url: url) else {
+                try? store.deleteFileIndex(path: path)
+                continue
+            }
             guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]),
                   values.isDirectory != true,
                   let size = values.fileSize, UInt64(size) > 0, UInt64(size) <= Self.maxFileSizeBytes,
                   let mtime = values.contentModificationDate?.timeIntervalSince1970, mtime > 0 else { continue }
             if (try? store.fileFrameExists(path: path, modifiedAt: mtime)) == true { continue }
             guard let text = Self.extractText(from: url), !text.isEmpty else { continue }
-            let chunks = Self.chunkText(text)
+            let ext = url.pathExtension.lowercased()
+            let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
+            let chunks = Self.chunkText(text, maxChunks: maxChunks)
             try? store.saveFileChunks(path: path, fileName: url.lastPathComponent, modifiedAt: mtime, chunks: chunks)
         }
     }

@@ -73,6 +73,10 @@ enum ScreenMemoryFactCategory: String, CaseIterable, Codable, Identifiable, Send
     case skillTool = "skill_tool"
     case docKnowledge = "doc_knowledge"
     case decision = "decision"
+    case learningNote = "learning_note"
+    case scheduleTodo = "schedule_todo"
+    case lifeFinance = "life_finance"
+    case accountEnv = "account_env"
 
     var id: String { rawValue }
 
@@ -84,6 +88,10 @@ enum ScreenMemoryFactCategory: String, CaseIterable, Codable, Identifiable, Send
         case .skillTool: return "工具与技术"
         case .docKnowledge: return "文档知识"
         case .decision: return "重要结论"
+        case .learningNote: return "学习笔记"
+        case .scheduleTodo: return "日程与待办"
+        case .lifeFinance: return "生活与消费"
+        case .accountEnv: return "环境与配置"
         }
     }
 
@@ -95,6 +103,10 @@ enum ScreenMemoryFactCategory: String, CaseIterable, Codable, Identifiable, Send
         case .skillTool: return "wrench.and.screwdriver"
         case .docKnowledge: return "doc.text.magnifyingglass"
         case .decision: return "checkmark.seal"
+        case .learningNote: return "book.closed"
+        case .scheduleTodo: return "calendar.badge.clock"
+        case .lifeFinance: return "cart"
+        case .accountEnv: return "gearshape.2"
         }
     }
 }

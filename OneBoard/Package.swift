@@ -53,8 +53,10 @@ let packageDependencies: [Package.Dependency] = [
     .package(url: "https://github.com/groue/GRDB.swift", from: "6.29.0"),
     .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", from: "2.0.0"),
     .package(url: "https://github.com/sindresorhus/LaunchAtLogin", from: "4.0.0"),
-    // MLX：Apple 官方 M 芯片推理框架，屏幕时光机本地语义嵌入用。≥0.32.3 含旧系统启动崩溃修复。
+    // MLX：Apple 官方 M 芯片推理框架，屏幕时光机本地语义嵌入与本地生成用。≥0.32.3 含旧系统启动崩溃修复。
     .package(url: "https://github.com/ml-explore/mlx-swift.git", from: "0.32.3"),
+    .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", from: "3.33.0"),
+    .package(url: "https://github.com/huggingface/swift-transformers.git", from: "1.1.0"),
 ]
 
 let cryptoBridgeTarget = Target.target(
@@ -102,6 +104,10 @@ let kitDependencies: [Target.Dependency] = [
     .product(name: "LaunchAtLogin", package: "LaunchAtLogin"),
     .product(name: "MLX", package: "mlx-swift"),
     .product(name: "MLXNN", package: "mlx-swift"),
+    .product(name: "MLXLLM", package: "mlx-swift-lm"),
+    .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+    .product(name: "MLXHuggingFace", package: "mlx-swift-lm"),
+    .product(name: "Tokenizers", package: "swift-transformers"),
 ]
 
 let kitLinkerSettings: [LinkerSetting] = [

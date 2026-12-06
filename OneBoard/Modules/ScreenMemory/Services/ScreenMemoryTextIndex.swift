@@ -11,8 +11,12 @@ enum ScreenMemoryTextIndex {
         "帮", "帮我", "帮忙", "找", "找下", "找一下", "查", "查下", "查一下",
         "刚才", "刚刚", "之前", "以前", "这个", "那个", "一个", "一下",
         "和", "跟", "与", "对", "把", "被", "给", "谁", "什么", "哪",
+        "怎么", "怎样", "如何", "为什么", "为啥", "哪里", "哪儿", "哪个", "哪些",
+        "多少", "干什么", "干嘛", "是不是", "能不能", "吗", "呢", "啊", "吧", "用", "么用",
+        "那是", "那他", "那她", "那它", "然后", "就是", "已经", "或者", "因为", "所以",
         "说过", "说", "讲", "提到", "里面", "上面", "下面", "看", "看到",
-        "please", "find", "show", "the", "a", "an", "of", "for", "me"
+        "please", "find", "show", "the", "a", "an", "of", "for", "me",
+        "how", "what", "why", "where", "when", "who", "to", "use", "is", "are", "do", "does"
     ]
 
     /// 把任意文本切成检索 token：英文/数字按词保留，中文按相邻二字 bigram 切分。
@@ -60,7 +64,13 @@ enum ScreenMemoryTextIndex {
             }
         }
         flushRun()
-        return Array(Set(result))
+        var seen = Set<String>()
+        var ordered: [String] = []
+        ordered.reserveCapacity(result.count)
+        for token in result where seen.insert(token).inserted {
+            ordered.append(token)
+        }
+        return ordered
     }
 
     /// FTS 查询表达式：每个 token 加引号做精确短语匹配，用 OR 连接。
@@ -69,6 +79,14 @@ enum ScreenMemoryTextIndex {
         return tokens
             .map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }
             .joined(separator: " OR ")
+    }
+
+    /// FTS 精确合取表达式：每个 token 加引号并用 AND 连接，用于无英文主体词时的多词聚焦召回。
+    static func ftsAndExpression(for tokens: [String]) -> String? {
+        guard !tokens.isEmpty else { return nil }
+        return tokens
+            .map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }
+            .joined(separator: " AND ")
     }
 
     /// 查询词没有精确命中时，从候选帧词库里找近似词，让「搜 gem 命中 gemini、
@@ -120,13 +138,22 @@ enum ScreenMemoryTextIndex {
         return previous[b.count]
     }
 
-    /// 两段文本的 token Jaccard 重叠度，用于采集去重与 MMR 去重。
+    /// 两段文本的 token Overlap 重叠度（用于采集去重与事实合并）。
     static func overlap(_ lhs: String, _ rhs: String) -> Double {
         let a = Set(tokens(for: lhs))
         let b = Set(tokens(for: rhs))
         guard !a.isEmpty, !b.isEmpty else { return 0 }
         let intersection = a.intersection(b).count
         return Double(intersection) / Double(min(a.count, b.count))
+    }
+
+    /// 两集合的真 Jaccard 相似度（|A ∩ B| / |A ∪ B|），用于检索 MMR 去冗余，防止短文本吞噬长文档。
+    static func jaccardSimilarity(_ lhs: Set<String>, _ rhs: Set<String>) -> Double {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
+        let intersection = lhs.intersection(rhs).count
+        let union = lhs.count + rhs.count - intersection
+        guard union > 0 else { return 0 }
+        return Double(intersection) / Double(union)
     }
 
     /// 从 OCR 全文中找出最匹配查询词的那一句，作为「真正命中的文字」展示。
@@ -144,5 +171,65 @@ enum ScreenMemoryTextIndex {
             }
         }
         return best?.line
+    }
+
+    /// 围绕最佳命中行抽取局部上下文窗口，避免把分块开头无关代码/XML 喂给模型或兜底展示。
+    static func matchedContextWindow(
+        in text: String?,
+        matching queryTokens: [String],
+        contextLines: Int = 3,
+        maxChars: Int = 650
+    ) -> String? {
+        guard let text else { return nil }
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { line in
+                guard !line.isEmpty else { return false }
+                // 跳过纯点线/分隔符行
+                let stripped = line.trimmingCharacters(in: CharacterSet(charactersIn: ".…·-_=* "))
+                return !stripped.isEmpty
+            }
+        guard !lines.isEmpty else { return nil }
+
+        let normalizedTokens = Array(Set(queryTokens.map { $0.lowercased() }.filter { !$0.isEmpty }))
+        var bestIdx: Int?
+        var bestScore = 0.0
+        if !normalizedTokens.isEmpty {
+            for (idx, line) in lines.enumerated() {
+                let lineTokens = Set(tokens(for: line, dropStopWords: false))
+                let loweredLine = line.lowercased()
+                var matchedCount = 0
+                for tok in normalizedTokens {
+                    if lineTokens.contains(tok) || (tok.count >= 3 && loweredLine.contains(tok)) {
+                        matchedCount += 1
+                    }
+                }
+                guard matchedCount > 0 else { continue }
+                let coverage = Double(matchedCount) / Double(normalizedTokens.count)
+                let score = coverage * 10.0 + Double(matchedCount)
+                if score > bestScore {
+                    bestScore = score
+                    bestIdx = idx
+                }
+            }
+        }
+
+        let startIdx: Int
+        let endIdx: Int
+        if let bestIdx {
+            startIdx = max(0, bestIdx - max(0, contextLines))
+            endIdx = min(lines.count - 1, bestIdx + max(0, contextLines))
+        } else {
+            // 无词面命中时（如纯语义向量命中），优先跳过 import/纯注释/纯 XML 起始噪声行
+            let firstMeaningful = lines.firstIndex(where: { line in
+                !line.hasPrefix("import ") && !line.hasPrefix("//") && !line.hasPrefix("<")
+            }) ?? 0
+            startIdx = firstMeaningful
+            endIdx = min(lines.count - 1, firstMeaningful + max(2, contextLines * 2))
+        }
+
+        let window = lines[startIdx...endIdx].joined(separator: "\n")
+        if window.count <= maxChars { return window }
+        return String(window.prefix(maxChars))
     }
 }

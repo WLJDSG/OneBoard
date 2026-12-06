@@ -93,6 +93,7 @@ final class ScreenMemoryWindowManager {
         hostingView.sizingOptions = []
         window.contentView = hostingView
         window.center()
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         self.window = window
@@ -125,6 +126,7 @@ private struct ScreenMemoryExplorerView: View {
     @State private var searchDebounceTask: Task<Void, Never>?
     @State private var deepHintQuery: String?
     @State private var followUpText: String = ""
+    @State private var expandedHistoryTurnIDs: Set<String> = []
     @State private var autoAskOnAppear: Bool
 
     // 知识库标签状态
@@ -142,8 +144,16 @@ private struct ScreenMemoryExplorerView: View {
     @State private var fileSummary = ScreenMemoryFileIndexSummary()
     @State private var indexedFiles: [ScreenMemoryIndexedFileItem] = []
     @State private var fileSearchQuery: String = ""
+    @State private var indexedFilesPageLimit: Int = 50
+    @State private var indexedFilesHasMore: Bool = false
+    @State private var fileSearchTask: Task<Void, Never>?
+    @State private var isLoadingIndexedFiles = false
+    @State private var hasLoadedIndexedFiles = false
     @State private var isScanningFiles = false
+    @State private var showingCustomDirPicker = false
+    @State private var showingNetworkDirPicker = false
     @AppStorage(ScreenMemoryFileIndexer.enabledDefaultsKey) private var fileIndexEnabled = true
+    @AppStorage(ScreenMemoryFileIndexer.includeCodeFilesDefaultsKey) private var fileIndexIncludeCode = false
     @AppStorage(ScreenMemoryFileIndexer.scopeModeDefaultsKey) private var fileIndexScopeRaw = ScreenMemoryFileIndexScopeMode.fullHome.rawValue
     @State private var customDirectories: [URL] = ScreenMemoryFileIndexer.customDirectories
     @State private var networkDirectories: [URL] = ScreenMemoryFileIndexer.networkDirectories
@@ -274,8 +284,8 @@ private struct ScreenMemoryExplorerView: View {
             prioritizeRecentHotFramesOCR()
             refreshNASOnlineStatus()
             Task {
-                await refreshFacts()
-                await refreshFileIndexState()
+                async let _ = refreshFacts()
+                async let _ = refreshFileIndexState()
             }
             if autoAskOnAppear {
                 autoAskOnAppear = false
@@ -297,6 +307,7 @@ private struct ScreenMemoryExplorerView: View {
             runFastSearch()
         }
         .onChange(of: selectedTab) { _, tab in
+            NSApp.keyWindow?.title = Self.windowTitle(for: tab)
             Task {
                 if tab == .knowledge { await refreshFacts() }
                 if tab == .files { await refreshFileIndexState() }
@@ -309,17 +320,74 @@ private struct ScreenMemoryExplorerView: View {
             Task { await refreshFacts() }
         }
         .onChange(of: fileSearchQuery) { _, _ in
-            Task { await refreshFileIndexState() }
+            fileSearchTask?.cancel()
+            indexedFilesPageLimit = 50
+            fileSearchTask = Task {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+                await refreshIndexedFilesListOnly()
+            }
+        }
+        .sheet(isPresented: $showingCustomDirPicker) {
+            DirectoryBrowserSheet(
+                title: L10n.tr("选择本机扫描目录"),
+                initiallySelectedPaths: Set(customDirectories.map { $0.standardizedFileURL.path })
+            ) { urls in
+                var dirs = ScreenMemoryFileIndexer.customDirectories
+                for url in urls where !dirs.contains(url) {
+                    dirs.append(url)
+                }
+                ScreenMemoryFileIndexer.customDirectories = dirs
+                customDirectories = dirs
+                Task.detached(priority: .utility) {
+                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+                }
+            }
+        }
+        .sheet(isPresented: $showingNetworkDirPicker) {
+            DirectoryBrowserSheet(
+                title: L10n.tr("选择 NAS / 网络目录"),
+                initialDirectory: URL(fileURLWithPath: "/Volumes", isDirectory: true),
+                initiallySelectedPaths: Set(networkDirectories.map { $0.standardizedFileURL.path }),
+                showLocalQuickLocations: false
+            ) { urls in
+                var dirs = ScreenMemoryFileIndexer.networkDirectories
+                for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
+                    dirs.append(url)
+                }
+                ScreenMemoryFileIndexer.networkDirectories = dirs
+                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+                mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+                refreshNASOnlineStatus()
+                statusBanner = L10n.tr("已添加网络存储目录，正在后台扫描 NAS 文档…")
+                Task.detached(priority: .utility) {
+                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+                }
+            }
         }
     }
 
     // MARK: - 顶部标题与分段导航
 
+    private static func windowTitle(for tab: ScreenMemoryWindowTab) -> String {
+        switch tab {
+        case .qa: return L10n.tr("回想")
+        case .knowledge: return L10n.tr("个人知识库")
+        case .files: return L10n.tr("文件与范围")
+        }
+    }
+
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            Text(L10n.tr("回想"))
-                .font(.system(size: 14.5, weight: .bold))
-                .fixedSize()
+        let headerTitle = Self.windowTitle(for: selectedTab)
+        return HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: selectedTab.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.accent)
+                Text(headerTitle)
+                    .font(.system(size: 14.5, weight: .bold))
+            }
+            .fixedSize()
 
             Spacer(minLength: 8)
 
@@ -361,8 +429,8 @@ private struct ScreenMemoryExplorerView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
-                Toggle(L10n.tr("开启记录"), isOn: Binding(
+            HStack(spacing: 8) {
+                Toggle(L10n.tr("记录"), isOn: Binding(
                     get: { scheduler.isEnabled },
                     set: { next in
                         scheduler.isEnabled = next
@@ -373,9 +441,11 @@ private struct ScreenMemoryExplorerView: View {
                 ))
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .fixedSize()
+
+                Divider().frame(height: 12)
 
                 Menu {
                     Button {
@@ -410,13 +480,15 @@ private struct ScreenMemoryExplorerView: View {
                         Text(L10n.tr("隐私清理"))
                             .font(.system(size: 11.5, weight: .medium))
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(SettingsPalette.hover.opacity(0.65), in: Capsule())
+            .overlay(Capsule().strokeBorder(SettingsPalette.border, lineWidth: 1))
         }
         .padding(.leading, 78)
         .padding(.trailing, 18)
@@ -533,8 +605,11 @@ private struct ScreenMemoryExplorerView: View {
                         }
                     }
 
-                    ScreenMemoryIndexStatusView(hitCount: hits.count, compact: true)
-                        .fixedSize()
+                    ScreenMemoryIndexStatusView(
+                        hitCount: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : hits.count,
+                        compact: true
+                    )
+                    .fixedSize()
                 }
 
                 if deepStage > 0 {
@@ -552,6 +627,7 @@ private struct ScreenMemoryExplorerView: View {
 
             if deepStage == 3 || !qaTurns.isEmpty {
                 answerCard
+                    .layoutPriority(1)
             }
 
             if hits.isEmpty {
@@ -606,6 +682,42 @@ private struct ScreenMemoryExplorerView: View {
 
     private var knowledgeBaseView: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.tr("长期个人记忆与事实"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(L10n.tr("自动沉淀项目、偏好、文档结论与有效联系人"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    guard !isDistillingFacts else { return }
+                    isDistillingFacts = true
+                    statusBanner = L10n.tr("正在从近期会话与本机文件中提炼知识…")
+                    Task {
+                        try? ScreenMemoryStore.shared.pruneNonPersonContacts()
+                        _ = try? ScreenMemoryStore.shared.prunePollutedFacts()
+                        _ = try? ScreenMemoryStore.shared.pruneOrphanVectors()
+                        let added = await IdleIntelligenceScheduler.shared.distillKnowledgeNow()
+                        await refreshFacts()
+                        isDistillingFacts = false
+                        statusBanner = added > 0
+                            ? L10n.format("已更新 %@ 条个人知识", String(added))
+                            : L10n.tr("已完成整理，暂无新增知识")
+                    }
+                } label: {
+                    Text(isDistillingFacts ? L10n.tr("提炼中…") : L10n.tr("立即整理提炼"))
+                }
+                .buttonStyle(SettingsActionStyle())
+                .disabled(isDistillingFacts)
+
+                Button(L10n.tr("+ 手动添加记忆")) {
+                    showingAddFactSheet = true
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
@@ -614,29 +726,6 @@ private struct ScreenMemoryExplorerView: View {
                     TextField(L10n.tr("搜索已沉淀的关于我的知识、项目、偏好或联系人…"), text: $factSearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
-                    Spacer(minLength: 8)
-                    Button {
-                        guard !isDistillingFacts else { return }
-                        isDistillingFacts = true
-                        statusBanner = L10n.tr("正在从近期会话与本机文件中提炼知识…")
-                        Task {
-                            let added = await IdleIntelligenceScheduler.shared.distillKnowledgeNow()
-                            await refreshFacts()
-                            isDistillingFacts = false
-                            statusBanner = added > 0
-                                ? L10n.format("已更新 %@ 条个人知识", String(added))
-                                : L10n.tr("已完成整理，暂无新增知识")
-                        }
-                    } label: {
-                        Text(isDistillingFacts ? L10n.tr("提炼中…") : L10n.tr("立即整理提炼"))
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(isDistillingFacts)
-
-                    Button(L10n.tr("+ 手动添加记忆")) {
-                        showingAddFactSheet = true
-                    }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
                 }
 
                 HStack(spacing: 8) {
@@ -697,6 +786,10 @@ private struct ScreenMemoryExplorerView: View {
         case .skillTool: return .orange
         case .docKnowledge: return .purple
         case .decision: return .green
+        case .learningNote: return .cyan
+        case .scheduleTodo: return .mint
+        case .lifeFinance: return .pink
+        case .accountEnv: return .brown
         }
     }
 
@@ -950,6 +1043,23 @@ private struct ScreenMemoryExplorerView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
 
+                    Toggle(L10n.tr("包含代码与配置"), isOn: $fileIndexIncludeCode)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .onChange(of: fileIndexIncludeCode) { _, newValue in
+                            if !newValue {
+                                Task.detached(priority: .utility) {
+                                    _ = try? ScreenMemoryStore.shared.pruneExcludedFileFrames(
+                                        includeCodeFiles: false,
+                                        documentExtensions: ScreenMemoryFileIndexer.documentExtensions
+                                    )
+                                    await MainActor.run {
+                                        Task { await refreshFileIndexState() }
+                                    }
+                                }
+                            }
+                        }
+
                     Picker("", selection: $fileIndexScopeRaw) {
                         ForEach(ScreenMemoryFileIndexScopeMode.allCases) { mode in
                             Text(L10n.tr(mode.displayName)).tag(mode.rawValue)
@@ -957,6 +1067,9 @@ private struct ScreenMemoryExplorerView: View {
                     }
                     .labelsHidden()
                     .frame(width: 170)
+                    .onChange(of: fileIndexScopeRaw) { _, _ in
+                        ScreenMemoryFileIndexer.shared.restartHotspotWatcher()
+                    }
 
                     Spacer()
 
@@ -1001,19 +1114,7 @@ private struct ScreenMemoryExplorerView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             Button(L10n.tr("+ 添加扫描目录")) {
-                                NSApp.activate(ignoringOtherApps: true)
-                                let panel = NSOpenPanel()
-                                panel.canChooseFiles = false
-                                panel.canChooseDirectories = true
-                                panel.allowsMultipleSelection = true
-                                if panel.runModal() == .OK {
-                                    var dirs = ScreenMemoryFileIndexer.customDirectories
-                                    for url in panel.urls where !dirs.contains(url) {
-                                        dirs.append(url)
-                                    }
-                                    ScreenMemoryFileIndexer.customDirectories = dirs
-                                    customDirectories = dirs
-                                }
+                                showingCustomDirPicker = true
                             }
                             .buttonStyle(SettingsActionStyle())
                             .controlSize(.small)
@@ -1036,132 +1137,83 @@ private struct ScreenMemoryExplorerView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
+                Divider().opacity(0.4)
+
+                HStack(spacing: 8) {
+                    Text(L10n.tr("NAS 目录"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Button(L10n.tr("+ 添加 NAS / 网络目录")) {
-                                NSApp.activate(ignoringOtherApps: true)
-                                let panel = NSOpenPanel()
-                                panel.canChooseFiles = false
-                                panel.canChooseDirectories = true
-                                panel.allowsMultipleSelection = true
-                                // 不指向 /Volumes 作为根目录：其中的 Time Machine
-                                // 备份卷与离线网络卷会被面板逐卷探测，长时间阻塞
-                                // 模态会话；挂载卷用「+ 已挂载卷」一键添加更稳。
-                                if panel.runModal() == .OK {
-                                    var dirs = ScreenMemoryFileIndexer.networkDirectories
-                                    for url in panel.urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
-                                        dirs.append(url)
+                        HStack(spacing: 6) {
+                            ForEach(networkDirectories, id: \.path) { dir in
+                                let online = nasOnlineByPath[dir.standardizedFileURL.path] ?? false
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(online ? Color.green : Color.orange)
+                                        .frame(width: 6, height: 6)
+                                    Text(dir.lastPathComponent)
+                                        .font(.system(size: 11, weight: .medium))
+                                    if !online {
+                                        Text(L10n.tr("离线"))
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.orange)
                                     }
+                                    Button {
+                                        networkDirectories.removeAll { $0.standardizedFileURL.path == dir.standardizedFileURL.path }
+                                        ScreenMemoryFileIndexer.networkDirectories = networkDirectories
+                                        refreshNASOnlineStatus()
+                                    } label: {
+                                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.secondary.opacity(0.1), in: Capsule())
+                                .help(dir.path)
+                            }
+
+                            let quickVolumes = mountedNASVolumes.filter { vol in
+                                !networkDirectories.contains(where: { $0.standardizedFileURL.path == vol.standardizedFileURL.path })
+                            }
+                            ForEach(quickVolumes, id: \.path) { vol in
+                                Button {
+                                    var dirs = ScreenMemoryFileIndexer.networkDirectories
+                                    dirs.append(vol)
                                     ScreenMemoryFileIndexer.networkDirectories = dirs
                                     networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                                    mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
                                     refreshNASOnlineStatus()
-                                    statusBanner = L10n.tr("已添加网络存储目录，点击「立即增量扫描」即可索引 NAS 文档")
-                                }
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                            .controlSize(.small)
-
-                            Button(L10n.tr("输入路径…")) {
-                                showNetworkPathInput.toggle()
-                                statusBanner = nil
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                            .controlSize(.small)
-
-                        ForEach(networkDirectories, id: \.path) { dir in
-                            let online = nasOnlineByPath[dir.standardizedFileURL.path] ?? false
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(online ? Color.green : Color.orange)
-                                    .frame(width: 6, height: 6)
-                                Image(systemName: "externaldrive.connected.to.line.below")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.secondary)
-                                Text(dir.lastPathComponent)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                if !online {
-                                    Text(L10n.tr("离线"))
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(.orange)
-                                }
-                                Button {
-                                    networkDirectories.removeAll { $0.standardizedFileURL.path == dir.standardizedFileURL.path }
-                                    ScreenMemoryFileIndexer.networkDirectories = networkDirectories
-                                    refreshNASOnlineStatus()
+                                    statusBanner = L10n.format("已添加挂载卷 %@，正在后台扫描 NAS 文档…", vol.lastPathComponent)
+                                    Task.detached(priority: .utility) {
+                                        _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: [vol], limit: 64)
+                                    }
                                 } label: {
-                                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "externaldrive.connected.to.line.below")
+                                            .font(.system(size: 9.5))
+                                        Text(L10n.format("+ %@", vol.lastPathComponent))
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                            .help(dir.path)
-                        }
-
-                        let quickVolumes = mountedNASVolumes.filter { vol in
-                            !networkDirectories.contains(where: { $0.standardizedFileURL.path == vol.standardizedFileURL.path })
-                        }
-                        ForEach(quickVolumes, id: \.path) { vol in
-                            Button {
-                                var dirs = ScreenMemoryFileIndexer.networkDirectories
-                                dirs.append(vol)
-                                ScreenMemoryFileIndexer.networkDirectories = dirs
-                                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                                refreshNASOnlineStatus()
-                                statusBanner = L10n.format("已添加挂载卷 %@，点击「立即增量扫描」开始索引", vol.lastPathComponent)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "externaldrive.connected.to.line.below")
-                                        .font(.system(size: 9.5))
-                                    Text(L10n.format("+ %@", vol.lastPathComponent))
-                                        .font(.system(size: 10.5, weight: .medium))
-                                }
-                                .foregroundStyle(SettingsPalette.accent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
-                }
-
-                    if showNetworkPathInput {
-                        HStack(spacing: 8) {
-                            TextField(L10n.tr("smb://服务器/共享 或 /Volumes/共享"), text: $networkPathInput)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12))
-                                .onSubmit(submitNetworkPathInput)
-                                .disabled(networkPathChecking)
-                                .frame(maxWidth: 420)
-                            Button(networkPathChecking ? L10n.tr("校验中…") : L10n.tr("确认添加")) {
-                                submitNetworkPathInput()
-                            }
-                            .buttonStyle(SettingsActionStyle(prominent: true))
-                            .controlSize(.small)
-                            .disabled(networkPathChecking || networkPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                        Text(networkPathMessage ?? L10n.tr("支持 smb:// / nfs:// / webdav:// 链接或已挂载的本地路径，回车即添加"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
+                    Button(L10n.tr("+ 添加目录")) {
+                        showingNetworkDirPicker = true
                     }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
                 }
 
                 HStack(spacing: 10) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            badgePill(L10n.format("已索引 %@ 份文件", String(fileSummary.totalFiles)), color: SettingsPalette.accent)
-                            badgePill(L10n.format("共 %@ 个文本片段", String(fileSummary.totalChunks)), color: .green)
-                            ForEach(fileSummary.extensionCounts.prefix(5), id: \.ext) { item in
-                                Text(".\(item.ext) \(item.count)")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    badgePill(L10n.format("已索引 %@ 份文件", String(fileSummary.totalFiles)), color: SettingsPalette.accent)
+                    badgePill(L10n.format("共 %@ 个文本片段", String(fileSummary.totalChunks)), color: .green)
+                    Spacer()
                     if let lastScan = ScreenMemoryFileIndexer.lastScanAt {
                         Text(L10n.format("上次扫描 %@", lastScan.formatted(date: .abbreviated, time: .shortened)))
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -1181,7 +1233,16 @@ private struct ScreenMemoryExplorerView: View {
             .padding(14)
             .featureCardStyle()
 
-            if indexedFiles.isEmpty {
+            if indexedFiles.isEmpty && (isLoadingIndexedFiles || !hasLoadedIndexedFiles) {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(L10n.tr("正在加载已索引文件…"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .featureCardStyle()
+            } else if indexedFiles.isEmpty {
                 FeatureEmptyState(
                     title: "暂无已索引文件",
                     subtitle: "默认覆盖整个用户主目录的文档（自动排除系统、代码依赖与敏感目录），点击「立即增量扫描」可马上建立索引",
@@ -1247,6 +1308,22 @@ private struct ScreenMemoryExplorerView: View {
                             }
                             .padding(11)
                             .featureCardStyle()
+                        }
+                        if indexedFilesHasMore {
+                            Button {
+                                indexedFilesPageLimit += 50
+                                Task { await refreshIndexedFilesListOnly() }
+                            } label: {
+                                Text(L10n.tr("加载更多"))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                            .onAppear {
+                                indexedFilesPageLimit += 50
+                                Task { await refreshIndexedFilesListOnly() }
+                            }
                         }
                     }
                 }
@@ -1314,7 +1391,7 @@ private struct ScreenMemoryExplorerView: View {
                             Button {
                                 withAnimation(.easeOut(duration: 0.18)) { showEvidence.toggle() }
                             } label: {
-                                Label(showEvidence ? L10n.tr("收起证据") : L10n.tr("证据"), systemImage: "photo.on.rectangle")
+                                Label(showEvidence ? L10n.tr("收起证据") : L10n.format("证据 (%@)", String(min(hits.count, 6))), systemImage: "photo.on.rectangle")
                                     .font(.system(size: 11, weight: .medium))
                             }
                             .buttonStyle(SettingsActionStyle())
@@ -1327,6 +1404,7 @@ private struct ScreenMemoryExplorerView: View {
                         qaTurns = []
                         lastMatchedEntities = []
                         followUpText = ""
+                        expandedHistoryTurnIDs = []
                         showEvidence = false
                     } label: {
                         Image(systemName: "xmark")
@@ -1341,21 +1419,67 @@ private struct ScreenMemoryExplorerView: View {
             }
 
             if !earlierTurns.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(earlierTurns.suffix(2)) { prev in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(prev.question).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                            Text("→").font(.system(size: 10.5)).foregroundStyle(.tertiary)
-                            Text(ScreenMemoryQAComposer.validateAnswer(prev.answer).conclusion)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
+                let offsetBase = max(1, qaTurns.count - min(2, earlierTurns.count))
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(earlierTurns.suffix(2).enumerated()), id: \.element.id) { idx, prev in
+                        let turnNumber = offsetBase + idx
+                        let isExpanded = expandedHistoryTurnIDs.contains(prev.id)
+                        let prevConclusion = ScreenMemoryQAComposer.validateAnswer(prev.answer).conclusion
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    if isExpanded {
+                                        expandedHistoryTurnIDs.remove(prev.id)
+                                    } else {
+                                        expandedHistoryTurnIDs.insert(prev.id)
+                                    }
+                                }
+                            } label: {
+                                HStack(alignment: .center, spacing: 6) {
+                                    Text(L10n.format("第 %@ 轮", String(turnNumber)))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize()
+                                    Text(prev.question)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Text("→")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.tertiary)
+                                    Text(prevConclusion.replacingOccurrences(of: "\n", with: " "))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(isExpanded ? L10n.tr("收起") : L10n.tr("展开"))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(SettingsPalette.accent)
+                                        .fixedSize()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isExpanded {
+                                Divider().opacity(0.35)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(L10n.format("问：%@", prev.question))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .textSelection(.enabled)
+                                    StructuredAnswerBodyView(markdown: prevConclusion)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.top, 2)
+                            }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             }
 
             if let parsed = parsedLatest {
@@ -1373,28 +1497,51 @@ private struct ScreenMemoryExplorerView: View {
                         .controlSize(.small)
                     }
                 } else {
-                    // 舒展的可滚动正文区（支持 Markdown / 行内代码 / 换行排版）
-                    ScrollView {
-                        formattedAnswerText(parsed.conclusion)
-                            .font(.system(size: 13.5))
-                            .lineSpacing(5)
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
+                    // 舒展的可滚动正文区（内容未超 340pt 时完整展开不压扁，超出后支持滚动）
+                    ViewThatFits(in: .vertical) {
+                        StructuredAnswerBodyView(markdown: parsed.conclusion)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 2)
+
+                        ScrollView {
+                            StructuredAnswerBodyView(markdown: parsed.conclusion)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 2)
+                        }
+                        .frame(maxHeight: 340)
                     }
-                    .frame(minHeight: 40, maxHeight: 280)
 
                     if !parsed.sources.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(parsed.sources, id: \.self) { source in
-                                    Text(source)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(L10n.tr("来源"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .fixedSize()
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(parsed.sources, id: \.self) { source in
+                                        HStack(spacing: 5) {
+                                            Image(systemName: sourceSymbolName(for: source))
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(.secondary.opacity(0.85))
+                                            Text(source)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                        }
+                                        .frame(maxWidth: 240, alignment: .leading)
                                         .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color.secondary.opacity(0.08), in: Capsule())
+                                        .padding(.vertical, 4)
+                                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.75)
+                                        )
+                                        .help(source)
+                                    }
                                 }
                             }
                         }
@@ -1403,7 +1550,7 @@ private struct ScreenMemoryExplorerView: View {
                     if showEvidence, !hits.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
-                                ForEach(Array(hits.prefix(4))) { hit in
+                                ForEach(Array(hits.prefix(6))) { hit in
                                     EvidenceThumbView(hit: hit) { previewHit = hit }
                                 }
                             }
@@ -1442,14 +1589,147 @@ private struct ScreenMemoryExplorerView: View {
         )
     }
 
-    private func formattedAnswerText(_ raw: String) -> Text {
-        if let attr = try? AttributedString(
-            markdown: raw,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attr)
+    private func sourceSymbolName(for source: String) -> String {
+        let lower = source.lowercased()
+        if source.contains("知识库") {
+            return "bookmark"
         }
-        return Text(raw)
+        if source.contains("剪贴板") {
+            return "doc.on.clipboard"
+        }
+        let fileExtensions = [
+            ".md", ".pdf", ".pptx", ".ppt", ".docx", ".doc", ".txt", ".xlsx", ".xls",
+            ".csv", ".sql", ".json", ".yaml", ".yml", ".swift", ".py", ".ts", ".js",
+            ".html", ".xml", ".log"
+        ]
+        if source.contains("片段") || source.contains("文件") || fileExtensions.contains(where: { lower.contains($0) }) {
+            return "doc.text"
+        }
+        return "macwindow"
+    }
+
+    private struct StructuredAnswerBodyView: View {
+        let markdown: String
+
+        private enum Block: Identifiable {
+            case paragraph(id: Int, text: String)
+            case bullet(id: Int, marker: String, text: String)
+
+            var id: Int {
+                switch self {
+                case .paragraph(let id, _), .bullet(let id, _, _): return id
+                }
+            }
+        }
+
+        private var splitSections: (primary: String, generalLines: [String]) {
+            let lines = markdown
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            if let idx = lines.firstIndex(where: { $0.contains("通用知识参考") }) {
+                let primary = lines[..<idx].filter { !$0.isEmpty }.joined(separator: "\n")
+                let rest = lines[(idx + 1)...].filter { !$0.isEmpty }
+                return (primary, rest)
+            }
+            return (markdown, [])
+        }
+
+        private func parseBlocks(from text: String) -> [Block] {
+            let lines = text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            var result: [Block] = []
+            for (index, line) in lines.enumerated() {
+                if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                    let content = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    result.append(.bullet(id: index, marker: "•", text: content))
+                } else if let dotRange = line.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
+                    let marker = String(line[..<dotRange.upperBound]).trimmingCharacters(in: .whitespaces)
+                    let content = String(line[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    result.append(.bullet(id: index, marker: marker, text: content))
+                } else {
+                    result.append(.paragraph(id: index, text: line))
+                }
+            }
+            return result
+        }
+
+        private func inlineText(_ raw: String) -> Text {
+            if let attr = try? AttributedString(
+                markdown: raw,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            ) {
+                return Text(attr)
+            }
+            return Text(raw)
+        }
+
+        @ViewBuilder
+        private func renderBlocks(_ blocks: [Block], fontSize: CGFloat = 13.5, color: Color = .primary) -> some View {
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(blocks) { block in
+                    switch block {
+                    case .paragraph(_, let text):
+                        inlineText(text)
+                            .font(.system(size: fontSize))
+                            .lineSpacing(fontSize < 13 ? 4.5 : 5)
+                            .foregroundStyle(color)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .bullet(_, let marker, let text):
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(marker)
+                                .font(.system(size: max(11.5, fontSize - 1), weight: .semibold))
+                                .foregroundStyle(SettingsPalette.accent)
+                                .frame(minWidth: 12, alignment: .leading)
+                            inlineText(text)
+                                .font(.system(size: fontSize))
+                                .lineSpacing(4.5)
+                                .foregroundStyle(color)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.leading, 4)
+                    }
+                }
+            }
+        }
+
+        var body: some View {
+            let sections = splitSections
+            let primaryBlocks = parseBlocks(from: sections.primary)
+            let generalBlocks = parseBlocks(from: sections.generalLines.joined(separator: "\n"))
+
+            VStack(alignment: .leading, spacing: 10) {
+                if !primaryBlocks.isEmpty {
+                    renderBlocks(primaryBlocks)
+                }
+
+                if !generalBlocks.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(L10n.tr("通用知识参考（非本机记录）"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        renderBlocks(generalBlocks, fontSize: 12.5, color: .secondary)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.75)
+                    )
+                }
+            }
+        }
     }
 
     // MARK: - 预览弹窗
@@ -1651,6 +1931,10 @@ private struct ScreenMemoryExplorerView: View {
     }
 
     private func refreshFacts() async {
+        await Task.detached(priority: .utility) {
+            try? ScreenMemoryStore.shared.pruneNonPersonContacts()
+            _ = try? ScreenMemoryStore.shared.prunePollutedFacts()
+        }.value
         facts = await ScreenMemoryStore.shared.fetchFactsAsync(
             category: selectedFactCategory,
             query: factSearchQuery,
@@ -1662,15 +1946,35 @@ private struct ScreenMemoryExplorerView: View {
     }
 
     private func refreshFileIndexState() async {
+        if !hasLoadedIndexedFiles {
+            isLoadingIndexedFiles = true
+        }
         networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-        mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
-        hasProtectedFoldersAccess = ScreenMemoryFileIndexer.hasProtectedFoldersAccess()
         refreshNASOnlineStatus()
+        let requestLimit = indexedFilesPageLimit
         async let summaryTask = ScreenMemoryStore.shared.indexedFilesSummaryAsync()
-        async let listTask = ScreenMemoryStore.shared.listIndexedFilesAsync(query: fileSearchQuery, limit: 200)
-        let (s, list) = await (summaryTask, listTask)
+        async let listTask = ScreenMemoryStore.shared.listIndexedFilesAsync(query: fileSearchQuery, limit: requestLimit + 1)
+        async let envTask = Task.detached(priority: .userInitiated) {
+            (
+                ScreenMemoryFileIndexer.mountedNetworkVolumes(),
+                ScreenMemoryFileIndexer.hasProtectedFoldersAccess()
+            )
+        }.value
+        let (s, list, env) = await (summaryTask, listTask, envTask)
+        mountedNASVolumes = env.0
+        hasProtectedFoldersAccess = env.1
         fileSummary = s
-        indexedFiles = list
+        indexedFilesHasMore = list.count > requestLimit
+        indexedFiles = Array(list.prefix(requestLimit))
+        isLoadingIndexedFiles = false
+        hasLoadedIndexedFiles = true
+    }
+
+    private func refreshIndexedFilesListOnly() async {
+        let requestLimit = indexedFilesPageLimit
+        let list = await ScreenMemoryStore.shared.listIndexedFilesAsync(query: fileSearchQuery, limit: requestLimit + 1)
+        indexedFilesHasMore = list.count > requestLimit
+        indexedFiles = Array(list.prefix(requestLimit))
     }
 
     /// 后台探测 NAS 目录在线状态，避免在视图渲染路径上对网络路径做同步 stat。
@@ -1728,6 +2032,7 @@ private struct ScreenMemoryExplorerView: View {
         if !isFollowUp {
             qaTurns = []
             lastMatchedEntities = []
+            expandedHistoryTurnIDs = []
         }
         let effectiveSearchQuery: String
         if isFollowUp, let prev = history.last {
@@ -1807,42 +2112,67 @@ private struct ScreenMemoryExplorerView: View {
                 }
             }
 
-            // 2. 离线词表 + 缓存 AI 词义扩展
-            var terms = Array(ScreenMemoryQueryExpansion.associatedTerms(for: ScreenMemoryTextIndex.tokens(for: effectiveSearchQuery)))
-            if let cached = Self.expansionCache[effectiveSearchQuery.lowercased()] {
-                terms.append(contentsOf: cached)
-            } else {
-                let expandPrompt = "为本机记忆搜索词补充强相关检索词：同义词、书面语、相关品牌与产品名。只输出检索词本身，用逗号分隔，不要编号、不要解释、不要输出原词：\n\(effectiveSearchQuery)"
-                let rawExpanded = (try? await IntelligenceBackendRouter.shared.complete(prompt: expandPrompt, preferCloudInHybrid: true)) ?? ""
-                let aiTerms = ScreenMemoryQueryExpansion.sanitized(rawExpanded, originalQuery: effectiveSearchQuery)
-                Self.expansionCache[effectiveSearchQuery.lowercased()] = aiTerms
-                terms.append(contentsOf: aiTerms)
-            }
-            var seenTerms = Set(ScreenMemoryTextIndex.tokens(for: effectiveSearchQuery))
+            // 2. 先用离线词表 + 同义词做首轮检索；仅当高相关命中不足 3 条时再调用本地 LLM 扩词
+            let qaStartTime = Date()
+            let queryTokens = ScreenMemoryTextIndex.tokens(for: effectiveSearchQuery)
+            let subjectTokens = ScreenMemoryStore.extractSubjectTokens(from: effectiveSearchQuery)
+            let subjectEquivalents = ScreenMemoryQueryExpansion.subjectEquivalents(for: subjectTokens)
+            var terms = Array(ScreenMemoryQueryExpansion.associatedTerms(for: queryTokens)) + subjectEquivalents
+            var seenTerms = Set(queryTokens.map { $0.lowercased() })
             var merged: [String] = []
             for term in terms where !seenTerms.contains(term.lowercased()) {
                 seenTerms.insert(term.lowercased())
                 merged.append(term)
             }
-            expandedTerms = Array(merged.prefix(8))
 
-            // 3. 放宽重检索
-            let searchResult = try? await ScreenMemoryStore.shared.searchRelaxedAsync(
+            var searchResult = try? await ScreenMemoryStore.shared.searchRelaxedAsync(
                 query: effectiveSearchQuery,
                 extraExpandedTerms: merged,
                 boostFrameIDs: entityMatch.frameIDs,
                 sourceTypes: activeSourceTypes
             )
+            let strongInitialHits = (searchResult?.hits ?? []).filter { $0.score >= 4.5 && $0.matchReason != "暂无直接命中" }.count
+            var didLLMExpand = false
+            if strongInitialHits < 3 {
+                if let cached = Self.expansionCache[effectiveSearchQuery.lowercased()] {
+                    terms.append(contentsOf: cached)
+                } else {
+                    didLLMExpand = true
+                    let expandPrompt = "请针对搜索词「\(effectiveSearchQuery)」直接给出 3 个强相关的英文或中文检索关键词，仅用英文逗号分隔，不要输出任何解释或提示词：\n"
+                    let rawExpanded = (try? await IntelligenceBackendRouter.shared.complete(prompt: expandPrompt, preferCloudInHybrid: false)) ?? ""
+                    let aiTerms = ScreenMemoryQueryExpansion.sanitized(rawExpanded, originalQuery: effectiveSearchQuery)
+                    Self.expansionCache[effectiveSearchQuery.lowercased()] = aiTerms
+                    terms.append(contentsOf: aiTerms)
+                }
+                merged.removeAll()
+                var seenAll = Set(queryTokens.map { $0.lowercased() })
+                for term in terms where !seenAll.contains(term.lowercased()) {
+                    seenAll.insert(term.lowercased())
+                    merged.append(term)
+                }
+                if !merged.isEmpty {
+                    searchResult = try? await ScreenMemoryStore.shared.searchRelaxedAsync(
+                        query: effectiveSearchQuery,
+                        extraExpandedTerms: merged,
+                        boostFrameIDs: entityMatch.frameIDs,
+                        sourceTypes: activeSourceTypes
+                    )
+                }
+            }
+            expandedTerms = Array(merged.prefix(8))
+
             let refreshed = searchResult?.hits ?? hits
             let usedRelaxed = searchResult?.usedRelaxed ?? false
             hits = refreshed
 
             // 4. 拼 L3 长期知识 + L2/L1 证据上下文 → 问答生成
             deepStage = 3
+            let contextTerms = Array(Set(queryTokens + subjectEquivalents))
             let context = ScreenMemoryQAComposer.composeEvidenceContext(
                 hits: refreshed,
                 entities: entityMatch.entities,
-                facts: relevantFacts
+                facts: relevantFacts,
+                queryTerms: contextTerms
             )
 
             if !context.isEmpty {
@@ -1851,31 +2181,92 @@ private struct ScreenMemoryExplorerView: View {
                     context: context,
                     historyTurns: history
                 )
-                var answer = (try? await IntelligenceBackendRouter.shared.complete(prompt: qaPrompt, preferCloudInHybrid: true)) ?? ""
-                if ScreenMemoryQAComposer.looksLikeTemplateLeak(answer) || ScreenMemoryQAComposer.looksLikeRepetitionLoop(answer) {
-                    let retryNote = ScreenMemoryQAComposer.looksLikeRepetitionLoop(answer)
-                        ? "\n\n注意：你上一次的回答陷入了重复列举。请合并同类项，用一句话简洁概括，最多列 6 项，禁止重复任何词项。"
-                        : "\n\n注意：你上一次的回答照抄了说明文字或编造了信息。只允许使用记录原文里的真实人名、文件名、应用名与时间。"
-                    let retried = (try? await IntelligenceBackendRouter.shared.complete(prompt: qaPrompt + retryNote, preferCloudInHybrid: true)) ?? ""
+                var answer = ""
+                var unavailableReason: String?
+                do {
+                    answer = try await IntelligenceBackendRouter.shared.complete(
+                        prompt: qaPrompt,
+                        systemInstructions: ScreenMemoryQAComposer.qaSystemInstructions,
+                        preferCloudInHybrid: false
+                    )
+                } catch {
+                    unavailableReason = error.localizedDescription
+                }
+                if ScreenMemoryQAComposer.looksLikeTemplateLeak(answer)
+                    || ScreenMemoryQAComposer.looksLikeRepetitionLoop(answer)
+                    || ScreenMemoryQAComposer.looksLikeBareTitleOnly(answer, hits: refreshed) {
+                    let retryNote: String
+                    if ScreenMemoryQAComposer.looksLikeRepetitionLoop(answer) {
+                        retryNote = "\n\n注意：你上一次的回答陷入了重复列举。请合并同类项，用一句话简洁概括，最多列 6 项，禁止重复任何词项。"
+                    } else if ScreenMemoryQAComposer.looksLikeBareTitleOnly(answer, hits: refreshed) {
+                        retryNote = "\n\n注意：你上一次只输出了文件名或标题，没有回答具体内容。请直接提取记录正文里的具体步骤、命令或关键信息来回答。"
+                    } else {
+                        retryNote = "\n\n注意：你上一次的回答照抄了说明文字或编造了信息。只允许使用记录原文里的真实人名、文件名、应用名与时间。"
+                    }
+                    let retried = (try? await IntelligenceBackendRouter.shared.complete(
+                        prompt: qaPrompt + retryNote,
+                        systemInstructions: ScreenMemoryQAComposer.qaSystemInstructions,
+                        preferCloudInHybrid: false
+                    )) ?? ""
                     let trimmedRetry = retried.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmedRetry.isEmpty,
                        !ScreenMemoryQAComposer.looksLikeTemplateLeak(trimmedRetry),
-                       !ScreenMemoryQAComposer.looksLikeRepetitionLoop(trimmedRetry) {
+                       !ScreenMemoryQAComposer.looksLikeRepetitionLoop(trimmedRetry),
+                       !ScreenMemoryQAComposer.looksLikeBareTitleOnly(trimmedRetry, hits: refreshed) {
                         answer = trimmedRetry
                     }
                 }
-                let finalAnswer = ScreenMemoryQAComposer.finalizeAnswer(answer)
+                let candidateAnswer = ScreenMemoryQAComposer.finalizeAnswer(answer)
                     ?? ScreenMemoryQAComposer.directKnowledgeFallbackAnswer(question: userQuestion, facts: relevantFacts)
-                if let finalAnswer {
-                    qaTurns.append(ScreenMemoryQATurn(
-                        question: userQuestion,
-                        effectiveSearchQuery: effectiveSearchQuery,
-                        answer: finalAnswer,
-                        usedRelaxedSearch: usedRelaxed,
-                        matchedFactCount: relevantFacts.count,
-                        evidenceCount: min(refreshed.count, 6)
-                    ))
+                let hasHighConfidenceHit = refreshed.contains {
+                    $0.score >= 5.5
+                        && $0.matchReason != "暂无直接命中"
+                        && ($0.matchReason == "文字命中" || $0.matchReason == "关键词命中" || $0.matchReason == "你输入过")
                 }
+                let validation = candidateAnswer.map { ScreenMemoryQAComposer.validateAnswer($0) }
+                let isBareTitle = candidateAnswer.map { ScreenMemoryQAComposer.looksLikeBareTitleOnly($0, hits: refreshed) } ?? true
+                let modelFailed = (candidateAnswer == nil) || isBareTitle || ((validation?.notFound ?? false) && hasHighConfidenceHit)
+                let finalAnswer: String
+                let usedFallback: Bool
+                if let candidateAnswer, unavailableReason == nil, !modelFailed {
+                    finalAnswer = candidateAnswer
+                    usedFallback = false
+                } else {
+                    usedFallback = true
+                    finalAnswer = ScreenMemoryQAComposer.deterministicEvidenceFallbackAnswer(
+                        question: userQuestion,
+                        hits: refreshed,
+                        facts: relevantFacts,
+                        unavailableReason: unavailableReason ?? (modelFailed && hasHighConfidenceHit ? L10n.tr("已直接为你提取最相关的本地文档与知识记录") : nil),
+                        queryTerms: contextTerms
+                    )
+                }
+                let elapsedMs = Int(Date().timeIntervalSince(qaStartTime) * 1000)
+                AppLogger.shared.info("[ScreenMemoryQA] hits=\(refreshed.count) strongInit=\(strongInitialHits) expand=\(didLLMExpand) relaxed=\(usedRelaxed) fallback=\(usedFallback) notFound=\(validation?.notFound ?? false) bareTitle=\(isBareTitle) elapsedMs=\(elapsedMs)")
+                qaTurns.append(ScreenMemoryQATurn(
+                    question: userQuestion,
+                    effectiveSearchQuery: effectiveSearchQuery,
+                    answer: finalAnswer,
+                    usedRelaxedSearch: usedRelaxed,
+                    matchedFactCount: relevantFacts.count,
+                    evidenceCount: min(refreshed.count, 6)
+                ))
+            } else {
+                let emptyAnswer = ScreenMemoryQAComposer.deterministicEvidenceFallbackAnswer(
+                    question: userQuestion,
+                    hits: refreshed,
+                    facts: relevantFacts,
+                    unavailableReason: nil,
+                    queryTerms: contextTerms
+                )
+                qaTurns.append(ScreenMemoryQATurn(
+                    question: userQuestion,
+                    effectiveSearchQuery: effectiveSearchQuery,
+                    answer: emptyAnswer,
+                    usedRelaxedSearch: usedRelaxed,
+                    matchedFactCount: relevantFacts.count,
+                    evidenceCount: min(refreshed.count, 6)
+                ))
             }
             deepStage = 0
             isDeepSearching = false
@@ -2280,10 +2671,10 @@ struct ScreenMemoryIndexStatusView: View {
         }
         if let hitCount {
             if progress.factCount == 0 && progress.indexedFileCount == 0 {
-                return L10n.format("%@ 条记忆", String(hitCount))
+                return L10n.format("命中 %@ 条", String(hitCount))
             }
             return L10n.format(
-                "%@ 条记忆 · %@ 条知识 · %@ 份文件",
+                "命中 %@ 条 · %@ 条知识 · %@ 份文件",
                 String(hitCount),
                 String(progress.factCount),
                 String(progress.indexedFileCount)

@@ -292,6 +292,8 @@ private final class MultitouchBridge: @unchecked Sendable {
     private var activeDevices: [UnsafeMutableRawPointer] = []
     private let lock = NSLock()
     private var baselineRadius: Float?
+    private var baselineCentroidX: Float = 0
+    private var baselineCentroidY: Float = 0
     private var lastTriggerTime: TimeInterval = 0
     private var lastMultiFingerTime: TimeInterval = 0
     private var lastRatio: Float = 1.0
@@ -443,6 +445,8 @@ private final class MultitouchBridge: @unchecked Sendable {
         if baselineRadius == nil {
             if avgRadius > 0.04 {
                 baselineRadius = avgRadius
+                baselineCentroidX = cx
+                baselineCentroidY = cy
                 lastRatio = 1.0
                 lastSampleTime = now
                 smoothedVelocity = 0
@@ -456,6 +460,13 @@ private final class MultitouchBridge: @unchecked Sendable {
             lock.unlock()
             return
         }
+        // 若四/五指质心整体平移明显大于指距收放变化，判定为横滑/竖滑手势而非捏合，避免误触启动台。
+        let centroidDrift = hypotf(cx - baselineCentroidX, cy - baselineCentroidY)
+        let radialDelta = abs(avgRadius - base)
+        if !isPinchSessionActive && centroidDrift > max(0.06, radialDelta * 1.4) {
+            lock.unlock()
+            return
+        }
         let ratio = avgRadius / base
         let dt = Float(max(0.004, now - lastSampleTime))
         let instantVelocity = (ratio - lastRatio) / dt
@@ -464,7 +475,7 @@ private final class MultitouchBridge: @unchecked Sendable {
         lastSampleTime = now
 
         if let changedHandler = onPinchChanged {
-            if !isPinchSessionActive && abs(ratio - 1.0) > 0.03 {
+            if !isPinchSessionActive && abs(ratio - 1.0) > 0.08 {
                 isPinchSessionActive = true
             }
             let active = isPinchSessionActive

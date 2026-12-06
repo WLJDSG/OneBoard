@@ -300,10 +300,7 @@ final class CommandPaletteProviders {
         // 4. OneBoard 工具动作
         items.append(contentsOf: buildOneBoardActionItems(query: trimmed, usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad))
 
-        // 5. 剪贴板历史与收藏模板
-        items.append(contentsOf: buildClipboardItems(query: trimmed, previousFrontmostApp: previousFrontmostApp, dismissPalette: dismissPalette))
-
-        // 6. AI 账号 / 供应商切换
+        // 5. AI 账号 / 供应商切换（已按要求在 Command+Space 搜索中屏蔽剪贴板与截图记录）
         items.append(contentsOf: buildAIItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
 
         // 7. 网关方案切换
@@ -333,20 +330,20 @@ final class CommandPaletteProviders {
             return seenIDs.insert(item.id).inserted
         }
 
-        // 9. 个人知识库与回想内联结果：紧跟精确命中之后，避免被剪贴板长尾挤到列表底部
-        let factItems = buildKnowledgeFactItems(
+        // 9. 个人知识库与回想内联结果：问句优先置顶直接问答并收敛噪音记忆；短词紧跟精确命中之后
+        let isQuestion = Self.isQuestionQuery(trimmed)
+        let canInlineRecall = Self.shouldSearchScreenMemoryInline(trimmed)
+        let inlineKnowledgeAndMemory = buildRecallSectionItems(
+            query: trimmed,
+            isQuestion: isQuestion,
+            canInlineRecall: canInlineRecall,
             facts: knowledgeFacts,
-            query: trimmed,
-            dismissPalette: dismissPalette
-        )
-        let memoryItems = buildScreenMemoryItems(
             hits: screenMemoryHits,
-            query: trimmed,
             dismissPalette: dismissPalette
         )
-        let inlineKnowledgeAndMemory = factItems + memoryItems
         if !inlineKnowledgeAndMemory.isEmpty {
-            let strongCount = items.prefix(while: { $0.score >= 86 }).count
+            let threshold: Double = isQuestion ? 95 : 86
+            let strongCount = items.prefix(while: { $0.score >= threshold }).count
             items.insert(contentsOf: inlineKnowledgeAndMemory, at: min(strongCount, items.count))
         }
 
@@ -994,13 +991,159 @@ final class CommandPaletteProviders {
         return true
     }
 
+    /// 判断输入是否为自然语言问句或时间回溯提问（如「wine怎么用」「刚才和谁聊过天」）。
+    static func isQuestionQuery(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 3 else { return false }
+        if trimmed.hasSuffix("?") || trimmed.hasSuffix("？") { return true }
+
+        let cnMarkers = [
+            "怎么", "怎样", "如何", "为什么", "为啥", "什么", "哪里", "哪儿", "哪个", "哪些",
+            "谁", "多少", "有没有", "是不是", "能不能", "吗", "呢",
+            "刚才", "昨天", "前天", "上周", "上个月"
+        ]
+        if cnMarkers.contains(where: { trimmed.contains($0) }) { return true }
+
+        let lower = trimmed.lowercased()
+        let enPrefixes = ["how ", "what ", "why ", "where ", "when ", "who "]
+        return enPrefixes.contains(where: { lower.hasPrefix($0) })
+    }
+
+    private func buildRecallSectionItems(
+        query: String,
+        isQuestion: Bool,
+        canInlineRecall: Bool,
+        facts: [ScreenMemoryFactRecord],
+        hits: [ScreenMemorySearchHit],
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let keywords = ScreenMemoryQueryParser.parse(query).keywords
+        let filteredHits = Self.filterAndRankInlineMemoryHits(
+            hits,
+            rawQuery: query,
+            keywords: keywords,
+            isQuestion: isQuestion
+        )
+        let factLimit = 2
+        let memoryLimit = isQuestion ? 2 : 3
+
+        var results: [CommandPaletteItem] = []
+
+        if isQuestion && canInlineRecall {
+            let linkedCount = facts.count + filteredHits.count
+            let askSubtitle = linkedCount > 0
+                ? L10n.format("已关联 %@ 条记忆 · 回车直接回答", String(linkedCount))
+                : L10n.tr("结合知识库、文件与画面直接生成答案")
+            results.append(CommandPaletteItem(
+                id: "screenMemory.askInline",
+                kind: .screenMemory,
+                title: L10n.format("直接问回想「%@」", query),
+                subtitle: askSubtitle,
+                badge: L10n.tr("回想问答"),
+                icon: .symbol(name: "sparkles", colorHex: 0x4F46E5),
+                score: 92,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: query, autoAsk: true)
+                },
+                sectionHeader: L10n.tr("回想问答")
+            ))
+        }
+
+        let factItems = buildKnowledgeFactItems(
+            facts: Array(facts.prefix(factLimit)),
+            totalCount: facts.count,
+            query: query,
+            dismissPalette: dismissPalette
+        )
+        results.append(contentsOf: factItems)
+
+        let memoryItems = buildScreenMemoryItems(
+            hits: Array(filteredHits.prefix(memoryLimit)),
+            totalCount: filteredHits.count,
+            rawHitCount: hits.count,
+            keywords: keywords,
+            query: query,
+            includeBottomAskRow: !isQuestion,
+            dismissPalette: dismissPalette
+        )
+        results.append(contentsOf: memoryItems)
+        return results
+    }
+
+    /// 过滤弱匹配噪音并按直达价值排序：文件记忆 > 剪贴板记忆 > 画面记忆。
+    /// 问句模式下隐藏零碎画面记忆（交由后台问答 RAG 使用），只保留高置信度文件/剪贴板直达；
+    /// 连续短语查询（如「物理常数」）要求完整短语或高占比 bigram 命中，剔除只命中单个子词（如仅含「物理」）的无效截图。
+    private static func filterAndRankInlineMemoryHits(
+        _ hits: [ScreenMemorySearchHit],
+        rawQuery: String,
+        keywords: [String],
+        isQuestion: Bool
+    ) -> [ScreenMemorySearchHit] {
+        guard !hits.isEmpty else { return [] }
+        let trimmedPhrase = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isContiguousPhrase = trimmedPhrase.count >= 3 && !trimmedPhrase.contains(where: \.isWhitespace)
+
+        func haystack(for hit: ScreenMemorySearchHit) -> String {
+            [
+                hit.matchedSnippet ?? "",
+                hit.frame.windowTitle,
+                hit.frame.urlOrPath ?? "",
+                hit.frame.ocrText ?? "",
+                hit.sessionSummary ?? ""
+            ].joined(separator: " ")
+        }
+
+        let candidates = hits.filter { hit in
+            // Command+Space 搜索只保留文件记忆（sourceType == 1），屏蔽画面截图与剪贴板记录。
+            guard hit.frame.sourceType == 1 else {
+                return false
+            }
+            guard !keywords.isEmpty || !trimmedPhrase.isEmpty else { return true }
+            let text = haystack(for: hit)
+            if !trimmedPhrase.isEmpty && text.localizedCaseInsensitiveContains(trimmedPhrase) {
+                return true
+            }
+            guard !keywords.isEmpty else { return false }
+            let matchedCount = keywords.filter { text.localizedCaseInsensitiveContains($0) }.count
+            if isContiguousPhrase && keywords.count >= 2 {
+                // 连续复合词（如「物理常数」被切为 3 个 bigram）：禁止仅靠 1 个子词蒙混过关
+                let minRequired = hit.frame.sourceType == 0
+                    ? max(2, (keywords.count * 2 + 2) / 3)
+                    : max(2, (keywords.count + 1) / 2)
+                return matchedCount >= minRequired
+            }
+            return matchedCount >= 1
+        }
+        return candidates.sorted { lhs, rhs in
+            let lExact = !trimmedPhrase.isEmpty && haystack(for: lhs).localizedCaseInsensitiveContains(trimmedPhrase)
+            let rExact = !trimmedPhrase.isEmpty && haystack(for: rhs).localizedCaseInsensitiveContains(trimmedPhrase)
+            if lExact != rExact { return lExact }
+            let lp = memorySourcePriority(lhs.frame.sourceType)
+            let rp = memorySourcePriority(rhs.frame.sourceType)
+            if lp != rp { return lp > rp }
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.frame.capturedAt > rhs.frame.capturedAt
+        }
+    }
+
+    private static func memorySourcePriority(_ sourceType: Int) -> Int {
+        switch sourceType {
+        case 1: return 3 // 文件记忆
+        case 2: return 2 // 剪贴板记忆
+        default: return 1 // 画面记忆
+        }
+    }
+
     private func buildKnowledgeFactItems(
         facts: [ScreenMemoryFactRecord],
+        totalCount: Int,
         query: String,
         dismissPalette: @escaping @MainActor () -> Void
     ) -> [CommandPaletteItem] {
         guard !facts.isEmpty else { return [] }
-        return facts.prefix(3).enumerated().map { index, fact in
+        return facts.enumerated().map { index, fact in
             let cat = fact.categoryEnum
             return CommandPaletteItem(
                 id: "screenMemory.fact.\(fact.id)",
@@ -1015,30 +1158,37 @@ final class CommandPaletteProviders {
                     dismissPalette()
                     ScreenMemoryWindowManager.shared.show(initialQuery: query, initialTab: .knowledge)
                 },
-                sectionHeader: index == 0 ? L10n.format("个人知识库 · 命中 %@ 条", String(facts.count)) : nil
+                sectionHeader: index == 0 ? L10n.format("个人知识库 · 命中 %@ 条", String(totalCount)) : nil
             )
         }
     }
 
     private func buildScreenMemoryItems(
         hits: [ScreenMemorySearchHit],
+        totalCount: Int,
+        rawHitCount: Int,
+        keywords: [String],
         query: String,
+        includeBottomAskRow: Bool,
         dismissPalette: @escaping @MainActor () -> Void
     ) -> [CommandPaletteItem] {
-        guard !hits.isEmpty else { return [] }
-        let keywords = ScreenMemoryQueryParser.parse(query).keywords
+        guard !hits.isEmpty || (includeBottomAskRow && rawHitCount > 0) else { return [] }
         var results: [CommandPaletteItem] = []
 
-        for (index, hit) in hits.prefix(6).enumerated() {
+        for (index, hit) in hits.enumerated() {
             let frame = hit.frame
             let timeLabel = Self.screenMemoryTimeLabel(frame.capturedAt)
             let snippet = Self.screenMemorySnippet(for: hit, keywords: keywords)
-            let title = frame.windowTitle.isEmpty ? frame.appName : "\(frame.appName) · \(frame.windowTitle)"
             let imageURL = ScreenMemoryStore.framesDirectory.appendingPathComponent(frame.imageRelPath)
             let hasImage = !frame.imageRelPath.isEmpty && FileManager.default.fileExists(atPath: imageURL.path)
             let localFileURL: URL? = (frame.sourceType == 1 && frame.urlOrPath.map { FileManager.default.fileExists(atPath: $0) } == true)
                 ? URL(fileURLWithPath: frame.urlOrPath!)
                 : nil
+            let (title, subtitle) = Self.screenMemoryDisplayTitleAndSubtitle(
+                frame: frame,
+                timeLabel: timeLabel,
+                snippet: snippet
+            )
             let badgeText: String
             let fallbackIcon: CommandPaletteIcon
             switch frame.sourceType {
@@ -1058,7 +1208,7 @@ final class CommandPaletteProviders {
                 id: "screenMemory.frame.\(frame.id)",
                 kind: .screenMemory,
                 title: title,
-                subtitle: snippet.isEmpty ? timeLabel : "\(timeLabel) · \(snippet)",
+                subtitle: subtitle,
                 badge: badgeText,
                 icon: fallbackIcon,
                 score: 88 - Double(index) * 0.5,
@@ -1071,25 +1221,58 @@ final class CommandPaletteProviders {
                         ScreenMemoryWindowManager.shared.show(initialQuery: query, focusFrameID: frame.id)
                     }
                 },
-                sectionHeader: index == 0 ? L10n.format("回想记忆 · 命中 %@ 条", String(hits.count)) : nil
+                sectionHeader: index == 0 ? L10n.format("回想记忆 · 命中 %@ 条", String(totalCount)) : nil
             ))
         }
 
-        results.append(CommandPaletteItem(
-            id: "screenMemory.showAll",
-            kind: .screenMemory,
-            title: L10n.format("在回想中查看全部或直接提问（%@ 条）", String(hits.count)),
-            subtitle: L10n.tr("支持多轮追问、文件筛选与个人知识库"),
-            badge: L10n.tr("回想"),
-            icon: .symbol(name: "sparkles", colorHex: 0x4F46E5),
-            score: 80,
-            fileURL: nil,
-            execute: {
-                dismissPalette()
-                ScreenMemoryWindowManager.shared.show(initialQuery: query, autoAsk: true)
-            }
-        ))
+        if includeBottomAskRow && rawHitCount > 0 {
+            results.append(CommandPaletteItem(
+                id: "screenMemory.showAll",
+                kind: .screenMemory,
+                title: L10n.format("在回想中查看全部或直接提问（%@ 条）", String(rawHitCount)),
+                subtitle: L10n.tr("支持多轮追问、文件筛选与个人知识库"),
+                badge: L10n.tr("回想"),
+                icon: .symbol(name: "sparkles", colorHex: 0x4F46E5),
+                score: 80,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    ScreenMemoryWindowManager.shared.show(initialQuery: query, autoAsk: true)
+                },
+                sectionHeader: results.isEmpty ? L10n.tr("回想问答") : nil
+            ))
+        }
         return results
+    }
+
+    /// 主标题优先展示实际内容/文件名，副标题展示时间与来源，避免多条剪贴板主标题完全雷同。
+    private static func screenMemoryDisplayTitleAndSubtitle(
+        frame: ScreenMemoryFrameRecord,
+        timeLabel: String,
+        snippet: String
+    ) -> (title: String, subtitle: String) {
+        switch frame.sourceType {
+        case 1: // 文件记忆
+            let fileName: String = {
+                if let path = frame.urlOrPath, !path.isEmpty {
+                    return URL(fileURLWithPath: path).lastPathComponent
+                }
+                return frame.windowTitle.isEmpty ? frame.appName : frame.windowTitle
+            }()
+            let subtitle = snippet.isEmpty ? timeLabel : "\(timeLabel) · \(snippet)"
+            return (fileName, subtitle)
+        case 2: // 剪贴板记忆
+            let fallbackTitle = frame.windowTitle.isEmpty ? frame.appName : frame.windowTitle
+            let title = snippet.isEmpty ? fallbackTitle : snippet
+            let source = frame.appName.isEmpty ? L10n.tr("剪贴板") : frame.appName
+            return (title, "\(timeLabel) · \(source)")
+        default: // 画面记忆
+            let appHeader = frame.windowTitle.isEmpty ? frame.appName : "\(frame.appName) · \(frame.windowTitle)"
+            if !snippet.isEmpty {
+                return (snippet, "\(timeLabel) · \(appHeader)")
+            }
+            return (appHeader, timeLabel)
+        }
     }
 
     /// 命中片段：优先取 OCR 中包含关键词的那一行，其次回落到后台分析摘要。

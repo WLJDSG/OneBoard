@@ -14,10 +14,28 @@ enum ScreenMemoryClipboardBridge {
 
     private static let maxTextLength = 8000
 
+    /// 识别 OneBoard 自身「回想」窗口截图产生的 OCR 文本，避免截屏自回声循环污染检索。
+    static func isOwnScreenMemoryUIOCR(_ text: String) -> Bool {
+        let markers = [
+            "隐私清理",
+            "问一句",
+            "已直接为你提取最相关的本地文档",
+            "继续追问",
+            "证据 (",
+            "条记忆 ·",
+            "文件与范围",
+        ]
+        let hitCount = markers.reduce(0) { $0 + (text.contains($1) ? 1 : 0) }
+        return hitCount >= 2
+    }
+
     /// PasteboardMonitor 每次保存新条目后调用：纯文本条目镜像进记忆库。
     /// 幂等：相同文本短时间内重复复制不重复入库（按内容哈希与最近条目比对）。
     static func record(text: String, sourceAppBundleID: String?, createdAt: Date) {
         guard isEnabled else { return }
+        if let sourceAppBundleID, ScreenMemoryCaptureScheduler.isOwnAppBundleID(sourceAppBundleID) {
+            return
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let sanitized = ScreenMemoryInputSanitizer.sanitize(trimmed)
@@ -44,8 +62,12 @@ enum ScreenMemoryClipboardBridge {
     /// 剪贴板图片后台 Vision OCR 完成后调用：把图中文字也镜像进回想库（脱敏去重）。
     static func recordImageOCR(ocrText: String, sourceAppBundleID: String?, createdAt: Date = Date()) {
         guard isEnabled else { return }
+        if let sourceAppBundleID, ScreenMemoryCaptureScheduler.isOwnAppBundleID(sourceAppBundleID) {
+            return
+        }
         let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 4 else { return }
+        guard !isOwnScreenMemoryUIOCR(trimmed) else { return }
         let sanitized = ScreenMemoryInputSanitizer.sanitize(trimmed)
         guard !sanitized.isEmpty else { return }
         let content = String(sanitized.prefix(maxTextLength))

@@ -88,6 +88,7 @@ final class CommandPaletteWindowController {
         let panel = ensurePanel()
         positionOnActiveScreen(panel)
 
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         viewModel.requestSearchFocus()

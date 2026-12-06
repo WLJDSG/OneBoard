@@ -5,5 +5,6 @@
 ## 文件
 
 - [NextGenCapabilitiesTests.swift](NextGenCapabilitiesTests.swift) — 四大新模块的核心算法与安全门禁单元测试。
+- [ScreenMemorySearchBenchmarkTests.swift](ScreenMemorySearchBenchmarkTests.swift) — 本地知识库多场景检索命中率与上下文质量基准评测测试。
 
 [返回 Modules](../README.md) · [返回 Tests](../../README.md)

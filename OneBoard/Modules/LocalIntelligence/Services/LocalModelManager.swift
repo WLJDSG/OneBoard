@@ -1,5 +1,88 @@
 import Foundation
 
+enum LocalInferenceBackend: String, Codable, Sendable {
+    case mlx
+    case ollama
+
+    var displayName: String {
+        switch self {
+        case .mlx: return "MLX 原生"
+        case .ollama: return "Ollama 引擎"
+        }
+    }
+}
+
+struct LocalInferenceModelOption: Identifiable, Sendable, Equatable {
+    let id: String
+    let backend: LocalInferenceBackend
+    let displayName: String
+    let modelIdentifier: String
+    let repoID: String?
+    let estimatedSizeLabel: String
+    let summary: String
+    let minMemoryGB: Int
+    let recommendedMemoryRange: ClosedRange<Int>
+
+    var mlxDirectoryURL: URL {
+        AppStoragePaths.localModelsDir.appendingPathComponent(modelIdentifier, isDirectory: true)
+    }
+}
+
+struct LocalEmbeddingModelOption: Identifiable, Sendable, Equatable {
+    let id: String
+    let displayName: String
+    let folderName: String
+    let repoID: String
+    let modelTag: String
+    let embeddingDim: Int
+    let estimatedSizeLabel: String
+    let summary: String
+
+    var directoryURL: URL {
+        AppStoragePaths.localModelsDir.appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    static let selectedDefaultsKey = "localModels.selectedEmbeddingModelID"
+
+    static let catalog: [LocalEmbeddingModelOption] = [
+        LocalEmbeddingModelOption(
+            id: "bge-small-zh-v1.5",
+            displayName: "bge-small-zh-v1.5",
+            folderName: "bge-small-zh-v1.5",
+            repoID: "BAAI/bge-small-zh-v1.5",
+            modelTag: "bge-small-zh-v1.5-f16",
+            embeddingDim: 512,
+            estimatedSizeLabel: "约 96 MB",
+            summary: "轻量中英双语语义检索（默认推荐）"
+        ),
+        LocalEmbeddingModelOption(
+            id: "bge-base-zh-v1.5",
+            displayName: "bge-base-zh-v1.5",
+            folderName: "bge-base-zh-v1.5",
+            repoID: "BAAI/bge-base-zh-v1.5",
+            modelTag: "bge-base-zh-v1.5-f16",
+            embeddingDim: 768,
+            estimatedSizeLabel: "约 400 MB",
+            summary: "中文高精度语义检索，16GB+ 内存推荐"
+        ),
+        LocalEmbeddingModelOption(
+            id: "bge-small-en-v1.5",
+            displayName: "bge-small-en-v1.5",
+            folderName: "bge-small-en-v1.5",
+            repoID: "BAAI/bge-small-en-v1.5",
+            modelTag: "bge-small-en-v1.5-f16",
+            embeddingDim: 384,
+            estimatedSizeLabel: "约 130 MB",
+            summary: "英文技术文档与代码检索优先"
+        ),
+    ]
+
+    nonisolated static var current: LocalEmbeddingModelOption {
+        let saved = UserDefaults.standard.string(forKey: selectedDefaultsKey) ?? "bge-small-zh-v1.5"
+        return catalog.first { $0.id == saved } ?? catalog[0]
+    }
+}
+
 /// 本地 MLX 模型标识：统一存放在 ~/Library/Application Support/OneBoard/Models（独立于 .app 包）。
 enum LocalMLXModelKind: String, CaseIterable, Identifiable, Sendable {
     case embedding
@@ -57,21 +140,129 @@ final class LocalModelManager: ObservableObject {
         .generation: .notInstalled,
     ]
     @Published private(set) var totalInstalledBytes: Int64 = 0
+    @Published private(set) var optionStates: [String: LocalMLXModelState] = [:]
+    @Published private(set) var embeddingOptionStates: [String: LocalMLXModelState] = [:]
+    @Published var selectedEmbeddingModelID: String = LocalEmbeddingModelOption.current.id {
+        didSet {
+            UserDefaults.standard.set(selectedEmbeddingModelID, forKey: LocalEmbeddingModelOption.selectedDefaultsKey)
+            Task { await ScreenMemorySemanticEmbedder.shared.reloadForActiveModelChange() }
+        }
+    }
 
     let descriptors: [LocalMLXModelDescriptor]
+    let embeddingCatalog: [LocalEmbeddingModelOption] = LocalEmbeddingModelOption.catalog
+    let inferenceCatalog: [LocalInferenceModelOption] = [
+        LocalInferenceModelOption(
+            id: "mlx:qwen2.5-0.5b-4bit",
+            backend: .mlx,
+            displayName: "Qwen2.5-0.5B-4bit",
+            modelIdentifier: "qwen2.5-0.5b-4bit",
+            repoID: "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+            estimatedSizeLabel: "约 320 MB",
+            summary: "8GB 内存首选，超轻量级进程内直跑，响应极快",
+            minMemoryGB: 8,
+            recommendedMemoryRange: 1...8
+        ),
+        LocalInferenceModelOption(
+            id: "mlx:qwen2.5-1.5b-4bit",
+            backend: .mlx,
+            displayName: "Qwen2.5-1.5B-4bit",
+            modelIdentifier: "qwen2.5-1.5b-4bit",
+            repoID: "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+            estimatedSizeLabel: "约 876 MB",
+            summary: "9–15GB 内存推荐，中文问答与知识提炼均衡之选",
+            minMemoryGB: 9,
+            recommendedMemoryRange: 9...15
+        ),
+        LocalInferenceModelOption(
+            id: "mlx:qwen2.5-3b-4bit",
+            backend: .mlx,
+            displayName: "Qwen2.5-3B-4bit",
+            modelIdentifier: "qwen2.5-3b-4bit",
+            repoID: "mlx-community/Qwen2.5-3B-Instruct-4bit",
+            estimatedSizeLabel: "约 1.8 GB",
+            summary: "16GB+ 内存推荐，文档理解与细节辨析准确率更高",
+            minMemoryGB: 16,
+            recommendedMemoryRange: 16...512
+        ),
+        LocalInferenceModelOption(
+            id: "mlx:qwen2.5-7b-4bit",
+            backend: .mlx,
+            displayName: "Qwen2.5-7B-4bit",
+            modelIdentifier: "qwen2.5-7b-4bit",
+            repoID: "mlx-community/Qwen2.5-7B-Instruct-4bit",
+            estimatedSizeLabel: "约 4.3 GB",
+            summary: "24GB+ 内存推荐，复杂追问与长文档综合理解更强",
+            minMemoryGB: 24,
+            recommendedMemoryRange: 24...512
+        ),
+        LocalInferenceModelOption(
+            id: "mlx:deepseek-r1-1.5b-4bit",
+            backend: .mlx,
+            displayName: "DeepSeek-R1-Qwen-1.5B-4bit",
+            modelIdentifier: "deepseek-r1-1.5b-4bit",
+            repoID: "mlx-community/DeepSeek-R1-Distill-Qwen-1.5B-4bit",
+            estimatedSizeLabel: "约 950 MB",
+            summary: "擅长多步推理与逻辑分析，M 芯片进程内直跑",
+            minMemoryGB: 12,
+            recommendedMemoryRange: 16...512
+        ),
+        LocalInferenceModelOption(
+            id: "ollama:qwen2.5:1.5b",
+            backend: .ollama,
+            displayName: "qwen2.5:1.5b",
+            modelIdentifier: "qwen2.5:1.5b",
+            repoID: nil,
+            estimatedSizeLabel: "约 1.0 GB",
+            summary: "Ollama 标准 1.5B 模型，兼顾 Intel 与 Apple Silicon",
+            minMemoryGB: 8,
+            recommendedMemoryRange: 8...16
+        ),
+        LocalInferenceModelOption(
+            id: "ollama:qwen2.5:3b",
+            backend: .ollama,
+            displayName: "qwen2.5:3b",
+            modelIdentifier: "qwen2.5:3b",
+            repoID: nil,
+            estimatedSizeLabel: "约 1.9 GB",
+            summary: "Ollama 3B 进阶模型，24GB+ 内存推荐，总结质量更高",
+            minMemoryGB: 16,
+            recommendedMemoryRange: 25...512
+        ),
+        LocalInferenceModelOption(
+            id: "ollama:gemma3:4b",
+            backend: .ollama,
+            displayName: "gemma3:4b",
+            modelIdentifier: "gemma3:4b",
+            repoID: nil,
+            estimatedSizeLabel: "约 3.3 GB",
+            summary: "Google Gemma 3 4B 开源模型，需 24GB 以上内存",
+            minMemoryGB: 24,
+            recommendedMemoryRange: 25...512
+        ),
+    ]
     private var downloadTask: Task<Void, Never>?
+    private var optionDownloadTasks: [String: Task<Void, Never>] = [:]
 
     private init() {
         let profile = AppleSiliconHardwareProfile.current()
-        let isLightweight = profile.physicalMemoryGB <= 8
+        let genOptionID: String
+        if profile.physicalMemoryGB <= 8 {
+            genOptionID = "mlx:qwen2.5-0.5b-4bit"
+        } else if profile.physicalMemoryGB < 16 {
+            genOptionID = "mlx:qwen2.5-1.5b-4bit"
+        } else {
+            genOptionID = "mlx:qwen2.5-3b-4bit"
+        }
+        let defaultOption = inferenceCatalog.first { $0.id == genOptionID } ?? inferenceCatalog[0]
         let genDescriptor = LocalMLXModelDescriptor(
             kind: .generation,
-            id: isLightweight ? "qwen2.5-0.5b-4bit" : "qwen2.5-1.5b-4bit",
-            displayName: isLightweight ? "Qwen2.5-0.5B-4bit" : "Qwen2.5-1.5B-4bit",
-            folderName: isLightweight ? "qwen2.5-0.5b-4bit" : "qwen2.5-1.5b-4bit",
-            repoID: isLightweight ? "mlx-community/Qwen2.5-0.5B-Instruct-4bit" : "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+            id: defaultOption.modelIdentifier,
+            displayName: defaultOption.displayName,
+            folderName: defaultOption.modelIdentifier,
+            repoID: defaultOption.repoID ?? "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
             requiredFiles: ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"],
-            estimatedSizeLabel: isLightweight ? "约 320 MB" : "约 950 MB",
+            estimatedSizeLabel: defaultOption.estimatedSizeLabel,
             purposeSummary: "离线总结工作会话、提炼个人知识库与本地问答"
         )
         let embedDescriptor = LocalMLXModelDescriptor(
@@ -89,7 +280,17 @@ final class LocalModelManager: ObservableObject {
     }
 
     var allModelsInstalled: Bool {
-        descriptors.allSatisfy { states[$0.kind]?.isInstalled == true }
+        let activeEmbedInstalled = embeddingOptionStates[activeEmbeddingOption.id]?.isInstalled
+            ?? (states[.embedding]?.isInstalled == true)
+        let selectedInfID = UserDefaults.standard.string(forKey: "intelligence.selectedInferenceModelID")
+            ?? recommendedInferenceModel().id
+        let activeGenInstalled: Bool
+        if let opt = inferenceOption(for: selectedInfID), opt.backend == .mlx {
+            activeGenInstalled = optionStates[opt.id]?.isInstalled == true
+        } else {
+            activeGenInstalled = states[.generation]?.isInstalled == true
+        }
+        return activeEmbedInstalled && activeGenInstalled
     }
 
     var isDownloadingAny: Bool {
@@ -119,6 +320,160 @@ final class LocalModelManager: ObservableObject {
             }
         }
         totalInstalledBytes = total
+        refreshInferenceOptionStates()
+        refreshEmbeddingOptionStates()
+    }
+
+    var activeEmbeddingOption: LocalEmbeddingModelOption {
+        embeddingCatalog.first { $0.id == selectedEmbeddingModelID } ?? embeddingCatalog[0]
+    }
+
+    func refreshEmbeddingOptionStates() {
+        for option in embeddingCatalog {
+            if case .downloading = embeddingOptionStates[option.id] { continue }
+            let desc = LocalMLXModelDescriptor(
+                kind: .embedding,
+                id: option.id,
+                displayName: option.displayName,
+                folderName: option.folderName,
+                repoID: option.repoID,
+                requiredFiles: ["config.json", "vocab.txt", "model.safetensors"],
+                estimatedSizeLabel: option.estimatedSizeLabel,
+                purposeSummary: option.summary
+            )
+            if Self.verifyInstalled(descriptor: desc) {
+                embeddingOptionStates[option.id] = .installed(bytes: Self.directorySize(at: desc.directoryURL))
+            } else {
+                embeddingOptionStates[option.id] = .notInstalled
+            }
+        }
+    }
+
+    func downloadEmbeddingOption(_ option: LocalEmbeddingModelOption) {
+        if case .downloading = embeddingOptionStates[option.id] { return }
+        let desc = LocalMLXModelDescriptor(
+            kind: .embedding,
+            id: option.id,
+            displayName: option.displayName,
+            folderName: option.folderName,
+            repoID: option.repoID,
+            requiredFiles: ["config.json", "vocab.txt", "model.safetensors"],
+            estimatedSizeLabel: option.estimatedSizeLabel,
+            purposeSummary: option.summary
+        )
+        if Self.verifyInstalled(descriptor: desc) {
+            embeddingOptionStates[option.id] = .installed(bytes: Self.directorySize(at: desc.directoryURL))
+            return
+        }
+        embeddingOptionStates[option.id] = .downloading(progress: 0.02)
+        optionDownloadTasks["embed:\(option.id)"] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.download(descriptor: desc) { fraction in
+                    Task { @MainActor in
+                        self.embeddingOptionStates[option.id] = .downloading(progress: fraction)
+                    }
+                }
+                let bytes = Self.directorySize(at: desc.directoryURL)
+                self.embeddingOptionStates[option.id] = .installed(bytes: bytes)
+                self.refreshStatus()
+            } catch is CancellationError {
+                self.embeddingOptionStates[option.id] = .notInstalled
+            } catch {
+                self.embeddingOptionStates[option.id] = .failed(error.localizedDescription)
+            }
+            self.optionDownloadTasks["embed:\(option.id)"] = nil
+        }
+    }
+
+    func cancelEmbeddingDownload(_ optionID: String) {
+        optionDownloadTasks["embed:\(optionID)"]?.cancel()
+        optionDownloadTasks["embed:\(optionID)"] = nil
+        refreshEmbeddingOptionStates()
+    }
+
+    func recommendedInferenceModel(for profile: AppleSiliconHardwareProfile = .current()) -> LocalInferenceModelOption {
+        if !profile.isAppleSilicon {
+            return inferenceCatalog.first { $0.id == "ollama:qwen2.5:1.5b" } ?? inferenceCatalog[0]
+        }
+        if profile.physicalMemoryGB <= 8 {
+            return inferenceCatalog.first { $0.id == "mlx:qwen2.5-0.5b-4bit" } ?? inferenceCatalog[0]
+        }
+        if profile.physicalMemoryGB < 16 {
+            return inferenceCatalog.first { $0.id == "mlx:qwen2.5-1.5b-4bit" } ?? inferenceCatalog[0]
+        }
+        return inferenceCatalog.first { $0.id == "mlx:qwen2.5-3b-4bit" } ?? inferenceCatalog[0]
+    }
+
+    func inferenceOption(for id: String) -> LocalInferenceModelOption? {
+        inferenceCatalog.first { $0.id == id }
+    }
+
+    func refreshInferenceOptionStates() {
+        for option in inferenceCatalog where option.backend == .mlx {
+            if case .downloading = optionStates[option.id] { continue }
+            let desc = LocalMLXModelDescriptor(
+                kind: .generation,
+                id: option.modelIdentifier,
+                displayName: option.displayName,
+                folderName: option.modelIdentifier,
+                repoID: option.repoID ?? "",
+                requiredFiles: ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"],
+                estimatedSizeLabel: option.estimatedSizeLabel,
+                purposeSummary: option.summary
+            )
+            if Self.verifyInstalled(descriptor: desc) {
+                optionStates[option.id] = .installed(bytes: Self.directorySize(at: desc.directoryURL))
+            } else {
+                optionStates[option.id] = .notInstalled
+            }
+        }
+    }
+
+    func downloadAndActivateMLXOption(_ option: LocalInferenceModelOption) {
+        guard option.backend == .mlx, let repoID = option.repoID else { return }
+        if case .downloading = optionStates[option.id] { return }
+        let desc = LocalMLXModelDescriptor(
+            kind: .generation,
+            id: option.modelIdentifier,
+            displayName: option.displayName,
+            folderName: option.modelIdentifier,
+            repoID: repoID,
+            requiredFiles: ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"],
+            estimatedSizeLabel: option.estimatedSizeLabel,
+            purposeSummary: option.summary
+        )
+        if Self.verifyInstalled(descriptor: desc) {
+            optionStates[option.id] = .installed(bytes: Self.directorySize(at: desc.directoryURL))
+            IntelligenceBackendRouter.shared.selectInferenceModel(option)
+            return
+        }
+        optionStates[option.id] = .downloading(progress: 0.02)
+        optionDownloadTasks[option.id] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.download(descriptor: desc) { fraction in
+                    Task { @MainActor in
+                        self.optionStates[option.id] = .downloading(progress: fraction)
+                    }
+                }
+                let bytes = Self.directorySize(at: desc.directoryURL)
+                self.optionStates[option.id] = .installed(bytes: bytes)
+                IntelligenceBackendRouter.shared.selectInferenceModel(option)
+                self.refreshStatus()
+            } catch is CancellationError {
+                self.optionStates[option.id] = .notInstalled
+            } catch {
+                self.optionStates[option.id] = .failed(error.localizedDescription)
+            }
+            self.optionDownloadTasks[option.id] = nil
+        }
+    }
+
+    func cancelOptionDownload(_ optionID: String) {
+        optionDownloadTasks[optionID]?.cancel()
+        optionDownloadTasks[optionID] = nil
+        refreshInferenceOptionStates()
     }
 
     /// 用户明确确认体积与用途后，后台下载缺失的本地 MLX 模型（已完整存在的模型自动复用跳过）。
@@ -173,12 +528,28 @@ final class LocalModelManager: ObservableObject {
     nonisolated static func verifyInstalled(descriptor: LocalMLXModelDescriptor) -> Bool {
         let fm = FileManager.default
         let dir = descriptor.directoryURL
-        for file in descriptor.requiredFiles {
+        func nonEmpty(_ file: String) -> Bool {
             let url = dir.appendingPathComponent(file)
             guard fm.fileExists(atPath: url.path),
                   let attrs = try? fm.attributesOfItem(atPath: url.path),
                   let size = attrs[.size] as? NSNumber,
-                  size.int64Value > 0 else {
+                  size.int64Value > 0 else { return false }
+            return true
+        }
+
+        for file in descriptor.requiredFiles {
+            if file == "model.safetensors" {
+                if nonEmpty("model.safetensors") { continue }
+                let indexURL = dir.appendingPathComponent("model.safetensors.index.json")
+                guard nonEmpty("model.safetensors.index.json"),
+                      let data = try? Data(contentsOf: indexURL),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let weightMap = json["weight_map"] as? [String: String] else {
+                    return false
+                }
+                let shards = Set(weightMap.values)
+                guard !shards.isEmpty, shards.allSatisfy(nonEmpty) else { return false }
+            } else if !nonEmpty(file) {
                 return false
             }
         }
@@ -212,21 +583,16 @@ final class LocalModelManager: ObservableObject {
         let dir = descriptor.directoryURL
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let endpoints = ["https://huggingface.co", "https://hf-mirror.com"]
-        let totalCount = Double(max(1, descriptor.requiredFiles.count))
 
-        for (index, file) in descriptor.requiredFiles.enumerated() {
-            try Task.checkCancellation()
+        func downloadSingleFile(_ file: String) async throws {
             let destination = dir.appendingPathComponent(file)
             if fm.fileExists(atPath: destination.path),
                let attrs = try? fm.attributesOfItem(atPath: destination.path),
                let size = attrs[.size] as? NSNumber,
                size.int64Value > 0 {
-                onProgress(Double(index + 1) / totalCount)
-                continue
+                return
             }
-
             var lastError: Error?
-            var succeeded = false
             for base in endpoints {
                 guard let url = URL(string: "\(base)/\(descriptor.repoID)/resolve/main/\(file)") else { continue }
                 do {
@@ -242,15 +608,38 @@ final class LocalModelManager: ObservableObject {
                         try? fm.removeItem(at: destination)
                     }
                     try fm.moveItem(at: tempURL, to: destination)
-                    succeeded = true
-                    break
+                    return
                 } catch {
                     lastError = error
                 }
             }
-            guard succeeded else {
-                throw lastError ?? NSError(domain: "LocalModelManager", code: -1)
+            throw lastError ?? NSError(domain: "LocalModelManager", code: -1)
+        }
+
+        var filesToFetch: [String] = []
+        for file in descriptor.requiredFiles {
+            if file == "model.safetensors" {
+                do {
+                    try await downloadSingleFile("model.safetensors")
+                } catch {
+                    try await downloadSingleFile("model.safetensors.index.json")
+                    let indexData = try Data(contentsOf: dir.appendingPathComponent("model.safetensors.index.json"))
+                    if let json = try JSONSerialization.jsonObject(with: indexData) as? [String: Any],
+                       let weightMap = json["weight_map"] as? [String: String] {
+                        filesToFetch.append(contentsOf: Set(weightMap.values).sorted())
+                    } else {
+                        throw error
+                    }
+                }
+            } else {
+                filesToFetch.append(file)
             }
+        }
+
+        let totalCount = Double(max(1, filesToFetch.count))
+        for (index, file) in filesToFetch.enumerated() {
+            try Task.checkCancellation()
+            try await downloadSingleFile(file)
             onProgress(Double(index + 1) / totalCount)
         }
     }

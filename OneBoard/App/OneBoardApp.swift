@@ -183,8 +183,28 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public static let shared = SettingsWindowManager()
 
     private var window: NSWindow?
+    private var auxiliaryObserver: Any?
 
-    private override init() {}
+    private override init() {
+        super.init()
+        auxiliaryObserver = NotificationCenter.default.addObserver(
+            forName: .oneBoardWillActivateAuxiliaryWindow,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.hideIfInactiveForAuxiliaryWindow()
+            }
+        }
+    }
+
+    /// 快捷键唤起独立浮窗（剪贴板/回想/启动器等）时，收起后台或最小化的设置窗口，避免被 NSApp.activate 一并拉到前台。
+    public func hideIfInactiveForAuxiliaryWindow() {
+        guard let window else { return }
+        if (window.isVisible || window.isMiniaturized) && (!NSApp.isActive || !window.isKeyWindow) {
+            window.orderOut(nil)
+        }
+    }
 
     public func show(selectedTab: SettingsTab = .history) {
         NSApp.setActivationPolicy(.accessory)

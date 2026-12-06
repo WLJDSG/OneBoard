@@ -571,6 +571,7 @@ enum QuickLaunchBindings {
             url.queryItems = [URLQueryItem(name: "name", value: binding.target)]
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
+            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             if let tool = textToolTarget(binding.target) {
                 Task { await TextToolsWindowManager.shared.showFromShortcut(tool: tool) }
                 return

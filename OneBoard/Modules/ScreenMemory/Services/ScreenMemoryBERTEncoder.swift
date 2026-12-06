@@ -76,11 +76,11 @@ final class ScreenMemoryBERTEncoder: Module {
     /// - `attention.self` → `attention.self_attention`（`self` 不是合法属性名）。
     nonisolated static func mappedKey(for rawKey: String) -> String? {
         if rawKey.hasPrefix("cls.") { return nil }
-        // position_ids 是 HF 的注册 buffer，前向时自行生成，模块树无对应参数；
-        // 若不丢弃，update(verify: .all) 会因未知键抛错导致整包权重加载失败。
-        if rawKey == "embeddings.position_ids" { return nil }
         var key = rawKey
         if key.hasPrefix("bert.") { key = String(key.dropFirst("bert.".count)) }
+        // position_ids 是 HF 的注册 buffer，前向时自行生成，模块树无对应参数；
+        // 若不丢弃，update(verify: .all) 会因未知键抛错导致整包权重加载失败。
+        if key == "embeddings.position_ids" { return nil }
         key = key.replacingOccurrences(of: "attention.self.", with: "attention.self_attention.")
         if let range = key.range(of: "encoder.layer.") {
             key = key.replacingCharacters(in: range, with: "encoder.layers.")
