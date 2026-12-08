@@ -73,7 +73,7 @@ enum ConfigurationSnapshotCodec {
         let values = Dictionary(uniqueKeysWithValues: exportedKeys.compactMap { key in
             defaults.object(forKey: key).map { (key, $0) }
         })
-        return try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+        return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 
     static func applyDefaults(_ data: Data, to defaults: UserDefaults, keys: [String]) throws {

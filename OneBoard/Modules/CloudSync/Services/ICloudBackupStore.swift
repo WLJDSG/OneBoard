@@ -287,17 +287,40 @@ struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
         return (targetPath as NSString).abbreviatingWithTildeInPath
     }
 
+    private static let antigravityCredentialRelativePaths = [
+        ".gemini/antigravity-cli/keychain-token",
+        ".gemini/antigravity-cli/antigravity-oauth-token",
+    ]
+
     static func mirrorAntigravityAccounts(from localRoot: URL, to backupDirectory: URL, fileManager: FileManager = .default) {
         let destination = backupDirectory.appendingPathComponent("antigravity-accounts", isDirectory: true)
-        syncSubdirectories(from: localRoot, to: destination, fileManager: fileManager)
+        syncAntigravityCredentials(
+            from: localRoot,
+            to: destination,
+            cleanupLegacyArtifacts: true,
+            ensureKeychainsSymlink: false,
+            fileManager: fileManager
+        )
     }
 
     static func restoreAntigravityAccounts(from backupDirectory: URL, to localRoot: URL, fileManager: FileManager = .default) {
         let source = backupDirectory.appendingPathComponent("antigravity-accounts", isDirectory: true)
-        syncSubdirectories(from: source, to: localRoot, fileManager: fileManager)
+        syncAntigravityCredentials(
+            from: source,
+            to: localRoot,
+            cleanupLegacyArtifacts: false,
+            ensureKeychainsSymlink: true,
+            fileManager: fileManager
+        )
     }
 
-    private static func syncSubdirectories(from sourceRoot: URL, to destinationRoot: URL, fileManager: FileManager) {
+    private static func syncAntigravityCredentials(
+        from sourceRoot: URL,
+        to destinationRoot: URL,
+        cleanupLegacyArtifacts: Bool,
+        ensureKeychainsSymlink: Bool,
+        fileManager: FileManager
+    ) {
         guard fileManager.fileExists(atPath: sourceRoot.path) else { return }
         guard let entries = try? fileManager.contentsOfDirectory(
             at: sourceRoot,
@@ -308,21 +331,72 @@ struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
             (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         }
         guard !subdirectories.isEmpty else { return }
-        do {
-            try fileManager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
-        } catch {
+
+        var destinationRootCreated = fileManager.fileExists(atPath: destinationRoot.path)
+        for directory in subdirectories {
+            let targetAccountDir = destinationRoot.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
+            do {
+                let credentials = antigravityCredentialRelativePaths.compactMap { relativePath -> (String, Data)? in
+                    let sourceFile = directory.appendingPathComponent(relativePath, isDirectory: false)
+                    guard fileManager.fileExists(atPath: sourceFile.path),
+                          let data = try? Data(contentsOf: sourceFile) else { return nil }
+                    return (relativePath, data)
+                }
+
+                if cleanupLegacyArtifacts {
+                    cleanupLegacyAntigravityBackupArtifacts(in: targetAccountDir, fileManager: fileManager)
+                }
+                guard !credentials.isEmpty else { continue }
+
+                if !destinationRootCreated {
+                    try fileManager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
+                    destinationRootCreated = true
+                }
+
+                for (relativePath, data) in credentials {
+                    let targetFile = targetAccountDir.appendingPathComponent(relativePath, isDirectory: false)
+                    if fileManager.fileExists(atPath: targetFile.path),
+                       let existing = try? Data(contentsOf: targetFile),
+                       existing == data {
+                        continue
+                    }
+                    let parentDir = targetFile.deletingLastPathComponent()
+                    if !fileManager.fileExists(atPath: parentDir.path) {
+                        try fileManager.createDirectory(
+                            at: parentDir,
+                            withIntermediateDirectories: true,
+                            attributes: [.posixPermissions: 0o700]
+                        )
+                    }
+                    try data.write(to: targetFile, options: .atomic)
+                    try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetFile.path)
+                }
+
+                if ensureKeychainsSymlink {
+                    AntigravityCLIService.ensureKeychainsSymlinkIfNeeded(in: targetAccountDir, fileManager: fileManager)
+                }
+            } catch {
+                AppLogger.shared.error("[ICloudBackupStore] 增量同步 Antigravity 账号凭据失败 \(directory.lastPathComponent): \(error)")
+            }
+        }
+    }
+
+    /// 清理早期整包同步遗留在备份目录中的日志、缓存与 Keychains 符号链接，避免继续占用 iCloud 同步队列。
+    private static func cleanupLegacyAntigravityBackupArtifacts(in accountDir: URL, fileManager: FileManager) {
+        removeUnexpectedItems(in: accountDir, keeping: [".gemini"], fileManager: fileManager)
+        let geminiDir = accountDir.appendingPathComponent(".gemini", isDirectory: true)
+        removeUnexpectedItems(in: geminiDir, keeping: ["antigravity-cli"], fileManager: fileManager)
+        let cliDir = geminiDir.appendingPathComponent("antigravity-cli", isDirectory: true)
+        removeUnexpectedItems(in: cliDir, keeping: ["keychain-token", "antigravity-oauth-token"], fileManager: fileManager)
+    }
+
+    private static func removeUnexpectedItems(in directory: URL, keeping allowedNames: Set<String>, fileManager: FileManager) {
+        guard fileManager.fileExists(atPath: directory.path),
+              let items = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
             return
         }
-        for directory in subdirectories {
-            let target = destinationRoot.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
-            do {
-                if fileManager.fileExists(atPath: target.path) {
-                    try fileManager.removeItem(at: target)
-                }
-                try fileManager.copyItem(at: directory, to: target)
-            } catch {
-                AppLogger.shared.error("[ICloudBackupStore] 同步账号目录失败 \(directory.lastPathComponent): \(error)")
-            }
+        for item in items where !allowedNames.contains(item.lastPathComponent) {
+            try? fileManager.removeItem(at: item)
         }
     }
     let directory: URL

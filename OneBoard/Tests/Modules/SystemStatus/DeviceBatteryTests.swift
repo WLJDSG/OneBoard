@@ -202,4 +202,75 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertFalse(mac.isStale(relativeTo: now))
         XCTAssertEqual(mac.freshnessLabel(relativeTo: now), "实时")
     }
+
+    func testPublishLocalMacSkipsUnchangedSnapshotWithinHeartbeat() throws {
+        ICloudDeviceBatteryCollector.resetPublishThrottleCacheForTesting()
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("OneBoard.BatteryThrottle.\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let initial = DeviceBatterySnapshot(
+            id: "local-mac",
+            name: "MacBook Air",
+            kind: .mac,
+            level: 85,
+            isCharging: false,
+            source: .localMac,
+            updatedAt: t0
+        )
+        ICloudDeviceBatteryCollector.publishLocalMac(initial, to: tempRoot, minHeartbeatInterval: 600, fileManager: fm)
+
+        let targetFile = tempRoot.appendingPathComponent("devices/MacBook Air.json")
+        XCTAssertTrue(fm.fileExists(atPath: targetFile.path))
+        let firstInode = (try fm.attributesOfItem(atPath: targetFile.path)[.systemFileNumber]) as? NSNumber
+
+        // 60 秒后相同电量与充电状态：跳过写入，inode 不变
+        let withinHeartbeat = DeviceBatterySnapshot(
+            id: "local-mac",
+            name: "MacBook Air",
+            kind: .mac,
+            level: 85,
+            isCharging: false,
+            source: .localMac,
+            updatedAt: t0.addingTimeInterval(60)
+        )
+        ICloudDeviceBatteryCollector.publishLocalMac(withinHeartbeat, to: tempRoot, minHeartbeatInterval: 600, fileManager: fm)
+        let secondInode = (try fm.attributesOfItem(atPath: targetFile.path)[.systemFileNumber]) as? NSNumber
+        XCTAssertEqual(secondInode, firstInode)
+
+        // 电量变化：立即写入新文件
+        let levelChanged = DeviceBatterySnapshot(
+            id: "local-mac",
+            name: "MacBook Air",
+            kind: .mac,
+            level: 84,
+            isCharging: false,
+            source: .localMac,
+            updatedAt: t0.addingTimeInterval(90)
+        )
+        ICloudDeviceBatteryCollector.publishLocalMac(levelChanged, to: tempRoot, minHeartbeatInterval: 600, fileManager: fm)
+        let decodedChanged = ICloudDeviceBatteryCollector.parseSnapshot(
+            from: try Data(contentsOf: targetFile),
+            fileName: "MacBook Air.json"
+        )
+        XCTAssertEqual(decodedChanged?.level, 84)
+
+        // 超过 600 秒心跳间隔即使电量相同也会刷新
+        let afterHeartbeat = DeviceBatterySnapshot(
+            id: "local-mac",
+            name: "MacBook Air",
+            kind: .mac,
+            level: 84,
+            isCharging: false,
+            source: .localMac,
+            updatedAt: t0.addingTimeInterval(700)
+        )
+        ICloudDeviceBatteryCollector.publishLocalMac(afterHeartbeat, to: tempRoot, minHeartbeatInterval: 600, fileManager: fm)
+        let decodedHeartbeat = ICloudDeviceBatteryCollector.parseSnapshot(
+            from: try Data(contentsOf: targetFile),
+            fileName: "MacBook Air.json"
+        )
+        XCTAssertEqual(decodedHeartbeat?.updatedAt.timeIntervalSince1970 ?? 0, t0.addingTimeInterval(700).timeIntervalSince1970, accuracy: 1)
+    }
 }

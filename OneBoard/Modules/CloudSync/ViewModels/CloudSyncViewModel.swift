@@ -97,7 +97,7 @@ final class CloudSyncViewModel: ObservableObject {
         guard pollingTask == nil else { return }
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
                 guard !Task.isCancelled else { return }
                 await self?.synchronize(showProgress: false)
             }
@@ -171,15 +171,17 @@ final class CloudSyncViewModel: ObservableObject {
             let restoring = needsRestore
             let date = try await syncService.backup(restore: restoring)
             if service == nil, let access = try? FolderAccessStore().resolve(.iCloud) {
-                withExtendedLifetime(access) {
-                    let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
-                    let localAntigravity = AntigravityCLIService.accountsRootDirectory()
-                    if restoring {
-                        ICloudBackupStore.restoreAntigravityAccounts(from: backupDir, to: localAntigravity)
-                    } else {
-                        ICloudBackupStore.mirrorAntigravityAccounts(from: localAntigravity, to: backupDir)
+                let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
+                let localAntigravity = AntigravityCLIService.accountsRootDirectory()
+                await Task.detached(priority: .utility) {
+                    withExtendedLifetime(access) {
+                        if restoring {
+                            ICloudBackupStore.restoreAntigravityAccounts(from: backupDir, to: localAntigravity)
+                        } else {
+                            ICloudBackupStore.mirrorAntigravityAccounts(from: localAntigravity, to: backupDir)
+                        }
                     }
-                }
+                }.value
             }
             needsRestore = false
             errorMessage = nil

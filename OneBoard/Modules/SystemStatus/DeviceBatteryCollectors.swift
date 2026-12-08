@@ -310,10 +310,43 @@ enum ICloudDeviceBatteryCollector {
         )
     }
 
-    static func publishLocalMac(_ snapshot: DeviceBatterySnapshot, to backupRoot: URL, fileManager: FileManager = .default) {
+    private struct PublishedMacState {
+        let level: Int
+        let isCharging: Bool
+        let publishedAt: Date
+    }
+
+    private static let publishLock = NSLock()
+    private static var lastPublishedStates: [String: PublishedMacState] = [:]
+
+    static func resetPublishThrottleCacheForTesting() {
+        publishLock.lock()
+        lastPublishedStates.removeAll()
+        publishLock.unlock()
+    }
+
+    static func publishLocalMac(
+        _ snapshot: DeviceBatterySnapshot,
+        to backupRoot: URL,
+        minHeartbeatInterval: TimeInterval = 600,
+        fileManager: FileManager = .default
+    ) {
         let dir = devicesDirectory(from: backupRoot)
         let safeFile = safeDeviceFileName(snapshot.name) + ".json"
         let url = dir.appendingPathComponent(safeFile)
+        let cacheKey = url.standardizedFileURL.path
+
+        let shouldSkip: Bool = publishLock.withLock {
+            guard let previous = lastPublishedStates[cacheKey],
+                  previous.level == snapshot.level,
+                  previous.isCharging == snapshot.isCharging else {
+                return false
+            }
+            let elapsed = snapshot.updatedAt.timeIntervalSince(previous.publishedAt)
+            return elapsed >= 0 && elapsed < minHeartbeatInterval
+        }
+        if shouldSkip { return }
+
         let payloadSnapshot = DeviceBatterySnapshot(
             id: snapshot.id,
             name: snapshot.name,
@@ -327,6 +360,13 @@ enum ICloudDeviceBatteryCollector {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
             let data = try encodeSnapshot(payloadSnapshot)
             try data.write(to: url, options: .atomic)
+            publishLock.withLock {
+                lastPublishedStates[cacheKey] = PublishedMacState(
+                    level: snapshot.level,
+                    isCharging: snapshot.isCharging,
+                    publishedAt: snapshot.updatedAt
+                )
+            }
         } catch {
             AppLogger.systemStatus.error("[ICloudDeviceBatteryCollector] 上传本机电量快照失败: \(error)")
         }
