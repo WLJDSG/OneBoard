@@ -205,9 +205,13 @@ SWIFTPM_BIN_DIR="$(env HOME="$ONEBOARD_BUILD_HOME" CLANG_MODULE_CACHE_PATH="$ONE
 if [ "$DEV_FAST" = "1" ] && [ -d "$MACOS_DIR" ]; then
     echo "Reusing existing app skeleton at $APP_DIR (development fast build)."
 else
-    # 旧产物移出工作区交给系统清理，避免批量删除触发安全拦截。
+    # 重建前先注销旧临时包的 PlugInKit 与 LaunchServices 登记，防止系统设置出现重复扩展条目。
     if [ -d "$APP_DIR" ]; then
-        mv "$APP_DIR" "/tmp/ob_stale_app_$(date +%s)_$$"
+        for plugin in "$APP_DIR"/Contents/PlugIns/*.appex; do
+            [ -d "$plugin" ] && /usr/bin/pluginkit -r "$plugin" >/dev/null 2>&1 || true
+        done
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP_DIR" >/dev/null 2>&1 || true
+        rm -rf "$APP_DIR"
     fi
 fi
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPERS_DIR"
@@ -371,6 +375,14 @@ else
 fi
 
 bash "$ROOT_DIR/script/build_folder_preview.sh" "$APP_DIR" "$ONEBOARD_CODESIGN_IDENTITY"
+
+# 同步全部嵌套扩展版本号与主应用一致，避免 PlugInKit 按旧版本号缓存重复条目。
+for KEY in CFBundleVersion CFBundleShortVersionString; do
+    VALUE="$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$CONTENTS_DIR/Info.plist")"
+    for EXT_PLIST in "$EXTENSION_DIR/Contents/Info.plist" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist"; do
+        [ -f "$EXT_PLIST" ] && /usr/libexec/PlistBuddy -c "Set :$KEY $VALUE" "$EXT_PLIST"
+    done
+done
 
 echo "Signing with identity: $ONEBOARD_CODESIGN_IDENTITY (Team ID: ${ONEBOARD_SIGNING_TEAM_ID:-ad-hoc})"
 # 先签名扩展（必须在主应用之前）

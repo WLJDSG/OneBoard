@@ -743,6 +743,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             "com.oneboard.mac.Findersync"
             "com.oneboard.mac.Findersync.dev"
             "com.oneboard.mac.Findersync.dev2"
+            "com.oneboard.mac.folder-preview"
+            "com.oneboard.mac.dev.folder-preview"
+            "com.oneboard.mac.dev2.folder-preview"
+            "com.oneboard.mac.widgets"
+            "com.oneboard.mac.widgets.dev"
+            "com.oneboard.mac.widgets.dev2"
             "com.oneboard.mac-LaunchAtLoginHelper"
             "com.oneboard.mac.dev-LaunchAtLoginHelper"
             "com.oneboard.mac.dev2-LaunchAtLoginHelper"
@@ -787,10 +793,19 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         # 辅助功能列表单独重试主 Bundle ID；此时 App 仍存在，tccutil 可解析代码签名。
         /usr/bin/tccutil reset Accessibility "$CURRENT_BUNDLE_ID" >/tmp/oneboard-uninstall-tcc.log 2>&1
 
-        # 注销 Finder 扩展（清掉系统扩展登记里的启用记录；重装后会自动重新登记）。
-        for FSBID in "com.oneboard.mac.Findersync" "com.oneboard.mac.Findersync.dev" "com.oneboard.mac.Findersync.dev2"; do
-            /usr/sbin/pluginkit -r -i "$FSBID" >/dev/null 2>&1
+        # 注销所有系统扩展（FinderSync、Quick Look 文件夹预览、Widgets）与 LaunchServices 登记。
+        for PLUGIN_PATH in "$APP_PATH"/Contents/PlugIns/*.appex; do
+            [ -d "$PLUGIN_PATH" ] && /usr/bin/pluginkit -r "$PLUGIN_PATH" >/dev/null 2>&1
         done
+        for EXTBID in \
+            "com.oneboard.mac.Findersync" "com.oneboard.mac.Findersync.dev" "com.oneboard.mac.Findersync.dev2" \
+            "com.oneboard.mac.folder-preview" "com.oneboard.mac.dev.folder-preview" "com.oneboard.mac.dev2.folder-preview" \
+            "com.oneboard.mac.widgets" "com.oneboard.mac.widgets.dev" "com.oneboard.mac.widgets.dev2"; do
+            /usr/bin/pluginkit -r -i "$EXTBID" >/dev/null 2>&1
+        done
+        if [[ "$APP_PATH" == *.app && -d "$APP_PATH" ]]; then
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP_PATH" >/dev/null 2>&1
+        fi
 
         /bin/rm -rf "$HOME/Library/Group Containers/group.com.oneboard.mac" >/dev/null 2>&1
         /bin/rm -rf "$HOME/Library/Group Containers/2P7R7KYFWG.com.oneboard.mac.widgets" >/dev/null 2>&1

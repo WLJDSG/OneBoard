@@ -61,6 +61,7 @@ struct GatewaySwitcherPanelView: View {
                 .padding(14)
             }
             .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
 
             HStack(spacing: 8) {
                 Image(systemName: "server.rack")

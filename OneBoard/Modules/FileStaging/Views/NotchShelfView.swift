@@ -257,7 +257,7 @@ struct NotchShelfView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    ScrollView(.horizontal) {
+                    ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(viewModel.stagedFiles) { file in
                                 HStack(spacing: 6) {
@@ -280,6 +280,7 @@ struct NotchShelfView: View {
                         }
                     }
                     .scrollIndicators(.hidden)
+                    .hideAppKitScrollIndicators()
 
                     HStack(spacing: 6) {
                         Button {

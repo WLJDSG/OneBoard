@@ -601,7 +601,7 @@ struct LaunchpadView: View {
             let contentMinY = geo.frame(in: .named("launchpadContent")).minY
             Group {
                 if !trimmed.isEmpty {
-                    ScrollView {
+                    ScrollView(.vertical, showsIndicators: false) {
                         searchResultsGrid(
                             items: viewModel.filteredApps.map { .app(bundleID: $0.bundleID) },
                             geometry: geometry
@@ -609,6 +609,7 @@ struct LaunchpadView: View {
                         .padding(.vertical, 12)
                     }
                     .scrollIndicators(.hidden)
+                    .hideAppKitScrollIndicators()
                 } else {
                     LaunchpadPagerView(
                         viewModel: viewModel,

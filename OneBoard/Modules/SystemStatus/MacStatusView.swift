@@ -42,6 +42,7 @@ struct MacStatusView: View {
                         .padding(.bottom, InterfaceMetrics.panelInset)
                 }
                 .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
             } else {
                 statusCardsContent
                     .padding(.horizontal, InterfaceMetrics.panelInset)

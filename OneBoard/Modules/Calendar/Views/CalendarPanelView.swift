@@ -370,6 +370,7 @@ struct CalendarPanelView: View {
                 .padding(.trailing, 4)
             }
             .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
 
             Button {
                 beginAdding(kind: composeKind)

@@ -92,6 +92,7 @@ struct SettingsForm<Content: View>: View {
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
         .labeledContentStyle(SettingsFieldStyle())
         .toggleStyle(SettingsToggleStyle())
         .controlSize(.regular)

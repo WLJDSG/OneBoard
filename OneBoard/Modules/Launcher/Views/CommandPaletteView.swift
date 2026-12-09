@@ -112,7 +112,7 @@ struct CommandPaletteView: View {
 
     private var resultsList: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: false) {
                 if viewModel.results.isEmpty && viewModel.isPureFileMode {
                     VStack(spacing: 8) {
                         Image(systemName: viewModel.isSearchingFiles ? "magnifyingglass" : "doc.text.magnifyingglass")
@@ -145,8 +145,9 @@ struct CommandPaletteView: View {
                     .padding(8)
                 }
             }
-            .frame(height: 332)
             .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
+            .frame(height: 332)
             .onChange(of: viewModel.selectedIndex) { _, newIndex in
                 guard viewModel.results.indices.contains(newIndex) else { return }
                 withAnimation(.easeOut(duration: 0.1)) {
@@ -300,3 +301,4 @@ private struct CommandPaletteVisualEffectBackdrop: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
+

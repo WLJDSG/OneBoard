@@ -18,6 +18,9 @@ if MainActor.assumeIsolated({ BasicInteractionRuntime.runIfRequested() }) { exit
 guard let instanceLock = SingleInstanceLock.acquire() else {
     exit(EXIT_SUCCESS)
 }
+// 仅对 OneBoard 自身进程启用覆盖式滚动条，避免外接鼠标或系统「始终显示滚动条」时
+// 让 SwiftUI 的 .scrollIndicators(.hidden) 失效并露出白色传统滚动条轨道。
+UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 

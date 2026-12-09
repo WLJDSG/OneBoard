@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - OneBoard Apple Notes 风格组件库
@@ -97,6 +98,102 @@ struct OneBoardPinButton: View {
     }
 }
 
+// MARK: 底层 AppKit 滚动条隐藏
+
+/// 在底层 `NSScrollView` 强制隐藏滚动条并监听系统滚动条样式切换，
+/// 防止外接鼠标或系统「始终显示滚动条」时让 `.scrollIndicators(.hidden)` 失效。
+private struct AppKitScrollBarHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> ScrollBarHiderNSView {
+        ScrollBarHiderNSView()
+    }
+
+    func updateNSView(_ nsView: ScrollBarHiderNSView, context: Context) {
+        nsView.suppressScrollBars()
+    }
+
+    final class ScrollBarHiderNSView: NSView {
+        nonisolated(unsafe) private var styleObserver: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil, styleObserver == nil {
+                styleObserver = NotificationCenter.default.addObserver(
+                    forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.suppressScrollBars()
+                    }
+                }
+            } else if window == nil, let observer = styleObserver {
+                NotificationCenter.default.removeObserver(observer)
+                styleObserver = nil
+            }
+            suppressScrollBars()
+            DispatchQueue.main.async { [weak self] in
+                self?.suppressScrollBars()
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            suppressScrollBars()
+        }
+
+        deinit {
+            if let observer = styleObserver {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        func suppressScrollBars() {
+            if let scrollView = enclosingScrollView {
+                Self.hideScrollers(in: scrollView)
+                return
+            }
+            guard let root = window?.contentView else { return }
+            let targetRect = convert(bounds, to: root)
+            guard !targetRect.isEmpty else { return }
+            Self.hideMatchingScrollViews(in: root, targetRect: targetRect, root: root)
+        }
+
+        private static func hideMatchingScrollViews(in view: NSView, targetRect: NSRect, root: NSView) {
+            if let scrollView = view as? NSScrollView {
+                let svRect = scrollView.convert(scrollView.bounds, to: root)
+                if !svRect.intersection(targetRect).isEmpty,
+                   abs(svRect.minX - targetRect.minX) <= 4,
+                   abs(svRect.minY - targetRect.minY) <= 4,
+                   abs(svRect.width - targetRect.width) <= 4,
+                   abs(svRect.height - targetRect.height) <= 4 {
+                    hideScrollers(in: scrollView)
+                }
+            }
+            for subview in view.subviews {
+                hideMatchingScrollViews(in: subview, targetRect: targetRect, root: root)
+            }
+        }
+
+        private static func hideScrollers(in scrollView: NSScrollView) {
+            if scrollView.scrollerStyle != .overlay {
+                scrollView.scrollerStyle = .overlay
+            }
+            if scrollView.hasVerticalScroller {
+                scrollView.hasVerticalScroller = false
+            }
+            if scrollView.hasHorizontalScroller {
+                scrollView.hasHorizontalScroller = false
+            }
+            scrollView.autohidesScrollers = true
+            scrollView.drawsBackground = false
+            scrollView.verticalScroller?.isHidden = true
+            scrollView.verticalScroller?.alphaValue = 0
+            scrollView.horizontalScroller?.isHidden = true
+            scrollView.horizontalScroller?.alphaValue = 0
+        }
+    }
+}
+
 // MARK: View 扩展
 
 extension View {
@@ -105,4 +202,5 @@ extension View {
     func oneBoardPanel() -> some View { modifier(OneBoardPanelModifier()) }
     func oneBoardPanelHeader() -> some View { modifier(OneBoardPanelHeaderModifier()) }
     func oneBoardListRow() -> some View { modifier(OneBoardListRowModifier()) }
+    func hideAppKitScrollIndicators() -> some View { background(AppKitScrollBarHider()) }
 }

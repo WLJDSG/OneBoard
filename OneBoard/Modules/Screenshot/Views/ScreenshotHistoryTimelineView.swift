@@ -466,6 +466,7 @@ struct ScreenshotHistoryTimelineView: View {
                     .padding(.vertical, 4)
                 }
                 .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)

@@ -49,6 +49,15 @@ START=$(/bin/date +%s)
 bash "$ROOT_DIR/script/build_app_bundle.sh"
 BUILD_SECONDS=$(( $(/bin/date +%s) - START ))
 
+unregister_app_bundle() {
+    local target="$1"
+    [ -d "$target" ] || return 0
+    for plugin in "$target"/Contents/PlugIns/*.appex; do
+        [ -d "$plugin" ] && /usr/bin/pluginkit -r "$plugin" >/dev/null 2>&1 || true
+    done
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$target" >/dev/null 2>&1 || true
+}
+
 if [ "$INSTALL" = "1" ]; then
     if [ ! -d "$INSTALLED_APP" ]; then
         echo "No installed app at $INSTALLED_APP; copying the development build there." >&2
@@ -60,6 +69,10 @@ if [ "$INSTALL" = "1" ]; then
         done
     fi
     /usr/bin/ditto "$APP_DIR" "$INSTALLED_APP"
+    # 安装到 /Applications 后注销并移除开发副本，避免系统设置「登录项与扩展」出现重复 OneBoard 条目。
+    unregister_app_bundle "$APP_DIR"
+    rm -rf "$APP_DIR"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALLED_APP" >/dev/null 2>&1 || true
     /usr/bin/open "$INSTALLED_APP"
     echo "Installed development build to $INSTALLED_APP and launched it."
 else

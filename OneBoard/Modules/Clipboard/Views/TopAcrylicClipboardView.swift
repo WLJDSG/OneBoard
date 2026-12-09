@@ -538,6 +538,7 @@ struct TopAcrylicClipboardView: View {
                         .padding(.vertical, 2)
                     }
                     .scrollIndicators(.hidden)
+                    .hideAppKitScrollIndicators()
                     .onChange(of: state.scrollRequestToken) { _, _ in
                         guard !displayItems.isEmpty else { return }
                         let safeIndex = min(max(0, state.selectedIndex), displayItems.count - 1)

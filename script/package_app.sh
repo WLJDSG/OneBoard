@@ -62,7 +62,14 @@ fi
 mv -f "$STAGED_DMG" "$DMG_PATH"
 
 # 清理发布临时产物，保留编译缓存与扩展二进制，让下次打包能跳过未改动的扩展编译。
-if [ -d "$DMG_ARTWORK" ]; then mv "$DMG_ARTWORK" "/tmp/ob_stale_dmg_artwork_$(date +%s)_done"; fi
-if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "/tmp/ob_stale_app_$(date +%s)_done"; fi
+# 先注销临时 .app 的 PlugInKit 与 LaunchServices 登记，防止系统设置「登录项与扩展」出现多个 OneBoard。
+if [ -d "$APP_DIR" ]; then
+    for plugin in "$APP_DIR"/Contents/PlugIns/*.appex; do
+        [ -d "$plugin" ] && /usr/bin/pluginkit -r "$plugin" >/dev/null 2>&1 || true
+    done
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP_DIR" >/dev/null 2>&1 || true
+    rm -rf "$APP_DIR"
+fi
+if [ -d "$DMG_ARTWORK" ]; then rm -rf "$DMG_ARTWORK"; fi
 
 echo "Packaged $DMG_PATH"

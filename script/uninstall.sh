@@ -11,11 +11,17 @@ BUNDLE_IDS=(
     "com.oneboard.mac.Findersync"
     "com.oneboard.mac.Findersync.dev"
     "com.oneboard.mac.Findersync.dev2"
+    "com.oneboard.mac.folder-preview"
+    "com.oneboard.mac.dev.folder-preview"
+    "com.oneboard.mac.dev2.folder-preview"
+    "com.oneboard.mac.widgets"
+    "com.oneboard.mac.widgets.dev"
+    "com.oneboard.mac.widgets.dev2"
     "com.oneboard.mac-LaunchAtLoginHelper"
     "com.oneboard.mac.dev-LaunchAtLoginHelper"
     "com.oneboard.mac.dev2-LaunchAtLoginHelper"
 )
-TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent SystemPolicyAllFiles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder AppleEvents UserNotifications)
+TCC_SERVICES=(All Accessibility ScreenCapture ListenEvent PostEvent SystemPolicyAllFiles SystemPolicyAppBundles SystemPolicyDesktopFolder SystemPolicyDocumentsFolder SystemPolicyDownloadsFolder SystemPolicyRemovableVolumes SystemPolicyNetworkVolumes AppleEvents UserNotifications Calendar Reminders)
 APP_PATH="/Applications/OneBoard.app"
 
 echo "🧹 OneBoard 卸载脚本"
@@ -50,17 +56,29 @@ if ! tccutil reset Accessibility "$BUNDLE_ID"; then
     echo "⚠️  辅助功能授权记录清理失败：$BUNDLE_ID"
 fi
 
-# ---- 4. 删除应用 ----
-if [ -d "$APP_PATH" ]; then
-    pluginkit -r "$APP_PATH/Contents/PlugIns/OneBoardFinderSync.appex" 2>/dev/null || true
-    echo "🗑  删除 $APP_PATH"
-    rm -rf "$APP_PATH"
-fi
+# ---- 4. 注销全部扩展并删除应用 ----
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+unregister_and_remove_app() {
+    local target="$1"
+    [ -d "$target" ] || return 0
+    for plugin in "$target"/Contents/PlugIns/*.appex; do
+        [ -d "$plugin" ] && /usr/bin/pluginkit -r "$plugin" 2>/dev/null || true
+    done
+    "$LSREGISTER" -u "$target" 2>/dev/null || true
+    echo "🗑  删除 $target"
+    rm -rf "$target"
+}
+
+unregister_and_remove_app "$APP_PATH"
 
 # 兼容清理新旧构建目录下的临时 app
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-for temporary_app in "$PROJECT_DIR/build/OneBoard.app" "$PROJECT_DIR/.build-work/OneBoard.app"; do
-    if [ -d "$temporary_app" ]; then rm -rf "$temporary_app"; fi
+for temporary_app in \
+    "$PROJECT_DIR/build/OneBoard.app" \
+    "$PROJECT_DIR/.build-work/OneBoard.app" \
+    "$PROJECT_DIR/.build-work/dev/OneBoard.app" \
+    /tmp/ob_stale_app_*; do
+    unregister_and_remove_app "$temporary_app"
 done
 
 # ---- 5. 清理 Control Center 状态栏记录 ----

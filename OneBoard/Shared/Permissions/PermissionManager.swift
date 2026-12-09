@@ -267,6 +267,12 @@ final class PermissionManager {
             "com.oneboard.mac.Findersync",
             "com.oneboard.mac.Findersync.dev",
             "com.oneboard.mac.Findersync.dev2",
+            "com.oneboard.mac.folder-preview",
+            "com.oneboard.mac.dev.folder-preview",
+            "com.oneboard.mac.dev2.folder-preview",
+            "com.oneboard.mac.widgets",
+            "com.oneboard.mac.widgets.dev",
+            "com.oneboard.mac.widgets.dev2",
         ]
         return Array(Set(known.compactMap { $0 })).sorted()
     }

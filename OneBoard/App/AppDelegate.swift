@@ -20,6 +20,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         // 尽早设置 activation policy，避免 SwiftUI App 初始化覆盖
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
         NSApp.setActivationPolicy(.accessory)
         AppAppearance.applySaved()
     }
