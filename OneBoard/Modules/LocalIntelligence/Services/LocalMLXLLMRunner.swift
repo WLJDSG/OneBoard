@@ -1,19 +1,23 @@
 import Foundation
+import MLX
 import MLXHuggingFace
 import MLXLLM
 import MLXLMCommon
 import Tokenizers
 
 /// 本地 MLX 文本生成推理器：直接从 `~/Library/Application Support/OneBoard/Models/<folderName>`
-/// 加载已下载的 4-bit MLX 模型并执行进程内生成，空闲 5 分钟后自动释放统一内存。
+/// 加载已下载的 4-bit MLX 模型并执行进程内生成，限制 Metal 缓冲池上限并在卸载时主动回收统一内存。
 actor LocalMLXLLMRunner {
     static let shared = LocalMLXLLMRunner()
+
+    /// 限制 MLX Metal 缓存池上限（64 MB），既保留推理热路径复用，又避免释放后囤积数 GB 统一内存。
+    private static let mlxCacheLimitBytes = 64 * 1024 * 1024
 
     private var loadedFolderName: String?
     private var container: ModelContainer?
     private var lastUsedAt: Date = .distantPast
     private var idleUnloadTask: Task<Void, Never>?
-    private let idleTimeout: TimeInterval = 300
+    private let idleTimeout: TimeInterval = 180
 
     enum RunnerError: LocalizedError {
         case modelNotInstalled(String)
@@ -39,12 +43,17 @@ actor LocalMLXLLMRunner {
             throw RunnerError.modelNotInstalled(folderName)
         }
 
+        Memory.cacheLimit = Self.mlxCacheLimitBytes
+
         let activeContainer: ModelContainer
         if let existing = container, loadedFolderName == folderName {
             activeContainer = existing
         } else {
-            container = nil
-            loadedFolderName = nil
+            if container != nil {
+                container = nil
+                loadedFolderName = nil
+                Memory.clearCache()
+            }
             let loaded = try await loadModelContainer(
                 from: modelDirectory,
                 using: #huggingFaceTokenizerLoader()
@@ -55,7 +64,12 @@ actor LocalMLXLLMRunner {
         }
 
         lastUsedAt = Date()
-        scheduleIdleUnload()
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        defer {
+            lastUsedAt = Date()
+            scheduleIdleUnload()
+        }
 
         let params = GenerateParameters(
             maxTokens: maxTokens,
@@ -65,7 +79,6 @@ actor LocalMLXLLMRunner {
         )
         let session = ChatSession(activeContainer, instructions: instructions, generateParameters: params)
         let output = try await session.respond(to: String(prompt.prefix(10000)))
-        lastUsedAt = Date()
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -74,12 +87,14 @@ actor LocalMLXLLMRunner {
         loadedFolderName = nil
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
+        Memory.clearCache()
     }
 
     private func scheduleIdleUnload() {
         idleUnloadTask?.cancel()
+        let timeoutNanos = UInt64(idleTimeout * 1_000_000_000)
         idleUnloadTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000_000)
+            try? await Task.sleep(nanoseconds: timeoutNanos)
             guard !Task.isCancelled, let self else { return }
             await self.unloadIfIdle()
         }
@@ -89,6 +104,8 @@ actor LocalMLXLLMRunner {
         if Date().timeIntervalSince(lastUsedAt) >= idleTimeout {
             container = nil
             loadedFolderName = nil
+            idleUnloadTask = nil
+            Memory.clearCache()
         }
     }
 }

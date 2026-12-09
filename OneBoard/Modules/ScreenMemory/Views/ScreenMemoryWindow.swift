@@ -57,11 +57,13 @@ private enum ScreenMemorySourceFilter: String, CaseIterable, Identifiable {
 
 /// 屏幕时光机 / 回想窗口管理器。
 @MainActor
-final class ScreenMemoryWindowManager {
+final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
     static let shared = ScreenMemoryWindowManager()
     private var window: NSWindow?
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     func show(
         initialQuery: String = "",
@@ -77,6 +79,7 @@ final class ScreenMemoryWindowManager {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.title = L10n.tr("回想")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -100,8 +103,19 @@ final class ScreenMemoryWindowManager {
     }
 
     func close() {
+        window?.delegate = nil
+        window?.contentView = nil
         window?.close()
         window = nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closedWindow = notification.object as? NSWindow, closedWindow === window else { return }
+        closedWindow.delegate = nil
+        window = nil
+        DispatchQueue.main.async {
+            closedWindow.contentView = nil
+        }
     }
 }
 

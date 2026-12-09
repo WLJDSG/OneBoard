@@ -1164,7 +1164,11 @@ final class CaptureWindowManager: NSObject, NSWindowDelegate {
     static let shared = CaptureWindowManager()
     private var window: NSWindow?
     private(set) var model: CaptureViewModel?
+    private var deferredReleaseTask: Task<Void, Never>?
+
     func show() {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
         if window == nil {
             let model = CaptureViewModel(); self.model = model
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 830), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -1177,6 +1181,29 @@ final class CaptureWindowManager: NSObject, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { model?.cancelAnalysis() }
-    func shutdown() async { await model?.shutdown() }
+
+    func windowWillClose(_ notification: Notification) {
+        model?.cancelAnalysis()
+        scheduleDeferredReleaseIfIdle()
+    }
+
+    private func scheduleDeferredReleaseIfIdle() {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.window?.isVisible != true, self.model?.runtime.isRunning != true else { return }
+            self.window?.delegate = nil
+            self.window?.contentView = nil
+            self.window = nil
+            self.model = nil
+            self.deferredReleaseTask = nil
+        }
+    }
+
+    func shutdown() async {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
+        await model?.shutdown()
+    }
 }

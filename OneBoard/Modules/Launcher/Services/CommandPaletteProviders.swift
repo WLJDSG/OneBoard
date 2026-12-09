@@ -619,7 +619,8 @@ final class CommandPaletteProviders {
                 execute: {
                     dismissPalette()
                     if isImage {
-                        Self.pasteImage(item.entry.data, into: previousFrontmostApp)
+                        let imageData = ClipboardRepository().resolveDataSync(for: item.entry)
+                        Self.pasteImage(imageData, into: previousFrontmostApp)
                     } else {
                         Self.pasteText(item.preview, into: previousFrontmostApp)
                     }

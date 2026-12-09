@@ -163,12 +163,14 @@ final class ClipboardListViewModel: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
 
+        let resolvedData = repository.resolveDataSync(for: entry)
+
         switch contentType {
         case .text:
             let writeText: String
             if let text = entry.plainText, !text.isEmpty {
                 writeText = text
-            } else if let decoded = String(data: entry.data, encoding: .utf8), !decoded.isEmpty {
+            } else if let decoded = String(data: resolvedData, encoding: .utf8), !decoded.isEmpty {
                 AppLogger.clipboard.info("[ViewModel] plainText 为空，从 data 解码: \(decoded.prefix(50))...")
                 writeText = decoded
             } else {
@@ -183,24 +185,24 @@ final class ClipboardListViewModel: ObservableObject {
                 AppLogger.clipboard.error("[ViewModel] ⚠️ 写入剪贴板后读回失败!")
             }
         case .rtf:
-            pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.rtf)
+            pasteboard.setData(resolvedData, forType: NSPasteboard.PasteboardType.rtf)
             // 同时写入纯文本，确保文本编辑器也能粘贴
             if let plainText = entry.plainText, !plainText.isEmpty {
                 pasteboard.setString(plainText, forType: NSPasteboard.PasteboardType.string)
             }
-            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(RTF+text): \(entry.data.count) bytes")
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(RTF+text): \(resolvedData.count) bytes")
         case .html:
-            pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.html)
+            pasteboard.setData(resolvedData, forType: NSPasteboard.PasteboardType.html)
             // 同时写入纯文本，确保文本编辑器也能粘贴
             if let plainText = entry.plainText, !plainText.isEmpty {
                 pasteboard.setString(plainText, forType: NSPasteboard.PasteboardType.string)
             }
-            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(entry.data.count) bytes")
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(resolvedData.count) bytes")
         case .image:
-            pasteboard.setData(entry.data, forType: NSPasteboard.PasteboardType.png)
-            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(图片): \(entry.data.count) bytes")
+            pasteboard.setData(resolvedData, forType: NSPasteboard.PasteboardType.png)
+            AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(图片): \(resolvedData.count) bytes")
         case .fileURL:
-            if let rawString = String(data: entry.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let rawString = String(data: resolvedData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawString.isEmpty {
                 // 兼容两种存储格式：直接路径 vs URL 字符串（旧数据）
                 let url: URL

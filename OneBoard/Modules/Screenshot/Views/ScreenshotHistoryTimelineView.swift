@@ -631,7 +631,7 @@ private struct TimelineHistoryNode: View {
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
         .task(id: record.updatedAt) {
-            thumbnail = ScreenshotHistoryStore.shared.renderedImage(for: record)
+            thumbnail = ScreenshotHistoryStore.shared.thumbnailImage(for: record)
         }
     }
 
@@ -642,7 +642,7 @@ private struct TimelineHistoryNode: View {
                     .fill(Color.black.opacity(0.06))
                     .frame(height: 84)
                     .overlay {
-                        if let img = thumbnail ?? ScreenshotHistoryStore.shared.renderedImage(for: record) {
+                        if let img = thumbnail ?? ScreenshotHistoryStore.shared.thumbnailImage(for: record) {
                             Image(nsImage: img)
                                 .resizable()
                                 .scaledToFill()

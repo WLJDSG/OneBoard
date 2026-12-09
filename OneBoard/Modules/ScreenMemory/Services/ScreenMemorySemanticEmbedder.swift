@@ -34,6 +34,15 @@ actor ScreenMemorySemanticEmbedder {
         downloadFailedThisSession = false
         uninstallTask?.cancel()
         uninstallTask = nil
+        Memory.clearCache()
+    }
+
+    /// 主动卸载嵌入模型并回收 MLX Metal 缓存池（后台批次结束或系统内存吃紧时调用）。
+    func unload() {
+        state = .idle
+        uninstallTask?.cancel()
+        uninstallTask = nil
+        Memory.clearCache()
     }
 
     private nonisolated static var legacyModelDirectoryURL: URL {
@@ -116,18 +125,45 @@ actor ScreenMemorySemanticEmbedder {
     }
 
     /// 批量嵌入（写入路径与空闲回填用）。低电量模式跳过——OCR 队列同样策略。
+    /// 按文本长度分桶并按微批次（8 条/片）推理，避免单次大矩阵 padding 引起数百 MB~GB 峰值。
     func embedBatch(_ texts: [String]) async -> [[Float]?] {
+        guard !texts.isEmpty else { return [] }
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return texts.map { _ in nil } }
         guard await ensureLoaded() else { return texts.map { _ in nil } }
         guard case .ready(let model, let tokenizer) = state else { return texts.map { _ in nil } }
         touch()
-        let (ids, masks) = tokenizer.encodeBatch(texts)
-        let tokenMatrix = MLXArray(ids)
-        let maskMatrix = MLXArray(masks)
-        let vectors = model.encode(tokenIDs: tokenMatrix, attentionMask: maskMatrix)
-        return (0..<texts.count).map { row in
-            Array(vectors[row].asType(.float32).asArray(Float.self))
+
+        var results = [[Float]?](repeating: nil, count: texts.count)
+        let indexed = texts.enumerated().map { ($0.offset, tokenizer.encode($0.element)) }
+            .sorted { $0.1.tokenIDs.count < $1.1.tokenIDs.count }
+        let microBatchSize = 8
+        var offset = 0
+        while offset < indexed.count {
+            let end = min(offset + microBatchSize, indexed.count)
+            let slice = indexed[offset..<end]
+            let maxLen = slice.map { $0.1.tokenIDs.count }.max() ?? 2
+            var ids: [[Int32]] = []
+            var masks: [[Int32]] = []
+            ids.reserveCapacity(slice.count)
+            masks.reserveCapacity(slice.count)
+            for (_, encoded) in slice {
+                let padCount = maxLen - encoded.tokenIDs.count
+                if padCount > 0 {
+                    ids.append(encoded.tokenIDs + [Int32](repeating: 0, count: padCount))
+                    masks.append(encoded.attentionMask + [Int32](repeating: 0, count: padCount))
+                } else {
+                    ids.append(encoded.tokenIDs)
+                    masks.append(encoded.attentionMask)
+                }
+            }
+            let vectors = model.encode(tokenIDs: MLXArray(ids), attentionMask: MLXArray(masks))
+            for (row, entry) in slice.enumerated() {
+                results[entry.0] = Array(vectors[row].asType(.float32).asArray(Float.self))
+            }
+            offset = end
         }
+        Memory.clearCache()
+        return results
     }
 
     /// 确保模型文件已下载（缺失则拉取）。供空闲调度器与深搜入口调用；
@@ -167,6 +203,7 @@ actor ScreenMemorySemanticEmbedder {
             return false
         }
         do {
+            Memory.cacheLimit = 64 * 1024 * 1024
             let arrays = try MLX.loadArrays(url: dir.appendingPathComponent("model.safetensors"))
             let model = ScreenMemoryBERTEncoder(configuration: configuration)
             try model.loadWeights(arrays)
@@ -197,21 +234,23 @@ actor ScreenMemorySemanticEmbedder {
         scheduleUninstallIfIdle()
     }
 
-    /// 空闲 5 分钟后卸载模型释放内存（约 50MB）。新的 embed 调用会重新加载（秒级）。
+    /// 空闲 3 分钟后卸载模型并清理 MLX Metal 缓存池。新的 embed 调用会重新加载（亚秒级）。
     private func scheduleUninstallIfIdle() {
         uninstallTask?.cancel()
         uninstallTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 180 * 1_000_000_000)
             guard !Task.isCancelled, let self else { return }
             await self.unloadIfIdle()
         }
     }
 
     private func unloadIfIdle() {
-        guard Date().timeIntervalSince(lastUse) >= 290 else { return }
+        guard Date().timeIntervalSince(lastUse) >= 175 else { return }
         if case .ready = state {
             state = .idle
-            AppLogger.shared.debug("[ScreenMemory] 语义模型空闲卸载，释放约 50MB 内存")
+            uninstallTask = nil
+            Memory.clearCache()
+            AppLogger.shared.debug("[ScreenMemory] 语义模型空闲卸载并回收 MLX 缓冲池")
         }
     }
 

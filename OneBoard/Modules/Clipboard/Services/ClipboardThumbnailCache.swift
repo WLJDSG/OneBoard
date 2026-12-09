@@ -11,11 +11,16 @@ enum ClipboardThumbnailCache {
         return cache
     }()
 
+    static func clear() {
+        cache.removeAllObjects()
+    }
+
     static func image(for entry: ClipboardEntry) async -> NSImage? {
         guard entry.isImage else { return nil }
         let key = entry.id.map { "\($0):\(entry.createdAt.timeIntervalSince1970)" as NSString }
         if let key, let image = cache.object(forKey: key) { return image }
-        let data = entry.data
+        let data = await ClipboardRepository().resolveData(for: entry)
+        guard !data.isEmpty else { return nil }
         let cgImage = await Task.detached(priority: .utility) {
             guard let source = CGImageSourceCreateWithData(data as CFData,
                 [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil as CGImage? }

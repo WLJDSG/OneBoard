@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 
 enum HistoryMediaType: String, Codable, Equatable {
     case screenshot
@@ -100,6 +101,7 @@ final class ScreenshotHistoryStore: ObservableObject {
     private let userDefaults: UserDefaults
     private let customMaxCount: Int?
     private let thumbnailCache = NSCache<NSUUID, NSImage>()
+    private let fullImageCache = NSCache<NSUUID, NSImage>()
     private var distributedObserver: NSObjectProtocol?
 
     init(
@@ -112,6 +114,10 @@ final class ScreenshotHistoryStore: ObservableObject {
         self.fileManager = fileManager
         self.userDefaults = userDefaults
         self.customMaxCount = maxCount.map { max(1, $0) }
+        thumbnailCache.countLimit = 40
+        thumbnailCache.totalCostLimit = 32 * 1024 * 1024
+        fullImageCache.countLimit = 4
+        fullImageCache.totalCostLimit = 24 * 1024 * 1024
         if let rootDirectory {
             self.rootDirectory = rootDirectory
         } else {
@@ -213,6 +219,9 @@ final class ScreenshotHistoryStore: ObservableObject {
             return nil
         }
 
+        let cacheKey = id as NSUUID
+        thumbnailCache.removeObject(forKey: cacheKey)
+        fullImageCache.removeObject(forKey: cacheKey)
         reload()
         pruneExcessRecordsIfNeeded()
         DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
@@ -220,6 +229,9 @@ final class ScreenshotHistoryStore: ObservableObject {
     }
 
     func delete(id: UUID) {
+        let cacheKey = id as NSUUID
+        thumbnailCache.removeObject(forKey: cacheKey)
+        fullImageCache.removeObject(forKey: cacheKey)
         try? fileManager.removeItem(at: recordFolder(for: id))
         reload()
         DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
@@ -229,6 +241,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         for record in records {
             try? fileManager.removeItem(at: recordFolder(for: record.id))
         }
+        clearThumbnailCache()
         reload()
         DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
     }
@@ -283,6 +296,9 @@ final class ScreenshotHistoryStore: ObservableObject {
             return nil
         }
 
+        let cacheKey = id as NSUUID
+        thumbnailCache.removeObject(forKey: cacheKey)
+        fullImageCache.removeObject(forKey: cacheKey)
         reload()
         pruneExcessRecordsIfNeeded()
         DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
@@ -323,22 +339,79 @@ final class ScreenshotHistoryStore: ObservableObject {
         NSImage(contentsOf: recordFolder(for: record.id).appendingPathComponent("base.png"))
     }
 
+    /// 完整分辨率渲染图：仅在编辑、复制、导出时按需读取，最多缓存 4 张（<=24MB）。
     func renderedImage(for record: ScreenshotHistoryRecord) -> NSImage? {
-        if let cached = thumbnailCache.object(forKey: record.id as NSUUID) {
+        let key = record.id as NSUUID
+        if let cached = fullImageCache.object(forKey: key) {
             return cached
         }
         let renderedURL = recordFolder(for: record.id).appendingPathComponent("rendered.png")
         let img = NSImage(contentsOf: renderedURL) ?? baseImage(for: record)
         if let img {
-            thumbnailCache.setObject(img, forKey: record.id as NSUUID)
+            let cost = max(1, Int(record.pixelWidth * record.pixelHeight * 4))
+            fullImageCache.setObject(img, forKey: key, cost: cost)
         }
         return img
     }
 
-    func prewarmThumbnails(limit: Int = 16) {
-        for record in records.prefix(limit) {
-            _ = renderedImage(for: record)
+    /// 时间轴与预热专用降采样缩略图：通过 ImageIO 直接出小图，不解码全分辨率像素。
+    func thumbnailImage(for record: ScreenshotHistoryRecord, maxPixelSize: Int = 560) -> NSImage? {
+        let key = record.id as NSUUID
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
         }
+        let folder = recordFolder(for: record.id)
+        let renderedURL = folder.appendingPathComponent("rendered.png")
+        let baseURL = folder.appendingPathComponent("base.png")
+        let sourceURL = fileManager.fileExists(atPath: renderedURL.path) ? renderedURL : baseURL
+        guard let cgImage = Self.makeThumbnailCGImage(at: sourceURL, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        thumbnailCache.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
+        return image
+    }
+
+    func clearThumbnailCache() {
+        thumbnailCache.removeAllObjects()
+        fullImageCache.removeAllObjects()
+    }
+
+    func prewarmThumbnails(limit: Int = 16) {
+        let targets = Array(records.prefix(limit))
+        guard !targets.isEmpty else { return }
+        let folders = targets.map { ($0.id, recordFolder(for: $0.id)) }
+        Task {
+            let decoded: [(UUID, CGImage)] = await Task.detached(priority: .utility) {
+                folders.compactMap { id, folder in
+                    let renderedURL = folder.appendingPathComponent("rendered.png")
+                    let baseURL = folder.appendingPathComponent("base.png")
+                    let url = FileManager.default.fileExists(atPath: renderedURL.path) ? renderedURL : baseURL
+                    guard let cg = Self.makeThumbnailCGImage(at: url, maxPixelSize: 560) else { return nil }
+                    return (id, cg)
+                }
+            }.value
+            for (id, cg) in decoded {
+                let key = id as NSUUID
+                if thumbnailCache.object(forKey: key) == nil {
+                    let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                    thumbnailCache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func makeThumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     func renderedPNGData(for record: ScreenshotHistoryRecord) -> Data? {

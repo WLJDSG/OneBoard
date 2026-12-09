@@ -47,14 +47,28 @@ final class ClipboardRepository {
 
     // MARK: - 查询
 
-    /// 获取所有记录（按时间倒序）
+    /// 列表轻量投影：跳过图片及超大富文本（>64KB）的原始 BLOB，避免 200 条剪贴板历史把数百 MB 原图常驻内存。
+    private static let lightweightColumnsSQL = """
+        clipboard_history.id,
+        clipboard_history.contentType,
+        clipboard_history.plainText,
+        CASE WHEN clipboard_history.contentType = 'image' OR length(clipboard_history.data) > 65536 THEN X'' ELSE clipboard_history.data END AS data,
+        clipboard_history.sourceAppBundleId,
+        clipboard_history.isPinned,
+        clipboard_history.createdAt,
+        clipboard_history.ocrText,
+        clipboard_history.ocrStatus
+        """
+
+    /// 获取所有记录（按时间倒序，图片与超大二进制按需懒加载）
     func fetchAll(limit: Int = 200) async throws -> [ClipboardEntry] {
         let queue = try dbManager.queue
         return try await queue.read { db in
-            try ClipboardEntry
-                .order(ClipboardEntry.Columns.createdAt.desc)
-                .limit(limit)
-                .fetchAll(db)
+            try ClipboardEntry.fetchAll(
+                db,
+                sql: "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history ORDER BY clipboard_history.createdAt DESC LIMIT ?",
+                arguments: [limit]
+            )
         }
     }
 
@@ -65,7 +79,7 @@ final class ClipboardRepository {
             let plan = ClipboardSearchQuery.plan(for: query)
             let predicate = plan.sqlPredicate.isEmpty ? "" : " AND " + plan.sqlPredicate
             return try ClipboardEntry.fetchAll(db,
-                sql: "SELECT * FROM clipboard_history WHERE isPinned = 1" + predicate + " ORDER BY createdAt DESC",
+                sql: "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history WHERE isPinned = 1" + predicate + " ORDER BY createdAt DESC",
                 arguments: StatementArguments(plan.arguments))
         }
     }
@@ -78,7 +92,7 @@ final class ClipboardRepository {
             guard !plan.sqlPredicate.isEmpty else { return [] }
 
             let sql = """
-                SELECT clipboard_history.*
+                SELECT \(Self.lightweightColumnsSQL)
                 FROM clipboard_history
                 WHERE \(plan.sqlPredicate)
                 ORDER BY clipboard_history.createdAt DESC
@@ -88,6 +102,36 @@ final class ClipboardRepository {
             arguments += [limit]
             return try ClipboardEntry.fetchAll(db, sql: sql, arguments: arguments)
         }
+    }
+
+    /// 按主键异步读取单条记录的原始二进制数据（用于缩略图解码、QuickLook 预览等）。
+    func fetchData(id: Int64) async -> Data? {
+        guard let queue = try? dbManager.queue else { return nil }
+        return try? await queue.read { db in
+            try Data.fetchOne(db, sql: "SELECT data FROM clipboard_history WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// 按主键同步读取单条记录的原始二进制数据（用于粘贴等主线程瞬时操作，主键查询 <1ms）。
+    func fetchDataSync(id: Int64) -> Data? {
+        guard let queue = try? dbManager.queue else { return nil }
+        return try? queue.read { db in
+            try Data.fetchOne(db, sql: "SELECT data FROM clipboard_history WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// 解析条目的完整二进制：已有则直接返回，否则按 ID 懒加载。
+    func resolveData(for entry: ClipboardEntry) async -> Data {
+        if !entry.data.isEmpty { return entry.data }
+        guard let id = entry.id else { return entry.data }
+        return await fetchData(id: id) ?? entry.data
+    }
+
+    /// 同步解析条目的完整二进制：已有则直接返回，否则按 ID 懒加载。
+    func resolveDataSync(for entry: ClipboardEntry) -> Data {
+        if !entry.data.isEmpty { return entry.data }
+        guard let id = entry.id else { return entry.data }
+        return fetchDataSync(id: id) ?? entry.data
     }
 
     // MARK: - 更新

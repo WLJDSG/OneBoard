@@ -77,6 +77,7 @@ private struct ClipboardDetailView: View {
     @ObservedObject var viewModel: ClipboardListViewModel
     @State private var templateDraft: ClipboardTemplate?
     @State private var previewImage: NSImage?
+    @State private var resolvedByteCount: Int?
     private var fileURL: URL? {
         guard entry.contentTypeEnum == .fileURL, let raw = String(data: entry.data, encoding: .utf8) else { return nil }
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,14 +122,18 @@ private struct ClipboardDetailView: View {
                 Text(entry.sourceAppBundleId?.split(separator: ".").last.map(String.init) ?? L10n.tr("剪贴板"))
                 Text(entry.createdAt, style: .relative)
                 Spacer()
-                Text(ByteCountFormatter.string(fromByteCount: Int64(entry.data.count), countStyle: .file))
+                Text(ByteCountFormatter.string(fromByteCount: Int64(resolvedByteCount ?? entry.data.count), countStyle: .file))
             }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }.padding(16).featureCardStyle().padding(10)
         .sheet(item: $templateDraft) { ClipboardTemplateEditor(template: $0) }
-        .task {
-            guard entry.isImage else { return }
+        .task(id: entry.id) {
+            previewImage = nil
+            resolvedByteCount = nil
+            let data = await ClipboardRepository().resolveData(for: entry)
+            guard !Task.isCancelled else { return }
+            resolvedByteCount = data.count
+            guard entry.isImage, !data.isEmpty else { return }
             previewImage = await ClipboardThumbnailCache.image(for: entry)
-            let data = entry.data
             let cg = await Task.detached(priority: .userInitiated) {
                 guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
                 return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1800] as CFDictionary)

@@ -203,7 +203,9 @@ final class ScreenMemoryBERTEncoder: Module {
             let k = splitHeads(key(hidden))
             let v = splitHeads(value(hidden))
 
-            var scores = MLX.matmul(q, k.transposed(0, 1, 3, 2)) / MLXArray(Float(sqrt(Double(headDim))))
+            // 缩放系数保持 float16，避免将 [batch, heads, seq, seq] 注意力矩阵隐式提升为 float32 导致显存翻倍。
+            let invScale = MLXArray(Float16(1.0 / sqrt(Double(headDim))))
+            var scores = MLX.matmul(q, k.transposed(0, 1, 3, 2)) * invScale
             scores = scores + attentionMask
             let probs = softmax(scores, axis: -1)
             let context = MLX.matmul(probs, v) // [batch, heads, seq, headDim]
@@ -237,9 +239,9 @@ final class ScreenMemoryBERTEncoder: Module {
         func callAsFunction(_ hidden: MLXArray) -> MLXArray {
             // 先过 Linear 投影到 intermediateSize，再精确 GELU（erf 版，与 HF 一致）。
             let projected = dense(hidden)
-            let half = projected * 0.5
-            let erfArg = projected / MLXArray(Float(sqrt(2.0)))
-            return half * (1 + MLX.erf(erfArg))
+            let half = projected * MLXArray(Float16(0.5))
+            let invSqrt2 = MLXArray(Float16(1.0 / sqrt(2.0)))
+            return half * (MLXArray(Float16(1.0)) + MLX.erf(projected * invSqrt2))
         }
     }
 

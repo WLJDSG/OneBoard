@@ -184,6 +184,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var auxiliaryObserver: Any?
+    private var deferredReleaseTask: Task<Void, Never>?
 
     private override init() {
         super.init()
@@ -207,6 +208,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     }
 
     public func show(selectedTab: SettingsTab = .history) {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         let resolvedTab: SettingsTab
@@ -261,6 +264,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public func bringToFront() {
         // 测试等无 AppKit 运行环境时跳过，避免访问未初始化的 NSApp 崩溃。
         guard NSApp != nil else { return }
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
@@ -268,7 +273,21 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
+        scheduleDeferredRelease()
         return false
+    }
+
+    private func scheduleDeferredRelease() {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.window?.isVisible != true else { return }
+            self.window?.delegate = nil
+            self.window?.contentView = nil
+            self.window = nil
+            self.deferredReleaseTask = nil
+        }
     }
 
     public func windowWillClose(_ notification: Notification) {}

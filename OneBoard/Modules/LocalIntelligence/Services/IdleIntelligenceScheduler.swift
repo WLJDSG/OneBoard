@@ -125,6 +125,14 @@ final class IdleIntelligenceScheduler: ObservableObject {
         activeBatchTask = Task { [weak self] in
             guard let self else { return }
             defer {
+                // 后台空闲整理结束或被用户回归打断时，立即卸载进程内 MLX 模型并清空 Metal 缓冲池，
+                // 避免 1.8GB+ 权重在用户正常办公期间长期驻留统一内存。
+                if !ignoreIdleCheck {
+                    Task { @Sendable in
+                        await LocalMLXLLMRunner.shared.unload()
+                        await ScreenMemorySemanticEmbedder.shared.unload()
+                    }
+                }
                 Task { @MainActor in
                     self.isRunningBatch = false
                     self.activeBatchTask = nil
@@ -433,6 +441,13 @@ final class IdleIntelligenceScheduler: ObservableObject {
             Task { @MainActor in
                 self?.memoryPressureCritical = true
                 self?.cancelActiveBatch()
+                ScreenMemoryThumbnailCache.shared.clear()
+                ScreenshotHistoryStore.shared.clearThumbnailCache()
+                ClipboardThumbnailCache.clear()
+                Task {
+                    await LocalMLXLLMRunner.shared.unload()
+                    await ScreenMemorySemanticEmbedder.shared.unload()
+                }
             }
         }
         source.resume()

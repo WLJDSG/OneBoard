@@ -106,10 +106,12 @@ final class TopAcrylicClipboardWindowManager {
     func prewarm() {
         Task {
             await viewModel.loadEntries()
+            let repo = ClipboardRepository()
             let imageEntries = viewModel.entries.filter(\.isImage).prefix(20)
             for entry in imageEntries {
                 if TopClipboardImageCache.shared.image(for: entry.id) != nil { continue }
-                let rawData = entry.data
+                let rawData = await repo.resolveData(for: entry)
+                guard !rawData.isEmpty else { continue }
                 let entryID = entry.id
                 let img = await Task.detached(priority: .utility) {
                     TopClipboardImageCache.decodeThumbnail(from: rawData)
@@ -353,7 +355,8 @@ final class TopAcrylicClipboardWindowManager {
 
         let screen = panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let pixelSize = entry.isImage ? Self.imagePixelSize(from: entry.data) : nil
+        let resolvedImageData = entry.isImage ? ClipboardRepository().resolveDataSync(for: entry) : Data()
+        let pixelSize = entry.isImage ? Self.imagePixelSize(from: resolvedImageData) : nil
         let size = Self.quickLookPanelSize(for: entry, imagePixelSize: pixelSize, in: visible)
 
         let originX = visible.midX - size.width / 2
@@ -828,7 +831,8 @@ private struct RopeClipboardNode: View {
                 decodedThumbnail = cached
                 return
             }
-            let rawData = entry.data
+            let rawData = await ClipboardRepository().resolveData(for: entry)
+            guard !rawData.isEmpty, !Task.isCancelled else { return }
             let entryID = entry.id
             let img = await Task.detached(priority: .userInitiated) {
                 TopClipboardImageCache.decodeThumbnail(from: rawData)
@@ -1101,7 +1105,8 @@ private struct TopClipboardQuickLookView: View {
                 decodedImage = nil
                 return
             }
-            let rawData = entry.data
+            let rawData = await ClipboardRepository().resolveData(for: entry)
+            guard !rawData.isEmpty, !Task.isCancelled else { return }
             let img = await Task.detached(priority: .userInitiated) {
                 NSImage(data: rawData)
             }.value

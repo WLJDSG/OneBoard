@@ -45,6 +45,7 @@ final class SpotlightFileSearchService {
     private let iconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 300
+        cache.totalCostLimit = 12 * 1024 * 1024
         return cache
     }()
 
@@ -177,7 +178,7 @@ final class SpotlightFileSearchService {
         }
         let image = NSWorkspace.shared.icon(forFile: entry.url.path)
         image.size = NSSize(width: 64, height: 64)
-        iconCache.setObject(image, forKey: key as NSString)
+        iconCache.setObject(image, forKey: key as NSString, cost: 64 * 64 * 4)
         return image
     }
 

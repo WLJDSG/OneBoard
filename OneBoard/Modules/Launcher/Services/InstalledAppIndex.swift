@@ -16,6 +16,7 @@ final class InstalledAppIndex: ObservableObject {
 
     private init() {
         iconCache.countLimit = 400
+        iconCache.totalCostLimit = 16 * 1024 * 1024
         let center = NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -77,7 +78,7 @@ final class InstalledAppIndex: ObservableObject {
         }
         let icon = NSWorkspace.shared.icon(forFile: appURL.path)
         icon.size = NSSize(width: 128, height: 128)
-        iconCache.setObject(icon, forKey: key)
+        iconCache.setObject(icon, forKey: key, cost: 128 * 128 * 4)
         return icon
     }
 
@@ -104,7 +105,7 @@ final class InstalledAppIndex: ObservableObject {
                     let key = path as NSString
                     if self.iconCache.object(forKey: key) == nil {
                         let image = NSImage(cgImage: cgImage, size: NSSize(width: 128, height: 128))
-                        self.iconCache.setObject(image, forKey: key)
+                        self.iconCache.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
                     }
                 }
                 index = end

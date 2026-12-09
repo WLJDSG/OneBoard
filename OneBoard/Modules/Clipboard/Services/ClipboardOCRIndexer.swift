@@ -101,7 +101,9 @@ enum ClipboardImageQuickActions {
             return
         }
         Task.detached(priority: .userInitiated) {
-            if let text = ClipboardOCRIndexer.recognizeText(in: entry.data) {
+            let imageData = await ClipboardRepository().resolveData(for: entry)
+            guard !imageData.isEmpty else { return }
+            if let text = ClipboardOCRIndexer.recognizeText(in: imageData) {
                 if let id = entry.id {
                     try? await ClipboardRepository().updateOCRResult(id: id, ocrText: text, status: 1)
                 }
@@ -115,10 +117,12 @@ enum ClipboardImageQuickActions {
 
     static func explainErrorWithAI(for entry: ClipboardEntry) {
         guard entry.isImage else { return }
+        let imageData = ClipboardRepository().resolveDataSync(for: entry)
+        guard !imageData.isEmpty else { return }
         TextToolsWindowManager.shared.show(
             tool: .explainError,
             autoRun: true,
-            imageSources: [.data(entry.data)]
+            imageSources: [.data(imageData)]
         )
     }
 }
