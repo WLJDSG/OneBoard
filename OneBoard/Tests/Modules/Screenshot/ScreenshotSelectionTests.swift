@@ -362,6 +362,66 @@ final class ScreenshotSelectionTests: XCTestCase {
         XCTAssertEqual(try selectionModel(from: custom).rect, CGRect(x: 250, y: 250, width: 200, height: 100))
     }
 
+    @MainActor
+    func testRightClickCancelsScreenshotBeforeAndAfterSelection() throws {
+        let idleView = ScreenshotOverlayContentView(
+            screenshot: try makeRasterImage(size: bounds.size),
+            eventManager: OverlayEventManager()
+        )
+        idleView.frame = bounds
+        var idleCancelCount = 0
+        idleView.onCancel = { idleCancelCount += 1 }
+        let rightClick = try mouseEvent(type: .rightMouseDown, location: CGPoint(x: 200, y: 200))
+        idleView.rightMouseDown(with: rightClick)
+        idleView.rightMouseDown(with: rightClick)
+        XCTAssertEqual(idleCancelCount, 1, "未框选时右键应立即取消且仅触发一次")
+
+        let selectedView = ScreenshotOverlayContentView(
+            screenshot: try makeRasterImage(size: bounds.size),
+            eventManager: OverlayEventManager()
+        )
+        selectedView.frame = bounds
+        var selectedCancelCount = 0
+        selectedView.onCancel = { selectedCancelCount += 1 }
+        selectedView.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: CGPoint(x: 100, y: 100)))
+        selectedView.mouseDragged(with: try mouseEvent(type: .leftMouseDragged, location: CGPoint(x: 400, y: 300)))
+        selectedView.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: CGPoint(x: 400, y: 300)))
+        selectedView.rightMouseDown(with: rightClick)
+        XCTAssertEqual(selectedCancelCount, 1, "框选完成后右键应取消截图")
+    }
+
+    @MainActor
+    func testRightClickDoesNotCancelWhileEditingInlineAnnotationText() throws {
+        let view = ScreenshotOverlayContentView(
+            screenshot: try makeRasterImage(size: bounds.size),
+            eventManager: OverlayEventManager()
+        )
+        view.frame = bounds
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+
+        var cancelCount = 0
+        view.onCancel = { cancelCount += 1 }
+        view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: CGPoint(x: 100, y: 100)))
+        view.mouseDragged(with: try mouseEvent(type: .leftMouseDragged, location: CGPoint(x: 400, y: 300)))
+        view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: CGPoint(x: 400, y: 300)))
+        view.handleAnnotationToolSelection(.text)
+        let viewModel = try XCTUnwrap(
+            Mirror(reflecting: view).children.first(where: { $0.label == "annotationViewModel" })?.value
+                as? AnnotationViewModel
+        )
+        viewModel.isTextInput = true
+
+        view.rightMouseDown(with: try mouseEvent(type: .rightMouseDown, location: CGPoint(x: 200, y: 200)))
+        XCTAssertEqual(cancelCount, 0, "行内文字输入期间右键不能直接取消截图")
+
+        viewModel.isTextInput = false
+        view.rightMouseDown(with: try mouseEvent(type: .rightMouseDown, location: CGPoint(x: 200, y: 200)))
+        XCTAssertEqual(cancelCount, 1, "退出文字输入后右键应正常取消截图")
+    }
+
     func testWindowCoordinatesAcrossDisplays() {
         let quartz = CGRect(x: -400, y: -200, width: 600, height: 400)
         let frame = ScreenshotWindowCandidate.appKitRect(from: quartz, primaryScreenHeight: 900)

@@ -129,4 +129,77 @@ final class FinderFileCreationTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
     }
+
+    func testCopyPathFormatRawAndShellEscaped() {
+        let simple = URL(fileURLWithPath: "/Users/dev/project/main.swift")
+        let spaced = URL(fileURLWithPath: "/Users/dev/My Project/it's a file.txt")
+
+        XCTAssertEqual(
+            FinderCopyPathFormat.raw.format(urls: [simple, spaced]),
+            "/Users/dev/project/main.swift\n/Users/dev/My Project/it's a file.txt"
+        )
+        XCTAssertEqual(
+            FinderCopyPathFormat.shellEscaped.format(urls: [simple, spaced]),
+            "/Users/dev/project/main.swift\n'/Users/dev/My Project/it'\\''s a file.txt'"
+        )
+    }
+
+    func testMenuContextSelectsCopyTargetsAndImages() {
+        let folder = URL(fileURLWithPath: "/Users/dev/Desktop", isDirectory: true)
+        let doc = URL(fileURLWithPath: "/Users/dev/Desktop/report.pdf")
+        let img = URL(fileURLWithPath: "/Users/dev/Desktop/shot.PNG")
+
+        let blankContext = FinderMenuContext(targetedURL: folder, selectedItemURLs: nil)
+        XCTAssertEqual(blankContext.copyTargetURLs.map(\.path), [folder.path])
+        XCTAssertTrue(blankContext.selectedImageURLs.isEmpty)
+
+        let itemContext = FinderMenuContext(targetedURL: folder, selectedItemURLs: [doc, img])
+        XCTAssertEqual(itemContext.copyTargetURLs.map(\.path), [doc.path, img.path])
+        XCTAssertEqual(itemContext.selectedImageURLs.map(\.path), [img.path])
+    }
+
+    func testContextMenuSettingsRoundTrip() throws {
+        let suiteName = "com.oneboard.test.finder-menu.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var settings = FinderContextMenuSettings.load(from: defaults)
+        XCTAssertTrue(settings.masterEnabled)
+        XCTAssertEqual(settings.enabledActionCount, 5)
+
+        settings.preferredTerminal = .warp
+        settings.copyPathFormat = .shellEscaped
+        settings.ocrMode = .translate
+        settings.knowledgeBaseAutoIndex = false
+        settings.newFileEnabled = false
+        settings.enabledFileTypes = ["md", "json"]
+        settings.save(to: defaults)
+
+        let reloaded = FinderContextMenuSettings.load(from: defaults)
+        XCTAssertEqual(reloaded, settings)
+        XCTAssertEqual(reloaded.enabledActionCount, 4)
+
+        settings.masterEnabled = false
+        XCTAssertEqual(settings.enabledActionCount, 0)
+    }
+
+    func testTerminalOCRAndKnowledgeBaseRequestsRoundTrip() throws {
+        let terminalReq = FinderTerminalRequest(directoryURL: URL(fileURLWithPath: "/tmp/work"), terminal: .iterm2)
+        XCTAssertEqual(FinderTerminalRequest(commandURL: try XCTUnwrap(terminalReq.commandURL)), terminalReq)
+
+        let ocrReq = FinderOCRRequest(fileURL: URL(fileURLWithPath: "/tmp/pic.png"), mode: .translate)
+        XCTAssertEqual(FinderOCRRequest(commandURL: try XCTUnwrap(ocrReq.commandURL)), ocrReq)
+
+        let kbReq = FinderKnowledgeBaseRequest(
+            urls: [URL(fileURLWithPath: "/tmp/a.md"), URL(fileURLWithPath: "/tmp/docs")],
+            autoIndex: false
+        )
+        XCTAssertEqual(FinderKnowledgeBaseRequest(commandURL: try XCTUnwrap(kbReq.commandURL)), kbReq)
+
+        let commands = FinderMenuCommands()
+        let copyURLs = [URL(fileURLWithPath: "/tmp/a.txt")]
+        let tag = commands.insert(action: .copyPaths(copyURLs, .shellEscaped))
+        XCTAssertEqual(commands.action(for: tag), .copyPaths(copyURLs, .shellEscaped))
+        XCTAssertNil(commands.command(for: tag))
+    }
 }

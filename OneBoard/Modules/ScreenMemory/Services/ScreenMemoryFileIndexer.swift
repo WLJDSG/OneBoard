@@ -355,6 +355,75 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         return indexed
     }
 
+    /// 索引单个指定文件（供 Finder 右键「加入本地知识库」直接入库）。
+    @discardableResult
+    func indexSingleFile(_ file: URL) throws -> Bool {
+        let path = file.standardizedFileURL.path
+        let ext = file.pathExtension.lowercased()
+        let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970
+            ?? Date().timeIntervalSince1970
+        guard let text = Self.extractText(from: file), !text.isEmpty else { return false }
+        let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
+        let chunks = Self.chunkText(text, maxChunks: maxChunks)
+        try store.saveFileChunks(
+            path: path,
+            fileName: file.lastPathComponent,
+            modifiedAt: mtime,
+            chunks: chunks
+        )
+        return true
+    }
+
+    /// 从 Finder 右键将选中的文件或目录加入本地知识库。
+    static func addFromFinder(urls: [URL], autoIndex: Bool) {
+        let fileManager = FileManager.default
+        var directoriesToScan: [URL] = []
+        var filesToIndex: [URL] = []
+        var addedDirectory = false
+
+        for rawURL in urls {
+            let url = rawURL.standardizedFileURL
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue {
+                if isNetworkPath(url.path) {
+                    var dirs = networkDirectories
+                    if !dirs.contains(where: { $0.standardizedFileURL.path == url.path }) {
+                        dirs.append(url)
+                        networkDirectories = dirs
+                        addedDirectory = true
+                    }
+                } else {
+                    var dirs = customDirectories
+                    if !dirs.contains(where: { $0.standardizedFileURL.path == url.path }) {
+                        dirs.append(url)
+                        customDirectories = dirs
+                        addedDirectory = true
+                    }
+                }
+                directoriesToScan.append(url)
+            } else {
+                filesToIndex.append(url)
+            }
+        }
+
+        if addedDirectory {
+            shared.restartHotspotWatcher()
+        }
+
+        guard autoIndex, (!directoriesToScan.isEmpty || !filesToIndex.isEmpty) else { return }
+        let dirsSnapshot = directoriesToScan
+        let filesSnapshot = filesToIndex
+        Task.detached(priority: .utility) {
+            if !dirsSnapshot.isEmpty {
+                _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: dirsSnapshot, limit: 64)
+            }
+            for file in filesSnapshot {
+                _ = try? ScreenMemoryFileIndexer.shared.indexSingleFile(file)
+            }
+        }
+    }
+
     /// 检查桌面/文稿/下载等 macOS TCC 受保护目录是否可读，供 UI 提示授权「完全磁盘访问权限」。
     static func hasProtectedFoldersAccess() -> Bool {
         let fm = FileManager.default

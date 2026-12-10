@@ -264,10 +264,12 @@ final class ScreenshotOverlayContentView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        frame = window?.contentView?.bounds ?? frame
-        window?.makeFirstResponder(self)
-        if window != nil { magnifierSurface = ScreenshotColorSurface(image: screenshot, frame: bounds) }
-        if let window { updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) }
+        eventManager.cleanup()
+        guard let window else { return }
+        frame = window.contentView?.bounds ?? frame
+        window.makeFirstResponder(self)
+        magnifierSurface = ScreenshotColorSurface(image: screenshot, frame: bounds)
+        updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
 
         eventManager.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
@@ -287,6 +289,13 @@ final class ScreenshotOverlayContentView: NSView {
             default:
                 return event
             }
+        }
+
+        eventManager.mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            guard !self.hasFinished, !self.shouldIgnoreRightClickCancel(for: event) else { return event }
+            self.finishCancel()
+            return nil
         }
     }
 

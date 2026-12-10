@@ -14,9 +14,9 @@ struct SettingsWindowPrototypeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup("日常工具", tabs: [.history, .translation, .schedule, .files])
-                        navigationGroup("系统增强", tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
+                        navigationGroup("系统增强", tabs: [.launcher, .macStatus, .gateway])
                         navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
+                        navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .storage])
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -209,19 +209,10 @@ struct SettingsWindowPrototypeView: View {
                     Toggle("同步系统提醒事项", isOn: $state.todoSyncReminders)
                 } header: { Text("待办") }
             }
-        case .files:
-            SettingsForm {
-                Section {
-                    LabeledContent("刘海文件暂存区") { Text("悬停 0.5 秒或文件拖拽自动展开") }
-                    LabeledContent("多格式快压与媒体提取") {
-                        Text("图片 / 视频 / 音频 / PDF / GIF / 高压缩归档 · 零外部依赖")
-                            .foregroundStyle(.secondary)
-                    }
-                    LabeledContent("Finder 右键扩展") { Text("新建文件（Markdown / TXT / Word / Excel / 自定义后缀）· 打开终端") }
-                } header: { Text("文件暂存与 Finder") }
-            }
-        case .launcher:
-            // 1:1 还原真实 LauncherSettingsView.swift
+        case .files, .contextMenu:
+            filesAndFinderPage
+        case .launcher, .mouseScrolling:
+            // 合并页：启动器（快捷搜索 + 启动台）+ 鼠标滚动
             SettingsForm {
                 Section {
                     Toggle("启用快捷搜索", isOn: $state.commandPaletteEnabled)
@@ -254,39 +245,33 @@ struct SettingsWindowPrototypeView: View {
                         )
                     }
                 } header: { Text("全屏启动台") }
-            }
-        case .mouseScrolling:
-            // 1:1 还原真实 MouseScrollSettingsView.swift
-            SettingsForm {
+
                 Section {
                     Toggle("启用鼠标滚动调整", isOn: $state.mouseScrollMasterEnabled)
-                }
-                Section {
-                    Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
-                    Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
-                } header: { Text("滚动效果") }
-                Section {
-                    HStack {
-                        Text("最短步长").frame(width: 72, alignment: .leading)
-                        Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
-                        Text("\(Int(state.scrollMinStep))").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    if state.mouseScrollMasterEnabled {
+                        Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
+                        Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
+                        HStack {
+                            Text("最短步长").frame(width: 72, alignment: .leading)
+                            Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
+                            Text("\(Int(state.scrollMinStep))").monospacedDigit().frame(width: 40, alignment: .trailing)
+                        }
+                        HStack {
+                            Text("速度增益").frame(width: 72, alignment: .leading)
+                            Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
+                            Text(String(format: "%.1f", state.scrollSpeed)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                        }
+                        HStack {
+                            Text("持续时间").frame(width: 72, alignment: .leading)
+                            Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
+                            Text(String(format: "%.2f", state.scrollDuration)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                        }
+                        Button("恢复默认参数") {
+                            state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
+                        }
                     }
-                    HStack {
-                        Text("速度增益").frame(width: 72, alignment: .leading)
-                        Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
-                        Text(String(format: "%.1f", state.scrollSpeed)).monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("持续时间").frame(width: 72, alignment: .leading)
-                        Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
-                        Text(String(format: "%.2f", state.scrollDuration)).monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                    Button("恢复默认参数") {
-                        state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
-                    }
-                } header: { Text("平滑参数") }
-                .disabled(!state.smoothScrollEnabled)
-                .opacity(state.smoothScrollEnabled ? 1 : 0.45)
+                } header: { Text("鼠标滚动") }
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
         case .macStatus:
             // 1:1 还原真实 MacStatusSettingsView.swift
@@ -419,8 +404,8 @@ struct SettingsWindowPrototypeView: View {
                     }
                 } header: { Text("文件索引与数据管理") }
             }
-        case .appSettings:
-            // 1:1 还原真实 AppPreferencesView.swift
+        case .appSettings, .about:
+            // 合并页：通用（外观 / 语言 / 启动）+ 关于与更新
             SettingsForm {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
@@ -445,10 +430,44 @@ struct SettingsWindowPrototypeView: View {
                         selection: $state.appLanguage,
                         options: ["简体中文", "繁體中文", "English"].map { SettingsPickerOption($0, $0) }
                     )
-                }
-                Section {
                     Toggle("开机自启", isOn: $state.launchAtLogin)
-                } header: { Text("启动") }
+                } header: { Text("语言与启动") }
+
+                Section {
+                    HStack(spacing: 14) {
+                        SettingsBadgeIcon(symbol: "square.stack.3d.up.fill", color: SettingsPalette.accent, size: 44)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text("OneBoard")
+                                    .font(.system(size: 16, weight: .bold))
+                                Text("v\(state.appVersion)")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
+                                    .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
+                                Text("已是最新版本")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.green)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.green.opacity(0.12), in: Capsule())
+                            }
+                            Text("一个轻巧、专注的 macOS 效率工具")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Button("更新日志") {}
+                            .buttonStyle(SettingsActionStyle())
+                        Button("检查更新") {}
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle("自动检查更新", isOn: $state.autoCheckUpdates)
+                } header: { Text("关于与更新") }
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
         case .authorization:
             SettingsForm {
@@ -639,22 +658,6 @@ struct SettingsWindowPrototypeView: View {
             .scrollIndicators(.hidden)
             .hideAppKitScrollIndicators()
             .toggleStyle(SettingsToggleStyle())
-        case .about:
-            SettingsForm {
-                Section {
-                    VStack(spacing: 10) {
-                        SettingsBadgeIcon(symbol: "square.stack.3d.up.fill", color: SettingsPalette.accent, size: 52)
-                        Text("OneBoard").font(.system(size: 22, weight: .bold))
-                        Text("v\(state.appVersion) · 已上线基线")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(SettingsPalette.accent)
-                        Toggle("每 6 小时自动检查 GitHub Releases 更新", isOn: $state.autoCheckUpdates)
-                            .padding(.top, 6)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
-            }
         }
     }
 

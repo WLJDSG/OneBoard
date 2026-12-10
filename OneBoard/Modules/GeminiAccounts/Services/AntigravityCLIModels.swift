@@ -162,6 +162,7 @@ protocol AntigravityCLIProviding: Sendable {
     @discardableResult
     func restoreCredentialFromCurrentKeychain(homeDirectory: String, matchingEmail: String) -> Bool
     func currentKeychainSession() async -> AntigravityKeychainSession?
+    func currentDesktopAccountEmail() -> String?
 }
 
 extension AntigravityCLIProviding {
@@ -219,6 +220,10 @@ extension AntigravityCLIProviding {
     }
 
     func currentKeychainSession() async -> AntigravityKeychainSession? {
+        nil
+    }
+
+    func currentDesktopAccountEmail() -> String? {
         nil
     }
 }

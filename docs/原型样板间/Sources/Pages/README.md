@@ -4,7 +4,8 @@
 
 | 文件 | 覆盖窗口与模块 |
 | --- | --- |
-| [SettingsWindowPages.swift](SettingsWindowPages.swift) | 1:1 还原 4 大分组 16 个设置页（含本地知识库、数据与备份及实体键盘快捷键页） |
+| [SettingsWindowPages.swift](SettingsWindowPages.swift) | 1:1 还原 4 大分组 14 个设置页（含「启动与交互」「通用」、本地知识库、数据与备份及实体键盘快捷键页） |
+| [ContextMenuSettingsPage.swift](ContextMenuSettingsPage.swift) | 1:1 还原合并后的「文件与访达」设置页（访达右键菜单、新建文件类型、文件暂存区与卸载残留清理） |
 | [LocalKnowledgeBasePage.swift](LocalKnowledgeBasePage.swift) | 1:1 还原「回想 / 个人知识库 / 文件与范围」三标签窗口与本机问答/知识库详情布局 |
 | [TextToolsWorkbenchPage.swift](TextToolsWorkbenchPage.swift) | 1:1 还原开发工具箱（3 分类手风琴侧栏及离线本地开发工具交互） |
 | [LauncherAndMenuBarPage.swift](LauncherAndMenuBarPage.swift) | 1:1 还原主菜单栏浮窗、可打字命令面板（含 `sh` 终端速查）与全屏启动台 |

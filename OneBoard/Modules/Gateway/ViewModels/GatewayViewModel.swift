@@ -118,7 +118,7 @@ final class GatewayViewModel: ObservableObject {
         statusMessage = "正在切换到 \(profile.title)..."
 
         let ips = Array(Set(whitelistIPs + profile.dnsServers + [profile.gateway])).filter(GatewayProfile.isValidIPv4)
-        Task { [service, authorizer] in
+        Task { [service] in
             do {
                 let installed = await Task.detached { service.isHelperInstalled() }.value
                 if !installed {
@@ -132,8 +132,7 @@ final class GatewayViewModel: ObservableObject {
                     }
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
                 }
-                self.statusMessage = "请验证身份以切换到 \(profile.title)…"
-                try await authorizer.authorize(reason: "确认切换到网关“\(profile.title)”")
+                self.statusMessage = "正在切换到 \(profile.title)..."
                 let result = try await Task.detached(priority: .userInitiated) {
                     try service.switchGateway(to: profile, snapshot: service.currentSnapshot())
                     return (service.currentSnapshot(), service.isHelperInstalled())

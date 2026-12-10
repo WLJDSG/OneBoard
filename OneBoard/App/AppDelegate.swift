@@ -234,7 +234,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             if let request = FinderTerminalRequest(commandURL: url) {
-                FinderTerminalOpener.open(directoryURL: request.directoryURL)
+                FinderTerminalOpener.open(directoryURL: request.directoryURL, terminal: request.terminal)
+                continue
+            }
+            if let request = FinderOCRRequest(commandURL: url) {
+                ScreenshotViewModel.shared.openImageFileFromFinder(
+                    request.fileURL,
+                    translate: request.mode == .translate
+                )
+                continue
+            }
+            if let request = FinderKnowledgeBaseRequest(commandURL: url) {
+                ScreenMemoryFileIndexer.addFromFinder(urls: request.urls, autoIndex: request.autoIndex)
+                AppLogger.app.info("[AppDelegate] 已将 \(request.urls.count) 个项目加入本地知识库")
                 continue
             }
             guard let request = FinderFileCreationRequest(commandURL: url) else { continue }

@@ -25,6 +25,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case recognition
     case translation
     case files
+    case contextMenu
     case todo
     case calendar
     case mouseScrolling
@@ -47,6 +48,12 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
             return .authorization
         case "iCloud":
             return .storage
+        case "contextMenu":
+            return .files
+        case "mouseScrolling":
+            return .launcher
+        case "about":
+            return .appSettings
         default:
             return SettingsTab(rawValue: rawValue) ?? .history
         }
@@ -54,7 +61,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .appSettings: return L10n.tr("App 设置")
+        case .appSettings: return L10n.tr("通用")
         case .history: return L10n.tr("历史记录")
         case .schedule: return L10n.tr("日程")
         case .general: return L10n.tr("剪贴板")
@@ -71,12 +78,13 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .deepseekAccounts: return L10n.tr("DeepSeek 账号")
         case .recognition: return L10n.tr("文字识别")
         case .translation: return L10n.tr("翻译与识图")
-        case .files: return L10n.tr("文件与 Finder")
+        case .files: return L10n.tr("文件与访达")
+        case .contextMenu: return L10n.tr("右键菜单")
         case .todo: return L10n.tr("待办")
         case .mouseScrolling: return L10n.tr("鼠标滚动")
         case .calendar: return L10n.tr("日历")
         case .macStatus: return L10n.tr("Mac 状态")
-        case .launcher: return L10n.tr("启动器")
+        case .launcher: return L10n.tr("启动与交互")
         case .storage: return L10n.tr("数据与备份")
         case .iCloud: return L10n.tr("iCloud 备份")
         case .about: return L10n.tr("关于")
@@ -85,7 +93,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .appSettings: return L10n.tr("调整外观与界面语言。")
+        case .appSettings: return L10n.tr("调整外观、界面语言、开机自启与版本更新。")
         case .history: return L10n.tr("统一管理剪贴板、截图与录屏历史的保留周期和容量。")
         case .schedule: return L10n.tr("在一个面板里管理日历、倒数日与待办。")
         case .general: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
@@ -102,12 +110,13 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .deepseekAccounts: return L10n.tr("管理 DeepSeek API Key，实时查看账户余额与可用状态。")
         case .recognition: return L10n.tr("选择文字识别服务和默认识别语言。")
         case .translation: return L10n.tr("设置翻译与文字识别的默认语言。")
-        case .files: return L10n.tr("暂存常用文件，配置 Finder 右键新建类型。")
+        case .files: return L10n.tr("管理访达右键菜单、新建文件类型、文件暂存与卸载残留清理。")
+        case .contextMenu: return L10n.tr("管理访达右键菜单功能项与新建文件类型。")
         case .todo: return L10n.tr("管理待办提醒、历史保留和面板收起行为。")
         case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
-        case .launcher: return L10n.tr("配置快捷搜索、全屏启动台与触控板捏合手势。")
+        case .launcher: return L10n.tr("配置快捷搜索、全屏启动台、触控板手势与鼠标滚轮平滑。")
         case .storage: return L10n.tr("查看本机占用，把设置备份到 iCloud。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
@@ -134,6 +143,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .recognition: return "text.viewfinder"
         case .translation: return "character.bubble.fill"
         case .files: return "tray.full.fill"
+        case .contextMenu: return "contextualmenu.and.cursorarrow"
         case .todo: return "checklist"
         case .mouseScrolling: return "computermouse.fill"
         case .calendar: return "calendar"
@@ -156,6 +166,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .todo: return .green
         case .calendar: return .red
         case .files: return .orange
+        case .contextMenu: return .teal
         case .mouseScrolling: return .blue
         case .macStatus: return .purple
         case .launcher: return .indigo
@@ -300,8 +311,6 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @StateObject private var gatewayViewModel = GatewayViewModel.shared
-    @StateObject private var updateCoordinator = AppUpdateCoordinator.shared
-    @State private var showingChangelogSheet = false
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -313,9 +322,9 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
-                        navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
+                        navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
+                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .storage])
                     }
                 }.scrollIndicators(.hidden)
                 Spacer(minLength: 12)
@@ -379,7 +388,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var selectedSettingsContent: some View {
         switch selectedSettingsTab {
-        case .appSettings:
+        case .appSettings, .about:
             AppPreferencesView()
         case .history, .general, .screenshotHistory:
             HistorySettingsView()
@@ -399,21 +408,17 @@ struct SettingsView: View {
             LocalIntelligenceSettingsView()
         case .recognition, .translation:
             TranslationSettingsView()
-        case .files:
+        case .files, .contextMenu:
             FileSettingsView()
-        case .mouseScrolling:
-            MouseScrollSettingsView()
         case .macStatus:
             MacStatusSettingsView()
-        case .launcher:
+        case .launcher, .mouseScrolling:
             LauncherSettingsView()
         case .storage:
             StorageManagementSettingsView()
         case .iCloud:
             // 旧深链（iCloud 同步）已并入“数据与备份”，保留分支只做兼容跳转。
             StorageManagementSettingsView()
-        case .about:
-            aboutView
         }
     }
 
@@ -426,7 +431,6 @@ struct SettingsView: View {
                 permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
                 permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
                 permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: "", isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
-                appManagementRow
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {
@@ -437,26 +441,6 @@ struct SettingsView: View {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
             } header: { Text(L10n.tr("系统能力")) }
-        }
-    }
-
-    private var appManagementRow: some View {
-        let capability = OneBoardSystemManagedCapability.appManagement
-        let granted = systemCapabilities.appManagementGranted
-        let status = granted == true ? "已授权" : (granted == false ? "未授权" : "系统管理")
-        let needsAction = granted == false
-        return AuthorizationRow(
-            title: capability.title,
-            icon: capability.icon,
-            iconColor: .teal,
-            detail: capability.detail,
-            status: status,
-            connected: granted == true
-        ) {
-            Button(L10n.tr(needsAction ? "开启" : "管理")) {
-                PermissionManager.shared.openSystemCapability(capability)
-            }
-            .buttonStyle(SettingsActionStyle(prominent: needsAction))
         }
     }
 
@@ -533,107 +517,4 @@ struct SettingsView: View {
         }
     }
 
-    private var aboutView: some View {
-        SettingsForm {
-            Section {
-                VStack(spacing: 12) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                        .resizable()
-                        .frame(width: 76, height: 76)
-
-                    Text(Constants.appName)
-                        .font(.system(size: 26, weight: .bold))
-
-                    HStack(spacing: 8) {
-                        Text(updateCoordinator.currentVersion.displayString)
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(SettingsPalette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
-
-                        aboutUpdateStatusBadge
-                    }
-
-                    if case .failed(let message) = updateCoordinator.state {
-                        Text(message)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.orange)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
-                    }
-
-                    HStack(spacing: 10) {
-                        Button(aboutUpdateActionTitle) {
-                            if updateCoordinator.availableRelease != nil {
-                                UpdatePromptWindowController.shared.show(coordinator: updateCoordinator)
-                            } else {
-                                Task { await updateCoordinator.checkForUpdates(manual: true) }
-                            }
-                        }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-                        .disabled(updateCoordinator.state.isBusy)
-
-                        Button(L10n.tr("更新日志")) {
-                            showingChangelogSheet = true
-                        }
-                        .buttonStyle(SettingsActionStyle())
-                    }
-                    .padding(.top, 8)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-
-                Toggle(
-                    L10n.tr("自动检查更新"),
-                    isOn: $updateCoordinator.autoCheckEnabled
-                )
-            }
-        }
-        .sheet(isPresented: $showingChangelogSheet) {
-            ChangelogSheetView(coordinator: updateCoordinator)
-        }
-    }
-
-    @ViewBuilder
-    private var aboutUpdateStatusBadge: some View {
-        switch updateCoordinator.state {
-        case .checking:
-            statusPill(L10n.tr("正在检查…"), color: .secondary)
-        case .upToDate:
-            statusPill(L10n.tr("已是最新版本"), color: .green)
-        case .updateAvailable(let latest, _):
-            statusPill(L10n.format("发现新版本 %@", latest.version.displayString), color: SettingsPalette.accent)
-        case .downloading(_, let progress, _, _):
-            statusPill(L10n.format("下载中 %@%", String(Int((progress * 100).rounded()))), color: SettingsPalette.accent)
-        case .verifying:
-            statusPill(L10n.tr("校验中…"), color: SettingsPalette.accent)
-        case .installing:
-            statusPill(L10n.tr("安装中…"), color: SettingsPalette.accent)
-        case .failed:
-            statusPill(L10n.tr("检查失败"), color: .orange)
-        case .idle:
-            EmptyView()
-        }
-    }
-
-    private func statusPill(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(color.opacity(0.12), in: Capsule())
-    }
-
-    private var aboutUpdateActionTitle: String {
-        switch updateCoordinator.state {
-        case .checking:
-            return L10n.tr("检查中…")
-        case .updateAvailable:
-            return L10n.tr("立即更新")
-        default:
-            return L10n.tr("检查更新")
-        }
-    }
 }

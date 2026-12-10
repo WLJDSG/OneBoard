@@ -1120,6 +1120,8 @@ private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchec
     var activatedHomeDirectories: [String] = []
     var restoreRequests: [(homeDirectory: String, email: String)] = []
     var keychainSession: AntigravityKeychainSession?
+    var desktopAccountEmail: String?
+    var fetchedHomeDirectories: [String?] = []
 
     func locateBinary() -> String? {
         binaryPath
@@ -1131,7 +1133,8 @@ private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchec
     }
 
     func fetchUsage(homeDirectory: String?) async throws -> AntigravityQuotaSnapshot {
-        try fetchResult.get()
+        fetchedHomeDirectories.append(homeDirectory)
+        return try fetchResult.get()
     }
 
     func loginWithBrowser(
@@ -1167,6 +1170,10 @@ private final class StubAntigravityCLIProvider: AntigravityCLIProviding, @unchec
 
     func currentKeychainSession() async -> AntigravityKeychainSession? {
         keychainSession
+    }
+
+    func currentDesktopAccountEmail() -> String? {
+        desktopAccountEmail
     }
 }
 
@@ -1750,5 +1757,163 @@ final class AntigravityKeychainTokenTests: XCTestCase {
         let session = await sessionTask.value
         XCTAssertEqual(session?.email, "active@example.com")
         XCTAssertEqual(session?.token, activeToken)
+    }
+
+    func testFetchUsageDeferDoesNotOverwriteExternalKeychainSwitch() async throws {
+        final class InMemoryTokenStore: AntigravityKeychainTokenStoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var token: String?
+            init(initial: String?) { self.token = initial }
+            func currentToken() throws -> String? { lock.withLock { token } }
+            func applyToken(_ token: String?) throws { lock.withLock { self.token = token } }
+            func email(from token: String) -> String? {
+                AntigravityKeychainTokenStore.decodeToken(token)?["id_token_email"] as? String
+            }
+            func performSerialized<T>(_ body: () throws -> T) throws -> T { try body() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let wHome = root.appendingPathComponent("w-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: wHome, withIntermediateDirectories: true)
+
+        let binary = bin.appendingPathComponent("agy")
+        try "#!/bin/sh\nexit 0\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let sToken = makeToken(email: "s@example.com")
+        let wToken = makeToken(email: "w@example.com")
+        let externalToken = makeToken(email: "other@example.com")
+        try AntigravityCLIService.writeKeychainToken(wToken, homeDirectory: wHome.path)
+
+        let tokenStore = InMemoryTokenStore(initial: sToken)
+        let validUsageJSON = Data("""
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.9}]}]}}}
+        """.utf8)
+
+        let service = AntigravityCLIService(
+            extraSearchPaths: [bin.path],
+            keychainTokens: tokenStore,
+            executionGate: AntigravityCLIExecutionGate(),
+            usageRunner: { _, _, _ in
+                try tokenStore.applyToken(externalToken)
+                return AntigravityCLIService.UsageCommandResult(
+                    exitCode: 0,
+                    stdoutData: validUsageJSON,
+                    stderrData: Data(),
+                    authRequired: false,
+                    timedOut: false,
+                    cancelled: false
+                )
+            }
+        )
+
+        _ = try await service.fetchUsage(homeDirectory: wHome.path, expectedEmail: "w@example.com")
+        let finalToken = try tokenStore.currentToken()
+        XCTAssertEqual(finalToken.flatMap { tokenStore.email(from: $0) }, "other@example.com")
+    }
+
+    @MainActor
+    func testRefreshAllAccountStatusesSkipsNonActiveAntigravityAccounts() async throws {
+        let suiteName = "oneboard-agy-refresh-active-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneboard-agy-refresh-active-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let homeW = tempRoot.appendingPathComponent("home-w", isDirectory: true)
+        let homeS = tempRoot.appendingPathComponent("home-s", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeW, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: homeS, withIntermediateDirectories: true)
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let accountW = GeminiAccountProfile(title: "w@example.com", email: "w@example.com", agyHomePath: homeW.path)
+        let accountS = GeminiAccountProfile(title: "s@example.com", email: "s@example.com", agyHomePath: homeS.path)
+        store.add(accountW)
+        store.add(accountS)
+        store.activeAccountID = accountW.id
+
+        let cli = StubAntigravityCLIProvider()
+        cli.binaryPath = "/tmp/agy"
+        cli.fetchResult = .success(AntigravityQuotaSnapshot(buckets: [], fetchedAt: Date(), accountEmail: "w@example.com"))
+
+        let service = GeminiAccountService(
+            store: store,
+            vault: InMemoryGeminiVault(),
+            cliFile: GeminiCLICredentialFile(geminiHome: tempRoot.appendingPathComponent("unused-cli")),
+            statusProvider: StubGeminiStatusProvider(),
+            modelConfigWriter: NoopAntigravityConfigWriter(),
+            antigravityCLI: cli
+        )
+        let vm = GeminiAccountViewModel(
+            service: service,
+            browserOpener: StubGeminiBrowserOpener(),
+            antigravityCLI: cli,
+            store: store,
+            antigravityAccountsRoot: { tempRoot }
+        )
+
+        await vm.refreshAllAccountStatuses()
+        XCTAssertEqual(cli.fetchedHomeDirectories, [homeW.path])
+    }
+
+    @MainActor
+    func testSyncExternalAntigravityAccountPrefersDesktopEmailAndRealignsKeychain() async throws {
+        let suiteName = "oneboard-agy-desktop-align-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneboard-agy-desktop-align-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let homeW = tempRoot.appendingPathComponent("home-w", isDirectory: true)
+        let homeS = tempRoot.appendingPathComponent("home-s", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeW, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: homeS, withIntermediateDirectories: true)
+
+        let tokenW = makeToken(email: "w1317548922@gmail.com")
+        let tokenS = makeToken(email: "s1317548922@gmail.com")
+        try AntigravityCLIService.writeKeychainToken(tokenW, homeDirectory: homeW.path)
+        try AntigravityCLIService.writeKeychainToken(tokenS, homeDirectory: homeS.path)
+
+        let store = GeminiAccountStore(defaults: defaults)
+        let accountW = GeminiAccountProfile(title: "w1317548922@gmail.com", email: "w1317548922@gmail.com", agyHomePath: homeW.path)
+        let accountS = GeminiAccountProfile(title: "s1317548922@gmail.com", email: "s1317548922@gmail.com", agyHomePath: homeS.path)
+        store.add(accountW)
+        store.add(accountS)
+        store.activeAccountID = accountS.id
+
+        let cli = StubAntigravityCLIProvider()
+        cli.activateResult = true
+        cli.desktopAccountEmail = "w1317548922@gmail.com"
+        cli.keychainSession = AntigravityKeychainSession(email: "s1317548922@gmail.com", token: tokenS)
+
+        let service = GeminiAccountService(
+            store: store,
+            vault: InMemoryGeminiVault(),
+            cliFile: GeminiCLICredentialFile(geminiHome: tempRoot.appendingPathComponent("unused-cli")),
+            statusProvider: StubGeminiStatusProvider(),
+            modelConfigWriter: NoopAntigravityConfigWriter(),
+            antigravityCLI: cli
+        )
+        let vm = GeminiAccountViewModel(
+            service: service,
+            browserOpener: StubGeminiBrowserOpener(),
+            antigravityCLI: cli,
+            store: store,
+            antigravityAccountsRoot: { tempRoot }
+        )
+
+        let result = await vm.syncExternalAntigravityAccount(force: true)
+        XCTAssertEqual(result, .activatedExisting(accountW.id, tokenUpdated: false))
+        XCTAssertEqual(vm.activeAccountID, accountW.id)
+        XCTAssertEqual(cli.activatedHomeDirectories, [homeW.path])
     }
 }

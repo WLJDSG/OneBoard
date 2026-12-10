@@ -606,6 +606,22 @@ final class ScreenshotViewModel: ObservableObject {
     // MARK: - OCR
 
     @MainActor
+    func openImageFileFromFinder(_ url: URL, translate: Bool) {
+        guard let image = NSImage(contentsOf: url) else {
+            AppLogger.screenshot.warning("[ScreenshotViewModel] 无法读取图片文件: \(url.path)")
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if translate {
+            Task { [weak self] in
+                await self?.performTranslation(on: image)
+            }
+        } else {
+            presentOCR(image: image, relativeTo: nil)
+        }
+    }
+
+    @MainActor
     private func presentOCR(image: NSImage, relativeTo frame: NSRect?) {
         if LiveTextOCRWindowManager.supportsLiveText {
             let sessionID = LiveTextOCRWindowManager.shared.show(image: image, relativeTo: frame)

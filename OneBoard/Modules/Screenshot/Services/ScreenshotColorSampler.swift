@@ -136,6 +136,7 @@ private final class ColorSamplerView: NSView {
     override func mouseEntered(with event: NSEvent) { window?.makeKey(); window?.makeFirstResponder(self); mouseMoved(with: event) }
     override func mouseMoved(with event: NSEvent) { point = NSEvent.mouseLocation; needsDisplay = true }
     override func mouseDown(with event: NSEvent) { finish(surface.sample(at: NSEvent.mouseLocation)?.color) }
+    override func rightMouseDown(with event: NSEvent) { finish(nil) }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { finish(nil); return }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c",

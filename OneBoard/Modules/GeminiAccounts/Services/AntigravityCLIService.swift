@@ -143,6 +143,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     let extraSearchPaths: [String]
     let keychainTokens: AntigravityKeychainTokenStoring
     let executionGate: AntigravityCLIExecutionGate
+    let desktopAppStorageURL: URL
     let usageRunner: (@Sendable (_ binaryPath: String, _ homeDirectory: String?, _ terminateOnAuthPrompt: Bool) async throws -> UsageCommandResult)?
     let lock = NSLock()
     var activeLoginSession: ActiveLoginSession?
@@ -190,6 +191,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         extraSearchPaths: [String] = [],
         keychainTokens: AntigravityKeychainTokenStoring = AntigravityKeychainTokenStore(),
         executionGate: AntigravityCLIExecutionGate = .shared,
+        desktopAppStorageURL: URL? = nil,
         usageRunner: (@Sendable (_ binaryPath: String, _ homeDirectory: String?, _ terminateOnAuthPrompt: Bool) async throws -> UsageCommandResult)? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -197,6 +199,8 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         self.extraSearchPaths = extraSearchPaths
         self.keychainTokens = keychainTokens
         self.executionGate = executionGate
+        self.desktopAppStorageURL = desktopAppStorageURL ?? fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Antigravity/app_storage.json", isDirectory: false)
         self.usageRunner = usageRunner
         self.now = now
     }
@@ -274,6 +278,7 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             }
             let startEpoch = lock.withLock { activationEpoch }
             let originalToken = try? keychainTokens.currentToken()
+            let originalEmail = originalToken.flatMap { keychainTokens.email(from: $0) }
             var appliedAccountToken: String?
             if let homeDirectory, !homeDirectory.isEmpty {
                 appliedAccountToken = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager)
@@ -285,16 +290,28 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                 // 账号专属 keychain-token 已被污染成其他账号时，绝不将其写入系统钥匙串，直接报错提示重新登录。
                 throw AntigravityCLIError.sessionAccountMismatch(expected: normalizedExpected, actual: storedEmail)
             }
-            // 目标账号有自己的 token 时，覆写钥匙串让 CLI 以该账号身份查询。
-            if let appliedAccountToken {
+            let targetEmailForOverride = normalizedExpected ?? appliedAccountToken.flatMap { keychainTokens.email(from: $0) }
+            var didOverrideKeychain = false
+            // 目标账号有自己的 token 且与当前钥匙串不同时，才覆写钥匙串让 CLI 以该账号身份查询。
+            if let appliedAccountToken, appliedAccountToken != originalToken {
                 try keychainTokens.applyToken(appliedAccountToken)
+                didOverrideKeychain = true
             }
             defer {
-                // 查询后还原原本的登录态，避免影响 Antigravity 桌面端等共享该 item 的应用。
-                // 若期间发生了显式切换账号，绝不用旧 originalToken 覆盖回去。
+                // 查询后仅当期间未发生外部或手动切换账号时，才还原原本的登录态。
                 let currentEpoch = lock.withLock { activationEpoch }
-                if currentEpoch == startEpoch, let originalToken {
-                    try? keychainTokens.applyToken(originalToken)
+                if didOverrideKeychain, currentEpoch == startEpoch, let originalToken {
+                    let currentAfterEmail = (try? keychainTokens.currentToken())
+                        .flatMap { keychainTokens.email(from: $0) }
+                    let matchesTarget = targetEmailForOverride.map { target in
+                        currentAfterEmail?.caseInsensitiveCompare(target) == .orderedSame
+                    } ?? false
+                    let matchesOriginal = originalEmail.map { orig in
+                        currentAfterEmail?.caseInsensitiveCompare(orig) == .orderedSame
+                    } ?? false
+                    if currentAfterEmail == nil || matchesTarget || matchesOriginal {
+                        try? keychainTokens.applyToken(originalToken)
+                    }
                 }
             }
 
@@ -538,6 +555,18 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
                 return AntigravityKeychainSession(email: email, token: token)
             }.value
         }) ?? nil
+    }
+
+    func currentDesktopAccountEmail() -> String? {
+        guard fileManager.fileExists(atPath: desktopAppStorageURL.path),
+              let data = try? Data(contentsOf: desktopAppStorageURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = json["agy.onboarding.lastLoginUsername"] as? String else {
+            return nil
+        }
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty, email.contains("@") else { return nil }
+        return email
     }
 
     func submitAuthorizationCode(_ code: String) {

@@ -1,85 +1,530 @@
+import AppKit
 import SwiftUI
 
-/// 文件暂存入口与 Finder 文件类型配置。
+/// 「文件与访达」设置页：整合访达右键菜单、新建文件类型（含桌面新建）、文件暂存区与应用卸载残留清理。
 struct FileSettingsView: View {
-    private static let defaultEnabledTypes = ["txt", "docx", "xlsx"]
+    private static let builtinFileTypes: [(ext: String, label: String, color: Color)] = [
+        ("txt", "文本", .blue),
+        ("md", "Markdown", .indigo),
+        ("docx", "Word", .blue),
+        ("xlsx", "Excel", .green),
+        ("rtf", "富文本", .teal),
+        ("json", "JSON", .orange),
+        ("yaml", "YAML", .purple),
+        ("csv", "CSV", .mint),
+        ("xml", "XML", .cyan),
+        ("sql", "SQL", .pink),
+        ("html", "HTML", .orange),
+        ("js", "JS", .yellow),
+        ("ts", "TS", .blue),
+        ("py", "Python", .indigo),
+        ("swift", "Swift", .orange),
+    ]
+
+    private enum KnowledgeBaseIndexMode: String, CaseIterable, Identifiable {
+        case autoIndex
+        case addOnly
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .autoIndex: return L10n.tr("立即索引")
+            case .addOnly: return L10n.tr("仅加入")
+            }
+        }
+    }
 
     @ObservedObject private var stagingViewModel = FileStagingViewModel.shared
-    @State private var enabledTypes = FileSettingsView.defaultEnabledTypes
+    @ObservedObject private var systemCapabilities = SystemCapabilityViewModel.shared
+    @State private var settings = FinderContextMenuSettings.load()
     @State private var customExtension = ""
-    @State private var customColorName = "blue"
-    @State private var error: String?
-    @State private var desktopMenuHovered = false
-    @FocusState private var isCustomExtensionFocused: Bool
+    @State private var customError: String?
 
-    private let quickCustomExtensions = ["vue", "log", "env", "sh", "toml", "conf"]
-
-    private var enabledKinds: [FinderFileKind] {
-        enabledTypes.compactMap(FinderFileKind.init(rawValue:))
+    private var customEnabledExtensions: [String] {
+        let builtin = Set(Self.builtinFileTypes.map(\.ext))
+        return settings.enabledFileTypes.filter { !builtin.contains($0) }
     }
 
-    private var builtinSet: Set<String> {
-        Set(FinderFileKind.allCases.map(\.rawValue))
+    private var enabledDesktopKinds: [FinderFileKind] {
+        settings.enabledFileTypes.compactMap(FinderFileKind.init(rawValue:))
     }
 
-    private let groups: [(title: String, extensions: [String])] = [
-        ("文档与表格", ["docx", "xlsx", "txt", "md", "rtf"]),
-        ("数据与配置", ["json", "yaml", "csv", "xml", "sql"]),
-        ("网页与代码", ["html", "js", "ts", "py", "swift"])
-    ]
+    private var knowledgeBaseIndexModeBinding: Binding<KnowledgeBaseIndexMode> {
+        Binding(
+            get: { settings.knowledgeBaseAutoIndex ? .autoIndex : .addOnly },
+            set: { settings.knowledgeBaseAutoIndex = ($0 == .autoIndex) }
+        )
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                topQuickCards
-                AppUninstallerSettingsCard()
-                finderTypesCard
+            VStack(alignment: .leading, spacing: 14) {
+                if !systemCapabilities.finderExtensionEnabled {
+                    extensionNoticeBanner
+                }
+
+                actionsCard
+
+                fileTypesCard
+                    .opacity(settings.masterEnabled ? 1 : 0.48)
+                    .disabled(!settings.masterEnabled)
+
+                bottomStagingAndCleanupRow
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
             .padding(.top, 8)
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
         .onAppear {
-            enabledTypes = UserDefaults(suiteName: Constants.appGroupIdentifier)?.stringArray(forKey: Constants.UserDefaultsKeys.enabledFileTypes) ?? Self.defaultEnabledTypes
+            settings = FinderContextMenuSettings.load()
+            systemCapabilities.refresh()
         }
         .task {
             await stagingViewModel.reloadFiles()
         }
-        .onChange(of: enabledTypes) { _, value in
-            UserDefaults(suiteName: Constants.appGroupIdentifier)?.set(value, forKey: Constants.UserDefaultsKeys.enabledFileTypes)
+        .onChange(of: settings) { _, updated in
+            updated.save()
         }
     }
 
-    private var topQuickCards: some View {
-        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        return LazyVGrid(columns: columns, spacing: 12) {
+    // MARK: - 按需访达扩展未开启提示条
+
+    private var extensionNoticeBanner: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Color.orange)
+                .frame(width: 7, height: 7)
+            Text(L10n.tr("访达扩展未开启，右键菜单暂不可用"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SettingsPalette.ink)
+            Spacer(minLength: 8)
+            Button(L10n.tr("前往开启")) {
+                PermissionManager.shared.openSystemCapability(.finderExtension)
+            }
+            .buttonStyle(SettingsActionStyle(prominent: true))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 第 1 卡：右键菜单项（标题栏内置总开关）
+
+    private var actionsCard: some View {
+        SettingsCard {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("右键菜单项"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(L10n.format("已开启 %@ / 5 项", String(settings.enabledActionCount)))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                    Spacer(minLength: 8)
+                    Text(L10n.tr("启用右键菜单"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Toggle("", isOn: $settings.masterEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+
+                Divider().opacity(0.6)
+
+                VStack(spacing: 0) {
+                    // 1. 新建文件
+                    actionRow(
+                        symbol: "doc.badge.plus",
+                        color: .orange,
+                        title: L10n.tr("新建文件"),
+                        scene: L10n.tr("空白处 / 文件夹"),
+                        isOn: $settings.newFileEnabled
+                    ) {
+                        Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+
+                    rowDivider
+
+                    // 2. 打开当前目录终端
+                    actionRow(
+                        symbol: "terminal.fill",
+                        color: .indigo,
+                        title: L10n.tr("打开当前目录终端"),
+                        scene: L10n.tr("空白处 / 选中项"),
+                        isOn: $settings.terminalEnabled
+                    ) {
+                        terminalPicker
+                    }
+
+                    rowDivider
+
+                    // 3. 复制路径
+                    actionRow(
+                        symbol: "doc.on.clipboard.fill",
+                        color: .blue,
+                        title: L10n.tr("复制路径"),
+                        scene: L10n.tr("选中项 / 空白处"),
+                        isOn: $settings.copyPathEnabled
+                    ) {
+                        compactEnumPicker(
+                            selection: $settings.copyPathFormat,
+                            allCases: FinderCopyPathFormat.allCases,
+                            title: { L10n.tr($0.displayName) }
+                        )
+                    }
+
+                    rowDivider
+
+                    // 4. OCR 识别 / 翻译图片
+                    actionRow(
+                        symbol: "text.viewfinder",
+                        color: .teal,
+                        title: L10n.tr("OCR 识别 / 翻译图片"),
+                        scene: L10n.tr("选中图片"),
+                        isOn: $settings.ocrEnabled
+                    ) {
+                        compactEnumPicker(
+                            selection: $settings.ocrMode,
+                            allCases: FinderOCRMode.allCases,
+                            title: { L10n.tr($0.displayName) }
+                        )
+                    }
+
+                    rowDivider
+
+                    // 5. 加入本地知识库
+                    actionRow(
+                        symbol: "books.vertical.fill",
+                        color: .purple,
+                        title: L10n.tr("加入本地知识库"),
+                        scene: L10n.tr("选中文档 / 目录"),
+                        isOn: $settings.knowledgeBaseEnabled
+                    ) {
+                        compactEnumPicker(
+                            selection: knowledgeBaseIndexModeBinding,
+                            allCases: KnowledgeBaseIndexMode.allCases,
+                            title: \.title
+                        )
+                    }
+                }
+                .opacity(settings.masterEnabled ? 1 : 0.48)
+                .disabled(!settings.masterEnabled)
+            }
+        }
+    }
+
+    private func actionRow<Accessory: View>(
+        symbol: String,
+        color: Color,
+        title: String,
+        scene: String,
+        isOn: Binding<Bool>,
+        @ViewBuilder accessory: () -> Accessory
+    ) -> some View {
+        HStack(spacing: 10) {
+            SettingsBadgeIcon(symbol: symbol, color: color, size: 26)
+                .opacity(isOn.wrappedValue ? 1 : 0.45)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
+                Text(scene)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            if isOn.wrappedValue {
+                accessory()
+            }
+
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9.5)
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .opacity(0.5)
+            .padding(.leading, 52)
+    }
+
+    private var terminalPicker: some View {
+        Menu {
+            ForEach(FinderTerminalApp.allCases) { terminal in
+                Button {
+                    settings.preferredTerminal = terminal
+                } label: {
+                    if settings.preferredTerminal == terminal {
+                        Label(terminal.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(terminal.displayName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(settings.preferredTerminal.displayName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(SettingsPalette.ink)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(SettingsPalette.border, lineWidth: 1)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(SettingsPalette.ink)
+        .fixedSize()
+    }
+
+    private func compactEnumPicker<Value: Hashable & Identifiable>(
+        selection: Binding<Value>,
+        allCases: [Value],
+        title: @escaping (Value) -> String
+    ) -> some View {
+        HStack(spacing: 2) {
+            ForEach(allCases) { option in
+                let active = selection.wrappedValue == option
+                Button {
+                    selection.wrappedValue = option
+                } label: {
+                    Text(title(option))
+                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? SettingsPalette.ink : .secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            active ? SettingsPalette.surface : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(active ? SettingsPalette.border : Color.clear, lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    // MARK: - 第 2 卡：新建文件类型（右上角集成桌面新建）
+
+    private var fileTypesCard: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+
+        return SettingsCard {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("新建文件类型"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(L10n.format("已选 %@ 项", String(settings.enabledFileTypes.count)))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                    Spacer()
+                    desktopNewFileMenu
+                    Button(L10n.tr("恢复默认")) {
+                        settings.enabledFileTypes = FinderContextMenuSettings.defaultFileTypes
+                        customError = nil
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(settings.enabledFileTypes == FinderContextMenuSettings.defaultFileTypes)
+                }
+
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(Self.builtinFileTypes, id: \.ext) { item in
+                        let selected = settings.enabledFileTypes.contains(item.ext)
+                        Button {
+                            toggleFileExtension(item.ext)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(selected ? item.color : Color.secondary.opacity(0.35))
+                                    .frame(width: 6, height: 6)
+                                Text(".\(item.ext)")
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(selected ? SettingsPalette.ink : .secondary)
+                                    .lineLimit(1)
+                                Text(L10n.tr(item.label))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(SettingsPalette.accent)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 34)
+                            .background(
+                                selected ? SettingsPalette.accent.opacity(0.09) : SettingsPalette.surface,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        selected ? SettingsPalette.accent.opacity(0.45) : SettingsPalette.border,
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if !customEnabledExtensions.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(customEnabledExtensions, id: \.self) { ext in
+                            HStack(spacing: 4) {
+                                Text(".\(ext)")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                Button {
+                                    toggleFileExtension(ext)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(SettingsPalette.accent.opacity(0.10), in: Capsule())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField(L10n.tr("自定义后缀，如 vue / sh / env"), text: $customExtension)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(SettingsPalette.border, lineWidth: 1)
+                        )
+                        .onSubmit(addCustomExtension)
+
+                    Button(L10n.tr("添加")) {
+                        addCustomExtension()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(normalizedCustomExtension.isEmpty)
+                }
+
+                if let customError {
+                    Text(customError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                }
+            }
+            .padding(16)
+        }
+        .opacity(settings.newFileEnabled ? 1 : 0.45)
+        .disabled(!settings.newFileEnabled)
+    }
+
+    private var desktopNewFileMenu: some View {
+        Menu {
+            ForEach(enabledDesktopKinds, id: \.self) { kind in
+                Button(kind.title) {
+                    DesktopFileCreation.create(kind: kind)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "doc.badge.plus")
+                    .font(.system(size: 11, weight: .medium))
+                Text(L10n.tr("在桌面新建"))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(enabledDesktopKinds.isEmpty ? SettingsPalette.muted : SettingsPalette.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(SettingsPalette.border, lineWidth: 1)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(SettingsPalette.ink)
+        .fixedSize()
+        .disabled(enabledDesktopKinds.isEmpty)
+        .help(enabledDesktopKinds.isEmpty ? L10n.tr("请先在下方启用至少一种文件类型") : L10n.tr("按已启用类型在桌面创建新文件"))
+    }
+
+    // MARK: - 第 3 区：文件暂存区 + 应用卸载残留清理
+
+    private var bottomStagingAndCleanupRow: some View {
+        HStack(alignment: .top, spacing: 14) {
             SettingsCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 10) {
-                        SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 30)
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(L10n.tr("文件暂存区"))
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 13.5, weight: .semibold))
                                 Text(L10n.format("%@ 个文件", String(stagingViewModel.stagedFiles.count)))
                                     .font(.system(size: 10.5, weight: .medium))
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.05), in: Capsule())
+                                    .background(Color.primary.opacity(0.055), in: Capsule())
                             }
                             Text(L10n.tr("把文件拖到刘海即可暂存"))
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 0)
-                    }
-
-                    if !stagingViewModel.stagedFiles.isEmpty {
-                        HStack(spacing: 8) {
+                        Spacer(minLength: 4)
+                        if !stagingViewModel.stagedFiles.isEmpty {
                             Button(L10n.tr("清空")) {
                                 let files = stagingViewModel.stagedFiles
                                 Task {
@@ -89,421 +534,49 @@ struct FileSettingsView: View {
                                 }
                             }
                             .buttonStyle(SettingsActionStyle())
-                            Spacer(minLength: 0)
                         }
                     }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity)
 
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 10) {
-                        SettingsBadgeIcon(symbol: "doc.badge.plus", color: .blue, size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(L10n.tr("桌面新建文件"))
-                                .font(.system(size: 14, weight: .semibold))
-                            Text(L10n.tr("支持本地与 iCloud 桌面直接创建"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-
-                    HStack(spacing: 8) {
-                        Menu {
-                            ForEach(enabledKinds, id: \.self) { kind in
-                                Button(kind.title) { DesktopFileCreation.create(kind: kind) }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(L10n.tr("在桌面新建文件"))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: InterfaceMetrics.controlHeight)
-                            .foregroundStyle(enabledKinds.isEmpty ? SettingsPalette.muted : SettingsPalette.ink)
-                            .background(
-                                desktopMenuHovered && !enabledKinds.isEmpty ? SettingsPalette.hover : SettingsPalette.surface,
-                                in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-                                    .strokeBorder(
-                                        desktopMenuHovered && !enabledKinds.isEmpty ? SettingsPalette.accent.opacity(0.45) : SettingsPalette.border,
-                                        lineWidth: 1
-                                    )
-                            )
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .disabled(enabledKinds.isEmpty)
-                        .onHover { desktopMenuHovered = $0 }
-                        .help(enabledKinds.isEmpty ? L10n.tr("请先在下方启用至少一种文件类型") : L10n.tr("按已启用类型在桌面创建新文件"))
-
-                        Spacer(minLength: 0)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            AppUninstallerSettingsCard()
+                .frame(maxWidth: .infinity)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var finderTypesCard: some View {
-        let gridColumns = [
-            GridItem(.flexible(), spacing: 8),
-            GridItem(.flexible(), spacing: 8),
-            GridItem(.flexible(), spacing: 8)
-        ]
+    // MARK: - 后缀增删逻辑
 
-        return SettingsCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("Finder 右键新建文件类型"))
-                        .font(.system(size: 14, weight: .semibold))
-                    Text(L10n.format("已启用 %@ 项", String(enabledKinds.count)))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.05), in: Capsule())
-                    Spacer()
-                    Button(L10n.tr("恢复默认")) {
-                        enabledTypes = Self.defaultEnabledTypes
-                        error = nil
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(enabledTypes == Self.defaultEnabledTypes)
-                }
-
-                enabledPreviewStrip
-
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(groups, id: \.title) { group in
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(L10n.tr(group.title))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            LazyVGrid(columns: gridColumns, spacing: 8) {
-                                ForEach(group.extensions, id: \.self) { ext in
-                                    if let kind = FinderFileKind(rawValue: ext) {
-                                        FinderFileTypeTile(
-                                            kind: kind,
-                                            displayName: shortName(for: kind),
-                                            badgeColor: badgeColor(for: ext),
-                                            selected: enabledTypes.contains(kind.rawValue)
-                                        ) {
-                                            toggle(kind.rawValue)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Divider().opacity(0.45)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Text(".")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                        TextField(L10n.tr("输入自定义后缀，如 vue、log、conf（回车添加）"), text: $customExtension)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .focused($isCustomExtensionFocused)
-                            .onSubmit { addExtension() }
-
-                        HStack(spacing: 4) {
-                            ForEach(["blue", "green", "cyan", "orange", "pink", "purple"], id: \.self) { colorName in
-                                let dotColor: Color = {
-                                    switch colorName {
-                                    case "blue": return .blue
-                                    case "green": return .green
-                                    case "cyan": return .cyan
-                                    case "orange": return .orange
-                                    case "pink": return .pink
-                                    default: return .purple
-                                    }
-                                }()
-                                Button {
-                                    customColorName = colorName
-                                } label: {
-                                    Circle()
-                                        .fill(dotColor)
-                                        .frame(width: 12, height: 12)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.primary.opacity(customColorName == colorName ? 0.85 : 0), lineWidth: 1.5)
-                                                .padding(-2)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        let canAdd = !customExtension.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        Button(action: addExtension) {
-                            Text(L10n.tr("添加"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(SettingsPalette.onAccent)
-                                .padding(.horizontal, 12)
-                                .frame(height: 26)
-                                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .opacity(canAdd ? 1 : 0.4)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canAdd)
-                    }
-                    .padding(.leading, 8)
-                    .padding(.trailing, 5)
-                    .frame(height: 36)
-                    .background(SettingsPalette.canvas.opacity(0.55), in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-                            .strokeBorder(isCustomExtensionFocused ? SettingsPalette.accent.opacity(0.55) : SettingsPalette.border, lineWidth: 1)
-                    )
-
-                    FlowChipLayout(spacing: 6) {
-                        Text(L10n.tr("常用推荐："))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 3)
-
-                        ForEach(quickCustomExtensions, id: \.self) { ext in
-                            let added = enabledTypes.contains(ext)
-                            Button {
-                                toggle(ext)
-                                error = nil
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: added ? "checkmark" : "plus")
-                                        .font(.system(size: 9, weight: .semibold))
-                                    Text(".\(ext)")
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                }
-                                .foregroundStyle(added ? SettingsPalette.accent : .secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    added ? SettingsPalette.accent.opacity(0.1) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(added ? SettingsPalette.accent.opacity(0.4) : SettingsPalette.border, lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(OneBoardColors.warning)
-                    }
-                }
-            }
-            .padding(18)
-        }
+    private var normalizedCustomExtension: String {
+        customExtension
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased()
     }
 
-    private var enabledPreviewStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.tr("已启用（右键菜单显示顺序，点击 × 移除）"))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            if enabledKinds.isEmpty {
-                Text(L10n.tr("暂未启用任何类型，请在下方点击卡片或添加自定义后缀"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-                    .padding(.vertical, 2)
-            } else {
-                FlowChipLayout(spacing: 6) {
-                    ForEach(enabledKinds, id: \.self) { kind in
-                        let isCustom = !builtinSet.contains(kind.rawValue)
-                        Button {
-                            enabledTypes.removeAll { $0 == kind.rawValue }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(kind.title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                if isCustom {
-                                    Text(L10n.tr("自定义"))
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(SettingsPalette.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(SettingsPalette.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .help(L10n.format("移除 %@", kind.title))
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsPalette.accent.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func toggle(_ rawValue: String) {
-        if enabledTypes.contains(rawValue) {
-            enabledTypes.removeAll { $0 == rawValue }
+    private func toggleFileExtension(_ ext: String) {
+        if let idx = settings.enabledFileTypes.firstIndex(of: ext) {
+            settings.enabledFileTypes.remove(at: idx)
         } else {
-            enabledTypes.append(rawValue)
+            settings.enabledFileTypes.append(ext)
         }
+        customError = nil
     }
 
-    private func shortName(for kind: FinderFileKind) -> String {
-        let names = [
-            "txt": "文本文档",
-            "md": "Markdown",
-            "rtf": "富文本",
-            "xml": "XML",
-            "json": "JSON",
-            "csv": "CSV 表格",
-            "html": "HTML",
-            "docx": "Word 文档",
-            "xlsx": "Excel 表格"
-        ]
-        return names[kind.rawValue] ?? kind.rawValue.uppercased()
-    }
-
-    private func badgeColor(for ext: String) -> Color {
-        FileExtensionBadgeIcon.color(for: ext)
-    }
-
-    private func addExtension() {
-        var raw = customExtension.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix(".") { raw.removeFirst() }
-        guard let kind = FinderFileKind(rawValue: raw) else {
-            error = L10n.tr("后缀最多 32 个字符，仅支持字母、数字及中间的点、短横线、下划线。")
+    private func addCustomExtension() {
+        let ext = normalizedCustomExtension
+        guard !ext.isEmpty else { return }
+        guard FinderFileKind(rawValue: ext) != nil else {
+            customError = L10n.tr("后缀最多 32 个字符，仅支持字母、数字及中间的点、短横线、下划线。")
             return
         }
-        let defaults = UserDefaults(suiteName: Constants.appGroupIdentifier)
-        var colors = (defaults?.dictionary(forKey: "finder_custom_file_colors") as? [String: String]) ?? [:]
-        colors[kind.rawValue.lowercased()] = customColorName
-        defaults?.set(colors, forKey: "finder_custom_file_colors")
-        if !enabledTypes.contains(kind.rawValue) { enabledTypes.append(kind.rawValue) }
+        if !settings.enabledFileTypes.contains(ext) {
+            settings.enabledFileTypes.append(ext)
+        }
         customExtension = ""
-        error = nil
-    }
-}
-
-private struct FinderFileTypeTile: View {
-    let kind: FinderFileKind
-    let displayName: String
-    let badgeColor: Color
-    let selected: Bool
-    let action: () -> Void
-
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(".\(kind.rawValue)")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(badgeColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(badgeColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                Text(displayName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(selected ? SettingsPalette.accent : Color.secondary.opacity(0.35))
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 42)
-            .background(
-                selected ? SettingsPalette.accent.opacity(0.08) : SettingsPalette.surface,
-                in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-                    .strokeBorder(
-                        selected
-                            ? SettingsPalette.accent.opacity(0.45)
-                            : (hovered ? SettingsPalette.accent.opacity(0.28) : SettingsPalette.border),
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
-        .onHover { hovered = $0 }
-    }
-}
-
-private struct FlowChipLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
-                currentX = 0
-                currentY += rowHeight + spacing
-                rowHeight = 0
-            }
-            currentX += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: maxWidth.isFinite ? maxWidth : currentX, height: currentY + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
-                currentX = bounds.minX
-                currentY += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
-            currentX += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
+        customError = nil
     }
 }

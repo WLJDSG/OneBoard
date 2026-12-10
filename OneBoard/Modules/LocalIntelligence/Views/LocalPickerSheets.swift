@@ -154,12 +154,27 @@ struct DirectoryBrowserSheet: View {
         return items
     }
 
+    private static let ignoredSystemVolumeNames: Set<String> = [
+        "Recovery",
+        "com.apple.TimeMachine.localsnapshots",
+        "Macintosh HD",
+        "Preboot",
+        "VM",
+        "Update",
+        "Data"
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title)
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
+                Button(L10n.tr("系统访达选择…")) {
+                    openSystemFinderPicker()
+                }
+                .buttonStyle(SettingsActionStyle())
+                .controlSize(.small)
                 Button(L10n.tr("取消")) {
                     dismiss()
                 }
@@ -218,6 +233,12 @@ struct DirectoryBrowserSheet: View {
                 if isLoading {
                     ProgressView().controlSize(.small)
                 }
+            }
+
+            if !showLocalQuickLocations && currentDirectory.standardizedFileURL.path == "/Volumes" {
+                Text(L10n.tr("未显示的 NAS 共享可点「系统访达选择…」，或先在访达双击打开挂载"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
 
             if let loadError {
@@ -296,6 +317,18 @@ struct DirectoryBrowserSheet: View {
         }
     }
 
+    private func openSystemFinderPicker() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = currentDirectory
+        panel.prompt = L10n.tr("选择")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        onSelect(panel.urls)
+        dismiss()
+    }
+
     private func navigate(to url: URL) {
         currentDirectory = url
         loadDirectory(url)
@@ -315,8 +348,15 @@ struct DirectoryBrowserSheet: View {
                     includingPropertiesForKeys: [.isDirectoryKey],
                     options: [.skipsHiddenFiles]
                 )
+                let isVolumesRoot = url.standardizedFileURL.path == "/Volumes"
                 dirs = children.filter { child in
-                    (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    guard (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                        return false
+                    }
+                    if isVolumesRoot && Self.ignoredSystemVolumeNames.contains(child.lastPathComponent) {
+                        return false
+                    }
+                    return true
                 }.sorted {
                     $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending
                 }

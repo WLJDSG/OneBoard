@@ -319,7 +319,7 @@ extension ScreenshotOverlayContentView {
 
     func drawHint() {
         let title = L10n.tr("单击选择窗口，或拖拽自定义截图区域")
-        let subtitle = L10n.tr("松开后可移动和缩放  ·  Esc 取消")
+        let subtitle = L10n.tr("松开后可移动和缩放  ·  Esc / 右键取消")
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 18, weight: .medium),
             .foregroundColor: NSColor.white

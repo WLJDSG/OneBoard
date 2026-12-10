@@ -29,6 +29,7 @@ PROTO_FILES=(
   "$page_dir/Sources/PrototypeModels.swift"
   "$page_dir/Sources/PrototypeShellView.swift"
   "$page_dir/Sources/Pages/SettingsWindowPages.swift"
+  "$page_dir/Sources/Pages/ContextMenuSettingsPage.swift"
   "$page_dir/Sources/Pages/LocalKnowledgeBasePage.swift"
   "$page_dir/Sources/Pages/TextToolsWorkbenchPage.swift"
   "$page_dir/Sources/Pages/LauncherAndMenuBarPage.swift"

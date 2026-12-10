@@ -105,6 +105,19 @@ extension ScreenshotOverlayContentView {
         needsDisplay = true
     }
 
+    func shouldIgnoreRightClickCancel(for event: NSEvent) -> Bool {
+        guard isAnnotationLocked, let viewModel = annotationViewModel else { return false }
+        return viewModel.isTextInput || viewModel.editingTextLayerID != nil || viewModel.editingNumberLayerID != nil
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard !hasFinished, !shouldIgnoreRightClickCancel(for: event) else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        finishCancel()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 

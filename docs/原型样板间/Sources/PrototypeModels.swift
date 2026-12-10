@@ -73,7 +73,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
 
 enum ProtoSettingsTab: String, CaseIterable, Identifiable {
     case history, translation, schedule, files
-    case launcher, mouseScrolling, macStatus, gateway
+    case launcher, contextMenu, mouseScrolling, macStatus, gateway
     case aiModels, aiAccounts, intelligence
     case appSettings, hotkeys, authorization, storage, iCloud, about
 
@@ -84,15 +84,16 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .history: return "历史记录"
         case .translation: return "翻译与识图"
         case .schedule: return "日程"
-        case .files: return "文件与 Finder"
-        case .launcher: return "启动器"
+        case .files: return "文件与访达"
+        case .launcher: return "启动与交互"
+        case .contextMenu: return "右键菜单"
         case .mouseScrolling: return "鼠标滚动"
         case .macStatus: return "Mac 状态"
         case .gateway: return "网关"
         case .aiModels: return "Agent 客户端"
         case .aiAccounts: return "供应商"
         case .intelligence: return "本地知识库"
-        case .appSettings: return "App 设置"
+        case .appSettings: return "通用"
         case .hotkeys: return "快捷键"
         case .authorization: return "授权"
         case .storage: return "数据与备份"
@@ -108,6 +109,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .schedule: return "calendar.badge.clock"
         case .files: return "tray.full.fill"
         case .launcher: return "square.grid.3x3.fill"
+        case .contextMenu: return "contextualmenu.and.cursorarrow"
         case .mouseScrolling: return "computermouse.fill"
         case .macStatus: return "cpu.fill"
         case .gateway: return "network"
@@ -130,6 +132,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .schedule: return .red
         case .files: return .orange
         case .launcher: return .indigo
+        case .contextMenu: return .teal
         case .mouseScrolling: return .blue
         case .macStatus: return .purple
         case .gateway: return .cyan
@@ -333,6 +336,23 @@ final class PrototypeState: ObservableObject {
     @Published var fileSearchScope = "主目录（~）"
     @Published var pinchEnabled = true
     @Published var gridPreset = "标准 7×5"
+    @Published var contextMenuMasterEnabled = true
+    @Published var contextMenuExtensionInstalled = true
+    @Published var contextMenuNewFileEnabled = true
+    @Published var contextMenuTerminalEnabled = true
+    @Published var contextMenuPreferredTerminal = "Terminal"
+    @Published var contextMenuCopyPathEnabled = true
+    @Published var contextMenuCopyPathFormat = "原始路径"
+    @Published var contextMenuOcrEnabled = true
+    @Published var contextMenuOcrMode = "识别文字"
+    @Published var contextMenuKnowledgeBaseEnabled = true
+    @Published var contextMenuKnowledgeBaseAutoIndex = true
+    @Published var contextMenuEnabledFileTypes = ["txt", "md", "docx", "xlsx", "json"]
+    @Published var contextMenuCustomExtension = ""
+    @Published var contextMenuPreviewScene = "选中文件"
+    @Published var stagedFileCount = 2
+    @Published var uninstallAutoDetect = true
+    @Published var uninstallIncludeSystemDirs = true
     @Published var mouseScrollMasterEnabled = true
     @Published var smoothScrollEnabled = true
     @Published var reverseScrollEnabled = false

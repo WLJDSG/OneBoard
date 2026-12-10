@@ -221,6 +221,8 @@ struct LauncherSettingsView: View {
                     Text(L10n.tr("已隐藏的应用"))
                 }
             }
+
+            MouseScrollSettingsSections()
         }
         .onAppear {
             pinchMonitor.refreshNativeGestureState()
@@ -228,6 +230,7 @@ struct LauncherSettingsView: View {
             if commandPaletteEnabled || launchpadEnabled {
                 LauncherCoordinator.shared.applyPreferences()
             }
+            MouseScrollService.shared.refresh()
         }
     }
 

@@ -3,10 +3,11 @@ import XCTest
 
 @MainActor
 final class GatewayViewModelAuthorizationTests: XCTestCase {
-    func testGatewaySwitchRequestsDeviceOwnerAuthentication() async {
+    func testGatewaySwitchWithInstalledHelperSkipsFingerprintConfirmation() async {
         let authorizer = RecordingSensitiveOperationAuthorizer()
+        let service = AuthorizationTestGatewayService(installed: true)
         let viewModel = GatewayViewModel(
-            service: AuthorizationTestGatewayService(installed: true),
+            service: service,
             authorizer: authorizer
         )
         let profile = GatewayProfile(
@@ -18,12 +19,14 @@ final class GatewayViewModelAuthorizationTests: XCTestCase {
         )
 
         viewModel.switchGateway(to: profile)
-        await waitUntil { !authorizer.reasons.isEmpty }
+        await waitUntil { !viewModel.isSwitching }
 
-        XCTAssertEqual(authorizer.reasons, ["确认切换到网关“公司网络”"])
+        XCTAssertEqual(service.events, ["switch"])
+        XCTAssertTrue(authorizer.reasons.isEmpty)
+        XCTAssertEqual(viewModel.statusMessage, "已切换到 公司网络")
     }
 
-    func testMissingHelperInstallsBeforeFingerprintAndSwitch() async {
+    func testMissingHelperInstallsBeforePasswordlessSwitch() async {
         let service = AuthorizationTestGatewayService()
         let authorizer = RecordingSensitiveOperationAuthorizer()
         let viewModel = GatewayViewModel(service: service, authorizer: authorizer)
@@ -31,7 +34,7 @@ final class GatewayViewModelAuthorizationTests: XCTestCase {
         viewModel.switchGateway(to: profile)
         await waitUntil { !viewModel.isSwitching }
         XCTAssertEqual(service.events, ["install", "switch"])
-        XCTAssertEqual(authorizer.reasons.count, 1)
+        XCTAssertTrue(authorizer.reasons.isEmpty)
         XCTAssertEqual(viewModel.statusMessage, "已切换到 测试")
     }
 

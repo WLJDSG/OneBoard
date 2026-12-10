@@ -18,13 +18,208 @@ struct FinderFileKind: RawRepresentable, Hashable, CaseIterable {
     }
 }
 
-/// Finder 的 targetedURL 是菜单作用的目录；在菜单创建时保存，点击时不再查询 Finder。
-struct FinderMenuContext {
-    let directoryURL: URL?
+enum FinderTerminalApp: String, CaseIterable, Equatable, Identifiable {
+    case terminal
+    case iterm2
+    case warp
+    case ghostty
 
-    init(targetedURL: URL?) {
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .terminal: return "Terminal"
+        case .iterm2: return "iTerm2"
+        case .warp: return "Warp"
+        case .ghostty: return "Ghostty"
+        }
+    }
+
+    var bundleIdentifier: String {
+        switch self {
+        case .terminal: return "com.apple.Terminal"
+        case .iterm2: return "com.googlecode.iterm2"
+        case .warp: return "dev.warp.Warp-Stable"
+        case .ghostty: return "com.mitchellh.ghostty"
+        }
+    }
+
+    var fallbackApplicationURL: URL {
+        switch self {
+        case .terminal:
+            return URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app", isDirectory: true)
+        case .iterm2:
+            return URL(fileURLWithPath: "/Applications/iTerm.app", isDirectory: true)
+        case .warp:
+            return URL(fileURLWithPath: "/Applications/Warp.app", isDirectory: true)
+        case .ghostty:
+            return URL(fileURLWithPath: "/Applications/Ghostty.app", isDirectory: true)
+        }
+    }
+}
+
+enum FinderCopyPathFormat: String, CaseIterable, Equatable, Identifiable {
+    case raw
+    case shellEscaped
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .raw: return "原始路径"
+        case .shellEscaped: return "Shell 转义"
+        }
+    }
+
+    func format(urls: [URL]) -> String {
+        urls.map { format(path: $0.path) }.joined(separator: "\n")
+    }
+
+    func format(path: String) -> String {
+        switch self {
+        case .raw:
+            return path
+        case .shellEscaped:
+            let safeCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-:+@")
+            if !path.isEmpty && path.unicodeScalars.allSatisfy({ safeCharacters.contains($0) }) {
+                return path
+            }
+            return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+    }
+}
+
+enum FinderOCRMode: String, CaseIterable, Equatable, Identifiable {
+    case recognize
+    case translate
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .recognize: return "识别文字"
+        case .translate: return "识图并翻译"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .recognize: return "OCR 识别文字"
+        case .translate: return "OCR 识别并翻译"
+        }
+    }
+}
+
+struct FinderContextMenuSettings: Equatable {
+    static let appGroupID = "group.com.oneboard.mac"
+    static let defaultFileTypes = ["txt", "docx", "xlsx"]
+
+    enum Keys {
+        static let masterEnabled = "finder_menu_master_enabled"
+        static let newFileEnabled = "finder_menu_new_file_enabled"
+        static let terminalEnabled = "finder_menu_terminal_enabled"
+        static let preferredTerminal = "finder_menu_preferred_terminal"
+        static let copyPathEnabled = "finder_menu_copy_path_enabled"
+        static let copyPathFormat = "finder_menu_copy_path_format"
+        static let ocrEnabled = "finder_menu_ocr_enabled"
+        static let ocrMode = "finder_menu_ocr_mode"
+        static let knowledgeBaseEnabled = "finder_menu_kb_enabled"
+        static let knowledgeBaseAutoIndex = "finder_menu_kb_auto_index"
+        static let enabledFileTypes = "enabled_file_types"
+    }
+
+    var masterEnabled: Bool = true
+    var newFileEnabled: Bool = true
+    var terminalEnabled: Bool = true
+    var preferredTerminal: FinderTerminalApp = .terminal
+    var copyPathEnabled: Bool = true
+    var copyPathFormat: FinderCopyPathFormat = .raw
+    var ocrEnabled: Bool = true
+    var ocrMode: FinderOCRMode = .recognize
+    var knowledgeBaseEnabled: Bool = true
+    var knowledgeBaseAutoIndex: Bool = true
+    var enabledFileTypes: [String] = FinderContextMenuSettings.defaultFileTypes
+
+    var enabledActionCount: Int {
+        guard masterEnabled else { return 0 }
+        return [
+            newFileEnabled,
+            terminalEnabled,
+            copyPathEnabled,
+            ocrEnabled,
+            knowledgeBaseEnabled,
+        ].filter { $0 }.count
+    }
+
+    static func load(from defaults: UserDefaults? = UserDefaults(suiteName: appGroupID)) -> FinderContextMenuSettings {
+        guard let defaults else { return FinderContextMenuSettings() }
+        func bool(_ key: String, default fallback: Bool) -> Bool {
+            defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
+        }
+        return FinderContextMenuSettings(
+            masterEnabled: bool(Keys.masterEnabled, default: true),
+            newFileEnabled: bool(Keys.newFileEnabled, default: true),
+            terminalEnabled: bool(Keys.terminalEnabled, default: true),
+            preferredTerminal: defaults.string(forKey: Keys.preferredTerminal).flatMap(FinderTerminalApp.init(rawValue:)) ?? .terminal,
+            copyPathEnabled: bool(Keys.copyPathEnabled, default: true),
+            copyPathFormat: defaults.string(forKey: Keys.copyPathFormat).flatMap(FinderCopyPathFormat.init(rawValue:)) ?? .raw,
+            ocrEnabled: bool(Keys.ocrEnabled, default: true),
+            ocrMode: defaults.string(forKey: Keys.ocrMode).flatMap(FinderOCRMode.init(rawValue:)) ?? .recognize,
+            knowledgeBaseEnabled: bool(Keys.knowledgeBaseEnabled, default: true),
+            knowledgeBaseAutoIndex: bool(Keys.knowledgeBaseAutoIndex, default: true),
+            enabledFileTypes: defaults.stringArray(forKey: Keys.enabledFileTypes) ?? defaultFileTypes
+        )
+    }
+
+    func save(to defaults: UserDefaults? = UserDefaults(suiteName: appGroupID)) {
+        guard let defaults else { return }
+        defaults.set(masterEnabled, forKey: Keys.masterEnabled)
+        defaults.set(newFileEnabled, forKey: Keys.newFileEnabled)
+        defaults.set(terminalEnabled, forKey: Keys.terminalEnabled)
+        defaults.set(preferredTerminal.rawValue, forKey: Keys.preferredTerminal)
+        defaults.set(copyPathEnabled, forKey: Keys.copyPathEnabled)
+        defaults.set(copyPathFormat.rawValue, forKey: Keys.copyPathFormat)
+        defaults.set(ocrEnabled, forKey: Keys.ocrEnabled)
+        defaults.set(ocrMode.rawValue, forKey: Keys.ocrMode)
+        defaults.set(knowledgeBaseEnabled, forKey: Keys.knowledgeBaseEnabled)
+        defaults.set(knowledgeBaseAutoIndex, forKey: Keys.knowledgeBaseAutoIndex)
+        defaults.set(enabledFileTypes, forKey: Keys.enabledFileTypes)
+    }
+}
+
+/// Finder 的 targetedURL 是菜单作用的目录，selectedItemURLs 是选中的文件或目录；在菜单创建时保存，点击时不再查询 Finder。
+struct FinderMenuContext {
+    static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp", "gif"
+    ]
+
+    let directoryURL: URL?
+    let selectedItemURLs: [URL]
+
+    init(targetedURL: URL?, selectedItemURLs: [URL]? = nil) {
         // targetedURL 由 Finder 提供目录语义，不通过扩展的沙盒权限猜测文件类型。
         directoryURL = targetedURL.flatMap { $0.isFileURL ? URL(fileURLWithPath: $0.path, isDirectory: true) : nil }
+        self.selectedItemURLs = (selectedItemURLs ?? [])
+            .filter(\.isFileURL)
+            .map(\.standardizedFileURL)
+    }
+
+    var copyTargetURLs: [URL] {
+        if !selectedItemURLs.isEmpty {
+            return selectedItemURLs
+        }
+        if let directoryURL {
+            return [directoryURL]
+        }
+        return []
+    }
+
+    var selectedImageURLs: [URL] {
+        selectedItemURLs.filter(Self.isImageFile)
+    }
+
+    static func isImageFile(_ url: URL) -> Bool {
+        imageExtensions.contains(url.pathExtension.lowercased())
     }
 
     static func hostApplication(for extensionURL: URL) -> URL? {
@@ -33,21 +228,37 @@ struct FinderMenuContext {
     }
 }
 
+enum FinderMenuAction: Equatable {
+    case hostCommand(URL)
+    case copyPaths([URL], FinderCopyPathFormat)
+}
+
 /// Finder 代理菜单只依赖整数 tag；不依赖跨进程丢失的 representedObject。
 final class FinderMenuCommands {
     private let lock = NSLock()
     private var nextTag = 1
-    private var commands: [Int: URL] = [:]
+    private var actions: [Int: FinderMenuAction] = [:]
+
     func insert(_ command: URL?) -> Int {
+        insert(action: command.map(FinderMenuAction.hostCommand))
+    }
+
+    func insert(action: FinderMenuAction?) -> Int {
         lock.lock(); defer { lock.unlock() }
         let tag = nextTag; nextTag += 1
-        if let command { commands[tag] = command }
-        commands = commands.filter { $0.key > tag - 512 }
+        if let action { actions[tag] = action }
+        actions = actions.filter { $0.key > tag - 512 }
         return tag
     }
+
     func command(for tag: Int) -> URL? {
+        guard case let .hostCommand(url)? = action(for: tag) else { return nil }
+        return url
+    }
+
+    func action(for tag: Int) -> FinderMenuAction? {
         lock.lock(); defer { lock.unlock() }
-        return commands[tag]
+        return actions[tag]
     }
 }
 
@@ -116,16 +327,23 @@ struct FinderTerminalRequest: Equatable {
     static let host = "open-terminal"
 
     let directoryURL: URL
+    let terminal: FinderTerminalApp
 
     var commandURL: URL? {
         var components = URLComponents()
         components.scheme = Self.scheme
         components.host = Self.host
-        components.queryItems = [URLQueryItem(name: "directory", value: directoryURL.path)]
+        components.queryItems = [
+            URLQueryItem(name: "directory", value: directoryURL.path),
+            URLQueryItem(name: "terminal", value: terminal.rawValue)
+        ]
         return components.url
     }
 
-    init(directoryURL: URL) { self.directoryURL = directoryURL.standardizedFileURL }
+    init(directoryURL: URL, terminal: FinderTerminalApp = .terminal) {
+        self.directoryURL = URL(fileURLWithPath: directoryURL.standardizedFileURL.path, isDirectory: true)
+        self.terminal = terminal
+    }
 
     init?(commandURL: URL) {
         guard commandURL.scheme == Self.scheme,
@@ -133,14 +351,109 @@ struct FinderTerminalRequest: Equatable {
               let components = URLComponents(url: commandURL, resolvingAgainstBaseURL: false),
               let path = components.queryItems?.first(where: { $0.name == "directory" })?.value,
               path.hasPrefix("/") else { return nil }
-        self.init(directoryURL: URL(fileURLWithPath: path, isDirectory: true))
+        let terminalRaw = components.queryItems?.first(where: { $0.name == "terminal" })?.value
+        let terminal = terminalRaw.flatMap(FinderTerminalApp.init(rawValue:)) ?? .terminal
+        self.init(directoryURL: URL(fileURLWithPath: path, isDirectory: true), terminal: terminal)
+    }
+}
+
+struct FinderOCRRequest: Equatable {
+    static let scheme = "oneboard"
+    static let host = "finder-ocr"
+
+    let fileURL: URL
+    let mode: FinderOCRMode
+
+    var commandURL: URL? {
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = Self.host
+        components.queryItems = [
+            URLQueryItem(name: "path", value: fileURL.path),
+            URLQueryItem(name: "mode", value: mode.rawValue)
+        ]
+        return components.url
+    }
+
+    init(fileURL: URL, mode: FinderOCRMode = .recognize) {
+        self.fileURL = fileURL.standardizedFileURL
+        self.mode = mode
+    }
+
+    init?(commandURL: URL) {
+        guard commandURL.scheme == Self.scheme,
+              commandURL.host == Self.host,
+              let components = URLComponents(url: commandURL, resolvingAgainstBaseURL: false),
+              let path = components.queryItems?.first(where: { $0.name == "path" })?.value,
+              path.hasPrefix("/") else { return nil }
+        let modeRaw = components.queryItems?.first(where: { $0.name == "mode" })?.value
+        let mode = modeRaw.flatMap(FinderOCRMode.init(rawValue:)) ?? .recognize
+        self.init(fileURL: URL(fileURLWithPath: path), mode: mode)
+    }
+}
+
+struct FinderKnowledgeBaseRequest: Equatable {
+    static let scheme = "oneboard"
+    static let host = "finder-kb"
+
+    let urls: [URL]
+    let autoIndex: Bool
+
+    var commandURL: URL? {
+        guard !urls.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = Self.host
+        var items = urls.map { URLQueryItem(name: "path", value: $0.path) }
+        items.append(URLQueryItem(name: "autoIndex", value: autoIndex ? "1" : "0"))
+        components.queryItems = items
+        return components.url
+    }
+
+    init(urls: [URL], autoIndex: Bool = true) {
+        self.urls = urls.map(\.standardizedFileURL)
+        self.autoIndex = autoIndex
+    }
+
+    init?(commandURL: URL) {
+        guard commandURL.scheme == Self.scheme,
+              commandURL.host == Self.host,
+              let components = URLComponents(url: commandURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let paths = (components.queryItems ?? [])
+            .filter { $0.name == "path" }
+            .compactMap(\.value)
+            .filter { $0.hasPrefix("/") }
+        guard !paths.isEmpty else { return nil }
+        let autoIndexValue = components.queryItems?.first(where: { $0.name == "autoIndex" })?.value
+        let autoIndex = autoIndexValue != "0"
+        self.init(urls: paths.map { URL(fileURLWithPath: $0) }, autoIndex: autoIndex)
     }
 }
 
 @MainActor
 enum FinderTerminalOpener {
-    static func open(directoryURL: URL, workspace: NSWorkspace = .shared) {
-        let terminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app", isDirectory: true)
+    static func resolveApplicationURL(
+        for terminal: FinderTerminalApp,
+        workspace: NSWorkspace = .shared,
+        fileManager: FileManager = .default
+    ) -> URL {
+        if let appURL = workspace.urlForApplication(withBundleIdentifier: terminal.bundleIdentifier) {
+            return appURL
+        }
+        if fileManager.fileExists(atPath: terminal.fallbackApplicationURL.path) {
+            return terminal.fallbackApplicationURL
+        }
+        return FinderTerminalApp.terminal.fallbackApplicationURL
+    }
+
+    static func open(
+        directoryURL: URL,
+        terminal: FinderTerminalApp = .terminal,
+        workspace: NSWorkspace = .shared
+    ) {
+        let terminalURL = resolveApplicationURL(for: terminal, workspace: workspace)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         workspace.open([directoryURL], withApplicationAt: terminalURL, configuration: configuration) { _, error in

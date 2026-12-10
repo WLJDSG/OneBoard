@@ -5,7 +5,10 @@ struct AppPreferencesView: View {
     @AppStorage("appLanguage") private var language = "zh-Hans"
 
     @State private var showsLanguageNotice = false
+    @State private var showingChangelogSheet = false
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
+    @StateObject private var updateCoordinator = AppUpdateCoordinator.shared
+
     private var needsRestart: Bool { language != L10n.language }
     private func selectedText(_ key: String) -> String { L10n.translate(key, language: language) }
 
@@ -38,6 +41,7 @@ struct AppPreferencesView: View {
                     }
                 }
             }
+
             Section {
                 SettingsDropdownPicker(
                     title: L10n.tr("界面语言"),
@@ -54,8 +58,6 @@ struct AppPreferencesView: View {
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(SettingsPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
-            }
-            Section {
                 Toggle(
                     L10n.tr("开机自启"),
                     isOn: Binding(
@@ -64,8 +66,69 @@ struct AppPreferencesView: View {
                     )
                 )
             } header: {
-                Text(L10n.tr("启动"))
+                Text(L10n.tr("语言与启动"))
             }
+
+            Section {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                        .resizable()
+                        .frame(width: 48, height: 48)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(Constants.appName)
+                                .font(.system(size: 16, weight: .bold))
+                            Text(updateCoordinator.currentVersion.displayString)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(SettingsPalette.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
+                            aboutUpdateStatusBadge
+                        }
+
+                        if case .failed(let message) = updateCoordinator.state {
+                            Text(message)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                                .lineLimit(2)
+                        } else {
+                            Text(L10n.tr("一个轻巧、专注的 macOS 效率工具。"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button(L10n.tr("更新日志")) {
+                        showingChangelogSheet = true
+                    }
+                    .buttonStyle(SettingsActionStyle())
+
+                    Button(aboutUpdateActionTitle) {
+                        if updateCoordinator.availableRelease != nil {
+                            UpdatePromptWindowController.shared.show(coordinator: updateCoordinator)
+                        } else {
+                            Task { await updateCoordinator.checkForUpdates(manual: true) }
+                        }
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .disabled(updateCoordinator.state.isBusy)
+                }
+                .padding(.vertical, 4)
+
+                Toggle(
+                    L10n.tr("自动检查更新"),
+                    isOn: $updateCoordinator.autoCheckEnabled
+                )
+            } header: {
+                Text(L10n.tr("关于与更新"))
+            }
+        }
+        .sheet(isPresented: $showingChangelogSheet) {
+            ChangelogSheetView(coordinator: updateCoordinator)
         }
         .alert(selectedText("重启后切换语言"), isPresented: $showsLanguageNotice) {
             Button(selectedText("知道了"), role: .cancel) {}
@@ -79,6 +142,48 @@ struct AppPreferencesView: View {
         .onChange(of: language) {
             UserDefaults.standard.set([language], forKey: "AppleLanguages")
             showsLanguageNotice = needsRestart
+        }
+    }
+
+    @ViewBuilder
+    private var aboutUpdateStatusBadge: some View {
+        switch updateCoordinator.state {
+        case .checking:
+            statusPill(L10n.tr("正在检查…"), color: .secondary)
+        case .upToDate:
+            statusPill(L10n.tr("已是最新版本"), color: .green)
+        case .updateAvailable(let latest, _):
+            statusPill(L10n.format("发现新版本 %@", latest.version.displayString), color: SettingsPalette.accent)
+        case .downloading(_, let progress, _, _):
+            statusPill(L10n.format("下载中 %@%", String(Int((progress * 100).rounded()))), color: SettingsPalette.accent)
+        case .verifying:
+            statusPill(L10n.tr("校验中…"), color: SettingsPalette.accent)
+        case .installing:
+            statusPill(L10n.tr("安装中…"), color: SettingsPalette.accent)
+        case .failed:
+            statusPill(L10n.tr("检查失败"), color: .orange)
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private func statusPill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private var aboutUpdateActionTitle: String {
+        switch updateCoordinator.state {
+        case .checking:
+            return L10n.tr("检查中…")
+        case .updateAvailable:
+            return L10n.tr("立即更新")
+        default:
+            return L10n.tr("检查更新")
         }
     }
 }
