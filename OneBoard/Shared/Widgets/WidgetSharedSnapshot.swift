@@ -1,5 +1,15 @@
 import Foundation
 
+struct WidgetAirPodsBattery: Codable, Equatable, Sendable {
+    let left: Int?
+    let right: Int?
+    let caseLevel: Int?
+
+    var hasAnyValue: Bool {
+        left != nil || right != nil || caseLevel != nil
+    }
+}
+
 struct WidgetBatteryDevice: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let name: String
@@ -8,6 +18,59 @@ struct WidgetBatteryDevice: Codable, Equatable, Sendable, Identifiable {
     let isCharging: Bool
     let detailText: String?
     let sourceLabel: String
+    let airPods: WidgetAirPodsBattery?
+
+    init(
+        id: String,
+        name: String,
+        kindRaw: String,
+        percent: Int,
+        isCharging: Bool,
+        detailText: String?,
+        sourceLabel: String,
+        airPods: WidgetAirPodsBattery? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.kindRaw = kindRaw
+        self.percent = percent
+        self.isCharging = isCharging
+        self.detailText = detailText
+        self.sourceLabel = sourceLabel
+        self.airPods = airPods
+    }
+
+    /// 优先使用结构化三端电量，同时兼容旧版快照中仅保存在 `detailText` 里的 "L 100% · R 90% · 盒 48%" 格式。
+    var resolvedAirPods: WidgetAirPodsBattery? {
+        if let airPods, airPods.hasAnyValue {
+            return airPods
+        }
+        guard kindRaw == "airpods", let detail = detailText, !detail.isEmpty else { return nil }
+        var left: Int?
+        var right: Int?
+        var caseLevel: Int?
+        for rawPart in detail.components(separatedBy: " · ") {
+            let part = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            if part.hasPrefix("L "), let value = Self.parseDetailPercent(String(part.dropFirst(2))) {
+                left = value
+            } else if part.hasPrefix("R "), let value = Self.parseDetailPercent(String(part.dropFirst(2))) {
+                right = value
+            } else if part.hasPrefix("盒 "), let value = Self.parseDetailPercent(String(part.dropFirst(2))) {
+                caseLevel = value
+            } else if part.hasPrefix("仓 "), let value = Self.parseDetailPercent(String(part.dropFirst(2))) {
+                caseLevel = value
+            }
+        }
+        let parsed = WidgetAirPodsBattery(left: left, right: right, caseLevel: caseLevel)
+        return parsed.hasAnyValue ? parsed : nil
+    }
+
+    private static func parseDetailPercent(_ text: String) -> Int? {
+        let digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "%", with: "")
+        guard let value = Int(digits), value >= 0 else { return nil }
+        return min(100, value)
+    }
 }
 
 struct WidgetBatterySnapshot: Codable, Equatable, Sendable {
@@ -18,7 +81,10 @@ struct WidgetBatterySnapshot: Codable, Equatable, Sendable {
     /// 只包含小组件实际绘制的内容，忽略 `updatedAt`，用于判断是否需要请求 WidgetKit 重载。
     var displaySignature: String {
         let devicePart = devices.map {
-            [$0.id, $0.name, $0.kindRaw, String($0.percent), $0.isCharging ? "1" : "0", $0.detailText ?? "", $0.sourceLabel]
+            let podsPart = $0.airPods.map {
+                "\($0.left.map(String.init) ?? "-")/\($0.right.map(String.init) ?? "-")/\($0.caseLevel.map(String.init) ?? "-")"
+            } ?? ""
+            return [$0.id, $0.name, $0.kindRaw, String($0.percent), $0.isCharging ? "1" : "0", $0.detailText ?? "", $0.sourceLabel, podsPart]
                 .map { $0.replacingOccurrences(of: "\u{1F}", with: " ") }
                 .joined(separator: "\u{1F}")
         }.joined(separator: "\u{1E}")

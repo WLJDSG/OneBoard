@@ -127,4 +127,47 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(-5 * 60), now: now), 15 * 60, accuracy: 0.001)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(-30 * 60), now: now), 0)
     }
+
+    func testAirPodsStructuredBreakdownAndLegacyFallback() throws {
+        let structured = WidgetBatteryDevice(
+            id: "airpods-1",
+            name: "AirPods Pro",
+            kindRaw: "airpods",
+            percent: 62,
+            isCharging: false,
+            detailText: "L 62% · R 100% · 盒 98%",
+            sourceLabel: "实时",
+            airPods: WidgetAirPodsBattery(left: 62, right: 100, caseLevel: 98)
+        )
+        let data = try JSONEncoder().encode(structured)
+        let decoded = try JSONDecoder().decode(WidgetBatteryDevice.self, from: data)
+        XCTAssertEqual(decoded.resolvedAirPods, WidgetAirPodsBattery(left: 62, right: 100, caseLevel: 98))
+
+        // 兼容单耳使用时仅上报右耳与耳机仓、且旧版快照未写入结构化 airPods 字段的场景
+        let legacySingleBud = WidgetBatteryDevice(
+            id: "airpods-2",
+            name: "AirPods Pro",
+            kindRaw: "airpods",
+            percent: 74,
+            isCharging: false,
+            detailText: "R 74% · 盒 88%",
+            sourceLabel: "实时"
+        )
+        XCTAssertEqual(legacySingleBud.resolvedAirPods, WidgetAirPodsBattery(left: nil, right: 74, caseLevel: 88))
+
+        // 三端中任意一端（如仅耳机仓）电量变化，displaySignature 也必须变化以触发刷新
+        let snapA = WidgetBatterySnapshot(devices: [structured], uptimeText: "1 天", updatedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let caseDropped = WidgetBatteryDevice(
+            id: "airpods-1",
+            name: "AirPods Pro",
+            kindRaw: "airpods",
+            percent: 62,
+            isCharging: false,
+            detailText: "L 62% · R 100% · 盒 98%",
+            sourceLabel: "实时",
+            airPods: WidgetAirPodsBattery(left: 62, right: 100, caseLevel: 85)
+        )
+        let snapB = WidgetBatterySnapshot(devices: [caseDropped], uptimeText: "1 天", updatedAt: snapA.updatedAt)
+        XCTAssertNotEqual(snapA.displaySignature, snapB.displaySignature)
+    }
 }

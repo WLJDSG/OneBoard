@@ -32,6 +32,7 @@ struct FileSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 topQuickCards
+                AppUninstallerSettingsCard()
                 finderTypesCard
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)

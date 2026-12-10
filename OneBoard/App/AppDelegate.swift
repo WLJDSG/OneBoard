@@ -60,6 +60,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证定时任务不被系统推迟到用户打开页面。
         updateBackgroundActivityAssertion(enabled: true)
         DeviceBatteryMonitor.shared.start()
+        AppTrashSentinel.shared.start()
         setupWidgetRefreshObservers()
         WidgetSnapshotPublisher.shared.startObservingWidgetTodoActions { todoID in
             await TodoListViewModel.shared.toggleCompleteByID(todoID)
@@ -261,6 +262,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
         if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
         updateBackgroundActivityAssertion(enabled: false)
+        AppTrashSentinel.shared.stop()
         PasteboardMonitor.shared.stop()
         ScreenMemoryCaptureScheduler.shared.stop()
         IdleIntelligenceScheduler.shared.stop()

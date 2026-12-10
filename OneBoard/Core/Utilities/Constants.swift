@@ -110,12 +110,18 @@ public enum Constants {
         public static let deviceBatteryUSBWiFiEnabled = "device_battery_usb_wifi_enabled"
         public static let deviceBatteryLowAlertEnabled = "device_battery_low_alert_enabled"
         public static let deviceBatteryLowAlertThreshold = "device_battery_low_alert_threshold"
+        public static let deviceBatteryCachedDevices = "device_battery_cached_devices"
         public static let ocrAIProviderID = "ocr_ai_provider_id"
 
         // 软件更新
         public static let updateAutoCheckEnabled = "update_auto_check_enabled"
         public static let updateLastCheckedAt = "update_last_checked_at"
         public static let updateSkippedVersion = "update_skipped_version"
+
+        // 应用卸载残留清理
+        public static let appUninstallerSentinelEnabled = "app_uninstaller_sentinel_enabled"
+        public static let appUninstallerIncludeSystemLibrary = "app_uninstaller_include_system_library"
+        public static let appUninstallerIgnoredApps = "app_uninstaller_ignored_apps"
     }
 
     // MARK: - Notification Names

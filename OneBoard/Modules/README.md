@@ -5,6 +5,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | [AIModels · 模型与供应商](AIModels/README.md) | 管理供应商连接、模型目录、客户端配置切换、Claude 官方账号、代理运行及本地用量。 |
+| [AppUninstaller · 应用卸载残留清理](AppUninstaller/README.md) | 监听废纸篓新移入的应用包，自动扫描残留文件与系统隐私权限并支持一键移入废纸篓与重置权限。 |
 | [Calendar · 日历](Calendar/README.md) | 展示月历、农历及节假日、倒数日与按日期聚合的待办。 |
 | [Clipboard · 剪贴板](Clipboard/README.md) | 监听剪贴板，保存历史、收藏与模板，提供预览、搜索及向原目标粘贴。 |
 | [CloudSync · 配置备份](CloudSync/README.md) | 管理目录连接、iCloud 配置备份、快照生成和恢复。 |

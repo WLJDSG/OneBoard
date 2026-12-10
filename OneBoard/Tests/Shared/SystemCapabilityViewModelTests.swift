@@ -199,26 +199,104 @@ final class SystemCapabilityViewModelTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }
+    func testRefreshReadsSystemManagedCapabilityStatesOffMainThread() async {
+        let permissions = StubPermissionProvider(
+            accessibility: true,
+            screenRecording: true,
+            appManagement: true,
+            finderExtension: true,
+            folderPreview: true
+        )
+        let viewModel = SystemCapabilityViewModel(
+            permissions: permissions,
+            gatewayHelper: StubGatewayHelperProvider(installed: false),
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.refresh()
+        await waitUntil {
+            viewModel.appManagementGranted == true && viewModel.folderPreviewEnabled
+        }
+
+        XCTAssertEqual(viewModel.appManagementGranted, true)
+        XCTAssertTrue(viewModel.finderExtensionEnabled)
+        XCTAssertTrue(viewModel.folderPreviewEnabled)
+        XCTAssertFalse(permissions.appManagementCheckedOnMainThread)
+        XCTAssertFalse(permissions.folderPreviewCheckedOnMainThread)
+    }
+
+    func testPluginkitEnabledParser() {
+        let id = "com.oneboard.mac.folder-preview"
+        XCTAssertTrue(PermissionManager.parsePluginkitEnabled(
+            output: "     \(id)(1.0.15)\t9D75594E\t/Applications/OneBoard.app/Contents/PlugIns/OneBoardFolderPreview.appex",
+            bundleIdentifier: id
+        ))
+        XCTAssertTrue(PermissionManager.parsePluginkitEnabled(
+            output: "+    \(id)(1.0.15)\t9D75594E\t/Applications/OneBoard.app/Contents/PlugIns/OneBoardFolderPreview.appex",
+            bundleIdentifier: id
+        ))
+        XCTAssertFalse(PermissionManager.parsePluginkitEnabled(
+            output: "-    \(id)(1.0.15)\t9D75594E\t/Applications/OneBoard.app/Contents/PlugIns/OneBoardFolderPreview.appex",
+            bundleIdentifier: id
+        ))
+        XCTAssertFalse(PermissionManager.parsePluginkitEnabled(
+            output: "!    \(id)(1.0.15)\t9D75594E\t/Applications/OneBoard.app/Contents/PlugIns/OneBoardFolderPreview.appex",
+            bundleIdentifier: id
+        ))
+        XCTAssertFalse(PermissionManager.parsePluginkitEnabled(output: "  (no matches)", bundleIdentifier: id))
+    }
 }
 
-private final class StubPermissionProvider: SystemPermissionProviding {
+private final class StubPermissionProvider: SystemPermissionProviding, @unchecked Sendable {
     var accessibility: Bool
     var screenRecording: Bool
     var calendar: Bool
     var reminders: Bool
+    var appManagement: Bool?
+    var finderExtension: Bool
+    var folderPreview: Bool
     var resetServices: [OneBoardPermissionKind] = []
+    private let lock = NSLock()
+    private var appMgmtMainThread = false
+    private var folderPreviewMainThread = false
 
-    init(accessibility: Bool, screenRecording: Bool, calendar: Bool = false, reminders: Bool = false) {
+    var appManagementCheckedOnMainThread: Bool { lock.withLock { appMgmtMainThread } }
+    var folderPreviewCheckedOnMainThread: Bool { lock.withLock { folderPreviewMainThread } }
+
+    init(
+        accessibility: Bool,
+        screenRecording: Bool,
+        calendar: Bool = false,
+        reminders: Bool = false,
+        appManagement: Bool? = nil,
+        finderExtension: Bool = false,
+        folderPreview: Bool = false
+    ) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
         self.calendar = calendar
         self.reminders = reminders
+        self.appManagement = appManagement
+        self.finderExtension = finderExtension
+        self.folderPreview = folderPreview
     }
 
     var hasAccessibilityPermission: Bool { accessibility }
     var hasScreenRecordingPermission: Bool { screenRecording }
     var hasCalendarPermission: Bool { calendar }
     var hasRemindersPermission: Bool { reminders }
+    var hasFinderExtensionEnabled: Bool { finderExtension }
+
+    func checkAppManagementPermission() -> Bool? {
+        lock.withLock { appMgmtMainThread = appMgmtMainThread || Thread.isMainThread }
+        return appManagement
+    }
+
+    func checkFolderPreviewExtensionEnabled() -> Bool {
+        lock.withLock { folderPreviewMainThread = folderPreviewMainThread || Thread.isMainThread }
+        return folderPreview
+    }
 
     func hasNotificationPermission() async -> Bool { true }
 

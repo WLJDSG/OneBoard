@@ -2,7 +2,17 @@
 
 本文件记录 OneBoard 每个正式版本的变更内容；发版脚本会自动提取对应版本段落同步至 GitHub Release Notes。
 
-## [未发布]
+## [1.0.16] - 2026-12-10
+
+### 新增
+- 新增「应用卸载残留清理」模块（默认开启，可在「设置 → 文件与 Finder」管理）：双路监听 `/Applications`、`~/Applications` 与 `~/.Trash` 并预缓存已装应用元数据（无须废纸篓 TCC 权限即可触发），自动扫描 `~/Library`、`/Library`（支持管理员/触控 ID 一键授权移入废纸篓）、嵌套扩展容器、`com.apple.sharedfilelist` 最近文档、Darwin 临时缓存与 TCC 隐私权限，弹出浮窗支持单项勾选、`launchctl bootout` 停用启动项与 `tccutil` 重置权限
+
+### 修复
+- 修复「设备电量」小组件与状态面板不展示同局域网 Wi-Fi 已配对 iPhone / iPad 电量的问题：`MobileDeviceBatteryCollector` 升级为 `AMDeviceNotificationSubscribeWithOptions` 常驻 Wi-Fi + USB 设备发现监听并补充诊断日志，`Info.plist` 补齐本地网络与 `_apple-mobdev2._tcp` Bonjour 权限声明，同时为直连 iOS/iPadOS 设备增加 12 小时本地持久化缓存
+- 修复「应用卸载残留清理」在未勾选或已撤销权限时仍显示“重置 0 项权限”的问题（仅在存在对应操作时展示并支持回到应用后自动刷新 TCC 权限状态），修复「设置 → 授权」中 App 管理、Finder 扩展与文件夹预览仅显示“系统管理”而未读取真实授权/启用状态的问题，并精简「文件与 Finder → 应用卸载残留清理」开关文案
+
+### 优化
+- 优化桌面「设备电量」小组件与 Mac 状态面板的 AirPods 三端电量展示：小组件改用上仓下双耳的开口圆环仪表盘并按实际设备数自适应列数，状态面板拆分左耳/右耳/耳机仓独立进度条，同时过滤蓝牙采集负值异常并完善结构化快照与低电量通知明细
 
 ## [1.0.15] - 2026-12-10
 

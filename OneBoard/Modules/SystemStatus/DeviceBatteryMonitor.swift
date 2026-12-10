@@ -44,11 +44,19 @@ final class DeviceBatteryMonitor: ObservableObject {
     private var alertTracker = LowBatteryAlertTracker()
 
     private init() {
-        devices = Self.mergeDevices(MacLocalBatteryCollector.collect())
+        let cached = Self.loadCachedDirectDevices()
+        devices = Self.mergeDevices(MacLocalBatteryCollector.collect(), previous: cached)
     }
 
     func start() {
         guard pollingTask == nil else { return }
+        if UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.deviceBatteryUSBWiFiEnabled) as? Bool ?? true {
+            MobileDeviceBatteryCollector.startDiscovery {
+                Task { @MainActor in
+                    await DeviceBatteryMonitor.shared.refreshNow()
+                }
+            }
+        }
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshNow()
@@ -74,6 +82,14 @@ final class DeviceBatteryMonitor: ObservableObject {
         let threshold = rawThreshold > 0 ? rawThreshold : 20
         let shouldSyncICloud = defaults.bool(forKey: Constants.UserDefaultsKeys.iCloudSyncEnabled)
             && FolderAccessStore().hasRecord(.iCloud)
+
+        if usbWiFiEnabled {
+            MobileDeviceBatteryCollector.startDiscovery {
+                Task { @MainActor in
+                    await DeviceBatteryMonitor.shared.refreshNow()
+                }
+            }
+        }
 
         let currentDevices = devices
         let merged = await Task.detached(priority: .utility) { () -> [DeviceBatterySnapshot] in
@@ -103,6 +119,7 @@ final class DeviceBatteryMonitor: ObservableObject {
 
         devices = merged
         if NSClassFromString("XCTestCase") == nil {
+            Self.saveCachedDirectDevices(merged)
             WidgetSnapshotPublisher.shared.publishBattery(from: merged)
         }
 
@@ -112,17 +129,56 @@ final class DeviceBatteryMonitor: ObservableObject {
         }
     }
 
+    nonisolated static func loadCachedDirectDevices(
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) -> [DeviceBatterySnapshot] {
+        guard let data = defaults.data(forKey: Constants.UserDefaultsKeys.deviceBatteryCachedDevices) else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode([DeviceBatterySnapshot].self, from: data) else {
+            return []
+        }
+        return decoded.filter { snapshot in
+            switch snapshot.source {
+            case .usb, .wifi:
+                return now.timeIntervalSince(snapshot.updatedAt) <= 12 * 3600
+            case .bluetooth:
+                return now.timeIntervalSince(snapshot.updatedAt) <= 2 * 3600
+            case .localMac, .iCloud:
+                return false
+            }
+        }
+    }
+
+    nonisolated static func saveCachedDirectDevices(
+        _ snapshots: [DeviceBatterySnapshot],
+        defaults: UserDefaults = .standard
+    ) {
+        let directOnly = snapshots.filter {
+            $0.source == .usb || $0.source == .wifi || $0.source == .bluetooth
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(directOnly) {
+            defaults.set(data, forKey: Constants.UserDefaultsKeys.deviceBatteryCachedDevices)
+        }
+    }
+
     /// 按设备类型与归一化名称合并多个来源的快照，实时/直连来源优先于 iCloud 缓存；
-    /// 对短暂轮询缺失的直连设备保留上一次快照，避免 iPad 等 Wi-Fi 设备休眠/锁屏时卡片闪烁。
+    /// 对短暂轮询缺失的直连设备保留上一次快照，避免 iPad/iPhone 等 Wi-Fi 设备休眠/锁屏时卡片闪烁。
     /// 保留值会按 `updatedAt` 计算新鲜度并由界面降级标注，不能当作实时数据。
     nonisolated static func mergeDevices(
         _ snapshots: [DeviceBatterySnapshot],
         previous: [DeviceBatterySnapshot] = [],
         now: Date = Date()
     ) -> [DeviceBatterySnapshot] {
-        // 蓝牙/USB/Wi-Fi 设备在休眠或离开网络后会短暂消失；保留 2 小时供界面显示最后已知电量。
-        // iCloud 快照本身由快捷指令低频更新，保留 24 小时与 `isStale` 的阈值一致。
-        let directRetention: TimeInterval = 2 * 3600
+        // Wi-Fi/USB iOS 设备休眠锁屏期间保留 12 小时最后已知电量；蓝牙外设保留 2 小时；
+        // iCloud 快照由快捷指令低频更新，保留 24 小时与 `isStale` 的阈值一致。
+        let mobileDirectRetention: TimeInterval = 12 * 3600
+        let bluetoothRetention: TimeInterval = 2 * 3600
         let cloudRetention: TimeInterval = 24 * 3600
         var bestByKey: [String: DeviceBatterySnapshot] = [:]
         for snapshot in snapshots {
@@ -146,8 +202,10 @@ final class DeviceBatteryMonitor: ObservableObject {
                 continue
             case .iCloud:
                 retention = cloudRetention
-            case .usb, .wifi, .bluetooth:
-                retention = directRetention
+            case .usb, .wifi:
+                retention = mobileDirectRetention
+            case .bluetooth:
+                retention = bluetoothRetention
             }
             if now.timeIntervalSince(prev.updatedAt) <= retention {
                 bestByKey[key] = prev
@@ -171,7 +229,11 @@ final class DeviceBatteryMonitor: ObservableObject {
     private func sendLowBatteryNotification(for device: DeviceBatterySnapshot) {
         let content = UNMutableNotificationContent()
         content.title = L10n.tr("设备电量不足")
-        content.body = "\(device.name) \(device.level)%"
+        if let airPods = device.airPods, !airPods.summaryText.isEmpty {
+            content.body = "\(device.name) · \(airPods.summaryText)"
+        } else {
+            content.body = "\(device.name) \(device.level)%"
+        }
         content.sound = .default
         let safeID = ICloudDeviceBatteryCollector.safeDeviceFileName(device.id)
         let request = UNNotificationRequest(

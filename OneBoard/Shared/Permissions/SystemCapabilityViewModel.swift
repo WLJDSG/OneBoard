@@ -5,11 +5,22 @@ import LaunchAtLogin
 protocol SystemPermissionProviding {
     var hasAccessibilityPermission: Bool { get }
     var hasScreenRecordingPermission: Bool { get }
+    var hasFullDiskAccessPermission: Bool { get }
     var hasCalendarPermission: Bool { get }
     var hasRemindersPermission: Bool { get }
+    var hasFinderExtensionEnabled: Bool { get }
+    func checkAppManagementPermission() -> Bool?
+    func checkFolderPreviewExtensionEnabled() -> Bool
     func hasNotificationPermission() async -> Bool
     func showPermissionGuide(for kind: OneBoardPermissionKind)
     func resetAuthorization(for kind: OneBoardPermissionKind) throws
+}
+
+extension SystemPermissionProviding {
+    var hasFullDiskAccessPermission: Bool { false }
+    var hasFinderExtensionEnabled: Bool { false }
+    func checkAppManagementPermission() -> Bool? { nil }
+    func checkFolderPreviewExtensionEnabled() -> Bool { false }
 }
 
 protocol GatewayHelperStatusProviding: Sendable {
@@ -49,6 +60,10 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var screenRecordingGranted = false
+    @Published private(set) var fullDiskAccessGranted = false
+    @Published private(set) var appManagementGranted: Bool? = nil
+    @Published private(set) var finderExtensionEnabled = false
+    @Published private(set) var folderPreviewEnabled = false
     @Published private(set) var notificationGranted = false
     @Published private(set) var calendarGranted = false
     @Published private(set) var remindersGranted = false
@@ -85,18 +100,29 @@ final class SystemCapabilityViewModel: ObservableObject {
     func refresh() {
         accessibilityGranted = permissions.hasAccessibilityPermission
         screenRecordingGranted = permissions.hasScreenRecordingPermission
+        fullDiskAccessGranted = permissions.hasFullDiskAccessPermission
+        finderExtensionEnabled = permissions.hasFinderExtensionEnabled
         calendarGranted = permissions.hasCalendarPermission
         remindersGranted = permissions.hasRemindersPermission
         launchAtLoginEnabled = launchAtLogin.isEnabled
         PermissionManager.shared.syncStoredPermissionStates()
-        // Helper 探测会启动子进程，不能在单例初始化/SwiftUI 布局期间阻塞主线程。
+        // Helper、pluginkit 与 TCC 只读探测会启动子进程或读库，不能在主线程阻塞。
         Task { [permissions, gatewayHelper] in
-            let installed = await Task.detached(priority: .utility) {
+            async let installedTask = Task.detached(priority: .utility) {
                 gatewayHelper.isHelperInstalled()
             }.value
-            self.gatewayHelperInstalled = installed
+            async let appManagementTask = Task.detached(priority: .utility) {
+                permissions.checkAppManagementPermission()
+            }.value
+            async let folderPreviewTask = Task.detached(priority: .utility) {
+                permissions.checkFolderPreviewExtensionEnabled()
+            }.value
+            let (installed, appMgmt, folderPreview) = await (installedTask, appManagementTask, folderPreviewTask)
             let granted = await permissions.hasNotificationPermission()
             await MainActor.run {
+                self.gatewayHelperInstalled = installed
+                self.appManagementGranted = appMgmt
+                self.folderPreviewEnabled = folderPreview
                 self.notificationGranted = granted
                 UserDefaults.standard.set(granted, forKey: Constants.UserDefaultsKeys.notificationPermissionEnabled)
             }

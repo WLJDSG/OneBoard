@@ -28,7 +28,7 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                                         .lineSpacing(4)
                                     Divider().opacity(0.45)
                                     HStack {
-                                        Text("v1.1 发版倒数").font(.system(size: 11)).foregroundStyle(.secondary)
+                                        Text("发版倒数").font(.system(size: 11)).foregroundStyle(.secondary)
                                         Spacer()
                                         Text("5 天").font(.system(size: 12.5, weight: .bold)).foregroundStyle(SettingsPalette.accent)
                                     }
@@ -79,11 +79,12 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                                 metricBox("内存", "14.2 / 24G", .purple)
                                 metricBox("磁盘可用", "218 GB", .teal)
                             }
-                            HStack(spacing: 8) {
+                            HStack(spacing: 6) {
                                 batteryChip("MacBook", "82%", .blue)
                                 batteryChip("iPhone", "94%", .green)
-                                batteryChip("iPad", "19%", .orange)
-                                batteryChip("AirPods", "100%", .green)
+                                batteryChip("AirPods 左", "92%", .green)
+                                batteryChip("AirPods 右", "88%", .green)
+                                batteryChip("耳机仓", "76%", .teal)
                             }
                         }
                         .padding(14)
@@ -91,12 +92,12 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                     .frame(width: 380)
                 }
 
-                // 第二行：模块三（交互式桌面小组件）+ 模块一（录屏首尾裁剪、GIF 导出与按键回显）
+                // 第二行：交互式桌面小组件 + 录屏首尾裁剪、GIF 导出与按键回显
                 HStack(alignment: .top, spacing: 18) {
                     SettingsCard {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("模块三：今日待办 & 倒数日小组件")
+                                Text("今日待办 & 倒数日小组件")
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .lineLimit(1)
                                 Spacer()
@@ -110,10 +111,10 @@ struct ScheduleWidgetRecordingPrototypeView: View {
 
                             HStack(alignment: .top, spacing: 14) {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text("12月3日 周四").font(.system(size: 12.5, weight: .semibold))
-                                    Text("农历冬月十三").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                    Text("12月10日 周四").font(.system(size: 12.5, weight: .semibold))
+                                    Text("农历冬月初二").font(.system(size: 10.5)).foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("v1.1 发版倒数").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                        Text("发版倒数").font(.system(size: 10.5)).foregroundStyle(.secondary)
                                         Text("5 天").font(.system(size: 22, weight: .bold)).foregroundStyle(SettingsPalette.accent)
                                     }
                                     .padding(10)
@@ -155,12 +156,11 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                         .padding(16)
                     }
                     .frame(width: 420)
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块三 · 小组件")
 
                     SettingsCard {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("模块一：录屏首尾轻剪辑、GIF 导出与按键回显")
+                                Text("录屏首尾轻剪辑、GIF 导出与按键回显")
                                     .font(.system(size: 13.5, weight: .semibold))
                                 Spacer()
                                 Text("原生 ImageIO")
@@ -311,7 +311,6 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                         .padding(16)
                     }
                     .frame(maxWidth: .infinity)
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块一 · 录屏后处理")
                 }
 
                 // 第三行：1:1 补全「截图标注 / 像素取色 / 贴图」+「独立翻译窗口」原型
@@ -432,9 +431,7 @@ struct NetworkCaptureMockDiffPrototypeView: View {
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
                     SettingsBadgeIcon(symbol: "network", color: .cyan, size: 26)
-                    Text("网络抓包 · v1.1 规划").font(.system(size: 16, weight: .semibold))
-                    Text("本地 Mock 与请求 Diff 的形态预演，不在当前版本内。")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text("网络抓包 · 本地 Mock 与请求 Diff").font(.system(size: 16, weight: .semibold))
                     Spacer()
                 }
                 .padding(.horizontal, 22)
@@ -443,11 +440,9 @@ struct NetworkCaptureMockDiffPrototypeView: View {
                 HStack(alignment: .top, spacing: 16) {
                     localMockPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 独立本地 Mock")
 
                     requestDiffPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 任意请求 JSON Diff")
                 }
                 .padding(.horizontal, 22)
                 .padding(.bottom, 18)

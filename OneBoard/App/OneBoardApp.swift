@@ -425,13 +425,13 @@ struct SettingsView: View {
                 permissionRow(title: L10n.tr("通知"), icon: "bell.fill", iconColor: .red, description: "", isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
                 permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
                 permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
-                systemCapabilityRow(.fullDiskAccess, iconColor: .gray)
-                systemCapabilityRow(.appManagement, iconColor: .teal)
+                permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: "", isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
+                appManagementRow
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {
                 capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: L10n.tr("免密切换网关"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
-                systemCapabilityRow(.finderExtension, iconColor: .blue)
+                finderExtensionRow
                 FolderPreviewAuthorizationRow()
                 if let error = systemCapabilities.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.red)
@@ -440,18 +440,41 @@ struct SettingsView: View {
         }
     }
 
-    private func systemCapabilityRow(_ capability: OneBoardSystemManagedCapability, iconColor: Color? = nil) -> some View {
-        systemCapabilityRow(capability, iconColor: iconColor) { EmptyView() }
+    private var appManagementRow: some View {
+        let capability = OneBoardSystemManagedCapability.appManagement
+        let granted = systemCapabilities.appManagementGranted
+        let status = granted == true ? "已授权" : (granted == false ? "未授权" : "系统管理")
+        let needsAction = granted == false
+        return AuthorizationRow(
+            title: capability.title,
+            icon: capability.icon,
+            iconColor: .teal,
+            detail: capability.detail,
+            status: status,
+            connected: granted == true
+        ) {
+            Button(L10n.tr(needsAction ? "开启" : "管理")) {
+                PermissionManager.shared.openSystemCapability(capability)
+            }
+            .buttonStyle(SettingsActionStyle(prominent: needsAction))
+        }
     }
 
-    private func systemCapabilityRow<Accessories: View>(
-        _ capability: OneBoardSystemManagedCapability,
-        iconColor: Color? = nil,
-        @ViewBuilder accessories: () -> Accessories
-    ) -> some View {
-        AuthorizationRow(title: capability.title, icon: capability.icon, iconColor: iconColor, detail: capability.detail, status: "系统管理") {
-            Button(L10n.tr("管理")) { PermissionManager.shared.openSystemCapability(capability) }
-            accessories()
+    private var finderExtensionRow: some View {
+        let capability = OneBoardSystemManagedCapability.finderExtension
+        let enabled = systemCapabilities.finderExtensionEnabled
+        return AuthorizationRow(
+            title: capability.title,
+            icon: capability.icon,
+            iconColor: .blue,
+            detail: capability.detail,
+            status: enabled ? "已启用" : "未启用",
+            connected: enabled
+        ) {
+            Button(L10n.tr(enabled ? "管理" : "开启")) {
+                PermissionManager.shared.openSystemCapability(capability)
+            }
+            .buttonStyle(SettingsActionStyle(prominent: !enabled))
         }
     }
 

@@ -74,6 +74,10 @@ struct AirPodsBatteryBreakdown: Codable, Equatable, Sendable {
     let right: Int?
     let caseLevel: Int?
 
+    var hasAnyValue: Bool {
+        left != nil || right != nil || caseLevel != nil
+    }
+
     var summaryText: String {
         var parts: [String] = []
         if let left { parts.append("L \(left)%") }

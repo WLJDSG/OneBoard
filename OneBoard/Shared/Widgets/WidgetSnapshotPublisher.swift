@@ -48,7 +48,10 @@ final class WidgetSnapshotPublisher {
                 percent: device.level,
                 isCharging: device.isCharging,
                 detailText: device.airPods?.summaryText ?? (device.source == .localMac ? nil : device.freshnessLabel()),
-                sourceLabel: device.freshnessLabel()
+                sourceLabel: device.freshnessLabel(),
+                airPods: device.airPods.map {
+                    WidgetAirPodsBattery(left: $0.left, right: $0.right, caseLevel: $0.caseLevel)
+                }
             )
         }
         let snapshot = WidgetBatterySnapshot(

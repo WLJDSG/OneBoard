@@ -2,6 +2,7 @@ import AppKit
 import EventKit
 import FinderSync
 import ScreenCaptureKit
+import SQLite3
 import SwiftUI
 import UserNotifications
 
@@ -107,8 +108,88 @@ final class PermissionManager {
 
     var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
     var hasScreenRecordingPermission: Bool { CGPreflightScreenCaptureAccess() }
+    /// 通过只读探测 `TCC.db` 检测当前签名进程是否真正生效完全磁盘访问权限（不会触发系统弹窗）。
+    var hasFullDiskAccessPermission: Bool {
+        let candidates = [
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+        ]
+        for path in candidates {
+            let fd = open(path, O_RDONLY | O_NONBLOCK)
+            if fd >= 0 {
+                close(fd)
+                return true
+            }
+        }
+        return false
+    }
     var hasCalendarPermission: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
     var hasRemindersPermission: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+    var hasFinderExtensionEnabled: Bool { FIFinderSyncController.isExtensionEnabled }
+
+    /// 只读查询 `TCC.db` 判断当前应用是否已获得「App 管理」权限；若数据库不可读返回 `nil`。
+    func checkAppManagementPermission() -> Bool? {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        let candidates = [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
+        ]
+        var anyReadable = false
+        for path in candidates {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if let db { sqlite3_close(db) }
+                continue
+            }
+            defer { sqlite3_close(db) }
+
+            let sql = "SELECT auth_value FROM access WHERE service = 'kTCCServiceSystemPolicyAppBundles' AND client = ?"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+            defer { sqlite3_finalize(stmt) }
+            anyReadable = true
+
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            bundleID.withCString { cStr in
+                _ = sqlite3_bind_text(stmt, 1, cStr, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if sqlite3_column_int(stmt, 0) == 2 {
+                    return true
+                }
+            }
+        }
+        return anyReadable ? false : nil
+    }
+
+    /// 通过 `pluginkit` 查询文件夹预览扩展是否已在系统启用（需在后台线程调用）。
+    func checkFolderPreviewExtensionEnabled() -> Bool {
+        let mainID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        let extensionID = "\(mainID).folder-preview"
+        let result = ProcessRunner.run(
+            executablePath: "/usr/bin/pluginkit",
+            arguments: ["-m", "-i", extensionID],
+            timeout: 2
+        )
+        guard result.exitCode == 0,
+              let output = String(data: result.stdoutData, encoding: .utf8) else {
+            return false
+        }
+        return Self.parsePluginkitEnabled(output: output, bundleIdentifier: extensionID)
+    }
+
+    static func parsePluginkitEnabled(output: String, bundleIdentifier: String) -> Bool {
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            guard line.contains(bundleIdentifier) else { continue }
+            let trimmed = line.drop(while: \.isWhitespace)
+            guard let first = trimmed.first else { continue }
+            return first != "-" && first != "!"
+        }
+        return false
+    }
     var isCalendarAuthorizationNotDetermined: Bool { EKEventStore.authorizationStatus(for: .event) == .notDetermined }
     var isRemindersAuthorizationNotDetermined: Bool { EKEventStore.authorizationStatus(for: .reminder) == .notDetermined }
 
@@ -442,19 +523,21 @@ enum OneBoardPermissionKind: Equatable {
 
 @MainActor
 private enum PermissionGuideWindowAnchor {
-    static func origin(for panelSize: CGSize) -> NSPoint {
-        if let settingsFrame = systemSettingsWindowFrame() {
-            let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsFrame) })
-                ?? NSScreen.main
-                ?? NSScreen.screens.first
-            let visible = screen?.visibleFrame ?? settingsFrame
-            let desiredX = settingsFrame.maxX - panelSize.width - 20
-            let desiredY = settingsFrame.minY + 18
-            let clampedX = min(max(desiredX, visible.minX + 16), visible.maxX - panelSize.width - 16)
-            let clampedY = min(max(desiredY, visible.minY + 16), visible.maxY - panelSize.height - 16)
-            return NSPoint(x: clampedX, y: clampedY)
-        }
+    /// 优先返回贴靠「系统设置」窗口右下角内部（14pt 内边距）的坐标；若窗口尚未出现返回 nil。
+    static func settingsWindowOrigin(for panelSize: CGSize) -> NSPoint? {
+        guard let settingsFrame = systemSettingsWindowFrame() else { return nil }
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsFrame) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? settingsFrame
+        let desiredX = settingsFrame.maxX - panelSize.width - 14
+        let desiredY = settingsFrame.minY + 14
+        let clampedX = min(max(desiredX, visible.minX + 12), visible.maxX - panelSize.width - 12)
+        let clampedY = min(max(desiredY, visible.minY + 12), visible.maxY - panelSize.height - 12)
+        return NSPoint(x: clampedX, y: clampedY)
+    }
 
+    static func fallbackScreenOrigin(for panelSize: CGSize) -> NSPoint {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         return NSPoint(
@@ -463,30 +546,43 @@ private enum PermissionGuideWindowAnchor {
         )
     }
 
+    static func origin(for panelSize: CGSize) -> NSPoint {
+        settingsWindowOrigin(for: panelSize) ?? fallbackScreenOrigin(for: panelSize)
+    }
+
     private static func systemSettingsWindowFrame() -> NSRect? {
-        guard let settingsApp = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "com.apple.systempreferences"
-        ).first else {
-            return nil
-        }
-        let targetPID = settingsApp.processIdentifier
+        let targetPIDs = Set(
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
+                .map(\.processIdentifier)
+        )
         guard let windowList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [[String: Any]] else {
             return nil
         }
-        let primaryHeight = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
+
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height
+            ?? NSScreen.main?.frame.height
+            ?? 900
 
         var bestFrame: NSRect?
         var bestArea: CGFloat = 0
 
         for info in windowList {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == targetPID else { continue }
-            if let layer = info[kCGWindowLayer as String] as? Int, layer != 0 { continue }
+            let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            let ownerName = info[kCGWindowOwnerName as String] as? String
+            let matchesPID = pid.map { targetPIDs.contains($0) } ?? false
+            let matchesName = ownerName == "System Settings" || ownerName == "系统设置" || ownerName == "System Preferences"
+            guard matchesPID || matchesName else { continue }
+
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            guard layer == 0 else { continue }
             guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                   let cgRect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
                   cgRect.width >= 380, cgRect.height >= 260 else { continue }
+
             let area = cgRect.width * cgRect.height
             if area > bestArea {
                 bestArea = area
@@ -506,6 +602,7 @@ final class PermissionGuideWindowManager {
 
     private var panel: NSPanel?
     private var timer: Timer?
+    private var anchorTimer: Timer?
     private var currentKind: OneBoardPermissionKind?
     private var isRevoke: Bool = false
     private var generation = UUID()
@@ -576,24 +673,46 @@ final class PermissionGuideWindowManager {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.contentView = view
-        panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
-        panel.orderFrontRegardless()
 
         self.panel?.close()
         self.panel = panel
 
-        // 系统设置窗口可能稍晚出现，短暂延迟后再贴靠一次系统设置右下角。
-        let expectedGeneration = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak panel] in
-            guard let self, let panel, self.generation == expectedGeneration, self.panel === panel else { return }
-            panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
+        let showStart = Date()
+        if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
+            panel.setFrameOrigin(anchored)
+            panel.orderFrontRegardless()
         }
+
+        // 持续追踪「系统设置」窗口位置：冷启动出现后立即贴靠其右下角，拖动/缩放时同步跟随。
+        anchorTimer?.invalidate()
+        let expectedGeneration = generation
+        let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
+            Task { @MainActor in
+                guard let self, let panel, self.generation == expectedGeneration, self.panel === panel else { return }
+                if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
+                    if panel.frame.origin != anchored {
+                        panel.setFrameOrigin(anchored)
+                    }
+                    if !panel.isVisible {
+                        panel.orderFrontRegardless()
+                    }
+                } else if !panel.isVisible, Date().timeIntervalSince(showStart) >= 1.5 {
+                    panel.setFrameOrigin(PermissionGuideWindowAnchor.fallbackScreenOrigin(for: size))
+                    panel.orderFrontRegardless()
+                }
+            }
+        }
+        tracker.tolerance = 0.05
+        RunLoop.main.add(tracker, forMode: .common)
+        anchorTimer = tracker
     }
 
     func hide() {
         generation = UUID()
         timer?.invalidate()
         timer = nil
+        anchorTimer?.invalidate()
+        anchorTimer = nil
         panel?.close()
         panel = nil
         currentKind = nil
@@ -665,6 +784,7 @@ final class PermissionGuideWindowManager {
 final class AppDragHelperPanel {
     static let shared = AppDragHelperPanel()
     private var panel: NSPanel?
+    private var anchorTimer: Timer?
     private var generation = UUID()
     private init() {}
 
@@ -688,18 +808,40 @@ final class AppDragHelperPanel {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.contentView = view
-        panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
-        panel.orderFrontRegardless()
         self.panel = panel
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak panel] in
-            guard let self, let panel, self.generation == currentGeneration, self.panel === panel else { return }
-            panel.setFrameOrigin(PermissionGuideWindowAnchor.origin(for: size))
+        let showStart = Date()
+        if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
+            panel.setFrameOrigin(anchored)
+            panel.orderFrontRegardless()
         }
+
+        // 持续追踪「系统设置」窗口右下角，兼容系统设置冷启动延迟以及拖动/缩放窗口。
+        let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
+            Task { @MainActor in
+                guard let self, let panel, self.generation == currentGeneration, self.panel === panel else { return }
+                if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
+                    if panel.frame.origin != anchored {
+                        panel.setFrameOrigin(anchored)
+                    }
+                    if !panel.isVisible {
+                        panel.orderFrontRegardless()
+                    }
+                } else if !panel.isVisible, Date().timeIntervalSince(showStart) >= 1.5 {
+                    panel.setFrameOrigin(PermissionGuideWindowAnchor.fallbackScreenOrigin(for: size))
+                    panel.orderFrontRegardless()
+                }
+            }
+        }
+        tracker.tolerance = 0.05
+        RunLoop.main.add(tracker, forMode: .common)
+        anchorTimer = tracker
     }
 
     func hide() {
         generation = UUID()
+        anchorTimer?.invalidate()
+        anchorTimer = nil
         panel?.close()
         panel = nil
     }

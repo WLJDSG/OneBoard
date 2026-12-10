@@ -196,43 +196,90 @@ struct MacStatusView: View {
         let stale = device.isStale()
         let barColor: Color = device.isCharging ? .green : (device.level <= 20 ? .orange : FeaturePalette.accent)
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: device.kind.symbolName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(stale ? Color.secondary : barColor)
-                Text(device.name)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if device.isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 10, weight: .black))
-                        .foregroundStyle(.green)
-                        .help(L10n.tr("正在充电"))
-                        .accessibilityLabel(L10n.tr("正在充电"))
+            if let airPods = device.airPods, airPods.hasAnyValue {
+                HStack(spacing: 4) {
+                    Image(systemName: device.kind.symbolName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(stale ? Color.secondary : FeaturePalette.accent)
+                    Text(device.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if stale {
+                        Text(device.freshnessLabel())
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                Text("\(device.level)%")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(stale ? Color.secondary : (device.level <= 20 && !device.isCharging ? Color.orange : Color.primary))
-            }
-            coloredProgress(Double(device.level) / 100.0, color: stale ? Color.secondary.opacity(0.45) : barColor)
-            if let airPods = device.airPods, !airPods.summaryText.isEmpty {
-                Text(airPods.summaryText)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else if device.source == .iCloud || device.source == .usb || device.source == .wifi {
-                Text(device.freshnessLabel())
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    airPodsMiniColumn(label: "L", level: airPods.left, stale: stale)
+                    airPodsMiniColumn(label: "R", level: airPods.right, stale: stale)
+                    airPodsMiniColumn(label: "仓", level: airPods.caseLevel, stale: stale)
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: device.kind.symbolName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(stale ? Color.secondary : barColor)
+                    Text(device.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if device.isCharging {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundStyle(.green)
+                            .help(L10n.tr("正在充电"))
+                            .accessibilityLabel(L10n.tr("正在充电"))
+                    }
+                    Text("\(device.level)%")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(stale ? Color.secondary : (device.level <= 20 && !device.isCharging ? Color.orange : Color.primary))
+                }
+                coloredProgress(Double(device.level) / 100.0, color: stale ? Color.secondary.opacity(0.45) : barColor)
+                if device.source == .iCloud || device.source == .usb || device.source == .wifi {
+                    Text(device.freshnessLabel())
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .opacity(stale ? 0.55 : 1)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func airPodsMiniColumn(label: String, level: Int?, stale: Bool) -> some View {
+        let clamped = level.map { max(0, min(100, $0)) }
+        let tint: Color = {
+            guard let clamped else { return Color.secondary.opacity(0.3) }
+            if stale { return Color.secondary.opacity(0.45) }
+            if clamped <= 20 { return .orange }
+            if clamped >= 98 { return .green }
+            return FeaturePalette.accent
+        }()
+        return VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 2) {
+                Text(label)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(clamped == nil ? Color.secondary.opacity(0.55) : Color.secondary)
+                Spacer(minLength: 1)
+                Text(clamped.map { "\($0)%" } ?? "--")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        clamped == nil ? Color.secondary.opacity(0.55) :
+                        (stale ? Color.secondary : (clamped! <= 20 ? Color.orange : Color.primary))
+                    )
+                    .lineLimit(1)
+            }
+            coloredProgress(clamped.map { Double($0) / 100.0 } ?? 0, color: tint)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var sortedNetworkApps: [AppNetworkUsage] {

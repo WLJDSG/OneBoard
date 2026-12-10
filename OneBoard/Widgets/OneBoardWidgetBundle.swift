@@ -42,7 +42,16 @@ struct DeviceBatteryProvider: TimelineProvider {
                 WidgetBatteryDevice(id: "mac", name: "MacBook", kindRaw: "mac", percent: 82, isCharging: false, detailText: nil, sourceLabel: "实时"),
                 WidgetBatteryDevice(id: "iphone", name: "iPhone", kindRaw: "iphone", percent: 94, isCharging: true, detailText: "Wi-Fi", sourceLabel: "Wi-Fi"),
                 WidgetBatteryDevice(id: "ipad", name: "iPad Pro", kindRaw: "ipad", percent: 19, isCharging: false, detailText: "USB", sourceLabel: "USB"),
-                WidgetBatteryDevice(id: "airpods", name: "AirPods Pro", kindRaw: "airpods", percent: 100, isCharging: false, detailText: "L 100% · R 100% · 盒 100%", sourceLabel: "实时"),
+                WidgetBatteryDevice(
+                    id: "airpods",
+                    name: "AirPods Pro",
+                    kindRaw: "airpods",
+                    percent: 68,
+                    isCharging: false,
+                    detailText: "L 68% · R 100% · 盒 98%",
+                    sourceLabel: "实时",
+                    airPods: WidgetAirPodsBattery(left: 68, right: 100, caseLevel: 98)
+                ),
             ],
             uptimeText: "3 天 12 小时",
             updatedAt: Date()
@@ -76,8 +85,13 @@ private struct DeviceBatteryWidgetView: View {
         }
     }
 
+    private var visibleDevices: [WidgetBatteryDevice] {
+        Array(entry.snapshot.devices.prefix(maxCount))
+    }
+
     private var columns: [GridItem] {
-        let count = family == .systemSmall ? 2 : 4
+        let maxCols = family == .systemSmall ? 2 : 4
+        let count = max(1, min(visibleDevices.count, maxCols))
         return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
     }
 
@@ -97,7 +111,7 @@ private struct DeviceBatteryWidgetView: View {
                 }
             }
 
-            if entry.snapshot.devices.isEmpty {
+            if visibleDevices.isEmpty {
                 Spacer()
                 Text("打开 OneBoard 同步设备电量")
                     .font(.system(size: 11.5))
@@ -107,8 +121,12 @@ private struct DeviceBatteryWidgetView: View {
             } else {
                 Spacer(minLength: 0)
                 LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(entry.snapshot.devices.prefix(maxCount)) { device in
-                        batteryRingItem(device)
+                    ForEach(visibleDevices) { device in
+                        if let pods = device.resolvedAirPods {
+                            airPodsBreakdownItem(device, pods: pods)
+                        } else {
+                            batteryRingItem(device)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -164,6 +182,112 @@ private struct DeviceBatteryWidgetView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// AirPods 采用紧凑三角「开口圆环仪表盘」布局（上仓、左下左耳、右下右耳）：
+    /// 电量数字直接嵌入各自 270° 开口圆环底部缺口中，无外部悬浮文字，视觉简洁且与 MacBook/iPhone 高度和底部基线完全对齐。
+    private func airPodsBreakdownItem(_ device: WidgetBatteryDevice, pods: WidgetAirPodsBattery) -> some View {
+        let isSmall = family == .systemSmall
+        let gaugeSize: CGFloat = isSmall ? 26 : 30
+        let hSpacing: CGFloat = isSmall ? 4 : 6
+        let vSpacing: CGFloat = isSmall ? 2 : 3
+        // 对齐标准设备列的「圆环 + 主百分比」总高度（48 + 4 + 16 = 68pt；小号为 66pt）
+        let visualBlockHeight: CGFloat = isSmall ? 66 : 68
+
+        return VStack(spacing: 4) {
+            VStack(spacing: vSpacing) {
+                airPodsGaugeRing(
+                    symbolName: "airpodspro.chargingcase.wireless.fill",
+                    symbolSize: isSmall ? 9.5 : 10.5,
+                    level: pods.caseLevel,
+                    size: gaugeSize
+                )
+
+                HStack(spacing: hSpacing) {
+                    airPodsGaugeRing(
+                        symbolName: "airpodpro.left",
+                        symbolSize: isSmall ? 10 : 11.5,
+                        level: pods.left,
+                        size: gaugeSize
+                    )
+                    airPodsGaugeRing(
+                        symbolName: "airpodpro.right",
+                        symbolSize: isSmall ? 10 : 11.5,
+                        level: pods.right,
+                        size: gaugeSize
+                    )
+                }
+            }
+            .frame(height: visualBlockHeight, alignment: .center)
+
+            VStack(spacing: 1) {
+                Text(compactDeviceName(device.name))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if !device.sourceLabel.isEmpty {
+                    Text(device.sourceLabel)
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func airPodsGaugeRing(
+        symbolName: String,
+        symbolSize: CGFloat,
+        level: Int?,
+        size: CGFloat
+    ) -> some View {
+        let clamped = level.map { max(0, min(100, $0)) }
+        let tint: Color = {
+            guard let clamped else { return Color.primary.opacity(0.14) }
+            if clamped <= 20 { return .orange }
+            if clamped >= 98 { return .green }
+            return .blue
+        }()
+        let lineWidth: CGFloat = family == .systemSmall ? 2.5 : 2.8
+        let arcSpan: CGFloat = 0.72
+        let startDegrees: Double = 140.4
+
+        return ZStack {
+            Circle()
+                .trim(from: 0, to: arcSpan)
+                .stroke(Color.primary.opacity(0.10), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(startDegrees))
+
+            if let clamped, clamped > 0 {
+                Circle()
+                    .trim(from: 0, to: arcSpan * CGFloat(clamped) / 100.0)
+                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(startDegrees))
+            }
+
+            Image(systemName: symbolName)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: symbolSize, weight: .medium))
+                .foregroundStyle(clamped == nil ? Color.secondary.opacity(0.45) : Color.primary)
+                .offset(y: -1.5)
+
+            VStack {
+                Spacer(minLength: 0)
+                Text(clamped.map { "\($0)" } ?? "--")
+                    .font(.system(size: family == .systemSmall ? 7 : 8, weight: .bold).monospacedDigit())
+                    .foregroundStyle(
+                        clamped == nil ? Color.secondary.opacity(0.55) :
+                        (clamped! <= 20 ? Color.orange : Color.primary)
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .offset(y: 1.5)
+        }
+        .frame(width: size, height: size)
+    }
+
     private func compactDeviceName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("MacBook") { return "MacBook" }
@@ -174,18 +298,6 @@ private struct DeviceBatteryWidgetView: View {
     private func compactDetailText(_ device: WidgetBatteryDevice) -> String? {
         if device.isCharging {
             return "充电中"
-        }
-        if device.kindRaw == "airpods", let detail = device.detailText, detail.contains("L ") {
-            // "L 100% · R 100% · 盒 100%" -> "L·R 100%" 或精简展示
-            let parts = detail.components(separatedBy: " · ")
-            if parts.count >= 2 {
-                let left = parts[0].replacingOccurrences(of: " ", with: "")
-                let right = parts[1].replacingOccurrences(of: " ", with: "")
-                if left.dropFirst() == right.dropFirst() {
-                    return "L·R \(left.dropFirst())"
-                }
-                return "\(left) \(right)"
-            }
         }
         if let detail = device.detailText, !detail.isEmpty {
             return detail

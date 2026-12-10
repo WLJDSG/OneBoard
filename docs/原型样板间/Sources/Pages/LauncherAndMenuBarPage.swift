@@ -30,7 +30,6 @@ struct LauncherAndMenuBarPrototypeView: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "模块七")
                     }
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -81,7 +80,6 @@ struct LauncherAndMenuBarPrototypeView: View {
                         paletteResultsView
                     }
                 }
-                .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · sh 终端速查 & AI 风险解释")
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {

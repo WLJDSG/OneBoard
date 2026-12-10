@@ -1,10 +1,6 @@
 import AppKit
+import OneBoardCore
 import SwiftUI
-
-enum L10n {
-    static let language = "zh-Hans"
-    static func tr(_ value: String) -> String { value }
-}
 
 struct SettingsTab {
     var title: String
@@ -16,14 +12,26 @@ struct SettingsTab {
 @MainActor
 struct OneBoardPrototypeApp {
     static func main() {
+        let args = CommandLine.arguments
+        if args.contains("--list") {
+            print("Surfaces:")
+            for s in PrototypeSurface.allCases {
+                print("  \(s.rawValue)\t\(s.shortTitle)")
+            }
+            print("Settings Tabs:")
+            for t in ProtoSettingsTab.allCases where t != .iCloud {
+                print("  \(t.rawValue)\t\(t.title)")
+            }
+            exit(0)
+        }
+
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let state = PrototypeState()
-        let args = CommandLine.arguments
 
         state.darkMode = args.contains("--dark")
-        if args.contains("--no-highlight") {
-            state.highlightNewFeatures = false
+        if args.contains("--highlight-iterating") {
+            state.highlightIteratingOnly = true
         }
         if let idx = args.firstIndex(of: "--surface"), args.count > idx + 1,
            let parsed = PrototypeSurface(rawValue: args[idx + 1]) {
@@ -33,12 +41,16 @@ struct OneBoardPrototypeApp {
            let tab = ProtoSettingsTab(rawValue: args[idx + 1]) {
             state.selectedSettingsTab = tab
         }
+        if let idx = args.firstIndex(of: "--kb-tab"), args.count > idx + 1 {
+            state.kbActiveTab = args[idx + 1]
+        }
         if let idx = args.firstIndex(of: "--tool"), args.count > idx + 1 {
             let key = args[idx + 1]
             let english: [String: ProtoTextTool] = [
                 "polish": .polish, "summarize": .summarize, "explainError": .explainError,
                 "jwt": .jwt, "json": .json, "timestamp": .timestamp, "crypto": .crypto,
                 "diff": .diff, "regex": .regex, "cron": .cron, "uuidUlid": .uuidUlid,
+                "sanitizeAndTable": .sanitizeAndTable,
                 "qrGen": .qrGen, "qrScan": .qrScan, "ip": .ip,
             ]
             if let tool = english[key] ?? ProtoTextTool.allCases.first(where: { $0.rawValue == key }) {
@@ -64,7 +76,7 @@ struct OneBoardPrototypeApp {
             backing: .buffered,
             defer: false
         )
-        window.title = "OneBoard · 全模块高保真原型样板间"
+        window.title = "OneBoard v\(state.appVersion) · 全模块高保真原型样板间"
         window.contentView = hosting
         window.setContentSize(NSSize(width: width, height: height))
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)

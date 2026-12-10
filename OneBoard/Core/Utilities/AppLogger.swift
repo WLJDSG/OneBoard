@@ -19,5 +19,6 @@ public enum AppLogger {
     public static let screenRecording = Logger(subsystem: subsystem, category: "ScreenRecording")
     public static let todo = Logger(subsystem: subsystem, category: "Todo")
     public static let systemStatus = Logger(subsystem: subsystem, category: "SystemStatus")
+    public static let appUninstaller = Logger(subsystem: subsystem, category: "AppUninstaller")
     public static let shared = Logger(subsystem: subsystem, category: "Shared")
 }

@@ -32,14 +32,6 @@ struct TextToolsWorkbenchPrototypeView: View {
                 Text(state.selectedTextTool.rawValue)
                     .font(.system(size: 20, weight: .semibold))
             }
-            if state.selectedTextTool.isNewModule {
-                Text("模块六 · 新增")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
-            }
             Spacer()
             if state.toolsLayout == "C" { toolMenu }
             if state.selectedTextTool == .qrScan {
@@ -906,7 +898,7 @@ struct TextToolsWorkbenchPrototypeView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Vision 条码识别结果").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 HStack {
-                    Text("oneboard://release/1.1.0")
+                    Text("oneboard://release/\(state.appVersion)")
                         .font(.system(size: 13, design: .monospaced))
                     Spacer()
                     Button("打开链接") {}

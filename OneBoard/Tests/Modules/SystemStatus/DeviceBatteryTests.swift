@@ -41,6 +41,8 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertEqual(airPods.level, 90)
         XCTAssertEqual(airPods.airPods, AirPodsBatteryBreakdown(left: 100, right: 90, caseLevel: 48))
         XCTAssertEqual(airPods.airPods?.summaryText, "L 100% · R 90% · 盒 48%")
+        XCTAssertNil(BluetoothBatteryCollector.parsePercent(-1))
+        XCTAssertNil(BluetoothBatteryCollector.parsePercent("-1%"))
     }
 
     func testICloudPayloadParsesBothCanonicalAndSimplifiedShortcutJSON() {
@@ -272,5 +274,24 @@ final class DeviceBatteryTests: XCTestCase {
             fileName: "MacBook Air.json"
         )
         XCTAssertEqual(decodedHeartbeat?.updatedAt.timeIntervalSince1970 ?? 0, t0.addingTimeInterval(700).timeIntervalSince1970, accuracy: 1)
+    }
+
+    func testCachedDirectDevicesPersistWiFiAndExpireBeyondRetention() throws {
+        let suiteName = "OneBoard.DeviceBatteryCache.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshots = [
+            DeviceBatterySnapshot(id: "local-mac", name: "MacBook Pro", kind: .mac, level: 95, source: .localMac, updatedAt: now),
+            DeviceBatterySnapshot(id: "wifi-iphone", name: "iPhone", kind: .iphone, level: 74, source: .wifi, updatedAt: now.addingTimeInterval(-6 * 3600)),
+            DeviceBatterySnapshot(id: "wifi-ipad-expired", name: "iPad Old", kind: .ipad, level: 40, source: .wifi, updatedAt: now.addingTimeInterval(-13 * 3600)),
+            DeviceBatterySnapshot(id: "bt-airpods", name: "AirPods", kind: .airpods, level: 88, source: .bluetooth, updatedAt: now.addingTimeInterval(-30 * 60)),
+            DeviceBatterySnapshot(id: "bt-expired", name: "Magic Trackpad", kind: .accessory, level: 50, source: .bluetooth, updatedAt: now.addingTimeInterval(-3 * 3600)),
+        ]
+
+        DeviceBatteryMonitor.saveCachedDirectDevices(snapshots, defaults: defaults)
+        let loaded = DeviceBatteryMonitor.loadCachedDirectDevices(defaults: defaults, now: now)
+        XCTAssertEqual(loaded.map(\.name), ["iPhone", "AirPods"])
     }
 }

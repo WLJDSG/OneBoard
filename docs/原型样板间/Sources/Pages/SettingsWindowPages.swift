@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 1:1 还原 OneBoardApp.swift 的完整设置窗口（4 大分组 15 个真实 Tab + 模块七完整嵌入）
+/// 1:1 还原 OneBoardApp.swift 的完整设置窗口（4 大分组 16 个真实 Tab，已上线基线）
 struct SettingsWindowPrototypeView: View {
     @ObservedObject var state: PrototypeState
     @Namespace private var sidebarNamespace
@@ -15,7 +15,7 @@ struct SettingsWindowPrototypeView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         navigationGroup("日常工具", tabs: [.history, .translation, .schedule, .files])
                         navigationGroup("系统增强", tabs: [.launcher, .mouseScrolling, .macStatus, .gateway])
-                        navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts])
+                        navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts, .intelligence])
                         navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .storage, .about])
                     }
                 }
@@ -71,7 +71,13 @@ struct SettingsWindowPrototypeView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 5)
             ForEach(tabs) { tab in
-                SettingsNavigationItem(tab: tab.settingsTab, selected: tab == state.selectedSettingsTab, namespace: sidebarNamespace) {
+                WorkspaceNavigationItem(
+                    title: tab.title,
+                    icon: tab.systemImage,
+                    iconColor: tab.iconColor,
+                    selected: tab == state.selectedSettingsTab,
+                    namespace: sidebarNamespace
+                ) {
                     state.selectedSettingsTab = tab
                 }
             }
@@ -209,9 +215,8 @@ struct SettingsWindowPrototypeView: View {
                     LabeledContent("刘海文件暂存区") { Text("悬停 0.5 秒或文件拖拽自动展开") }
                     LabeledContent("多格式快压与媒体提取") {
                         Text("图片 / 视频 / 音频 / PDF / GIF / 高压缩归档 · 零外部依赖")
-                            .foregroundStyle(SettingsPalette.accent)
+                            .foregroundStyle(.secondary)
                     }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 多格式快压")
                     LabeledContent("Finder 右键扩展") { Text("新建文件（Markdown / TXT / Word / Excel / 自定义后缀）· 打开终端") }
                 } header: { Text("文件暂存与 Finder") }
             }
@@ -232,9 +237,8 @@ struct SettingsWindowPrototypeView: View {
                         }
                         LabeledContent("终端命令速查（sh / cmd）") {
                             Text("本地模板 + AI 生成与静态高危拦截")
-                                .foregroundStyle(SettingsPalette.accent)
+                                .foregroundStyle(.secondary)
                         }
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · sh 终端速查")
                     }
                 } header: { Text("快捷搜索") }
 
@@ -380,6 +384,41 @@ struct SettingsWindowPrototypeView: View {
                     LabeledContent("WorkBuddy") { Text("固定积分 100 · 今日已自动签到 +100") }
                 } header: { Text("官方账号与 API 供应商") }
             }
+        case .intelligence:
+            SettingsForm {
+                Section {
+                    Toggle("开启回想与本地知识库", isOn: $state.kbRecordingEnabled)
+                    SettingsDropdownPicker(
+                        title: "推理方式",
+                        selection: $state.kbEngineMode,
+                        options: ["仅在本机（MLX）", "自动混合", "云端 AI"].map { SettingsPickerOption($0, $0) }
+                    )
+                    SettingsDropdownPicker(
+                        title: "语义嵌入模型",
+                        selection: $state.kbEmbeddingModel,
+                        options: ["bge-small-zh-v1.5（已就绪）", "bge-base-zh-v1.5", "bge-small-en-v1.5"].map { SettingsPickerOption($0, $0) }
+                    )
+                    SettingsDropdownPicker(
+                        title: "推理生成模型",
+                        selection: $state.kbGenerationModel,
+                        options: ["Qwen2.5-3B-4bit（推荐 · 已就绪）", "Qwen2.5-1.5B-4bit", "Qwen2.5-0.5B-4bit"].map { SettingsPickerOption($0, $0) }
+                    )
+                } header: { Text("本地模型与状态") }
+
+                Section {
+                    SettingsDropdownPicker(
+                        title: "全盘文件索引范围",
+                        selection: $state.kbFileScopeMode,
+                        options: ["整个主目录（~）", "桌面 / 文稿 / 下载", "自定义目录"].map { SettingsPickerOption($0, $0) }
+                    )
+                    Toggle("包含代码与配置", isOn: $state.kbIncludeCodeFiles)
+                    HStack {
+                        Text("存储与保留周期").font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Button("前往数据与备份") { state.selectedSettingsTab = .storage }
+                    }
+                } header: { Text("文件索引与数据管理") }
+            }
         case .appSettings:
             // 1:1 还原真实 AppPreferencesView.swift
             SettingsForm {
@@ -427,26 +466,30 @@ struct SettingsWindowPrototypeView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SettingsCard {
                         VStack(alignment: .leading, spacing: 12) {
+                            let total = max(1, state.dbSizeMB + state.screenshotSizeMB + state.recallImageSizeMB + state.localModelSizeMB + state.captureSizeMB + state.cacheSizeMB)
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("本机数据")
                                         .font(.system(size: 14, weight: .semibold))
-                                    Text(String(format: "共占用 %.1f MB", state.dbSizeMB + state.screenshotSizeMB + state.captureSizeMB + state.cacheSizeMB))
+                                    Text(String(format: "共占用 %.1f MB", total))
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                             }
 
-                            let total = max(1, state.dbSizeMB + state.screenshotSizeMB + state.captureSizeMB + state.cacheSizeMB)
                             GeometryReader { geo in
                                 HStack(spacing: 2) {
                                     RoundedRectangle(cornerRadius: 4).fill(Color.blue)
-                                        .frame(width: max(8, geo.size.width * (state.dbSizeMB / total)))
+                                        .frame(width: max(6, geo.size.width * (state.dbSizeMB / total)))
                                     RoundedRectangle(cornerRadius: 4).fill(Color.indigo)
-                                        .frame(width: max(8, geo.size.width * (state.screenshotSizeMB / total)))
+                                        .frame(width: max(6, geo.size.width * (state.screenshotSizeMB / total)))
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.purple)
+                                        .frame(width: max(6, geo.size.width * (state.recallImageSizeMB / total)))
+                                    RoundedRectangle(cornerRadius: 4).fill(Color.orange)
+                                        .frame(width: max(6, geo.size.width * (state.localModelSizeMB / total)))
                                     RoundedRectangle(cornerRadius: 4).fill(Color.teal)
-                                        .frame(width: max(8, geo.size.width * (state.captureSizeMB / total)))
+                                        .frame(width: max(6, geo.size.width * (state.captureSizeMB / total)))
                                     RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.6))
                                         .frame(width: max(6, geo.size.width * (state.cacheSizeMB / total)))
                                 }
@@ -454,11 +497,12 @@ struct SettingsWindowPrototypeView: View {
                             .frame(height: 10)
                             .clipShape(Capsule())
 
-                            HStack(spacing: 14) {
+                            HStack(spacing: 12) {
                                 storageLegend("主数据库", state.dbSizeMB, .blue)
                                 storageLegend("截图与录屏", state.screenshotSizeMB, .indigo)
-                                storageLegend("抓包数据", state.captureSizeMB, .teal)
-                                storageLegend("临时缓存", state.cacheSizeMB, .gray)
+                                storageLegend("回想画面", state.recallImageSizeMB, .purple)
+                                storageLegend("本地模型", state.localModelSizeMB, .orange)
+                                storageLegend("抓包与缓存", state.captureSizeMB + state.cacheSizeMB, .teal)
                             }
 
                             Divider().opacity(0.45)
@@ -485,7 +529,6 @@ struct SettingsWindowPrototypeView: View {
                         }
                         .padding(16)
                     }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 存储统一收口")
 
                     SettingsCard {
                         VStack(spacing: 0) {
@@ -574,12 +617,17 @@ struct SettingsWindowPrototypeView: View {
                                     }
                                 }
                             }
+
+                            backupDivider
+
+                            backupRow {
+                                Toggle("包含个人知识库（长期记忆）", isOn: $state.iCloudIncludeKnowledgeBase)
+                            }
                         }
                         .buttonStyle(SettingsActionStyle())
                     }
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "v1.1 · 端到端加密")
 
-                    Text("备份只包含设置与配置，不含截图、录屏和抓包内容。")
+                    Text("备份包含设置、配置与可选个人知识库，不含截图、录屏和抓包内容。")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -589,6 +637,7 @@ struct SettingsWindowPrototypeView: View {
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
             .toggleStyle(SettingsToggleStyle())
         case .about:
             SettingsForm {
@@ -596,7 +645,7 @@ struct SettingsWindowPrototypeView: View {
                     VStack(spacing: 10) {
                         SettingsBadgeIcon(symbol: "square.stack.3d.up.fill", color: SettingsPalette.accent, size: 52)
                         Text("OneBoard").font(.system(size: 22, weight: .bold))
-                        Text("v1.0.7 → v1.1.0 全模块高保真原型样板间")
+                        Text("v\(state.appVersion) · 已上线基线")
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(SettingsPalette.accent)
                         Toggle("每 6 小时自动检查 GitHub Releases 更新", isOn: $state.autoCheckUpdates)
@@ -694,7 +743,6 @@ struct SettingsWindowPrototypeView: View {
                     .padding(.vertical, 11)
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.orange.opacity(0.32)))
-                    .newFeatureHighlight(state.highlightNewFeatures, badge: "模块七 · 安全输入提示")
                 }
 
                 Text("可视化快捷启动")
@@ -702,7 +750,7 @@ struct SettingsWindowPrototypeView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
 
-                // 原白色键盘卡片 + 顶部嵌入「速启触发修饰键」
+                // 白色键盘卡片 + 顶部嵌入「速启触发修饰键」
                 SettingsCard {
                     VStack(spacing: 12) {
                         HStack(alignment: .center, spacing: 12) {
@@ -722,7 +770,6 @@ struct SettingsWindowPrototypeView: View {
                         }
                         .padding(10)
                         .background(SettingsPalette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                        .newFeatureHighlight(state.highlightNewFeatures, badge: "模块七 · 修饰键可选")
 
                         Divider().opacity(0.45)
 
