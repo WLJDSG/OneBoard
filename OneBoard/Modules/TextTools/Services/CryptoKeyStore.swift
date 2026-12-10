@@ -1,3 +1,5 @@
+import OneBoardCore
+import OneBoardPersistence
 import Foundation
 import GRDB
 
@@ -17,7 +19,7 @@ struct SavedCryptoKey: Codable, Identifiable, FetchableRecord, PersistableRecord
     }
 }
 
-struct CryptoKeyStore {
+public struct CryptoKeyStore {
     var queueProvider: () throws -> any DatabaseWriter = { try DatabaseManager.shared.queue }
 
     static let retentionKey = "cryptoKeyHistoryLimit"
@@ -30,7 +32,7 @@ struct CryptoKeyStore {
         return limits.contains(value) ? value : defaultLimit
     }
 
-    static func migrate(_ db: Database) throws {
+    public static func migrate(_ db: Database) throws {
         try db.create(table: SavedCryptoKey.databaseTableName) { t in
             t.column("id", .text).primaryKey()
             t.column("name", .text).notNull()

@@ -1,10 +1,13 @@
 import FinderSync
 import Cocoa
 import Darwin
+import os
 
 /// Finder Sync 扩展主控制器
 @objc(FinderSyncController)
 final class FinderSyncController: FIFinderSync {
+    private static let logger = Logger(subsystem: "com.oneboard.mac.FinderSync", category: "FinderSync")
+
     private static let actualHomeURL: URL = {
         guard let user = getpwuid(getuid()), let home = user.pointee.pw_dir else {
             return FileManager.default.homeDirectoryForCurrentUser
@@ -27,7 +30,7 @@ final class FinderSyncController: FIFinderSync {
             homeURL: Self.actualHomeURL,
             desktopURL: Self.resolvedDesktopURL
         )
-        print("[FinderSync] 扩展已初始化")
+        Self.logger.debug("FinderSync 扩展已初始化")
     }
 
     // MARK: - 菜单

@@ -5,9 +5,10 @@ import SwiftUI
 
 // MARK: 主按钮
 
-struct OneBoardPrimaryButtonStyle: ButtonStyle {
+public struct OneBoardPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12)
@@ -19,8 +20,9 @@ struct OneBoardPrimaryButtonStyle: ButtonStyle {
 
 // MARK: 次级按钮
 
-struct OneBoardSecondaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct OneBoardSecondaryButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12)
@@ -32,8 +34,9 @@ struct OneBoardSecondaryButtonStyle: ButtonStyle {
 
 // MARK: 面板容器 — 暖白底 + 微边框 + 柔阴影
 
-struct OneBoardPanelModifier: ViewModifier {
-    func body(content: Content) -> some View {
+public struct OneBoardPanelModifier: ViewModifier {
+    public init() {}
+    public func body(content: Content) -> some View {
         content
             .background(OneBoardColors.panelBg)
             .clipShape(RoundedRectangle(cornerRadius: OneBoardRadius.lg))
@@ -44,8 +47,9 @@ struct OneBoardPanelModifier: ViewModifier {
 
 // MARK: Header 底线
 
-struct OneBoardPanelHeaderModifier: ViewModifier {
-    func body(content: Content) -> some View {
+public struct OneBoardPanelHeaderModifier: ViewModifier {
+    public init() {}
+    public func body(content: Content) -> some View {
         content
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -55,9 +59,10 @@ struct OneBoardPanelHeaderModifier: ViewModifier {
 
 // MARK: 列表行
 
-struct OneBoardListRowModifier: ViewModifier {
+public struct OneBoardListRowModifier: ViewModifier {
     @State private var isHovered = false
-    func body(content: Content) -> some View {
+    public init() {}
+    public func body(content: Content) -> some View {
         content
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -68,9 +73,10 @@ struct OneBoardListRowModifier: ViewModifier {
 
 // MARK: 关闭按钮 — Apple Notes 风格 (24×24 圆)
 
-struct OneBoardCloseButton: View {
-    let action: () -> Void
-    var body: some View {
+public struct OneBoardCloseButton: View {
+    public let action: () -> Void
+    public init(action: @escaping () -> Void) { self.action = action }
+    public var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 11, weight: .medium))
@@ -84,10 +90,11 @@ struct OneBoardCloseButton: View {
 
 // MARK: 置顶按钮
 
-struct OneBoardPinButton: View {
-    let isPinned: Bool
-    let action: () -> Void
-    var body: some View {
+public struct OneBoardPinButton: View {
+    public let isPinned: Bool
+    public let action: () -> Void
+    public init(isPinned: Bool, action: @escaping () -> Void) { self.isPinned = isPinned; self.action = action }
+    public var body: some View {
         Button(action: action) {
             Image(systemName: isPinned ? "pin.fill" : "pin")
                 .font(.system(size: 11, weight: .medium))
@@ -196,7 +203,7 @@ private struct AppKitScrollBarHider: NSViewRepresentable {
 
 // MARK: View 扩展
 
-extension View {
+public extension View {
     func oneBoardPrimaryButton() -> some View { buttonStyle(OneBoardPrimaryButtonStyle()) }
     func oneBoardSecondaryButton() -> some View { buttonStyle(OneBoardSecondaryButtonStyle()) }
     func oneBoardPanel() -> some View { modifier(OneBoardPanelModifier()) }

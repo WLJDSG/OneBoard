@@ -1,3 +1,4 @@
+import OneBoardCore
 import Foundation
 
 /// 格式与执行方向分开建模，保留原有操作及协议兼容。

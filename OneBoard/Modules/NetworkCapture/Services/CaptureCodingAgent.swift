@@ -1,3 +1,4 @@
+import OneBoardCore
 import AppKit
 
 /// Executes only installed CLIs with structured arguments in a separate Git worktree.

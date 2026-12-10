@@ -1,9 +1,10 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
 struct TextToolsView: View {
     @ObservedObject var model: TextToolsViewModel
     @State private var showSource = false
-    @ObservedObject private var providers = AIModelSwitcherViewModel.shared
 
     @State private var inputFocused = false
     @State private var copied = false
@@ -40,7 +41,7 @@ struct TextToolsView: View {
                             }
                             Button { model.run() } label: {
                                 Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
-                            }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !ConfiguredAISelectionService.isAvailable(model.providerID, profiles: providers.configuredToolProfiles)))
+                            }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !OneBoardModuleHooks.isAISelectionAvailable(model.providerID)))
                                 .keyboardShortcut(.return, modifiers: .command)
                         }
                     }
@@ -311,7 +312,7 @@ struct TextToolsView: View {
 
     @ViewBuilder private var options: some View {
         if model.tool.usesAI {
-            AIConfiguredModelPicker(selection: $model.providerID)
+            OneBoardModuleHooks.modelPickerView($model.providerID)
         } else if model.tool == .timestamp {
             HStack(spacing: 12) {
                 Text(L10n.tr("输入单位")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)

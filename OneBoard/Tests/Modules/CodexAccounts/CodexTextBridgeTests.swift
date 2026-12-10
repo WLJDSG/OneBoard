@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class CodexTextBridgeTests: XCTestCase {
     private func fixture(workspace: String = "workspace-a", expiry: Double = Date().timeIntervalSince1970 + 3600) throws -> (CodexAccountProfile, Data) {
@@ -47,7 +48,7 @@ final class CodexTextBridgeTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["ONEBOARD_CODEX_LIVE_TEST"] == "1" else {
             throw XCTSkip("真实账号验收仅在显式指定时运行")
         }
-        try DatabaseManager.shared.initialize()
+        try DatabaseManager.shared.initializeOneBoard()
         let profiles = CodexAccountStore.shared.profiles
         guard !profiles.isEmpty else { throw XCTSkip("本机没有可验收的已登录账号") }
         var verified = 0

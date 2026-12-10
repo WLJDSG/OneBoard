@@ -1,3 +1,4 @@
+@testable import OneBoardTextTools
 import GRDB
 import XCTest
 @testable import OneBoardKit

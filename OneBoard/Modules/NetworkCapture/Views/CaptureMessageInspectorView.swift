@@ -1,3 +1,5 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import AppKit
 
 /// A persistent native inspector. Selection changes replace data, never the scroll views.

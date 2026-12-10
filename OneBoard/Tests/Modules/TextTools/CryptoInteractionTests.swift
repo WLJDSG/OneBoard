@@ -1,3 +1,4 @@
+@testable import OneBoardTextTools
 import XCTest
 import Combine
 import SwiftUI

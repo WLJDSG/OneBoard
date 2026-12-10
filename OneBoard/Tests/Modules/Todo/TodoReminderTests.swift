@@ -2,6 +2,7 @@ import XCTest
 import GRDB
 import UserNotifications
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 private struct DisabledRemindersBridge: AppleRemindersBridge {
     var isAuthorized: Bool { false }

@@ -1,6 +1,7 @@
 import XCTest
 import GRDB
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class TodoHistoryDateTests: XCTestCase {
     private func repository() throws -> TodoRepository {

@@ -1,3 +1,4 @@
+import OneBoardCore
 import Foundation
 import SystemConfiguration
 

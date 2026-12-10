@@ -1,3 +1,4 @@
+@testable import OneBoardTextTools
 import XCTest
 import CryptoKit
 import Combine

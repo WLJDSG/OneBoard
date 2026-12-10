@@ -369,7 +369,7 @@ enum OneBoardMaintenance {
 
 public enum OneBoardCommandLine {
     public static func importExternalProvider() throws -> String {
-        try DatabaseManager.shared.initialize()
+        try DatabaseManager.shared.initializeOneBoard()
         _ = try CodexAuthCredentialStore().read()
         let summary = try OneBoardMaintenance.importExternalProvider(
             store: .shared,

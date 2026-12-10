@@ -1,3 +1,5 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
 /// 工具参数用明确标题和统一间距分组，避免把算法、密钥和可选项混成一张表单。

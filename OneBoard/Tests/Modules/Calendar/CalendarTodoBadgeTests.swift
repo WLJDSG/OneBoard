@@ -4,6 +4,7 @@ import AppKit
 import GRDB
 import Combine
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class CalendarTodoBadgeTests: XCTestCase {
     func testBadgeHidesZeroAndCapsOnlyAbove99() {

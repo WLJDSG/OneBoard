@@ -4,8 +4,11 @@
 
 ## 文件
 
-- [AIAccountsHubView.swift](AIAccountsHubView.swift) — 账号中心：平台总览及各供应商账号入口；API 供应商分为预设供应商与第三方 API，DeepSeek 从列表中排除。
-- [AIConfiguredModelPicker.swift](AIConfiguredModelPicker.swift) — 内置 AI 功能的统一模型/账号选型器。
+- [AIAccountsHubView.swift](AIAccountsHubView.swift) — 账号中心：平台总览骨架、平台切换栏与自定义 API 供应商管理。
+- [AIAccountsHubView+PlatformCards.swift](AIAccountsHubView+PlatformCards.swift) — 各平台总览卡片（Codex、Claude、Gemini、WorkBuddy、DeepSeek、自定义 API）及状态详情组件。
+- [AIConfiguredModelPicker.swift](AIConfiguredModelPicker.swift) — 内置 AI 功能的统一模型/账号选型器骨架与搜索过滤逻辑。
+- [AIConfiguredModelPicker+Cards.swift](AIConfiguredModelPicker+Cards.swift) — 选型器弹窗内容、引擎行与各账号/供应商展开卡片。
+- [AIConfiguredModelPicker+Loading.swift](AIConfiguredModelPicker+Loading.swift) — 选型器模型列表异步拉取、合并与额度描述格式化。
 - [AIModelComboBox.swift](AIModelComboBox.swift) — 可选择或手输模型 ID 的 NSComboBox 封装。
 - [AIModelSettingsSheets.swift](AIModelSettingsSheets.swift) — 模板库选择弹窗与 Antigravity 官方账号卡片。
 - [AIModelSettingsView.swift](AIModelSettingsView.swift) — 模型设置主页与工具供应商切换区域。

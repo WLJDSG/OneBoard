@@ -1,3 +1,4 @@
+import OneBoardCore
 import Foundation
 import MLX
 import MLXHuggingFace
@@ -7,8 +8,8 @@ import Tokenizers
 
 /// 本地 MLX 文本生成推理器：直接从 `~/Library/Application Support/OneBoard/Models/<folderName>`
 /// 加载已下载的 4-bit MLX 模型并执行进程内生成，限制 Metal 缓冲池上限并在卸载时主动回收统一内存。
-actor LocalMLXLLMRunner {
-    static let shared = LocalMLXLLMRunner()
+public actor LocalMLXLLMRunner {
+    public static let shared = LocalMLXLLMRunner()
 
     /// 限制 MLX Metal 缓存池上限（64 MB），既保留推理热路径复用，又避免释放后囤积数 GB 统一内存。
     private static let mlxCacheLimitBytes = 64 * 1024 * 1024
@@ -22,7 +23,7 @@ actor LocalMLXLLMRunner {
     enum RunnerError: LocalizedError {
         case modelNotInstalled(String)
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .modelNotInstalled(let name):
                 return L10n.format("本地模型 %@ 尚未下载完成", name)
@@ -30,7 +31,7 @@ actor LocalMLXLLMRunner {
         }
     }
 
-    func generate(
+    public func generate(
         prompt: String,
         instructions: String? = nil,
         modelDirectory: URL,
@@ -82,7 +83,7 @@ actor LocalMLXLLMRunner {
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func unload() {
+    public func unload() {
         container = nil
         loadedFolderName = nil
         idleUnloadTask?.cancel()

@@ -1,13 +1,21 @@
+import OneBoardCore
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-struct AIImageAttachment: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let name: String
-    let data: Data
-    let mimeType: String
-    var dataURL: String { "data:\(mimeType);base64,\(data.base64EncodedString())" }
+public struct AIImageAttachment: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let data: Data
+    public let mimeType: String
+    public var dataURL: String { "data:\(mimeType);base64,\(data.base64EncodedString())" }
+
+    public init(id: UUID, name: String, data: Data, mimeType: String) {
+        self.id = id
+        self.name = name
+        self.data = data
+        self.mimeType = mimeType
+    }
 
     static let maxCount = 4
     static let maxSourceBytes = 20 * 1024 * 1024

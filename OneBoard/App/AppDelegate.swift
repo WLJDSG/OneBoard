@@ -35,7 +35,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         do {
-            try DatabaseManager.shared.initialize()
+            OneBoardPluginsBootstrap.registerAll()
+            try DatabaseManager.shared.initializeOneBoard()
             AppLogger.app.notice("[AppDelegate] 数据库初始化成功")
         } catch {
             AppLogger.app.error("[AppDelegate] 数据库初始化失败: \(error)")
@@ -407,7 +408,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: PasteboardMonitor.didDetectNewContent,
             object: nil, queue: .main
-        ) { _ in print("[AppDelegate] 剪贴板内容已更新") }
+        ) { _ in AppLogger.app.debug("[AppDelegate] 剪贴板内容已更新") }
     }
 
     private func setupDefaultSettings() {

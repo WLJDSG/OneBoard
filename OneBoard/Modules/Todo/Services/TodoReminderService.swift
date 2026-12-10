@@ -115,7 +115,7 @@ final class TodoReminderService {
             trigger: nil  // 立即发送
         )
         addRequest(request) { error in
-            if let error { print("[TodoReminderService] 调度过期提醒失败: \(error)") }
+            if let error { AppLogger.shared.warning("[TodoReminderService] 调度过期提醒失败: \(error)") }
         }
     }
 }

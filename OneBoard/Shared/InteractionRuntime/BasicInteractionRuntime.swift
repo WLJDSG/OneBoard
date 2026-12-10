@@ -87,7 +87,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
             AppAppearance.applySaved()
             installScreenshotMenu()
             // Screenshot translation uses the existing repository, without starting account scans.
-            try? DatabaseManager.shared.initialize()
+            try? DatabaseManager.shared.initializeOneBoard()
         } else {
             statusSubscription = MouseScrollService.shared.$status.sink { value in
                 Self.reply(.init(command: "status", status: value))

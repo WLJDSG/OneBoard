@@ -1,3 +1,4 @@
+@testable import OneBoardTextTools
 import XCTest
 import Combine
 @testable import OneBoardKit
@@ -97,6 +98,7 @@ final class TextToolsViewModelTests: XCTestCase {
     /// 组合模型串必须整串交给选择服务，不能退化成 UUID 请求（否则会用回翻译旧键并提示未选择模型）。
     @MainActor
     func testCompositeModelSelectionKeepsAccountAndModel() async {
+        OneBoardPluginsBootstrap.registerAll()
         let account = UUID().uuidString
         let model = TextToolsViewModel(tool: .polish, input: "把这句话说得顺一点") { _, _ in
             XCTFail("组合模型串不应走纯 UUID 请求")

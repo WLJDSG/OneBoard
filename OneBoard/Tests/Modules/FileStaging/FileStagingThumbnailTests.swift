@@ -2,6 +2,7 @@ import AppKit
 import GRDB
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class FileStagingThumbnailTests: XCTestCase {
     @MainActor

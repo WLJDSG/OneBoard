@@ -1,48 +1,51 @@
+import OneBoardCore
 import SwiftUI
 
 /// 设置与工具外壳共用视觉令牌，不参与截图原图或标注颜色。
-enum SettingsPalette {
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+public enum SettingsPalette {
+    public static let accent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1)
             : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
     })
-    static let teal = Color(nsColor: .systemTeal)
-    static let ink = Color.primary
-    static let muted = Color.secondary
-    static let canvas = Color(nsColor: NSColor(name: nil) { appearance in
+    public static let teal = Color(nsColor: .systemTeal)
+    public static let ink = Color.primary
+    public static let muted = Color.secondary
+    public static let canvas = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.96, alpha: 1)
     })
-    static let surface = Color(nsColor: NSColor(name: nil) { appearance in
+    public static let surface = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(white: 0.18, alpha: 1) : .white
     })
-    static let border = Color.primary.opacity(0.09)
-    static let hover = Color.primary.opacity(0.055)
-    static let onAccent = Color(nsColor: NSColor(name: nil) { appearance in
+    public static let border = Color.primary.opacity(0.09)
+    public static let hover = Color.primary.opacity(0.055)
+    public static let onAccent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
     })
 }
 
-enum InterfaceMetrics {
-    static let panelRadius: CGFloat = 16
-    static let cardRadius: CGFloat = 12
-    static let controlRadius: CGFloat = 8
-    static let controlHeight: CGFloat = 30
-    static let panelInset: CGFloat = 16
-    static let pageInset: CGFloat = 28
+public enum InterfaceMetrics {
+    public static let panelRadius: CGFloat = 16
+    public static let cardRadius: CGFloat = 12
+    public static let controlRadius: CGFloat = 8
+    public static let controlHeight: CGFloat = 30
+    public static let panelInset: CGFloat = 16
+    public static let pageInset: CGFloat = 28
 }
 
-struct SettingsBackdrop: View {
-    var body: some View {
+public struct SettingsBackdrop: View {
+    public init() {}
+    public var body: some View {
         SettingsPalette.canvas.ignoresSafeArea()
     }
 }
 
-struct SettingsCard<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
+public struct SettingsCard<Content: View>: View {
+    @ViewBuilder public var content: Content
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+    public var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .featureCardStyle()
@@ -50,10 +53,14 @@ struct SettingsCard<Content: View>: View {
 }
 
 /// 使用 Section 的公开子视图 API 保留现有控件及绑定，只调整排版。
-struct SettingsForm<Content: View>: View {
-    var inset: CGFloat = InterfaceMetrics.pageInset
-    @ViewBuilder var content: Content
-    var body: some View {
+public struct SettingsForm<Content: View>: View {
+    public var inset: CGFloat = InterfaceMetrics.pageInset
+    @ViewBuilder public var content: Content
+    public init(inset: CGFloat = InterfaceMetrics.pageInset, @ViewBuilder content: () -> Content) {
+        self.inset = inset
+        self.content = content()
+    }
+    public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 ForEach(sections: content) { section in
@@ -101,12 +108,18 @@ struct SettingsForm<Content: View>: View {
     }
 }
 
-struct SettingsBadgeIcon: View {
-    let symbol: String
-    let color: Color
-    var size: CGFloat = 22
+public struct SettingsBadgeIcon: View {
+    public let symbol: String
+    public let color: Color
+    public var size: CGFloat = 22
 
-    var body: some View {
+    public init(symbol: String, color: Color, size: CGFloat = 22) {
+        self.symbol = symbol
+        self.color = color
+        self.size = size
+    }
+
+    public var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
                 .fill(color)
@@ -119,10 +132,11 @@ struct SettingsBadgeIcon: View {
     }
 }
 
-struct SettingsActionStyle: ButtonStyle {
-    var prominent = false
+public struct SettingsActionStyle: ButtonStyle {
+    public var prominent = false
     @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
+    public init(prominent: Bool = false) { self.prominent = prominent }
+    public func makeBody(configuration: Configuration) -> some View {
         Action(configuration: configuration, prominent: prominent, enabled: enabled)
     }
 
@@ -153,33 +167,24 @@ struct SettingsActionStyle: ButtonStyle {
     }
 }
 
-struct SettingsNavigationItem: View {
-    let tab: SettingsTab
-    let selected: Bool
-    var namespace: Namespace.ID? = nil
-    let action: () -> Void
-    var body: some View {
-        WorkspaceNavigationItem(
-            title: tab.title,
-            icon: tab.systemImage,
-            iconColor: tab.iconColor,
-            selected: selected,
-            namespace: namespace,
-            action: action
-        )
-    }
-}
-
-struct WorkspaceNavigationItem: View {
-    let title: String
-    let icon: String
-    var iconColor: Color? = nil
-    let selected: Bool
-    var namespace: Namespace.ID? = nil
-    let action: () -> Void
+public struct WorkspaceNavigationItem: View {
+    public let title: String
+    public let icon: String
+    public var iconColor: Color? = nil
+    public let selected: Bool
+    public var namespace: Namespace.ID? = nil
+    public let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
+    public init(title: String, icon: String, iconColor: Color? = nil, selected: Bool, namespace: Namespace.ID? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.iconColor = iconColor
+        self.selected = selected
+        self.namespace = namespace
+        self.action = action
+    }
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
                 if let iconColor {
@@ -227,8 +232,9 @@ struct WorkspaceNavigationItem: View {
     }
 }
 
-struct SettingsEditorGroupStyle: GroupBoxStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct SettingsEditorGroupStyle: GroupBoxStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             configuration.label.font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -238,8 +244,9 @@ struct SettingsEditorGroupStyle: GroupBoxStyle {
 }
 
 
-struct SettingsToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct SettingsToggleStyle: ToggleStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         HStack {
             configuration.label.accessibilityHidden(true)
             Spacer()
@@ -249,8 +256,9 @@ struct SettingsToggleStyle: ToggleStyle {
     }
 }
 
-struct SettingsFieldStyle: LabeledContentStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct SettingsFieldStyle: LabeledContentStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .center, spacing: 24) {
             configuration.label.font(.system(size: 13, weight: .medium))
             Spacer(minLength: 20)
@@ -260,8 +268,9 @@ struct SettingsFieldStyle: LabeledContentStyle {
 }
 
 /// 设置页和工具箱共用品牌区，避免分别维护两种窗口语言。
-struct WorkspaceSidebarBrand: View {
-    var body: some View {
+public struct WorkspaceSidebarBrand: View {
+    public init() {}
+    public var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "square.stack.3d.up.fill")
                 .font(.system(size: 21)).foregroundStyle(SettingsPalette.onAccent)
@@ -274,34 +283,42 @@ struct WorkspaceSidebarBrand: View {
     }
 }
 
-struct SettingsPickerOption<Value: Hashable>: Identifiable {
-    let value: Value
-    let label: String
-    var id: Value { value }
-    init(_ value: Value, _ label: String) {
+public struct SettingsPickerOption<Value: Hashable>: Identifiable {
+    public let value: Value
+    public let label: String
+    public var id: Value { value }
+    public init(_ value: Value, _ label: String) {
         self.value = value
         self.label = label
     }
 }
 
 /// 统一下拉选择框：纯 SwiftUI 触发框（30pt 高、8pt 圆角、中性底色细边框、悬停高亮）+ 原生 NSMenu 精确弹出。
-struct SettingsDropdownPicker<Value: Hashable>: View {
-    var title: String? = nil
-    @Binding var selection: Value
-    let options: [SettingsPickerOption<Value>]
-    var width: CGFloat? = 180
-    var compact: Bool = false
+public struct SettingsDropdownPicker<Value: Hashable>: View {
+    public var title: String? = nil
+    @Binding public var selection: Value
+    public let options: [SettingsPickerOption<Value>]
+    public var width: CGFloat? = 180
+    public var compact: Bool = false
 
     @State private var hovered = false
     @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    public init(title: String? = nil, selection: Binding<Value>, options: [SettingsPickerOption<Value>], width: CGFloat? = 180, compact: Bool = false) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.width = width
+        self.compact = compact
+    }
+
     private var selectedLabel: String {
         options.first(where: { $0.value == selection })?.label ?? options.first?.label ?? ""
     }
 
-    var body: some View {
+    public var body: some View {
         if let title {
             LabeledContent(title) { trigger }
         } else {
@@ -401,13 +418,20 @@ private final class DropdownMenuTarget: NSObject {
 }
 
 /// 统一分段选择框：紧凑外框 + 复用 FeatureSelectionStyle 浅强调色选中态。
-struct SettingsSegmentedPicker<Value: Hashable>: View {
-    var title: String? = nil
-    @Binding var selection: Value
-    let options: [SettingsPickerOption<Value>]
-    var compact: Bool = false
+public struct SettingsSegmentedPicker<Value: Hashable>: View {
+    public var title: String? = nil
+    @Binding public var selection: Value
+    public let options: [SettingsPickerOption<Value>]
+    public var compact: Bool = false
 
-    var body: some View {
+    public init(title: String? = nil, selection: Binding<Value>, options: [SettingsPickerOption<Value>], compact: Bool = false) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.compact = compact
+    }
+
+    public var body: some View {
         if let title {
             LabeledContent(title) { control }
         } else {

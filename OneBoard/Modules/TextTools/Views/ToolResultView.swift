@@ -1,16 +1,18 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import AppKit
 import SwiftUI
 
 /// 根据格式化文本的括号位置建立折叠索引，不重新序列化数字或字符串。
-struct FoldableJSONDocument: Sendable {
-    struct Line: Identifiable, Sendable {
-        let id: Int
-        let text: String
-        var closingLine: Int?
+public struct FoldableJSONDocument: Sendable {
+    public struct Line: Identifiable, Sendable {
+        public let id: Int
+        public let text: String
+        public var closingLine: Int?
     }
-    let lines: [Line]
+    public let lines: [Line]
 
-    init(formattedText: String) {
+    public init(formattedText: String) {
         var result = formattedText.components(separatedBy: "\n").enumerated().map {
             Line(id: $0.offset, text: $0.element)
         }
@@ -36,9 +38,9 @@ struct FoldableJSONDocument: Sendable {
         lines = result
     }
 
-    var foldableIDs: Set<Int> { Set(lines.filter { $0.closingLine != nil }.map(\.id)) }
+    public var foldableIDs: Set<Int> { Set(lines.filter { $0.closingLine != nil }.map(\.id)) }
 
-    func visibleLines(collapsed: Set<Int>) -> [Line] {
+    public func visibleLines(collapsed: Set<Int>) -> [Line] {
         var visible: [Line] = [], index = 0
         while index < lines.count {
             let line = lines[index]
@@ -48,7 +50,7 @@ struct FoldableJSONDocument: Sendable {
         return visible
     }
 
-    func displayText(for line: Line, collapsed: Set<Int>) -> String {
+    public func displayText(for line: Line, collapsed: Set<Int>) -> String {
         guard collapsed.contains(line.id), let end = line.closingLine else { return line.text }
         return line.text + " … " + lines[end].text.trimmingCharacters(in: .whitespaces)
     }

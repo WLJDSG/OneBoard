@@ -30,7 +30,7 @@ enum ScreenshotSelectionPhase: Equatable {
     case locked
 }
 
-enum ScreenshotSelectionAction: Equatable {
+enum ScreenshotSelectionAction: Equatable, Sendable {
     case annotate(AnnotationTool)
     case copy
     case save

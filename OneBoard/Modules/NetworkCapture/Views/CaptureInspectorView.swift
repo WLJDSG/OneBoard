@@ -1,3 +1,6 @@
+import OneBoardCore
+import OneBoardDesignSystem
+import OneBoardTextTools
 import SwiftUI
 
 struct CaptureStatusBadge: View {

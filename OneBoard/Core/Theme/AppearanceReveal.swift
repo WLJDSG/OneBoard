@@ -3,11 +3,11 @@ import QuartzCore
 
 /// 保留旧外观快照，用扩大的透明圆孔露出新外观，避免窗口先闪换颜色。
 @MainActor
-enum AppearanceReveal {
+public enum AppearanceReveal {
     private static var overlay: NSWindow?
     private static var warmedUp = false
 
-    static func warmUp() {
+    public static func warmUp() {
         guard !warmedUp else { return }
         warmedUp = true
         _ = NSAppearance(named: .aqua)
@@ -21,7 +21,7 @@ enum AppearanceReveal {
         self.overlay = nil
     }
 
-    static func perform(in targetWindow: NSWindow? = nil, origin: NSPoint = NSEvent.mouseLocation, change: () -> Void) {
+    public static func perform(in targetWindow: NSWindow? = nil, origin: NSPoint = NSEvent.mouseLocation, change: () -> Void) {
         let window = targetWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
         let content = window?.contentView
         let bounds = content?.bounds ?? .zero

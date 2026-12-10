@@ -1,3 +1,6 @@
+import OneBoardCore
+import OneBoardPersistence
+import OneBoardDesignSystem
 import AppKit
 import SwiftUI
 import Combine
@@ -58,16 +61,17 @@ final class TextToolsViewModel: ObservableObject {
          keyStore: CryptoKeyStore = CryptoKeyStore(),
          keyHistoryLimit: @escaping () -> Int = { CryptoKeyStore.retentionLimit() },
          completeImages: @escaping (String, [AIImageAttachment], UUID?) async throws -> String = { prompt, images, id in
-             try await ConfiguredAITranslationService(providerID: id).complete(prompt: prompt, images: images)
+             let payload = images.map { AIImagePayload(id: $0.id, name: $0.name, data: $0.data, mimeType: $0.mimeType) }
+             return try await OneBoardModuleHooks.completeWithTranslationService(id, prompt, payload)
          },
          complete: @escaping (String, UUID?) async throws -> String = { prompt, id in
-             try await ConfiguredAITranslationService(providerID: id).complete(prompt: prompt)
+             try await OneBoardModuleHooks.completeWithTranslationService(id, prompt, [])
          }) {
         self.keyStore = keyStore
         self.keyHistoryLimit = keyHistoryLimit
         self.tool = tool
         self.input = input
-        self.providerID = UserDefaults.standard.string(forKey: "textTools.aiProviderID") ?? UserDefaults.standard.string(forKey: ConfiguredAITranslationService.selectionKey) ?? ""
+        self.providerID = UserDefaults.standard.string(forKey: "textTools.aiProviderID") ?? UserDefaults.standard.string(forKey: OneBoardModuleHooks.configuredAIModelSelectionKey) ?? ""
         self.complete = complete
         self.completeImages = completeImages
     }
@@ -182,10 +186,11 @@ final class TextToolsViewModel: ObservableObject {
                     let prompt = images.isEmpty ? tool.prompt(for: text)
                         : tool.prompt(for: text) + "\n请结合附图解释报错，引用图片中可辨认的信息；看不清时说明，不猜测。"
                     if provider == nil, !selection.isEmpty {
-                        guard BuiltInAISelectionTarget(rawValue: selection) != nil else {
+                        guard OneBoardModuleHooks.isBuiltInAISelectionTarget(selection) else {
                             throw TextToolError(message: "所选模型已不可用，请在左上角重新选择")
                         }
-                        result = try await ConfiguredAISelectionService(selection: selection).complete(prompt: prompt, images: images)
+                        let payload = images.map { AIImagePayload(id: $0.id, name: $0.name, data: $0.data, mimeType: $0.mimeType) }
+                        result = try await OneBoardModuleHooks.completeWithSelectionService(selection, prompt, payload, false)
                     } else if images.isEmpty { result = try await complete(prompt, provider) }
                     else { result = try await completeImages(prompt, images, provider) }
                 } else {
@@ -373,14 +378,14 @@ final class TextToolsViewModel: ObservableObject {
 }
 
 @MainActor
-final class TextToolsWindowManager: NSObject, NSWindowDelegate {
-    static let shared = TextToolsWindowManager()
+public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
+    public static let shared = TextToolsWindowManager()
     private var window: NSWindow?
     private var model: TextToolsViewModel?
     static let lastToolKey = "textTools.lastSelectedTool"
     private var shortcutGeneration = 0
 
-    func show(tool: TextTool? = nil, text: String = "", autoRun: Bool = false, imageSources: [ToolImageSource] = []) {
+    public func show(tool: TextTool? = nil, text: String = "", autoRun: Bool = false, imageSources: [ToolImageSource] = []) {
         let model: TextToolsViewModel
         let window: NSWindow
         if let existingModel = self.model, let existingWindow = self.window {
@@ -423,24 +428,23 @@ final class TextToolsWindowManager: NSObject, NSWindowDelegate {
         return window
     }
 
-    func showSelected(tool: TextTool) async {
+    public func showSelected(tool: TextTool) async {
         await showFromShortcut(tool: tool)
     }
 
-    func showFromShortcut(tool: TextTool) async {
+    public func showFromShortcut(tool: TextTool) async {
         shortcutGeneration += 1
         let generation = shortcutGeneration
         await TextToolShortcutAction.run(tool: tool,
-
-            hasPermission: PermissionManager.shared.hasAccessibilityPermission,
-            requestPermission: { PermissionManager.shared.promptAccessibilityPermission() },
-            readText: { await SelectedTextReader.readSelectedText() },
+            hasPermission: OneBoardModuleHooks.hasAccessibilityPermission(),
+            requestPermission: { OneBoardModuleHooks.promptAccessibilityPermission() },
+            readText: { await OneBoardModuleHooks.readSelectedText() },
             readImages: { ToolTextEditor.Editor.imageSources(.general) },
             openImages: { if generation == self.shortcutGeneration { self.show(tool: tool, autoRun: true, imageSources: $0) } },
             open: { if generation == self.shortcutGeneration { self.show(tool: tool, text: $0, autoRun: $1) } })
     }
 
-    func windowWillClose(_ notification: Notification) {
+    public func windowWillClose(_ notification: Notification) {
         model?.suspend()
     }
 }

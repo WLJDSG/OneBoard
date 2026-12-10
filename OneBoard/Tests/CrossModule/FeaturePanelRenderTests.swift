@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardTextTools
 
 /// 手动视觉验收：ONEBOARD_RENDER_DIRECTORY=/tmp/... swift test --filter FeaturePanelRenderTests
 final class FeaturePanelRenderTests: XCTestCase {

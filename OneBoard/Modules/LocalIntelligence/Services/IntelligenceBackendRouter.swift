@@ -1,14 +1,16 @@
+import OneBoardCore
+import OneBoardTextTools
 import Foundation
 
 /// 智能分析引擎模式：支持纯本地小模型、用户已配置的云端 AI 模型，或两者混合调度。
-enum IntelligenceEngineMode: String, CaseIterable, Identifiable, Sendable {
+public enum IntelligenceEngineMode: String, CaseIterable, Identifiable, Sendable {
     case localOnly = "localOnly"
     case cloudAI = "cloudAI"
     case hybrid = "hybrid"
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .localOnly: return "纯本地小模型"
         case .cloudAI: return "已配置云端 AI"
@@ -18,13 +20,13 @@ enum IntelligenceEngineMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 全系 M 芯片硬件探测与内存分层配置，避免 8GB 机型加载过大模型触发 Swap 卡顿。
-struct AppleSiliconHardwareProfile: Equatable, Sendable {
-    let isAppleSilicon: Bool
-    let physicalMemoryGB: Int
-    let recommendedModelID: String
-    let maxAllowedParametersB: Double
+public struct AppleSiliconHardwareProfile: Equatable, Sendable {
+    public let isAppleSilicon: Bool
+    public let physicalMemoryGB: Int
+    public let recommendedModelID: String
+    public let maxAllowedParametersB: Double
 
-    static func current() -> AppleSiliconHardwareProfile {
+    static public func current() -> AppleSiliconHardwareProfile {
         var arm64: Int32 = 0
         var size = MemoryLayout<Int32>.size
         let isARM = (sysctlbyname("hw.optional.arm64", &arm64, &size, nil, 0) == 0 && arm64 == 1)
@@ -33,7 +35,7 @@ struct AppleSiliconHardwareProfile: Equatable, Sendable {
         return evaluate(isAppleSilicon: isARM, physicalMemoryGB: gb)
     }
 
-    static func evaluate(isAppleSilicon: Bool, physicalMemoryGB: Int) -> AppleSiliconHardwareProfile {
+    static public func evaluate(isAppleSilicon: Bool, physicalMemoryGB: Int) -> AppleSiliconHardwareProfile {
         guard isAppleSilicon else {
             return AppleSiliconHardwareProfile(
                 isAppleSilicon: false,
@@ -60,7 +62,7 @@ struct AppleSiliconHardwareProfile: Equatable, Sendable {
 }
 
 /// 本地推理服务（Ollama）运行状态，用于设置页与调用前自动拉起。
-enum LocalServiceStatus: Equatable {
+public enum LocalServiceStatus: Equatable {
     case unknown
     case checking
     case running
@@ -69,19 +71,19 @@ enum LocalServiceStatus: Equatable {
 }
 
 /// 自有目录本地推理引擎安装状态（存放在 `~/Library/Application Support/OneBoard/LocalIntelligence`）。
-enum LocalRuntimeInstallState: Equatable {
+public enum LocalRuntimeInstallState: Equatable {
     case notInstalled
     case downloading(progress: Double)
     case installed
     case failed(String)
 }
 
-enum IntelligenceRouterError: LocalizedError {
+public enum IntelligenceRouterError: LocalizedError {
     case dailyCloudLimitReached(Int)
     case localSidecarUnavailable
     case memoryPressureAbort
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .dailyCloudLimitReached(let cap):
             return L10n.format("已达到今日云端后台分析上限（%@ 次）", String(cap))
@@ -96,60 +98,60 @@ enum IntelligenceRouterError: LocalizedError {
 /// 统一智能分析路由：上层（屏幕时光机、剪贴板语义打标、步骤润色）只调用此路由，
 /// 底层按用户设置自动在本地 MLX Sidecar 与已配置云端 AI 间切换，并执行强制脱敏与日限流保护。
 @MainActor
-final class IntelligenceBackendRouter: ObservableObject {
-    static let shared = IntelligenceBackendRouter()
+public final class IntelligenceBackendRouter: ObservableObject {
+    static public let shared = IntelligenceBackendRouter()
 
-    static let modeKey = "intelligence.engineMode"
-    static let localModelKey = "intelligence.localModelID"
-    static let selectedInferenceModelKey = "intelligence.selectedInferenceModelID"
-    static let localPortKey = "intelligence.localPort"
-    static let cloudSelectionKey = "intelligence.cloudModelSelection"
-    static let cloudPreMaskKey = "intelligence.cloudPreMaskEnabled"
-    static let cloudDailyCapKey = "intelligence.cloudDailyCap"
-    static let cloudDailyCountKey = "intelligence.cloudDailyCount"
-    static let cloudDailyDateKey = "intelligence.cloudDailyDate"
+    static public let modeKey = "intelligence.engineMode"
+    static public let localModelKey = "intelligence.localModelID"
+    static public let selectedInferenceModelKey = "intelligence.selectedInferenceModelID"
+    static public let localPortKey = "intelligence.localPort"
+    static public let cloudSelectionKey = "intelligence.cloudModelSelection"
+    static public let cloudPreMaskKey = "intelligence.cloudPreMaskEnabled"
+    static public let cloudDailyCapKey = "intelligence.cloudDailyCap"
+    static public let cloudDailyCountKey = "intelligence.cloudDailyCount"
+    static public let cloudDailyDateKey = "intelligence.cloudDailyDate"
 
-    @Published var mode: IntelligenceEngineMode {
+    @Published public var mode: IntelligenceEngineMode {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey) }
     }
-    @Published var localModelID: String {
+    @Published public var localModelID: String {
         didSet { UserDefaults.standard.set(localModelID, forKey: Self.localModelKey) }
     }
-    @Published var selectedInferenceModelID: String {
+    @Published public var selectedInferenceModelID: String {
         didSet { UserDefaults.standard.set(selectedInferenceModelID, forKey: Self.selectedInferenceModelKey) }
     }
-    @Published var localPort: Int {
+    @Published public var localPort: Int {
         didSet { UserDefaults.standard.set(localPort, forKey: Self.localPortKey) }
     }
-    @Published var cloudModelSelection: String {
+    @Published public var cloudModelSelection: String {
         didSet { UserDefaults.standard.set(cloudModelSelection, forKey: Self.cloudSelectionKey) }
     }
-    @Published var cloudPreMaskEnabled: Bool {
+    @Published public var cloudPreMaskEnabled: Bool {
         didSet { UserDefaults.standard.set(cloudPreMaskEnabled, forKey: Self.cloudPreMaskKey) }
     }
-    @Published var cloudDailyCap: Int {
+    @Published public var cloudDailyCap: Int {
         didSet { UserDefaults.standard.set(cloudDailyCap, forKey: Self.cloudDailyCapKey) }
     }
 
     /// 本地推理服务状态；由探测与自动拉起流程更新，不需要用户手动启动。
-    @Published private(set) var localServiceStatus: LocalServiceStatus = .unknown
-    @Published private(set) var localServiceLastCheckedAt: Date?
-    @Published private(set) var runtimeInstallState: LocalRuntimeInstallState = .notInstalled
-    @Published private(set) var isLocalModelReady: Bool = false
-    @Published private(set) var modelPullState: LocalRuntimeInstallState = .notInstalled
-    @Published private(set) var pulledOllamaModels: Set<String> = []
+    @Published public private(set) var localServiceStatus: LocalServiceStatus = .unknown
+    @Published public private(set) var localServiceLastCheckedAt: Date?
+    @Published public private(set) var runtimeInstallState: LocalRuntimeInstallState = .notInstalled
+    @Published public private(set) var isLocalModelReady: Bool = false
+    @Published public private(set) var modelPullState: LocalRuntimeInstallState = .notInstalled
+    @Published public private(set) var pulledOllamaModels: Set<String> = []
     private var localServiceProcess: Process?
     private var runtimeInstallTask: Task<Void, Never>?
     private var modelPullTask: Task<Void, Never>?
 
     /// OneBoard 自有目录中的推理引擎路径（不依赖 `/Applications` 中的外部 App）。
-    static var ownedOllamaBinaryURL: URL {
+    static public var ownedOllamaBinaryURL: URL {
         AppStoragePaths.localIntelligenceRuntimeDir
             .appendingPathComponent("ollama", isDirectory: true)
             .appendingPathComponent("ollama", isDirectory: false)
     }
 
-    static var ownedOllamaModelsDir: URL {
+    static public var ownedOllamaModelsDir: URL {
         AppStoragePaths.localIntelligenceRuntimeDir.appendingPathComponent("models", isDirectory: true)
     }
 
@@ -164,11 +166,11 @@ final class IntelligenceBackendRouter: ObservableObject {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    var isLocalRuntimeInstalled: Bool {
+    public var isLocalRuntimeInstalled: Bool {
         Self.resolvedOllamaBinaryPath() != nil
     }
 
-    let hardwareProfile: AppleSiliconHardwareProfile
+    public let hardwareProfile: AppleSiliconHardwareProfile
 
     private init() {
         let profile = AppleSiliconHardwareProfile.current()
@@ -190,7 +192,7 @@ final class IntelligenceBackendRouter: ObservableObject {
         self.runtimeInstallState = Self.resolvedOllamaBinaryPath() != nil ? .installed : .notInstalled
     }
 
-    var todayCloudCallCount: Int {
+    public var todayCloudCallCount: Int {
         let today = Self.todayStamp()
         let savedDate = UserDefaults.standard.string(forKey: Self.cloudDailyDateKey)
         guard savedDate == today else { return 0 }
@@ -200,7 +202,7 @@ final class IntelligenceBackendRouter: ObservableObject {
     // MARK: - 本地推理服务生命周期
 
     /// 主动刷新本地服务与推理模型状态（快速探测，不拉起）。
-    func refreshLocalServiceStatus() async {
+    public func refreshLocalServiceStatus() async {
         let port = localPort
         let modelID = localModelID
         let (reachable, hasModel) = await Task.detached(priority: .utility) {
@@ -217,7 +219,7 @@ final class IntelligenceBackendRouter: ObservableObject {
     }
 
     /// 需要本地推理时调用：探测不到就尝试自动拉起，避免用户手动敲命令。
-    func ensureLocalServiceReady() async {
+    public func ensureLocalServiceReady() async {
         let port = localPort
         let modelID = localModelID
         let (reachable, hasModel) = await Task.detached(priority: .utility) {
@@ -274,7 +276,7 @@ final class IntelligenceBackendRouter: ObservableObject {
 
     /// 将 Ollama 命令行推理引擎下载并解压到 OneBoard 自有目录（`~/Library/Application Support/OneBoard/LocalIntelligence/ollama`），
     /// 不在 `/Applications` 安装额外 App。
-    func installLocalRuntime() {
+    public func installLocalRuntime() {
         if case .downloading = runtimeInstallState { return }
         if Self.resolvedOllamaBinaryPath() != nil {
             runtimeInstallState = .installed
@@ -318,14 +320,14 @@ final class IntelligenceBackendRouter: ObservableObject {
         }
     }
 
-    func cancelRuntimeInstall() {
+    public func cancelRuntimeInstall() {
         runtimeInstallTask?.cancel()
         runtimeInstallTask = nil
         runtimeInstallState = Self.resolvedOllamaBinaryPath() != nil ? .installed : .notInstalled
     }
 
     /// 通过本地引擎拉取默认推理模型（存放在 OneBoard 自有目录或本地模型库）。
-    func pullLocalModel() {
+    public func pullLocalModel() {
         if case .downloading = modelPullState { return }
         modelPullState = .downloading(progress: 0.1)
         let targetModel = localModelID
@@ -370,13 +372,13 @@ final class IntelligenceBackendRouter: ObservableObject {
         }
     }
 
-    func cancelModelPull() {
+    public func cancelModelPull() {
         modelPullTask?.cancel()
         modelPullTask = nil
         modelPullState = isLocalModelReady ? .installed : .notInstalled
     }
 
-    func selectInferenceModel(_ option: LocalInferenceModelOption) {
+    public func selectInferenceModel(_ option: LocalInferenceModelOption) {
         selectedInferenceModelID = option.id
         if option.backend == .ollama {
             localModelID = option.modelIdentifier
@@ -384,12 +386,12 @@ final class IntelligenceBackendRouter: ObservableObject {
         }
     }
 
-    var activeInferenceOption: LocalInferenceModelOption {
+    public var activeInferenceOption: LocalInferenceModelOption {
         LocalModelManager.shared.inferenceOption(for: selectedInferenceModelID)
             ?? LocalModelManager.shared.recommendedInferenceModel(for: hardwareProfile)
     }
 
-    func pullOllamaModel(_ modelIdentifier: String) {
+    public func pullOllamaModel(_ modelIdentifier: String) {
         localModelID = modelIdentifier
         pullLocalModel()
     }
@@ -426,7 +428,7 @@ final class IntelligenceBackendRouter: ObservableObject {
         }
     }
 
-    func complete(
+    public func complete(
         prompt: String,
         systemInstructions: String? = nil,
         preferCloudInHybrid: Bool = false,
@@ -463,13 +465,7 @@ final class IntelligenceBackendRouter: ObservableObject {
             : truncated
 
         let selection = cloudModelSelection.trimmingCharacters(in: .whitespacesAndNewlines)
-        let response: String
-        if !selection.isEmpty, BuiltInAISelectionTarget(rawValue: selection) != nil {
-            response = try await ConfiguredAISelectionService(selection: selection).complete(prompt: safePrompt, images: [])
-        } else {
-            let uuid = UUID(uuidString: selection)
-            response = try await ConfiguredAITranslationService(providerID: uuid).complete(prompt: safePrompt)
-        }
+        let response = try await OneBoardModuleHooks.completeWithCloudSelection(selection, safePrompt)
 
         if isBackgroundIdle {
             incrementTodayCloudCallCount()

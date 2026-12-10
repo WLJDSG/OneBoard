@@ -1,6 +1,7 @@
 import GRDB
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class LauncherStoreTests: XCTestCase {
     private func makeTestDB() throws -> (DatabaseManager, PrivateDataRepository) {

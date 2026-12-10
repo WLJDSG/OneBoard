@@ -1,32 +1,40 @@
+import OneBoardCore
 import SwiftUI
 
 /// 所有工具外壳共享中性底色、强调色和控件尺寸。
-enum FeaturePalette {
-    static let accent = SettingsPalette.accent
-    static let text = Color.primary
-    static let secondary = Color.secondary
-    static let surface = SettingsPalette.surface
-    static let border = SettingsPalette.border
-    static let hover = SettingsPalette.hover
+public enum FeaturePalette {
+    public static let accent = SettingsPalette.accent
+    public static let text = Color.primary
+    public static let secondary = Color.secondary
+    public static let surface = SettingsPalette.surface
+    public static let border = SettingsPalette.border
+    public static let hover = SettingsPalette.hover
 }
 
-enum InterfaceMotion {
-    static let feedback = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.15)
-    static let revealDuration: TimeInterval = 0.3
-    static let dismissDuration: TimeInterval = 0.2
+public enum InterfaceMotion {
+    public static let feedback = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.15)
+    public static let revealDuration: TimeInterval = 0.3
+    public static let dismissDuration: TimeInterval = 0.2
 
-    static func panelDuration(presenting: Bool, reduceMotion: Bool) -> TimeInterval {
+    public static func panelDuration(presenting: Bool, reduceMotion: Bool) -> TimeInterval {
         reduceMotion ? 0 : (presenting ? revealDuration : dismissDuration)
     }
 }
 
-struct FeaturePanelHeader<Actions: View>: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    @ViewBuilder var actions: Actions
+public struct FeaturePanelHeader<Actions: View>: View {
+    public let title: String
+    public let subtitle: String
+    public let icon: String
+    @ViewBuilder public var actions: Actions
 
-    var body: some View {
+    public init(title: String, subtitle: String, icon: String, @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.actions = actions()
+    }
+
+    public var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: .medium))
@@ -45,13 +53,20 @@ struct FeaturePanelHeader<Actions: View>: View {
     }
 }
 
-struct FeaturePanelIconButton: View {
-    let icon: String
-    let title: String
-    var selected = false
-    let action: () -> Void
+public struct FeaturePanelIconButton: View {
+    public let icon: String
+    public let title: String
+    public var selected = false
+    public let action: () -> Void
 
-    var body: some View {
+    public init(icon: String, title: String, selected: Bool = false, action: @escaping () -> Void) {
+        self.icon = icon
+        self.title = title
+        self.selected = selected
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
@@ -64,12 +79,17 @@ struct FeaturePanelIconButton: View {
 }
 
 /// 筛选、分段选项和图标按钮使用同一组反馈，点击与键盘动作即时生效。
-struct FeatureSelectionStyle: ButtonStyle {
-    let selected: Bool
-    var horizontalPadding: CGFloat = 10
+public struct FeatureSelectionStyle: ButtonStyle {
+    public let selected: Bool
+    public var horizontalPadding: CGFloat = 10
     @Environment(\.isEnabled) private var enabled
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(selected: Bool, horizontalPadding: CGFloat = 10) {
+        self.selected = selected
+        self.horizontalPadding = horizontalPadding
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         Selection(configuration: configuration, selected: selected, horizontalPadding: horizontalPadding, enabled: enabled)
     }
 
@@ -99,12 +119,18 @@ struct FeatureSelectionStyle: ButtonStyle {
     }
 }
 
-struct FeatureEmptyState: View {
-    let title: String
-    let subtitle: String
-    let icon: String
+public struct FeatureEmptyState: View {
+    public let title: String
+    public let subtitle: String
+    public let icon: String
 
-    var body: some View {
+    public init(title: String, subtitle: String, icon: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+    }
+
+    public var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 28, weight: .regular))
                 .foregroundStyle(FeaturePalette.accent)
@@ -127,8 +153,9 @@ private struct FeatureCardModifier: ViewModifier {
     }
 }
 
-struct FeaturePanelModifier: ViewModifier {
-    func body(content: Content) -> some View {
+public struct FeaturePanelModifier: ViewModifier {
+    public init() {}
+    public func body(content: Content) -> some View {
         content
             .environment(\.locale, Locale(identifier: L10n.language))
             .foregroundStyle(FeaturePalette.text)
@@ -141,7 +168,7 @@ struct FeaturePanelModifier: ViewModifier {
     }
 }
 
-extension View {
+public extension View {
     func featurePanelStyle() -> some View { modifier(FeaturePanelModifier()) }
     func featureCardStyle() -> some View { modifier(FeatureCardModifier()) }
 }

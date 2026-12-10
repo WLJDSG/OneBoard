@@ -1,3 +1,4 @@
+@testable import OneBoardTextTools
 import XCTest
 @testable import OneBoardKit
 

@@ -1,3 +1,4 @@
+@testable import OneBoardNetworkCapture
 import XCTest
 import AppKit
 import SwiftUI

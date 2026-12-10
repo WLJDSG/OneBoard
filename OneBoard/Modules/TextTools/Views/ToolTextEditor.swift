@@ -1,8 +1,10 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ToolImageSource: Sendable {
+public enum ToolImageSource: Sendable {
     case file(URL)
     case data(Data)
 }

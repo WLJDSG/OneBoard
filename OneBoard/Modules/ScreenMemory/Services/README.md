@@ -5,6 +5,9 @@
 ## 文件
 
 - [ScreenMemoryStore.swift](ScreenMemoryStore.swift) — SQLite `v15_screen_memory` 迁移（v17 中文 bigram 索引、v18 多显示器列、v19 语义向量表）、FTS5 + 双通道向量混合检索（模型语义命中 / hash bucket 词袋 / FTS bm25，含语义联想、近似匹配与零结果双层兜底）、会话聚合、最近 N 分钟抹除与过期帧清理。
+- [ScreenMemoryStore+Search.swift](ScreenMemoryStore+Search.swift) — 混合检索、实体召回与语义重排扩展
+- [ScreenMemoryStore+FileIndex.swift](ScreenMemoryStore+FileIndex.swift) — 文件分块索引、清理与摘要提炼查询扩展
+- [ScreenMemoryStore+KnowledgeAndRetention.swift](ScreenMemoryStore+KnowledgeAndRetention.swift) — L3 个人知识库 CRUD 与 L1/L2 分层清理扩展
 - [ScreenMemoryCaptureScheduler.swift](ScreenMemoryCaptureScheduler.swift) — 事件驱动关键帧采集、SCShareableContent 过滤器缓存、dHash 去重、listen-only CGEventTap 全局输入意图、多显示器逐屏采集、urlOrPath 解析、OneBoard 自身/密码框/无痕窗口/黑名单隐私过滤与带积压上限的后台 Vision OCR 队列。
 - [ScreenMemorySemanticEmbedder.swift](ScreenMemorySemanticEmbedder.swift) — bge-small-zh-v1.5 本地语义嵌入（MLX fp16，约 96MB 按需下载、hf-mirror 镜像回退、空闲 5 分钟自动卸载）；向量 Data 编解码与余弦相似度工具。
 - [ScreenMemoryBERTEncoder.swift](ScreenMemoryBERTEncoder.swift) — BERT encoder 的 MLXNN 实现（embedding + transformer 层 + CLS 池化 + L2 归一化），直接加载 HuggingFace 原始 safetensors 权重（键名映射）。

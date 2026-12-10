@@ -1,5 +1,7 @@
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardTextTools
+@testable import OneBoardLocalIntelligence
 
 final class NextGenCapabilitiesTests: XCTestCase {
     func testPortInspectorParsesLsofAndProtectsSystemProcesses() {

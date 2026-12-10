@@ -1,3 +1,4 @@
+@testable import OneBoardNetworkCapture
 import XCTest
 @testable import OneBoardKit
 

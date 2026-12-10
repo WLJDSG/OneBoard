@@ -1,7 +1,9 @@
+@testable import OneBoardTextTools
 import XCTest
 import CryptoKit
 import GRDB
 @testable import OneBoardKit
+@testable import OneBoardPersistence
 
 final class TextToolServiceTests: XCTestCase {
     func testJSONPreservesLargeNumbersEscapesAndKeyOrder() throws {

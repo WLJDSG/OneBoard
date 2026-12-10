@@ -1,25 +1,38 @@
+import OneBoardCore
 import Foundation
 
 /// L1 零模型离线文本处理服务：隐私一键脱敏、杂乱文本/CSV/KV 转 Markdown 表格或 JSON Schema。
 /// 全机型毫秒级响应，同时作为云端 AI 后台分析前的强制脱敏护栏。
-enum LocalTextTransformService {
-    struct RedactionOptions: Equatable, Sendable {
-        var maskPhoneAndEmail: Bool = true
-        var maskSecretsAndTokens: Bool = true
-        var maskIPAddresses: Bool = true
-        var maskIDAndBankCards: Bool = true
+public enum LocalTextTransformService {
+    public struct RedactionOptions: Equatable, Sendable {
+        public var maskPhoneAndEmail: Bool = true
+        public var maskSecretsAndTokens: Bool = true
+        public var maskIPAddresses: Bool = true
+        public var maskIDAndBankCards: Bool = true
 
-        static let all = RedactionOptions()
+        public init(
+            maskPhoneAndEmail: Bool = true,
+            maskSecretsAndTokens: Bool = true,
+            maskIPAddresses: Bool = true,
+            maskIDAndBankCards: Bool = true
+        ) {
+            self.maskPhoneAndEmail = maskPhoneAndEmail
+            self.maskSecretsAndTokens = maskSecretsAndTokens
+            self.maskIPAddresses = maskIPAddresses
+            self.maskIDAndBankCards = maskIDAndBankCards
+        }
+
+        public static let all = RedactionOptions()
     }
 
-    struct RedactionResult: Equatable, Sendable {
-        let output: String
-        let hitCount: Int
-        let categoryCounts: [String: Int]
+    public struct RedactionResult: Equatable, Sendable {
+        public let output: String
+        public let hitCount: Int
+        public let categoryCounts: [String: Int]
     }
 
     /// 离线隐私脱敏：返回脱敏后的安全文本与命中统计。
-    static func redact(_ text: String, options: RedactionOptions = .all) -> RedactionResult {
+    public static func redact(_ text: String, options: RedactionOptions = .all) -> RedactionResult {
         guard !text.isEmpty else {
             return RedactionResult(output: "", hitCount: 0, categoryCounts: [:])
         }
@@ -101,7 +114,7 @@ enum LocalTextTransformService {
     }
 
     /// 将杂乱的 CSV / TSV / 空白对齐列 / Key-Value 文本清洗为标准 Markdown 表格。
-    static func toMarkdownTable(_ text: String) -> String {
+    public static func toMarkdownTable(_ text: String) -> String {
         let rawLines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }

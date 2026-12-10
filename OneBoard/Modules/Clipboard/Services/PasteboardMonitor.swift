@@ -90,12 +90,14 @@ final class PasteboardMonitor {
                     await ClipboardOCRIndexer.shared.enqueue(id: id, imageData: entry.data)
                 }
 
-                // 回想（统一记忆层）：纯文本条目镜像进屏幕记忆库，问答覆盖剪贴板内容。
+                // 领域事件：通知订阅方（如屏幕记忆库）消费纯文本剪贴板条目，避免模块间硬编码耦合。
                 if let plainText = entry.plainText, !plainText.isEmpty {
-                    ScreenMemoryClipboardBridge.record(
-                        text: plainText,
-                        sourceAppBundleID: entry.sourceAppBundleId,
-                        createdAt: entry.createdAt
+                    DomainEventBus.shared.publish(
+                        ClipboardEntryCapturedEvent(
+                            text: plainText,
+                            sourceAppBundleID: entry.sourceAppBundleId,
+                            createdAt: entry.createdAt
+                        )
                     )
                 }
 

@@ -1,9 +1,11 @@
+import OneBoardCore
+import OneBoardPersistence
 import Foundation
 import GRDB
 
-struct CaptureRepository {
+public struct CaptureRepository {
     var queueProvider: () throws -> any DatabaseWriter = { try DatabaseManager.shared.queue }
-    static func migrate(_ db: Database) throws {
+    public static func migrate(_ db: Database) throws {
         try db.execute(sql: "CREATE TABLE capture_sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, createdAt DOUBLE NOT NULL)")
         try db.execute(sql: "CREATE TABLE capture_flows (id TEXT PRIMARY KEY, sessionID TEXT NOT NULL, timestamp DOUBLE NOT NULL, payload BLOB NOT NULL)")
         try db.execute(sql: "CREATE INDEX capture_flows_session ON capture_flows(sessionID, timestamp)")

@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+## [1.0.14] - 2026-12-10
+
+### 重构
+- 推进多 Target 模块化与微内核架构拆分：从 `OneBoardKit` 独立出 `OneBoardPersistence`（数据库与密钥存储）、`OneBoardDesignSystem`（主题与通用组件）、`OneBoardTextTools`、`OneBoardNetworkCapture` 与 `OneBoardLocalIntelligence` 业务库并开启 `StrictConcurrency`；通过 `DatabaseMigrationProvider`、`DomainEventBus`、`FeaturePluginRegistry` 与 `OneBoardModuleHooks` 解耦数据库迁移、剪贴板/屏幕记忆事件及跨模块 AI/权限能力，同时拆分超大视图与服务文件以提升编译隔离性与可维护性
+
 ## [1.0.13] - 2026-12-09
 
 ### 优化

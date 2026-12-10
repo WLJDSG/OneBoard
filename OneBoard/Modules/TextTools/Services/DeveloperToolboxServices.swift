@@ -1,3 +1,4 @@
+import OneBoardCore
 import AppKit
 import CoreImage
 import Foundation
@@ -11,31 +12,31 @@ struct TextDiffSegment: Equatable, Sendable {
     let changed: Bool
 }
 
-struct TextDiffLine: Identifiable, Equatable, Sendable {
-    enum Kind: String, Sendable {
+public struct TextDiffLine: Identifiable, Equatable, Sendable {
+    public enum Kind: String, Sendable {
         case context
         case removed
         case added
     }
 
-    let id: Int
-    let kind: Kind
-    let oldLineNumber: Int?
-    let newLineNumber: Int?
-    let text: String
+    public let id: Int
+    public let kind: Kind
+    public let oldLineNumber: Int?
+    public let newLineNumber: Int?
+    public let text: String
     /// 行内分段；为空时视图整行按 kind 着色。
     var segments: [TextDiffSegment] = []
 }
 
-struct TextDiffResult: Equatable, Sendable {
-    let lines: [TextDiffLine]
-    let addedCount: Int
-    let removedCount: Int
-    let unifiedText: String
+public struct TextDiffResult: Equatable, Sendable {
+    public let lines: [TextDiffLine]
+    public let addedCount: Int
+    public let removedCount: Int
+    public let unifiedText: String
 }
 
-enum TextDiffService {
-    static func diff(
+public enum TextDiffService {
+    public static func diff(
         original: String,
         modified: String,
         ignoreCase: Bool = false,
@@ -257,12 +258,12 @@ enum RegexWorkbenchService {
 
 // MARK: - 3. Cron 表达式解析（支持 5 段与 6 段含秒）
 
-struct CronParseResult: Equatable, Sendable {
-    let summary: String
-    let nextRuns: [Date]
+public struct CronParseResult: Equatable, Sendable {
+    public let summary: String
+    public let nextRuns: [Date]
 }
 
-enum CronParserService {
+public enum CronParserService {
     static let presets: [(title: String, expression: String)] = [
         ("工作日 09:00", "0 9 * * 1-5"),
         ("每 15 分钟", "*/15 * * * *"),
@@ -271,7 +272,7 @@ enum CronParserService {
         ("每月 1 号 00:00", "0 0 1 * *"),
     ]
 
-    static func parse(
+    public static func parse(
         _ raw: String,
         from referenceDate: Date = Date(),
         count: Int = 10,
@@ -425,7 +426,7 @@ enum IdentifierKind: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-enum IdentifierGeneratorService {
+public enum IdentifierGeneratorService {
     private static let crockfordChars = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
     private static let crockfordMap: [Character: UInt64] = {
         var map: [Character: UInt64] = [:]
@@ -456,7 +457,7 @@ enum IdentifierGeneratorService {
         }
     }
 
-    static func makeUUIDv7(date: Date = Date()) -> String {
+    public static func makeUUIDv7(date: Date = Date()) -> String {
         let ms = UInt64(max(0, date.timeIntervalSince1970 * 1000.0))
         var bytes = [UInt8](repeating: 0, count: 16)
         bytes[0] = UInt8((ms >> 40) & 0xFF)
@@ -477,7 +478,7 @@ enum IdentifierGeneratorService {
         return "\(hex[..<i1])-\(hex[i1..<i2])-\(hex[i2..<i3])-\(hex[i3..<i4])-\(hex[i4...])"
     }
 
-    static func makeULID(date: Date = Date()) -> String {
+    public static func makeULID(date: Date = Date()) -> String {
         var ms = UInt64(max(0, date.timeIntervalSince1970 * 1000.0))
         var timeChars = [Character](repeating: "0", count: 10)
         for i in stride(from: 9, through: 0, by: -1) {

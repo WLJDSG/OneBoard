@@ -76,6 +76,8 @@ let appExecutableTarget = Target.executableTarget(
     sources: ["App_minimal"]
 )
 
+let strictConcurrencySettings: [SwiftSetting] = [.enableUpcomingFeature("StrictConcurrency")]
+
 let coreTarget = Target.target(
     name: "OneBoardCore",
     path: "Core",
@@ -89,14 +91,107 @@ let coreTarget = Target.target(
         "Utilities/README.md",
     ],
     sources: ["Localization", "Extensions", "Utilities"],
+    swiftSettings: strictConcurrencySettings,
     linkerSettings: [
         .linkedFramework("LocalAuthentication"),
         .linkedFramework("QuickLookThumbnailing"),
     ]
 )
 
+let persistenceTarget = Target.target(
+    name: "OneBoardPersistence",
+    dependencies: [
+        "OneBoardCore",
+        .product(name: "GRDB", package: "GRDB.swift"),
+    ],
+    path: "Core/Database",
+    exclude: ["README.md", "Migrations/README.md"],
+    swiftSettings: strictConcurrencySettings
+)
+
+let designSystemTarget = Target.target(
+    name: "OneBoardDesignSystem",
+    dependencies: ["OneBoardCore"],
+    path: "Core/Theme",
+    exclude: ["README.md"],
+    swiftSettings: strictConcurrencySettings
+)
+
+let textToolsTarget = Target.target(
+    name: "OneBoardTextTools",
+    dependencies: [
+        "OneBoardCore",
+        "OneBoardPersistence",
+        "OneBoardDesignSystem",
+        "CryptoBridge",
+        .product(name: "GRDB", package: "GRDB.swift"),
+    ],
+    path: "Modules/TextTools",
+    exclude: [
+        "README.md",
+        "Models/README.md",
+        "Services/README.md",
+        "ViewModels/README.md",
+        "Views/README.md",
+    ],
+    swiftSettings: strictConcurrencySettings
+)
+
+let networkCaptureTarget = Target.target(
+    name: "OneBoardNetworkCapture",
+    dependencies: [
+        "OneBoardCore",
+        "OneBoardPersistence",
+        "OneBoardDesignSystem",
+        "OneBoardTextTools",
+        .product(name: "GRDB", package: "GRDB.swift"),
+    ],
+    path: "Modules/NetworkCapture",
+    exclude: [
+        "README.md",
+        "Models/README.md",
+        "Services/README.md",
+        "ViewModels/README.md",
+        "Views/README.md",
+        "Runtime",
+    ],
+    swiftSettings: strictConcurrencySettings
+)
+
+let localIntelligenceTarget = Target.target(
+    name: "OneBoardLocalIntelligence",
+    dependencies: [
+        "OneBoardCore",
+        "OneBoardTextTools",
+        .product(name: "MLX", package: "mlx-swift"),
+        .product(name: "MLXNN", package: "mlx-swift"),
+        .product(name: "MLXLLM", package: "mlx-swift-lm"),
+        .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+        .product(name: "MLXHuggingFace", package: "mlx-swift-lm"),
+        .product(name: "Tokenizers", package: "swift-transformers"),
+    ],
+    path: "Modules/LocalIntelligence",
+    exclude: [
+        "README.md",
+        "Services/README.md",
+        "Services/IdleIntelligenceScheduler.swift",
+        "Views",
+    ],
+    sources: [
+        "Services/LocalModelManager.swift",
+        "Services/LocalMLXLLMRunner.swift",
+        "Services/IntelligenceBackendRouter.swift",
+    ],
+    swiftSettings: strictConcurrencySettings
+)
+
 let kitDependencies: [Target.Dependency] = [
     "OneBoardCore",
+    "OneBoardPersistence",
+    "OneBoardDesignSystem",
+    "OneBoardTextTools",
+    "OneBoardNetworkCapture",
+    "OneBoardLocalIntelligence",
     "CryptoBridge",
     .product(name: "LunarSwift", package: "lunar-swift"),
     .product(name: "GRDB", package: "GRDB.swift"),
@@ -128,19 +223,19 @@ let kitTarget = Target.target(
     name: "OneBoardKit",
     dependencies: kitDependencies,
     path: ".",
-    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Database", "Core/Theme", "Modules/TextTools", "Modules/NetworkCapture", "Modules/LocalIntelligence/Services/LocalModelManager.swift", "Modules/LocalIntelligence/Services/LocalMLXLLMRunner.swift", "Modules/LocalIntelligence/Services/IntelligenceBackendRouter.swift", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
     sources: ["App", "Core", "Modules", "Shared"],
     linkerSettings: kitLinkerSettings
 )
 
 let testsTarget = Target.testTarget(
     name: "OneBoardTests",
-    dependencies: ["OneBoardKit", "OneBoardCore"],
+    dependencies: ["OneBoardKit", "OneBoardCore", "OneBoardPersistence", "OneBoardDesignSystem", "OneBoardTextTools", "OneBoardNetworkCapture", "OneBoardLocalIntelligence"],
     path: "Tests",
     exclude: testDocumentation
 )
 
-let packageTargets: [Target] = [cryptoBridgeTarget, appExecutableTarget, coreTarget, kitTarget, testsTarget]
+let packageTargets: [Target] = [cryptoBridgeTarget, appExecutableTarget, coreTarget, persistenceTarget, designSystemTarget, textToolsTarget, networkCaptureTarget, localIntelligenceTarget, kitTarget, testsTarget]
 
 let package = Package(
     name: "OneBoard",

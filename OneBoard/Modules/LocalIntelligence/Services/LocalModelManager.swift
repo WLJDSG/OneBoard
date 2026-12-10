@@ -1,10 +1,11 @@
+import OneBoardCore
 import Foundation
 
-enum LocalInferenceBackend: String, Codable, Sendable {
+public enum LocalInferenceBackend: String, Codable, Sendable {
     case mlx
     case ollama
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .mlx: return "MLX 原生"
         case .ollama: return "Ollama 引擎"
@@ -12,39 +13,39 @@ enum LocalInferenceBackend: String, Codable, Sendable {
     }
 }
 
-struct LocalInferenceModelOption: Identifiable, Sendable, Equatable {
-    let id: String
-    let backend: LocalInferenceBackend
-    let displayName: String
-    let modelIdentifier: String
-    let repoID: String?
-    let estimatedSizeLabel: String
-    let summary: String
-    let minMemoryGB: Int
-    let recommendedMemoryRange: ClosedRange<Int>
+public struct LocalInferenceModelOption: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let backend: LocalInferenceBackend
+    public let displayName: String
+    public let modelIdentifier: String
+    public let repoID: String?
+    public let estimatedSizeLabel: String
+    public let summary: String
+    public let minMemoryGB: Int
+    public let recommendedMemoryRange: ClosedRange<Int>
 
-    var mlxDirectoryURL: URL {
+    public var mlxDirectoryURL: URL {
         AppStoragePaths.localModelsDir.appendingPathComponent(modelIdentifier, isDirectory: true)
     }
 }
 
-struct LocalEmbeddingModelOption: Identifiable, Sendable, Equatable {
-    let id: String
-    let displayName: String
-    let folderName: String
-    let repoID: String
-    let modelTag: String
-    let embeddingDim: Int
-    let estimatedSizeLabel: String
-    let summary: String
+public struct LocalEmbeddingModelOption: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let displayName: String
+    public let folderName: String
+    public let repoID: String
+    public let modelTag: String
+    public let embeddingDim: Int
+    public let estimatedSizeLabel: String
+    public let summary: String
 
-    var directoryURL: URL {
+    public var directoryURL: URL {
         AppStoragePaths.localModelsDir.appendingPathComponent(folderName, isDirectory: true)
     }
 
-    static let selectedDefaultsKey = "localModels.selectedEmbeddingModelID"
+    static public let selectedDefaultsKey = "localModels.selectedEmbeddingModelID"
 
-    static let catalog: [LocalEmbeddingModelOption] = [
+    static public let catalog: [LocalEmbeddingModelOption] = [
         LocalEmbeddingModelOption(
             id: "bge-small-zh-v1.5",
             displayName: "bge-small-zh-v1.5",
@@ -77,49 +78,49 @@ struct LocalEmbeddingModelOption: Identifiable, Sendable, Equatable {
         ),
     ]
 
-    nonisolated static var current: LocalEmbeddingModelOption {
+    nonisolated static public var current: LocalEmbeddingModelOption {
         let saved = UserDefaults.standard.string(forKey: selectedDefaultsKey) ?? "bge-small-zh-v1.5"
         return catalog.first { $0.id == saved } ?? catalog[0]
     }
 }
 
 /// 本地 MLX 模型标识：统一存放在 ~/Library/Application Support/OneBoard/Models（独立于 .app 包）。
-enum LocalMLXModelKind: String, CaseIterable, Identifiable, Sendable {
+public enum LocalMLXModelKind: String, CaseIterable, Identifiable, Sendable {
     case embedding
     case generation
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
 /// 单个本地模型的安装与下载状态。
-enum LocalMLXModelState: Equatable, Sendable {
+public enum LocalMLXModelState: Equatable, Sendable {
     case notInstalled
     case downloading(progress: Double)
     case installed(bytes: Int64)
     case failed(String)
 
-    var isInstalled: Bool {
+    public var isInstalled: Bool {
         if case .installed = self { return true }
         return false
     }
 
-    var isDownloading: Bool {
+    public var isDownloading: Bool {
         if case .downloading = self { return true }
         return false
     }
 }
 
-struct LocalMLXModelDescriptor: Identifiable, Sendable {
-    let kind: LocalMLXModelKind
-    let id: String
-    let displayName: String
-    let folderName: String
-    let repoID: String
-    let requiredFiles: [String]
-    let estimatedSizeLabel: String
-    let purposeSummary: String
+public struct LocalMLXModelDescriptor: Identifiable, Sendable {
+    public let kind: LocalMLXModelKind
+    public let id: String
+    public let displayName: String
+    public let folderName: String
+    public let repoID: String
+    public let requiredFiles: [String]
+    public let estimatedSizeLabel: String
+    public let purposeSummary: String
 
-    var directoryURL: URL {
+    public var directoryURL: URL {
         AppStoragePaths.localModelsDir.appendingPathComponent(folderName, isDirectory: true)
     }
 }
@@ -130,28 +131,28 @@ struct LocalMLXModelDescriptor: Identifiable, Sendable {
 /// 2. 重装或覆盖安装后启动校验文件完整性并自动复用，不重复下载；
 /// 3. 首次安装不静默下载；仅在用户确认体积与用途后才开始后台下载，未下载完成前自动降级为 FTS5 + 实体规则直答。
 @MainActor
-final class LocalModelManager: ObservableObject {
-    static let shared = LocalModelManager()
+public final class LocalModelManager: ObservableObject {
+    static public let shared = LocalModelManager()
 
-    nonisolated static let downloadPromptShownKey = "localModels.downloadPromptShown"
+    nonisolated static public let downloadPromptShownKey = "localModels.downloadPromptShown"
 
-    @Published private(set) var states: [LocalMLXModelKind: LocalMLXModelState] = [
+    @Published public private(set) var states: [LocalMLXModelKind: LocalMLXModelState] = [
         .embedding: .notInstalled,
         .generation: .notInstalled,
     ]
-    @Published private(set) var totalInstalledBytes: Int64 = 0
-    @Published private(set) var optionStates: [String: LocalMLXModelState] = [:]
-    @Published private(set) var embeddingOptionStates: [String: LocalMLXModelState] = [:]
-    @Published var selectedEmbeddingModelID: String = LocalEmbeddingModelOption.current.id {
+    @Published public private(set) var totalInstalledBytes: Int64 = 0
+    @Published public private(set) var optionStates: [String: LocalMLXModelState] = [:]
+    @Published public private(set) var embeddingOptionStates: [String: LocalMLXModelState] = [:]
+    @Published public var selectedEmbeddingModelID: String = LocalEmbeddingModelOption.current.id {
         didSet {
             UserDefaults.standard.set(selectedEmbeddingModelID, forKey: LocalEmbeddingModelOption.selectedDefaultsKey)
-            Task { await ScreenMemorySemanticEmbedder.shared.reloadForActiveModelChange() }
+            Task { await OneBoardModuleHooks.onSemanticEmbeddingModelChanged() }
         }
     }
 
-    let descriptors: [LocalMLXModelDescriptor]
-    let embeddingCatalog: [LocalEmbeddingModelOption] = LocalEmbeddingModelOption.catalog
-    let inferenceCatalog: [LocalInferenceModelOption] = [
+    public let descriptors: [LocalMLXModelDescriptor]
+    public let embeddingCatalog: [LocalEmbeddingModelOption] = LocalEmbeddingModelOption.catalog
+    public let inferenceCatalog: [LocalInferenceModelOption] = [
         LocalInferenceModelOption(
             id: "mlx:qwen2.5-0.5b-4bit",
             backend: .mlx,
@@ -279,7 +280,7 @@ final class LocalModelManager: ObservableObject {
         refreshStatus()
     }
 
-    var allModelsInstalled: Bool {
+    public var allModelsInstalled: Bool {
         let activeEmbedInstalled = embeddingOptionStates[activeEmbeddingOption.id]?.isInstalled
             ?? (states[.embedding]?.isInstalled == true)
         let selectedInfID = UserDefaults.standard.string(forKey: "intelligence.selectedInferenceModelID")
@@ -293,21 +294,21 @@ final class LocalModelManager: ObservableObject {
         return activeEmbedInstalled && activeGenInstalled
     }
 
-    var isDownloadingAny: Bool {
+    public var isDownloadingAny: Bool {
         states.values.contains { $0.isDownloading }
     }
 
-    var shouldPromptDownloadOnEnable: Bool {
+    public var shouldPromptDownloadOnEnable: Bool {
         !allModelsInstalled && !isDownloadingAny && !UserDefaults.standard.bool(forKey: Self.downloadPromptShownKey)
     }
 
-    func markDownloadPromptHandled() {
+    public func markDownloadPromptHandled() {
         UserDefaults.standard.set(true, forKey: Self.downloadPromptShownKey)
     }
 
     /// 校验 ~/Library/Application Support/OneBoard/Models 下的模型完整性，重装或覆盖安装后自动复用。
-    func refreshStatus() {
-        ScreenMemorySemanticEmbedder.migrateLegacyModelIfNeeded()
+    public func refreshStatus() {
+        OneBoardModuleHooks.migrateLegacySemanticEmbeddingModel()
         var total: Int64 = 0
         for desc in descriptors {
             if states[desc.kind]?.isDownloading == true { continue }
@@ -324,11 +325,11 @@ final class LocalModelManager: ObservableObject {
         refreshEmbeddingOptionStates()
     }
 
-    var activeEmbeddingOption: LocalEmbeddingModelOption {
+    public var activeEmbeddingOption: LocalEmbeddingModelOption {
         embeddingCatalog.first { $0.id == selectedEmbeddingModelID } ?? embeddingCatalog[0]
     }
 
-    func refreshEmbeddingOptionStates() {
+    public func refreshEmbeddingOptionStates() {
         for option in embeddingCatalog {
             if case .downloading = embeddingOptionStates[option.id] { continue }
             let desc = LocalMLXModelDescriptor(
@@ -349,7 +350,7 @@ final class LocalModelManager: ObservableObject {
         }
     }
 
-    func downloadEmbeddingOption(_ option: LocalEmbeddingModelOption) {
+    public func downloadEmbeddingOption(_ option: LocalEmbeddingModelOption) {
         if case .downloading = embeddingOptionStates[option.id] { return }
         let desc = LocalMLXModelDescriptor(
             kind: .embedding,
@@ -386,13 +387,13 @@ final class LocalModelManager: ObservableObject {
         }
     }
 
-    func cancelEmbeddingDownload(_ optionID: String) {
+    public func cancelEmbeddingDownload(_ optionID: String) {
         optionDownloadTasks["embed:\(optionID)"]?.cancel()
         optionDownloadTasks["embed:\(optionID)"] = nil
         refreshEmbeddingOptionStates()
     }
 
-    func recommendedInferenceModel(for profile: AppleSiliconHardwareProfile = .current()) -> LocalInferenceModelOption {
+    public func recommendedInferenceModel(for profile: AppleSiliconHardwareProfile = .current()) -> LocalInferenceModelOption {
         if !profile.isAppleSilicon {
             return inferenceCatalog.first { $0.id == "ollama:qwen2.5:1.5b" } ?? inferenceCatalog[0]
         }
@@ -405,11 +406,11 @@ final class LocalModelManager: ObservableObject {
         return inferenceCatalog.first { $0.id == "mlx:qwen2.5-3b-4bit" } ?? inferenceCatalog[0]
     }
 
-    func inferenceOption(for id: String) -> LocalInferenceModelOption? {
+    public func inferenceOption(for id: String) -> LocalInferenceModelOption? {
         inferenceCatalog.first { $0.id == id }
     }
 
-    func refreshInferenceOptionStates() {
+    public func refreshInferenceOptionStates() {
         for option in inferenceCatalog where option.backend == .mlx {
             if case .downloading = optionStates[option.id] { continue }
             let desc = LocalMLXModelDescriptor(
@@ -430,7 +431,7 @@ final class LocalModelManager: ObservableObject {
         }
     }
 
-    func downloadAndActivateMLXOption(_ option: LocalInferenceModelOption) {
+    public func downloadAndActivateMLXOption(_ option: LocalInferenceModelOption) {
         guard option.backend == .mlx, let repoID = option.repoID else { return }
         if case .downloading = optionStates[option.id] { return }
         let desc = LocalMLXModelDescriptor(
@@ -470,14 +471,14 @@ final class LocalModelManager: ObservableObject {
         }
     }
 
-    func cancelOptionDownload(_ optionID: String) {
+    public func cancelOptionDownload(_ optionID: String) {
         optionDownloadTasks[optionID]?.cancel()
         optionDownloadTasks[optionID] = nil
         refreshInferenceOptionStates()
     }
 
     /// 用户明确确认体积与用途后，后台下载缺失的本地 MLX 模型（已完整存在的模型自动复用跳过）。
-    func startBackgroundDownloadMissingModels() {
+    public func startBackgroundDownloadMissingModels() {
         markDownloadPromptHandled()
         guard downloadTask == nil else { return }
         refreshStatus()
@@ -519,13 +520,13 @@ final class LocalModelManager: ObservableObject {
         }
     }
 
-    func cancelDownloads() {
+    public func cancelDownloads() {
         downloadTask?.cancel()
         downloadTask = nil
         refreshStatus()
     }
 
-    nonisolated static func verifyInstalled(descriptor: LocalMLXModelDescriptor) -> Bool {
+    nonisolated static public func verifyInstalled(descriptor: LocalMLXModelDescriptor) -> Bool {
         let fm = FileManager.default
         let dir = descriptor.directoryURL
         func nonEmpty(_ file: String) -> Bool {

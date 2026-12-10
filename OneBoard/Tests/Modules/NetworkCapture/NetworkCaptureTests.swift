@@ -1,8 +1,10 @@
+@testable import OneBoardNetworkCapture
 import XCTest
 import GRDB
 import SwiftUI
 import AppKit
 @testable import OneBoardKit
+@testable import OneBoardTextTools
 
 final class NetworkCaptureTests: XCTestCase {
     @MainActor func testRequestSelectionKeepsHeaderViewportAndAcceptsFirstWheel() async throws {

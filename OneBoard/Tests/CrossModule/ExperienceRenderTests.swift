@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardTextTools
 
 final class ExperienceRenderTests: XCTestCase {
     func testReducedMotionSkipsPanelTravelAndExitIsShorter() {

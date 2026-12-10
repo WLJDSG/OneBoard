@@ -1,3 +1,5 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
 /// 保留块级结构，行内格式交给系统 Markdown；不加载远程图片或执行 HTML。

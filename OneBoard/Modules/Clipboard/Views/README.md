@@ -10,6 +10,8 @@
 - [ClipboardRowView.swift](ClipboardRowView.swift) — 单条记录行：类型图标、预览、悬停操作与时间。
 - [ClipboardSearchBar.swift](ClipboardSearchBar.swift) — 带防抖与清空操作的搜索栏。
 - [ClipboardTemplatesView.swift](ClipboardTemplatesView.swift) — 模板分组、编辑与变量填写。
-- [TopAcrylicClipboardView.swift](TopAcrylicClipboardView.swift) — 顶部亚克力快捷面板、键盘/滚轮导航与 Quick Look。
+- [TopAcrylicClipboardWindowManager.swift](TopAcrylicClipboardWindowManager.swift) — 顶部亚克力快捷面板窗口管理、筛选状态、元数据缓存与键盘/滚轮监听。
+- [TopAcrylicClipboardView.swift](TopAcrylicClipboardView.swift) — 顶部亚克力快捷面板主视图与控制胶囊。
+- [TopClipboardItemViews.swift](TopClipboardItemViews.swift) — 绳结时间轴节点卡片、图片缓存与 Quick Look 预览视图。
 
 [返回 Clipboard](../README.md) · [工程结构](../../../README.md)

@@ -9,6 +9,11 @@
 - [SingleInstanceLock.swift](SingleInstanceLock.swift) — 主进程 `flock` 单实例独占锁
 - [HistorySettingsView.swift](HistorySettingsView.swift) — 剪贴板与截图/录屏历史的统一保留策略设置页
 - [ScheduleSettingsView.swift](ScheduleSettingsView.swift) — 日历与待办合并后的统一设置页
+- [AppPreferencesView.swift](AppPreferencesView.swift) — 外观、语言与开机自启偏好页，切换语言后提示重启
+- [SettingsNavigationItem.swift](SettingsNavigationItem.swift) — 设置侧边栏导航项封装
+- [OneBoardDatabaseBootstrap.swift](OneBoardDatabaseBootstrap.swift) — 集中注册各业务模块的数据库迁移步骤
+- [OneBoardModuleHooksBootstrap.swift](OneBoardModuleHooksBootstrap.swift) — 启动时向独立业务 Target 注入 AI 模型选择器与推理能力
+- [OneBoardPluginsBootstrap.swift](OneBoardPluginsBootstrap.swift) — 微内核插件总装配入口，集中注册插件与领域事件订阅
 
 ## 归属边界
 

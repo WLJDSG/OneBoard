@@ -1,18 +1,18 @@
 import Foundation
 
-final class ApplicationSecretStore: @unchecked Sendable {
-    static let shared = ApplicationSecretStore()
+public final class ApplicationSecretStore: @unchecked Sendable {
+    public static let shared = ApplicationSecretStore()
 
     private let repository: PrivateDataRepository
     private let legacyDefaults: UserDefaults
     private let namespace = "application_secret"
 
-    init(repository: PrivateDataRepository = .shared, legacyDefaults: UserDefaults = .standard) {
+    public init(repository: PrivateDataRepository = .shared, legacyDefaults: UserDefaults = .standard) {
         self.repository = repository
         self.legacyDefaults = legacyDefaults
     }
 
-    func value(for key: String) -> String {
+    public func value(for key: String) -> String {
         if let data = try? repository.load(namespace: namespace, recordID: key),
            let value = String(data: data, encoding: .utf8) {
             return value
@@ -24,7 +24,7 @@ final class ApplicationSecretStore: @unchecked Sendable {
         return legacy
     }
 
-    func setValue(_ value: String, for key: String) {
+    public func setValue(_ value: String, for key: String) {
         do {
             if value.isEmpty {
                 try repository.delete(namespace: namespace, recordID: key)

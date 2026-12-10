@@ -1,29 +1,43 @@
 import Foundation
 import GRDB
+import OneBoardCore
 
-struct PrivateConfigurationRecord: Codable, Equatable, Sendable {
-    let namespace: String
-    let recordID: String
-    let payload: Data
-    let updatedAt: Date
+public struct PrivateConfigurationRecord: Codable, Equatable, Sendable {
+    public let namespace: String
+    public let recordID: String
+    public let payload: Data
+    public let updatedAt: Date
+
+    public init(namespace: String, recordID: String, payload: Data, updatedAt: Date) {
+        self.namespace = namespace
+        self.recordID = recordID
+        self.payload = payload
+        self.updatedAt = updatedAt
+    }
 }
 
-struct ApplicationConfigurationRecord: Codable, Equatable, Sendable {
-    let key: String
-    let value: Data
-    let updatedAt: Date
+public struct ApplicationConfigurationRecord: Codable, Equatable, Sendable {
+    public let key: String
+    public let value: Data
+    public let updatedAt: Date
+
+    public init(key: String, value: Data, updatedAt: Date) {
+        self.key = key
+        self.value = value
+        self.updatedAt = updatedAt
+    }
 }
 
-final class PrivateDataRepository: @unchecked Sendable {
-    static let shared = PrivateDataRepository()
+public final class PrivateDataRepository: @unchecked Sendable {
+    public static let shared = PrivateDataRepository()
 
     private let queueOverride: (any DatabaseWriter)?
 
-    init(queue: (any DatabaseWriter)? = nil) {
+    public init(queue: (any DatabaseWriter)? = nil) {
         queueOverride = queue
     }
 
-    func save(_ payload: Data, namespace: String, recordID: String) throws {
+    public func save(_ payload: Data, namespace: String, recordID: String) throws {
         let queue = try resolvedQueue()
         try queue.write { db in
             try db.execute(
@@ -40,7 +54,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         if namespace != "ai_quota" { NotificationCenter.default.post(name: .oneBoardPrivateConfigurationDidChange, object: nil) }
     }
 
-    func load(namespace: String, recordID: String) throws -> Data? {
+    public func load(namespace: String, recordID: String) throws -> Data? {
         let queue = try resolvedQueue()
         return try queue.read { db in
             try Data.fetchOne(
@@ -51,11 +65,11 @@ final class PrivateDataRepository: @unchecked Sendable {
         }
     }
 
-    func contains(namespace: String, recordID: String) -> Bool {
+    public func contains(namespace: String, recordID: String) -> Bool {
         (try? load(namespace: namespace, recordID: recordID)) != nil
     }
 
-    func delete(namespace: String, recordID: String) throws {
+    public func delete(namespace: String, recordID: String) throws {
         let queue = try resolvedQueue()
         _ = try queue.write { db in
             try db.execute(
@@ -66,7 +80,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         if namespace != "ai_quota" { NotificationCenter.default.post(name: .oneBoardPrivateConfigurationDidChange, object: nil) }
     }
 
-    func saveState(_ value: Data, key: String) throws {
+    public func saveState(_ value: Data, key: String) throws {
         let queue = try resolvedQueue()
         try queue.write { db in
             try db.execute(
@@ -83,7 +97,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         NotificationCenter.default.post(name: .oneBoardPrivateConfigurationDidChange, object: nil)
     }
 
-    func loadState(key: String) throws -> Data? {
+    public func loadState(key: String) throws -> Data? {
         let queue = try resolvedQueue()
         return try queue.read { db in
             try Data.fetchOne(
@@ -94,7 +108,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         }
     }
 
-    func deleteState(key: String) throws {
+    public func deleteState(key: String) throws {
         let queue = try resolvedQueue()
         _ = try queue.write { db in
             try db.execute(sql: "DELETE FROM application_state WHERE key = ?", arguments: [key])
@@ -102,7 +116,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         NotificationCenter.default.post(name: .oneBoardPrivateConfigurationDidChange, object: nil)
     }
 
-    func exportConfiguration(excludingNamespaces: Set<String> = ["ai_quota", "local_sync"]) throws -> (privateRecords: [PrivateConfigurationRecord], applicationState: [ApplicationConfigurationRecord]) {
+    public func exportConfiguration(excludingNamespaces: Set<String> = ["ai_quota", "local_sync"]) throws -> (privateRecords: [PrivateConfigurationRecord], applicationState: [ApplicationConfigurationRecord]) {
         let queue = try resolvedQueue()
         return try queue.read { db in
             let privateRecords = try Row.fetchAll(db, sql: "SELECT namespace, record_id, payload, updated_at FROM private_records ORDER BY namespace, record_id").compactMap { row -> PrivateConfigurationRecord? in
@@ -117,7 +131,7 @@ final class PrivateDataRepository: @unchecked Sendable {
         }
     }
 
-    func importConfiguration(privateRecords: [PrivateConfigurationRecord], applicationState: [ApplicationConfigurationRecord]) throws {
+    public func importConfiguration(privateRecords: [PrivateConfigurationRecord], applicationState: [ApplicationConfigurationRecord]) throws {
         let queue = try resolvedQueue()
         try queue.write { db in
             // 云端快照是配置真值；保留本机额度缓存，但让远端删除也能传播。

@@ -2,7 +2,9 @@
 
 抓包工作台的原生列表、详情检查器、JSON 阅读与交互动效；不直接读写数据库或引擎。
 
-- [CaptureWorkbenchView.swift](CaptureWorkbenchView.swift) — 工作台主界面：筛选栏、请求表、详情区、会话/收藏、重放、AI 助手以及各操作面板。
+- [CaptureWorkbenchView.swift](CaptureWorkbenchView.swift) — 工作台主界面：主布局骨架、顶部栏、侧边栏以及 `CaptureWindowManager` 窗口管理。
+- [CaptureWorkbenchView+Traffic.swift](CaptureWorkbenchView+Traffic.swift) — 工作台核心区：抓包流列表、引导页、详情检查、AI 助手与引擎状态区。
+- [CaptureWorkbenchView+Sheets.swift](CaptureWorkbenchView+Sheets.swift) — 工作台操作面板与工具动作：证书安装、重放、规则/断点、历史会话、对比、本地 Mock 与导入导出。
 - [CaptureRequestTable.swift](CaptureRequestTable.swift) — AppKit 单元格绘制的请求表，支持多选、排序、右键菜单和离屏辅助功能读取。
 - [CaptureMessageInspectorView.swift](CaptureMessageInspectorView.swift) — 持久的请求/响应检查器，切换正文、Header、查询参数和文本/JSON/十六进制视图。
 - [CaptureInspectorView.swift](CaptureInspectorView.swift) — 状态标签、Header 网格、请求概览和两条请求的差异对比视图。

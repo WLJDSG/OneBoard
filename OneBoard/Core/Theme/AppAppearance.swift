@@ -1,18 +1,19 @@
 import AppKit
+import OneBoardCore
 import SwiftUI
 
 /// 使用应用级外观，让原生菜单、弹层及后续新窗口一起继承。
-enum AppAppearance: String, CaseIterable, Identifiable {
+public enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
-    static let storageKey = "appAppearance"
-    var id: String { rawValue }
-    var title: String {
+    public static let storageKey = "appAppearance"
+    public var id: String { rawValue }
+    public var title: String {
         switch self { case .system: return L10n.tr("跟随系统"); case .light: return L10n.tr("浅色"); case .dark: return L10n.tr("深色") }
     }
-    var appearance: NSAppearance? {
+    public var appearance: NSAppearance? {
         switch self { case .system: return nil; case .light: return NSAppearance(named: .aqua); case .dark: return NSAppearance(named: .darkAqua) }
     }
-    var effectiveIsDark: Bool {
+    public var effectiveIsDark: Bool {
         switch self {
         case .light: return false
         case .dark: return true
@@ -21,7 +22,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
             return style?.caseInsensitiveCompare("Dark") == .orderedSame
         }
     }
-    @MainActor static func applySaved() {
+    @MainActor public static func applySaved() {
         NSApp.appearance = (Self(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .system).appearance
     }
 }

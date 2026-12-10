@@ -1,14 +1,15 @@
+import OneBoardCore
 import Foundation
 import CryptoKit
 import Darwin
 import CryptoBridge
 
-enum TextTool: String, CaseIterable, Identifiable {
+public enum TextTool: String, CaseIterable, Identifiable {
     case polish = "润色", summarize = "摘要", explainError = "解释报错"
     case jwt = "JWT", json = "JSON 格式化", timestamp = "时间戳转换", crypto = "加解密与编码"
     case diff = "文本 Diff 对比", regex = "正则实时测试", cron = "Cron 表达式解析", uuidUlid = "UUID / ULID", qrGen = "二维码生成", qrScan = "二维码扫码", privacyClean = "脱敏与洗表"
     case ip = "本机 IP"
-    var id: String { rawValue }
+    public var id: String { rawValue }
     var usesAI: Bool { [.polish, .summarize, .explainError].contains(self) }
     var usesDedicatedWorkbench: Bool { [.diff, .regex, .cron, .uuidUlid, .qrGen, .qrScan, .privacyClean].contains(self) }
     func prompt(for text: String) -> String {
@@ -22,16 +23,17 @@ enum TextTool: String, CaseIterable, Identifiable {
     }
 }
 
-struct TextToolError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
+public struct TextToolError: LocalizedError {
+    public let message: String
+    public init(message: String) { self.message = message }
+    public var errorDescription: String? { message }
 }
 
 /// 工具箱顶层分类：侧边栏只列这三项，具体工具在页面内切换，避免十几项铺满侧栏。
 enum TextToolCategory: String, CaseIterable, Identifiable {
     case ai, developer, network
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -77,7 +79,7 @@ enum CryptoOperation: String, CaseIterable, Identifiable {
     case base64Encode = "Base64 编码", base64Decode = "Base64 解码"
     case urlEncode = "URL 编码", urlDecode = "URL 解码"
     case sha256 = "SHA-256", sha512 = "SHA-512", md5 = "MD5"
-    var id: String { rawValue }
+    public var id: String { rawValue }
     var isEncoding: Bool { rawValue.contains("编码") || rawValue.contains("解码") }
     var isHash: Bool { [.md5, .sha1, .sha256, .sha384, .sha512, .sm3].contains(self) }
     var needsKey: Bool { !isEncoding && !isHash }
@@ -103,18 +105,18 @@ enum CryptoOperation: String, CaseIterable, Identifiable {
 
 enum TimestampUnit: String, CaseIterable, Identifiable {
     case seconds = "秒", milliseconds = "毫秒"
-    var id: String { rawValue }
+    public var id: String { rawValue }
     var divisor: Double { self == .seconds ? 1 : 1000 }
 }
 
-enum TextToolService {
+public enum TextToolService {
     static let maxInputBytes = 1_000_000
     static func validate(_ text: String) throws {
         guard text.utf8.count <= maxInputBytes else { throw TextToolError(message: "文本超过 1 MB，请缩小内容后重试") }
     }
 
     /// 只重排 JSON 的空白，保留数字精度、键顺序及字符串转义。
-    static func formatJSON(_ text: String, compact: Bool = false) throws -> String {
+    public static func formatJSON(_ text: String, compact: Bool = false) throws -> String {
         try validate(text)
         do { _ = try JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]) }
         catch { throw TextToolError(message: "JSON 无效：\(error.localizedDescription)") }

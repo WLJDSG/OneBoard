@@ -5,7 +5,7 @@ import SwiftUI
 /// 统一字体修饰符 — 替代散布在各处的 .font(.system(size:...))
 /// 用法：Text("标题").oneBoardFont(.title)
 
-enum OneBoardTextStyle {
+public enum OneBoardTextStyle {
     case titleLarge
     case title
     case headline
@@ -16,7 +16,7 @@ enum OneBoardTextStyle {
     case monoBody
     case monoCaption
 
-    var font: Font {
+    public var font: Font {
         switch self {
         case .titleLarge: return OneBoardFont.titleLarge
         case .title: return OneBoardFont.title
@@ -31,15 +31,19 @@ enum OneBoardTextStyle {
     }
 }
 
-struct OneBoardTextStyleModifier: ViewModifier {
-    let style: OneBoardTextStyle
+public struct OneBoardTextStyleModifier: ViewModifier {
+    public let style: OneBoardTextStyle
 
-    func body(content: Content) -> some View {
+    public init(style: OneBoardTextStyle) {
+        self.style = style
+    }
+
+    public func body(content: Content) -> some View {
         content.font(style.font)
     }
 }
 
-extension View {
+public extension View {
     /// 应用统一字体样式
     func oneBoardFont(_ style: OneBoardTextStyle) -> some View {
         modifier(OneBoardTextStyleModifier(style: style))

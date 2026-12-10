@@ -157,7 +157,9 @@ final class ClipboardRepository {
             )
         }
         if status == 1, let text = ocrText, !text.isEmpty {
-            ScreenMemoryClipboardBridge.recordImageOCR(ocrText: text, sourceAppBundleID: nil)
+            DomainEventBus.shared.publish(
+                ClipboardImageOCRCompletedEvent(ocrText: text, sourceAppBundleID: nil)
+            )
         }
     }
 
