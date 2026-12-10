@@ -66,7 +66,7 @@ final class CommandPaletteViewModel: ObservableObject {
         isPureFileMode = false
         query = ""
         selectedIndex = 0
-        InstalledAppIndex.shared.prewarm()
+        InstalledAppIndex.shared.refreshIfStale()
         rebuildResults()
         Task { [weak self] in
             await self?.providers.refreshVolatileCachesIfNeeded()

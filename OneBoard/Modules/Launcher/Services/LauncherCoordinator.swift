@@ -73,14 +73,12 @@ final class LauncherCoordinator: ObservableObject {
 
     func toggleLaunchpad() {
         guard isLaunchpadEnabled else { return }
-        appIndex.refreshIfStale()
         CommandPaletteWindowController.shared.hide()
         LaunchpadWindowController.shared.toggle()
     }
 
     func openLaunchpad() {
         guard isLaunchpadEnabled else { return }
-        appIndex.refreshIfStale()
         CommandPaletteWindowController.shared.hide()
         LaunchpadWindowController.shared.show()
     }
@@ -91,7 +89,6 @@ final class LauncherCoordinator: ObservableObject {
 
     func switchPaletteToLaunchpad() {
         guard isLaunchpadEnabled else { return }
-        appIndex.refreshIfStale()
         CommandPaletteWindowController.shared.hide()
         LaunchpadWindowController.shared.show()
     }

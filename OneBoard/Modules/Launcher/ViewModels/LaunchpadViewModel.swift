@@ -160,8 +160,8 @@ final class LaunchpadViewModel: ObservableObject {
         motion.folderPaging.isDraggingPage = false
         motion.folderProgress = 0
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        appIndex.prewarm()
-        if layoutState.pages.isEmpty && !appIndex.apps.isEmpty {
+        let didPrune = appIndex.refreshIfStale()
+        if (didPrune || layoutState.pages.isEmpty) && !appIndex.apps.isEmpty {
             reconcileWithApps(appIndex.apps)
         }
         pruneEmptyPages()

@@ -442,4 +442,55 @@ final class LauncherStoreTests: XCTestCase {
         let scanned = InstalledAppIndex.scanInstalledApps()
         XCTAssertTrue(scanned.contains(where: { $0.bundleID == "com.apple.Safari" }))
     }
+
+    @MainActor
+    func testPrepareForDisplayPrunesUninstalledAppImmediately() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("launchpad-prune-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let keptURL = tempDir.appendingPathComponent("Kept.app", isDirectory: true)
+        let removedURL = tempDir.appendingPathComponent("Removed.app", isDirectory: true)
+        try fm.createDirectory(at: keptURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: removedURL, withIntermediateDirectories: true)
+
+        let kept = InstalledAppEntry(
+            bundleID: "com.test.kept",
+            appURL: keptURL,
+            localizedName: "Kept",
+            englishName: "Kept",
+            isUtility: false,
+            searchEntry: SearchIndexEntry(text: "Kept")
+        )
+        let removed = InstalledAppEntry(
+            bundleID: "com.test.removed",
+            appURL: removedURL,
+            localizedName: "Removed",
+            englishName: "Removed",
+            isUtility: false,
+            searchEntry: SearchIndexEntry(text: "Removed")
+        )
+
+        try fm.removeItem(at: removedURL)
+
+        let (db, privateRepo) = try makeTestDB()
+        let store = LauncherStore(dbManager: db, privateRepository: privateRepo)
+        let initialLayout = LaunchpadLayoutState(
+            pages: [[.app(bundleID: kept.bundleID), .app(bundleID: removed.bundleID)]],
+            hiddenBundleIDs: [],
+            columns: 7,
+            rows: 5
+        )
+        try store.saveLayout(initialLayout, syncToCloud: false)
+
+        let index = InstalledAppIndex(forTestingApps: [kept, removed], lastScanAt: Date())
+        let viewModel = LaunchpadViewModel(appIndex: index, store: store, observeAppIndex: false)
+        viewModel.layoutState = initialLayout
+
+        viewModel.prepareForDisplay()
+
+        XCTAssertEqual(index.apps.map(\.bundleID), ["com.test.kept"])
+        XCTAssertEqual(viewModel.layoutState.pages.flatMap { $0 }.map(\.id), ["app:com.test.kept"])
+    }
 }

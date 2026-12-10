@@ -34,22 +34,31 @@ final class InstalledAppIndex: ObservableObject {
         })
     }
 
+    internal init(forTestingApps apps: [InstalledAppEntry], lastScanAt: Date = Date()) {
+        self.apps = apps
+        self.byBundleID = Dictionary(uniqueKeysWithValues: apps.map { ($0.bundleID, $0) })
+        self.lastScanAt = lastScanAt
+    }
+
     func prewarm() {
         guard apps.isEmpty, scanTask == nil else { return }
         refreshNow()
     }
 
     /// 打开启动台或面板时做轻量过期检查：立即剔除已被卸载的 App，并在超过阈值后后台重扫。
-    func refreshIfStale(maxAge: TimeInterval = 15) {
+    @discardableResult
+    func refreshIfStale(maxAge: TimeInterval = 15) -> Bool {
         let fm = FileManager.default
         let filtered = apps.filter { fm.fileExists(atPath: $0.appURL.path) }
-        if filtered.count != apps.count {
+        let didPrune = filtered.count != apps.count
+        if didPrune {
             apps = filtered
             byBundleID = Dictionary(uniqueKeysWithValues: filtered.map { ($0.bundleID, $0) })
         }
         if scanTask == nil && Date().timeIntervalSince(lastScanAt) > maxAge {
             refreshNow()
         }
+        return didPrune
     }
 
     func refreshNow() {
