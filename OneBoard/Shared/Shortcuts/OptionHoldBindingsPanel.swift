@@ -47,7 +47,7 @@ final class OptionHoldBindingsPanel {
     }
 
     func update(modifiers: NSEvent.ModifierFlags, now: TimeInterval) {
-        if let panel, (!panel.sheets.isEmpty || isEditingBinding) {
+        if let panel, (!panel.sheets.isEmpty || isEditingBinding || filePanel != nil) {
             return
         }
         let preset = QuickLaunchModifierPreset.current()
@@ -99,10 +99,29 @@ final class OptionHoldBindingsPanel {
         panel = nil
     }
 
+    /// 速启绑定弹窗本身以 sheet 挂在 `panel` 上；若继续把 `NSOpenPanel` 挂在 `panel`，
+    /// AppKit 会将其排队直到绑定弹窗关闭，导致点击「选择文件/文件夹」无响应。
+    /// 因此需挂载到当前最顶层的 sheet 窗口并激活应用。
+    static func activeSheetHost(startingFrom root: NSWindow) -> NSWindow {
+        var current = root
+        while let next = current.attachedSheet ?? current.sheets.last {
+            if next === current { break }
+            current = next
+        }
+        return current
+    }
+
     func chooseFile(_ picker: NSOpenPanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
         guard let panel else { return }
+        if let existingPicker = filePanel {
+            existingPicker.cancel(nil)
+            filePanel = nil
+        }
+        let hostWindow = Self.activeSheetHost(startingFrom: panel)
         filePanel = picker
-        picker.beginSheetModal(for: panel) { [weak self] response in
+        NSApp.activate(ignoringOtherApps: true)
+        hostWindow.makeKeyAndOrderFront(nil)
+        picker.beginSheetModal(for: hostWindow) { [weak self] response in
             MainActor.assumeIsolated {
                 guard let self, self.panel != nil else { return }
                 self.filePanel = nil

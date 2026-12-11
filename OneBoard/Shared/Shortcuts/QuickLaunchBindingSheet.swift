@@ -599,7 +599,10 @@ struct QuickLaunchBindingSheet: View {
         panel.allowsMultipleSelection = false
         let apply: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            onBind(QuickLaunchBinding(kind: kind, target: url.path, title: url.deletingPathExtension().lastPathComponent))
+            let title = kind == "folder"
+                ? url.lastPathComponent
+                : url.deletingPathExtension().lastPathComponent
+            onBind(QuickLaunchBinding(kind: kind, target: url.path, title: title))
         }
         if isHoldOverlay { OptionHoldBindingsPanel.shared.chooseFile(panel, completion: apply) }
         else { apply(panel.runModal()) }

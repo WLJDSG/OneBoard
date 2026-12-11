@@ -51,4 +51,29 @@ extension OptionHoldBindingsTests {
         controller.update(modifiers: .option, now: 6)
         XCTAssertNil(controller.panel)
     }
+
+    @MainActor
+    func testActiveSheetHostResolvesTopmostAttachedSheet() throws {
+        let controller = OptionHoldBindingsPanel()
+        controller.update(modifiers: .option, now: 0)
+        controller.update(modifiers: .option, now: 1.0)
+        let panel = try XCTUnwrap(controller.panel)
+        XCTAssertTrue(OptionHoldBindingsPanel.activeSheetHost(startingFrom: panel) === panel)
+
+        let sheetWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        panel.beginSheet(sheetWindow)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(OptionHoldBindingsPanel.activeSheetHost(startingFrom: panel) === sheetWindow)
+
+        panel.endSheet(sheetWindow, returnCode: .cancel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        controller.shortcutTriggered()
+        XCTAssertNil(controller.panel)
+    }
 }
