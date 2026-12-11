@@ -385,6 +385,9 @@ final class PrototypeState: ObservableObject {
     @Published var kbFileScopeMode = "整个主目录（~）"
     @Published var kbIncludeCodeFiles = false
     @Published var kbSelectedFactIndex = 0
+    // 网页去噪离线归档（迭代中）
+    @Published var webArchiveDirectory = "~/Documents/OneBoard 网页归档"
+    @Published var webArchiveToastState = "done" // hidden | loading | done | unconfigured
     @Published var kbFacts: [ProtoKnowledgeFact] = [
         .init(
             category: "环境与配置",

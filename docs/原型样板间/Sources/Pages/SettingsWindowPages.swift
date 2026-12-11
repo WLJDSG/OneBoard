@@ -403,6 +403,46 @@ struct SettingsWindowPrototypeView: View {
                         Button("前往数据与备份") { state.selectedSettingsTab = .storage }
                     }
                 } header: { Text("文件索引与数据管理") }
+
+                Section {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("保存目录").font(.system(size: 13, weight: .medium))
+                            Text(state.webArchiveDirectory.isEmpty ? "未配置（首次归档时引导选择）" : state.webArchiveDirectory)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(state.webArchiveDirectory.isEmpty ? .orange : .secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button("选择目录…") {
+                            if state.webArchiveDirectory == "~/Documents/OneBoard 网页归档" {
+                                state.webArchiveDirectory = "~/Obsidian/WebClips"
+                            } else if state.webArchiveDirectory == "~/Obsidian/WebClips" {
+                                state.webArchiveDirectory = ""
+                            } else {
+                                state.webArchiveDirectory = "~/Documents/OneBoard 网页归档"
+                            }
+                        }
+                        if !state.webArchiveDirectory.isEmpty {
+                            Button { } label: {
+                                Image(systemName: "folder")
+                            }
+                            .help("在 Finder 中打开")
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Text("触发方式").font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Text("⌘Space 输入 clip").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
+                        Button("配置快捷键") { state.selectedSettingsTab = .hotkeys }
+                        Button("预览提示") {
+                            state.webArchiveToastState = "done"
+                            state.surface = .screenMemory
+                            state.kbActiveTab = "回想"
+                        }
+                    }
+                } header: { Text("网页离线归档") }
+                .prototypeStatus(.iterating("网页离线归档"), highlightIterating: state.highlightIteratingOnly)
             }
         case .appSettings, .about:
             // 合并页：通用（外观 / 语言 / 启动）+ 关于与更新
@@ -885,6 +925,7 @@ struct SettingsWindowPrototypeView: View {
                 .foregroundStyle(.secondary)
 
             let options: [(String, String, Color)] = [
+                ("归档当前网页", "globe", .teal),
                 ("文本 Diff 对比", "arrow.left.arrow.right.square", .blue),
                 ("二维码扫码", "qrcode.viewfinder", .green),
                 ("录屏", "record.circle.fill", .red),

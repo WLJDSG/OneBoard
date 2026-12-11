@@ -87,12 +87,23 @@ struct LocalKnowledgeBasePrototypeView: View {
                 }
 
                 HStack(spacing: 8) {
-                    ForEach(["全部", "文件", "剪贴板", "画面"], id: \.self) { filter in
+                    ForEach(["全部", "网页归档", "文件", "剪贴板", "画面"], id: \.self) { filter in
                         Button(filter) { state.kbSourceFilter = filter }
                             .buttonStyle(FeatureSelectionStyle(selected: state.kbSourceFilter == filter, horizontalPadding: 9))
                     }
                     Spacer()
-                    Text("已索引 1,428 条记忆 · 语义向量 98% · MLX Qwen2.5-3B 就绪")
+                    Menu {
+                        Button("归档完成浮窗") { state.webArchiveToastState = "done" }
+                        Button("归档中浮窗") { state.webArchiveToastState = "loading" }
+                        Button("未配置目录引导") { state.webArchiveToastState = "unconfigured" }
+                        Button("隐藏浮窗") { state.webArchiveToastState = "hidden" }
+                    } label: {
+                        Label("归档浮窗", systemImage: "globe")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Text("已索引 1,428 条记忆 · 语义向量 98%")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -115,6 +126,7 @@ struct LocalKnowledgeBasePrototypeView: View {
                             Text("来源")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
+                            sourceChip("globe", "swift.org · 离线归档", .teal)
                             sourceChip("doc.text.fill", "开发步骤/README.md", .blue)
                             sourceChip("doc.on.clipboard.fill", "剪贴板 · 10:24", .indigo)
                             sourceChip("macwindow", "Terminal · 昨天 21:15", .teal)
@@ -124,9 +136,15 @@ struct LocalKnowledgeBasePrototypeView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("命中证据（3 条）")
+                    Text("命中证据（4 条）")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
+                    webArchiveEvidenceRow(
+                        "Swift 6 Concurrency 迁移实战指南",
+                        "使用 Sendable 与 @MainActor 隔离共享可变状态，避免数据竞争…",
+                        "swift.org · 3 图已离线 · 今天 01:55"
+                    )
+                    .prototypeStatus(.iterating("网页离线归档"), highlightIterating: state.highlightIteratingOnly)
                     evidenceRow("doc.text.fill", .blue, "docs/开发步骤/README.md", "日常编译验证走默认 debug（按文件增量，改一个 OneBoardKit 文件约 10 秒）…", "本机文件 · 今天 10:12")
                     evidenceRow("doc.on.clipboard.fill", .indigo, "bash script/dev_app.sh --install", "已复制终端命令 · 自动去重归属", "剪贴板 · 今天 10:24")
                     evidenceRow("macwindow", .teal, "OneBoard · Terminal", "Fast build finished in 17s (config=debug)", "画面记忆 · 昨天 21:15")
@@ -136,6 +154,14 @@ struct LocalKnowledgeBasePrototypeView: View {
         }
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()
+        .overlay(alignment: .topTrailing) {
+            if state.webArchiveToastState != "hidden" {
+                webArchiveToastOverlay
+                    .padding(.top, 14)
+                    .padding(.trailing, 20)
+                    .prototypeStatus(.iterating("网页离线归档"), highlightIterating: state.highlightIteratingOnly)
+            }
+        }
     }
 
     // MARK: - 个人知识库（左列表 + 右详情）
@@ -295,6 +321,96 @@ struct LocalKnowledgeBasePrototypeView: View {
             }
             .padding(11)
         }
+    }
+
+    private func webArchiveEvidenceRow(_ title: String, _ snippet: String, _ meta: String) -> some View {
+        SettingsCard {
+            HStack(spacing: 10) {
+                SettingsBadgeIcon(symbol: "globe", color: .teal, size: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                        Text("网页归档")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.teal)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.teal.opacity(0.12), in: Capsule())
+                    }
+                    Text(snippet).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(meta).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Button("离线版") {}
+                Button("原网页") {}
+            }
+            .padding(11)
+        }
+    }
+
+    private var webArchiveToastOverlay: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if state.webArchiveToastState == "loading" {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在去噪归档网页…")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                }
+            } else if state.webArchiveToastState == "unconfigured" {
+                HStack(spacing: 8) {
+                    SettingsBadgeIcon(symbol: "folder.badge.plus", color: .orange, size: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("请先选择网页归档目录")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("选定后自动继续归档")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 6) {
+                    Button("选择目录…") {
+                        state.webArchiveDirectory = "~/Documents/OneBoard 网页归档"
+                        state.webArchiveToastState = "done"
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    Button("取消") { state.webArchiveToastState = "hidden" }
+                        .buttonStyle(SettingsActionStyle())
+                }
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    SettingsBadgeIcon(symbol: "globe", color: .teal, size: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Swift 6 Concurrency 迁移实战指南")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(2)
+                        Text("2,480 字 · 3 张图已离线")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        state.webArchiveToastState = "hidden"
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                HStack(spacing: 6) {
+                    Button("预览") {}.buttonStyle(SettingsActionStyle(prominent: true))
+                    Button("打开目录") {}.buttonStyle(SettingsActionStyle())
+                    Button("撤销") { state.webArchiveToastState = "hidden" }.buttonStyle(SettingsActionStyle())
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsPalette.border))
+        .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
     }
 
     private func directoryChip(_ path: String, active: Bool) -> some View {
