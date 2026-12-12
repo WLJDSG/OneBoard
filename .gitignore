@@ -52,3 +52,6 @@ dist/
 # Intermediate build work; build/ contains the final DMG only.
 .build-work/
 OneBoard/Modules/AIModels/ProxyRuntime/target/
+
+# 宣传片工程与素材（录屏原片、配音与成片，体积大且为二进制，仅保留本地）
+promo/
