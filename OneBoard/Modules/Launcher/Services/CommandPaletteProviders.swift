@@ -235,7 +235,7 @@ final class CommandPaletteProviders {
                 }
             ))
         }
-        if trimmed.lowercased().hasPrefix("step") || trimmed.contains("步骤") {
+        if plugins.isEnabled(OneBoardPluginID.screenshot), trimmed.lowercased().hasPrefix("step") || trimmed.contains("步骤") {
             let recording = StepGuideRecorder.shared.isRecording
             items.append(CommandPaletteItem(
                 id: "stepGuide.toggle",
@@ -276,7 +276,7 @@ final class CommandPaletteProviders {
         }
 
         // 2.5 tr / 翻译 与 ask / ? 显式快捷入口
-        if plugins.isEnabled(OneBoardPluginID.textTools), let translateText = extractTranslatePrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.translation), let translateText = extractTranslatePrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "quick.translate.\(translateText)",
                 kind: .oneboardAction,
@@ -326,7 +326,7 @@ final class CommandPaletteProviders {
                 }
             ))
         }
-        if Self.isLanDropCommand(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.fileStaging), Self.isLanDropCommand(trimmed) {
             items.append(CommandPaletteItem(
                 id: "quick.landrop",
                 kind: .oneboardAction,

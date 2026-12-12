@@ -539,4 +539,246 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         XCTAssertFalse(store.marketplaceSources.contains { $0.id == added.id })
         XCTAssertTrue(store.thirdPartyCatalogItems.isEmpty)
     }
+
+    @MainActor
+    func testStrongDependencyCascadeEnableDisableAndUninstall() {
+        let suite = "FeaturePluginDependencyTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let registry = FeaturePluginRegistry(
+            eventBus: DomainEventBus(),
+            userDefaults: defaults,
+            storageKey: "disabled",
+            uninstalledStorageKey: "uninstalled"
+        )
+
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.aiAccounts,
+                displayName: "AI 供应商",
+                category: .aiHub,
+                providedCapabilities: [.aiCompletion]
+            )
+        )
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.aiModels,
+                displayName: "Agent 客户端",
+                category: .aiHub,
+                requiredPluginIDs: [OneBoardPluginID.aiAccounts]
+            )
+        )
+
+        // 禁用被依赖方时，依赖方应级联禁用
+        XCTAssertEqual(registry.enabledDependents(of: OneBoardPluginID.aiAccounts).map(\.id), [OneBoardPluginID.aiModels])
+        let disabledIDs = registry.disableWithDependents(OneBoardPluginID.aiAccounts)
+        XCTAssertEqual(Set(disabledIDs), Set([OneBoardPluginID.aiModels, OneBoardPluginID.aiAccounts]))
+        XCTAssertFalse(registry.isEnabled(OneBoardPluginID.aiAccounts))
+        XCTAssertFalse(registry.isEnabled(OneBoardPluginID.aiModels))
+
+        // 启用依赖方时，应自动检测并一并启用前置强依赖
+        XCTAssertEqual(registry.missingOrDisabledDependencies(for: OneBoardPluginID.aiModels).map(\.id), [OneBoardPluginID.aiAccounts])
+        let enabledIDs = registry.enableWithDependencies(OneBoardPluginID.aiModels)
+        XCTAssertEqual(enabledIDs, [OneBoardPluginID.aiAccounts, OneBoardPluginID.aiModels])
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiAccounts))
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiModels))
+
+        // 卸载被依赖方时，依赖方应级联卸载
+        let uninstalledIDs = registry.uninstallBuiltinWithDependents(OneBoardPluginID.aiAccounts)
+        XCTAssertEqual(Set(uninstalledIDs), Set([OneBoardPluginID.aiModels, OneBoardPluginID.aiAccounts]))
+        XCTAssertFalse(registry.isInstalled(OneBoardPluginID.aiAccounts))
+        XCTAssertFalse(registry.isInstalled(OneBoardPluginID.aiModels))
+
+        // 从卸载态通过依赖方一键重装，前置依赖也会一并重装启用
+        registry.enableWithDependencies(OneBoardPluginID.aiModels)
+        XCTAssertTrue(registry.isInstalled(OneBoardPluginID.aiAccounts))
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiAccounts))
+        XCTAssertTrue(registry.isInstalled(OneBoardPluginID.aiModels))
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiModels))
+    }
+
+    @MainActor
+    func testDynamicSystemPermissionAggregationAndCapabilities() {
+        let suite = "FeaturePluginPermissionsTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let registry = FeaturePluginRegistry(
+            eventBus: DomainEventBus(),
+            userDefaults: defaults,
+            storageKey: "disabled",
+            uninstalledStorageKey: "uninstalled"
+        )
+
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.screenshot,
+                displayName: "截图",
+                systemPermissions: [.init(kind: .screenRecording, isRequired: true)]
+            )
+        )
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.ocr,
+                displayName: "文字识别 OCR",
+                systemPermissions: [.init(kind: .screenRecording, isRequired: false)],
+                providedCapabilities: [.ocrService]
+            )
+        )
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.gateway,
+                displayName: "网关",
+                systemPermissions: [.init(kind: .gatewayHelper, isRequired: true)]
+            )
+        )
+
+        // 全部启用时：屏幕录制合并两个插件，网关 Helper 单独可见，OCR 能力可用
+        let initial = registry.activeSystemPermissions()
+        XCTAssertEqual(initial.map(\.kind), [.screenRecording, .gatewayHelper])
+        XCTAssertEqual(initial.first?.consumerSummary, "截图 · 文字识别 OCR")
+        XCTAssertTrue(registry.isCapabilityAvailable(.ocrService))
+        XCTAssertFalse(registry.isCapabilityAvailable(.translationService))
+
+        // 禁用 OCR 后：OCR 能力不可用，屏幕录制仅剩「截图」
+        registry.disable(OneBoardPluginID.ocr)
+        XCTAssertFalse(registry.isCapabilityAvailable(.ocrService))
+        XCTAssertEqual(registry.activeSystemPermissions().first?.consumerSummary, "截图")
+
+        // 卸载截图与网关后：所需权限为空，授权页不暴露任何无关权限
+        registry.uninstallBuiltin(OneBoardPluginID.screenshot)
+        registry.uninstallBuiltin(OneBoardPluginID.gateway)
+        XCTAssertTrue(registry.activeSystemPermissions().isEmpty)
+        XCTAssertFalse(registry.requiresSystemPermission(.screenRecording))
+        XCTAssertFalse(registry.requiresSystemPermission(.gatewayHelper))
+    }
+
+    @MainActor
+    func testPluginAPIVersionPresetPacksSnapshotAndArchiveLifecycle() async throws {
+        // 1. manifest pluginApiVersion 超出宿主支持版本应被拒绝
+        let futureAPI = OneBoardPluginManifest(
+            id: "com.oneboard.plugin.future-api",
+            name: "Future API",
+            version: "1.0.0",
+            pluginApiVersion: OneBoardPluginAPIVersion + 1,
+            entry: "main.js"
+        )
+        XCTAssertThrowsError(try OneBoardPluginManifestValidator.validate(futureAPI)) { error in
+            XCTAssertEqual(
+                error as? OneBoardPluginValidationError,
+                .unsupportedPluginAPI(required: OneBoardPluginAPIVersion + 1, current: OneBoardPluginAPIVersion)
+            )
+        }
+
+        // 2. 预设包一键启用 + 状态快照导出/恢复
+        let suite = "FeaturePluginV2Tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let registry = FeaturePluginRegistry(
+            eventBus: DomainEventBus(),
+            userDefaults: defaults,
+            storageKey: "disabled",
+            uninstalledStorageKey: "uninstalled"
+        )
+        registry.registerDescriptor(OneBoardPluginDescriptor(id: OneBoardPluginID.aiAccounts, displayName: "AI 供应商", category: .aiHub))
+        registry.registerDescriptor(
+            OneBoardPluginDescriptor(
+                id: OneBoardPluginID.aiModels,
+                displayName: "Agent 客户端",
+                category: .aiHub,
+                requiredPluginIDs: [OneBoardPluginID.aiAccounts]
+            )
+        )
+        registry.registerDescriptor(OneBoardPluginDescriptor(id: OneBoardPluginID.localIntelligence, displayName: "本地知识库", category: .aiHub))
+
+        // 先全部卸载，再用「AI 工作台」预设包一键恢复
+        registry.uninstallBuiltinWithDependents(OneBoardPluginID.aiAccounts)
+        registry.uninstallBuiltin(OneBoardPluginID.localIntelligence)
+        XCTAssertFalse(registry.isInstalled(OneBoardPluginID.aiModels))
+
+        let aiPack = try XCTUnwrap(FeaturePluginRegistry.officialPresetPacks.first { $0.id == "pack.ai-workbench" })
+        registry.applyPresetPack(aiPack)
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiAccounts))
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.aiModels))
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.localIntelligence))
+
+        // 导出快照 → 禁用 localIntelligence → 从快照恢复
+        let snapshot = registry.exportStateSnapshot()
+        registry.disable(OneBoardPluginID.localIntelligence)
+        XCTAssertFalse(registry.isEnabled(OneBoardPluginID.localIntelligence))
+        registry.applyStateSnapshot(snapshot)
+        XCTAssertTrue(registry.isEnabled(OneBoardPluginID.localIntelligence))
+
+        // 3. .obplugin.zip 归档下载（file://）→ SHA-256 校验 → 解压安装 → 物理删除 + 可选清理本地数据
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("OneBoardArchiveV2-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let appDataRoot = tempRoot.appendingPathComponent("AppData", isDirectory: true)
+        let pluginsDir = appDataRoot.appendingPathComponent("Plugins", isDirectory: true)
+        let pluginDataDir = appDataRoot.appendingPathComponent("ArchivePluginData", isDirectory: true)
+        try fm.createDirectory(at: pluginDataDir, withIntermediateDirectories: true)
+        let localCacheFile = pluginDataDir.appendingPathComponent("cache.txt")
+        try Data("local-only".utf8).write(to: localCacheFile)
+
+        let srcDir = tempRoot.appendingPathComponent("src/com.oneboard.archive.demo", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let manifest = OneBoardPluginManifest(
+            id: "com.oneboard.archive.demo",
+            name: "Archive Demo",
+            version: "1.0.0",
+            pluginApiVersion: OneBoardPluginAPIVersion,
+            kind: .js,
+            entry: "main.js",
+            permissions: [.launcherCommands],
+            dataSubdirectories: ["ArchivePluginData"]
+        )
+        try JSONEncoder().encode(manifest).write(to: srcDir.appendingPathComponent("manifest.json"))
+        try Data("oneboard.registerCommand('ping', 'Ping', (s) => 'archive:' + (s || 'ok'));".utf8)
+            .write(to: srcDir.appendingPathComponent("main.js"))
+
+        let archiveURL = tempRoot.appendingPathComponent("com.oneboard.archive.demo-1.0.0.obplugin.zip")
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-c", "-k", "--keepParent", srcDir.path, archiveURL.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        XCTAssertEqual(ditto.terminationStatus, 0)
+
+        let archiveData = try Data(contentsOf: archiveURL)
+        let sha = OneBoardPluginSignatureVerifier.sha256Hex(of: archiveData)
+        let marketItem = OneBoardMarketplaceItem(
+            id: "com.oneboard.archive.demo",
+            name: "Archive Demo",
+            version: "1.0.0",
+            pluginApiVersion: OneBoardPluginAPIVersion,
+            author: "OneBoard Official",
+            summary: "Archive install test",
+            category: .developer,
+            kind: .js,
+            permissions: [.launcherCommands],
+            downloadURL: archiveURL.absoluteString,
+            sha256: sha
+        )
+
+        let store = InstalledPluginStore(
+            pluginsRootURL: pluginsDir,
+            registry: registry,
+            userDefaults: defaults,
+            devLinksStorageKey: "dev_links"
+        )
+        let installed = try await store.installMarketplaceItemAsync(marketItem)
+        XCTAssertEqual(installed.id, "com.oneboard.archive.demo")
+        XCTAssertTrue(fm.fileExists(atPath: pluginsDir.appendingPathComponent("com.oneboard.archive.demo").path))
+        XCTAssertEqual(try store.invokeCommand(pluginID: installed.id, commandID: "ping", input: "v2"), "archive:v2")
+
+        // 彻底卸载并勾选清理本地数据：插件包目录与声明的本地数据目录均物理删除
+        try store.uninstallPlugin(id: installed.id, removeLocalData: true)
+        XCTAssertFalse(store.isInstalled(installed.id))
+        XCTAssertFalse(fm.fileExists(atPath: pluginsDir.appendingPathComponent("com.oneboard.archive.demo").path))
+        XCTAssertFalse(fm.fileExists(atPath: pluginDataDir.path))
+    }
 }

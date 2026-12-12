@@ -1,5 +1,6 @@
 import SwiftUI
 import LunarSwift
+import OneBoardCore
 import UserNotifications
 
 struct ChineseCalendarInfo: Sendable {
@@ -101,10 +102,13 @@ struct CalendarPanelView: View {
     @State private var selectedNewListID = ""
     @ObservedObject private var todos: TodoListViewModel
     @ObservedObject private var appleCalendar = AppleCalendarSyncService.shared
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     init(todos: TodoListViewModel? = nil, showsTodos: Bool = false) {
         self.todos = todos ?? .shared
-        _composeKind = State(initialValue: showsTodos ? .todo : .event)
+        let todoAvailable = FeaturePluginRegistry.shared.isCapabilityAvailable(.todoQuery)
+        _composeKind = State(initialValue: (showsTodos && todoAvailable) ? .todo : .event)
     }
+    private var todoCapabilityAvailable: Bool { pluginRegistry.isCapabilityAvailable(.todoQuery) }
     private var grid: CalendarGrid { CalendarGrid(weekStart: CalendarWeekStart(rawValue: weekStartRaw) ?? .monday) }
     private var countdowns: [CalendarCountdown] { (try? JSONDecoder().decode([CalendarCountdown].self, from: countdownData)) ?? [] }
     private let blue = FeaturePalette.accent
@@ -296,7 +300,9 @@ struct CalendarPanelView: View {
                 else if day.isToday { Circle().stroke(blue.opacity(0.4)).frame(width: 62, height: 62) }
             }
             .overlay(alignment: .topLeading) {
-                CalendarTodoBadge(count: count).padding(.leading, 4).padding(.top, 2)
+                if todoCapabilityAvailable {
+                    CalendarTodoBadge(count: count).padding(.leading, 4).padding(.top, 2)
+                }
             }
         }.buttonStyle(.plain).help(count > 0 ? L10n.format("%@ 项未完成待办", String(describing: count)) : "")
     }
@@ -326,10 +332,12 @@ struct CalendarPanelView: View {
             }
             .frame(height: 44)
 
-            HStack(spacing: 8) {
-                metricTile(L10n.tr("今天到期"), value: todayDue, color: FeaturePalette.accent)
-                metricTile(L10n.tr("已逾期"), value: overdue, color: .orange)
-                metricTile(L10n.tr("未安排"), value: snapshot.unscheduled.count, color: FeaturePalette.secondary)
+            if todoCapabilityAvailable {
+                HStack(spacing: 8) {
+                    metricTile(L10n.tr("今天到期"), value: todayDue, color: FeaturePalette.accent)
+                    metricTile(L10n.tr("已逾期"), value: overdue, color: .orange)
+                    metricTile(L10n.tr("未安排"), value: snapshot.unscheduled.count, color: FeaturePalette.secondary)
+                }
             }
 
             Divider()
@@ -346,25 +354,29 @@ struct CalendarPanelView: View {
                             systemCalendarSection(events: dayEvents)
                         }
                         countdownSection(dayCountdowns)
-                        Divider().padding(.vertical, 2)
-                    }
-
-                    HStack(spacing: 6) {
-                        Text(L10n.tr("待办")).font(.system(size: 12, weight: .semibold))
-                        Text("\(dayItems.count + unscheduledItems.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        Spacer()
-                        if !unscheduledItems.isEmpty {
-                            Text(L10n.format("未安排 %@", String(unscheduledItems.count))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        if todoCapabilityAvailable {
+                            Divider().padding(.vertical, 2)
                         }
                     }
-                    if groups.count >= 2 {
-                        TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
-                    }
-                    if !dayItems.isEmpty {
-                        todoSection(title: L10n.tr("当天到期"), items: dayItems, empty: "")
-                    }
-                    if !unscheduledItems.isEmpty {
-                        todoSection(title: L10n.tr("未安排"), items: unscheduledItems, empty: "")
+
+                    if todoCapabilityAvailable {
+                        HStack(spacing: 6) {
+                            Text(L10n.tr("待办")).font(.system(size: 12, weight: .semibold))
+                            Text("\(dayItems.count + unscheduledItems.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            if !unscheduledItems.isEmpty {
+                                Text(L10n.format("未安排 %@", String(unscheduledItems.count))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            }
+                        }
+                        if groups.count >= 2 {
+                            TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
+                        }
+                        if !dayItems.isEmpty {
+                            todoSection(title: L10n.tr("当天到期"), items: dayItems, empty: "")
+                        }
+                        if !unscheduledItems.isEmpty {
+                            todoSection(title: L10n.tr("未安排"), items: unscheduledItems, empty: "")
+                        }
                     }
                 }
                 .padding(.trailing, 4)

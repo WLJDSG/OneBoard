@@ -1,8 +1,12 @@
 import Foundation
 
+/// 当前宿主微内核支持的插件 API 主版本。
+public let OneBoardPluginAPIVersion = 2
+
 /// 插件运行轨道类型。
 public enum OneBoardPluginKind: String, Codable, Hashable, Sendable {
     case builtin
+    case nativeBundle
     case js
     case helper
 }
@@ -62,20 +66,28 @@ public struct OneBoardPluginCommandManifest: Codable, Identifiable, Hashable, Se
     }
 }
 
-/// 插件清单（manifest.json）结构定义。
+/// 插件清单（manifest.json）结构定义（兼容 v1 与 v2 微内核规范）。
 public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let version: String
+    public let pluginApiVersion: Int?
     public let minHostVersion: String?
     public let kind: OneBoardPluginKind
     public let entry: String
+    public let helperEntry: String?
     public let author: String?
     public let summary: String?
     public let category: OneBoardPluginCategory?
     public let icon: String?
     public let permissions: [OneBoardPluginPermission]
+    public let requiredPluginIDs: [String]?
+    public let systemPermissions: [OneBoardPluginSystemPermissionRequirement]?
+    public let providedCapabilities: [OneBoardPluginCapabilityID]?
+    public let optionalCapabilities: [OneBoardPluginCapabilityID]?
     public let commands: [OneBoardPluginCommandManifest]?
+    public let dataSubdirectories: [String]?
+    public let expectedTeamID: String?
     public let sha256: String?
     public let signature: String?
 
@@ -83,30 +95,46 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         id: String,
         name: String,
         version: String,
+        pluginApiVersion: Int? = nil,
         minHostVersion: String? = nil,
         kind: OneBoardPluginKind = .js,
         entry: String = "main.js",
+        helperEntry: String? = nil,
         author: String? = nil,
         summary: String? = nil,
         category: OneBoardPluginCategory? = .developer,
         icon: String? = nil,
         permissions: [OneBoardPluginPermission] = [],
+        requiredPluginIDs: [String]? = nil,
+        systemPermissions: [OneBoardPluginSystemPermissionRequirement]? = nil,
+        providedCapabilities: [OneBoardPluginCapabilityID]? = nil,
+        optionalCapabilities: [OneBoardPluginCapabilityID]? = nil,
         commands: [OneBoardPluginCommandManifest]? = nil,
+        dataSubdirectories: [String]? = nil,
+        expectedTeamID: String? = nil,
         sha256: String? = nil,
         signature: String? = nil
     ) {
         self.id = id
         self.name = name
         self.version = version
+        self.pluginApiVersion = pluginApiVersion
         self.minHostVersion = minHostVersion
         self.kind = kind
         self.entry = entry
+        self.helperEntry = helperEntry
         self.author = author
         self.summary = summary
         self.category = category
         self.icon = icon
         self.permissions = permissions
+        self.requiredPluginIDs = requiredPluginIDs
+        self.systemPermissions = systemPermissions
+        self.providedCapabilities = providedCapabilities
+        self.optionalCapabilities = optionalCapabilities
         self.commands = commands
+        self.dataSubdirectories = dataSubdirectories
+        self.expectedTeamID = expectedTeamID
         self.sha256 = sha256
         self.signature = signature
     }
@@ -119,9 +147,13 @@ public enum OneBoardPluginValidationError: LocalizedError, Equatable, Sendable {
     case unsafeEntryPath(String)
     case missingEntryFile(String)
     case unsupportedHostVersion(required: String, current: String)
+    case unsupportedPluginAPI(required: Int, current: Int)
     case revokedPlugin(String)
     case checksumMismatch
     case invalidSignature
+    case codeSignatureInvalid(String)
+    case archiveExtractionFailed(String)
+    case nativeBundleLoadFailed(String)
     case permissionDenied(OneBoardPluginPermission)
     case scriptError(String)
     case executionTimedOut(TimeInterval)
@@ -134,9 +166,13 @@ public enum OneBoardPluginValidationError: LocalizedError, Equatable, Sendable {
         case .unsafeEntryPath(let path): return "Unsafe plugin entry path: \(path)"
         case .missingEntryFile(let path): return "Plugin entry file not found: \(path)"
         case .unsupportedHostVersion(let req, let cur): return "Plugin requires OneBoard >= \(req) (current: \(cur))"
+        case .unsupportedPluginAPI(let req, let cur): return "Plugin requires API v\(req) (host supports up to v\(cur))"
         case .revokedPlugin(let id): return "Plugin has been revoked: \(id)"
         case .checksumMismatch: return "Plugin SHA-256 checksum mismatch"
         case .invalidSignature: return "Plugin Ed25519 signature verification failed"
+        case .codeSignatureInvalid(let msg): return "Native plugin code signature invalid: \(msg)"
+        case .archiveExtractionFailed(let msg): return "Plugin archive extraction failed: \(msg)"
+        case .nativeBundleLoadFailed(let msg): return "Failed to load native plugin bundle: \(msg)"
         case .permissionDenied(let perm): return "Plugin permission denied: \(perm.rawValue)"
         case .scriptError(let msg): return "JS runtime error: \(msg)"
         case .executionTimedOut(let sec): return "Plugin execution timed out after \(String(format: "%.1f", sec))s"
@@ -145,7 +181,7 @@ public enum OneBoardPluginValidationError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// 清单校验器：校验 Reverse-DNS ID、必填字段、最低宿主版本（SemVer）与相对入口路径安全性（阻断目录穿越）。
+/// 清单校验器：校验 Reverse-DNS ID、必填字段、API 版本、最低宿主版本（SemVer）与相对入口路径安全性（阻断目录穿越）。
 public enum OneBoardPluginManifestValidator {
     private static let idPattern = #"^[a-z0-9]+(\.[a-z0-9-]+){2,}$"#
 
@@ -167,6 +203,20 @@ public enum OneBoardPluginManifestValidator {
         return .orderedSame
     }
 
+    public static func validateRelativePath(_ path: String) throws {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw OneBoardPluginValidationError.emptyField("entry")
+        }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.contains("\\") {
+            throw OneBoardPluginValidationError.unsafeEntryPath(trimmed)
+        }
+        let components = trimmed.split(separator: "/")
+        if components.contains("..") || components.contains(".") {
+            throw OneBoardPluginValidationError.unsafeEntryPath(trimmed)
+        }
+    }
+
     public static func validate(
         _ manifest: OneBoardPluginManifest,
         currentHostVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -181,6 +231,9 @@ public enum OneBoardPluginManifestValidator {
         guard !manifest.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw OneBoardPluginValidationError.emptyField("version")
         }
+        if let apiVersion = manifest.pluginApiVersion, apiVersion > OneBoardPluginAPIVersion {
+            throw OneBoardPluginValidationError.unsupportedPluginAPI(required: apiVersion, current: OneBoardPluginAPIVersion)
+        }
         if let required = manifest.minHostVersion?.trimmingCharacters(in: .whitespacesAndNewlines),
            !required.isEmpty,
            let current = currentHostVersion?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -188,16 +241,14 @@ public enum OneBoardPluginManifestValidator {
            compareSemVer(current, required) == .orderedAscending {
             throw OneBoardPluginValidationError.unsupportedHostVersion(required: required, current: current)
         }
-        let entry = manifest.entry.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !entry.isEmpty else {
-            throw OneBoardPluginValidationError.emptyField("entry")
+        try validateRelativePath(manifest.entry)
+        if let helperEntry = manifest.helperEntry, !helperEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try validateRelativePath(helperEntry)
         }
-        if entry.hasPrefix("/") || entry.hasPrefix("~") || entry.contains("\\") {
-            throw OneBoardPluginValidationError.unsafeEntryPath(entry)
-        }
-        let components = entry.split(separator: "/")
-        if components.contains("..") || components.contains(".") {
-            throw OneBoardPluginValidationError.unsafeEntryPath(entry)
+        if let dataDirs = manifest.dataSubdirectories {
+            for dir in dataDirs {
+                try validateRelativePath(dir)
+            }
         }
     }
 

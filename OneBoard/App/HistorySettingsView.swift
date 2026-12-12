@@ -1,7 +1,9 @@
+import OneBoardCore
 import SwiftUI
 
-/// 剪贴板与截图/录屏历史的统一保留策略设置页。
+/// 剪贴板与截图/录屏历史的保留策略设置页（按已启用插件动态显隐各区块）。
 struct HistorySettingsView: View {
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @AppStorage(Constants.UserDefaultsKeys.maxClipboardItems) private var maxClipboardItems = Constants.defaultMaxClipboardItems
     @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var clipboardRetentionDays = Constants.defaultRetentionDays
     @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryRetentionDays) private var screenshotHistoryRetentionDays = Constants.defaultScreenshotHistoryRetentionDays
@@ -9,55 +11,60 @@ struct HistorySettingsView: View {
 
     var body: some View {
         SettingsForm {
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("历史记录容量"),
-                    selection: $maxClipboardItems,
-                    options: [
-                        SettingsPickerOption(100, L10n.tr("100 条")),
-                        SettingsPickerOption(200, L10n.tr("200 条（默认）")),
-                        SettingsPickerOption(500, L10n.tr("500 条")),
-                        SettingsPickerOption(1000, L10n.tr("1000 条")),
-                    ]
-                )
-                SettingsDropdownPicker(
-                    title: L10n.tr("保留时长"),
-                    selection: $clipboardRetentionDays,
-                    options: [
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(14, L10n.tr("14 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(-1, L10n.tr("永久")),
-                    ]
-                )
-            } header: {
-                Text(L10n.tr("剪贴板历史"))
+            if pluginRegistry.isEnabled(OneBoardPluginID.clipboard) {
+                Section {
+                    SettingsDropdownPicker(
+                        title: L10n.tr("历史记录容量"),
+                        selection: $maxClipboardItems,
+                        options: [
+                            SettingsPickerOption(100, L10n.tr("100 条")),
+                            SettingsPickerOption(200, L10n.tr("200 条（默认）")),
+                            SettingsPickerOption(500, L10n.tr("500 条")),
+                            SettingsPickerOption(1000, L10n.tr("1000 条")),
+                        ]
+                    )
+                    SettingsDropdownPicker(
+                        title: L10n.tr("保留时长"),
+                        selection: $clipboardRetentionDays,
+                        options: [
+                            SettingsPickerOption(7, L10n.tr("7 天")),
+                            SettingsPickerOption(14, L10n.tr("14 天")),
+                            SettingsPickerOption(30, L10n.tr("30 天（默认）")),
+                            SettingsPickerOption(90, L10n.tr("90 天")),
+                            SettingsPickerOption(-1, L10n.tr("永久")),
+                        ]
+                    )
+                } header: {
+                    Text(L10n.tr("剪贴板历史"))
+                }
             }
 
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("保留时长"),
-                    selection: $screenshotHistoryRetentionDays,
-                    options: [
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(-1, L10n.tr("永久保留")),
-                    ]
-                )
-                SettingsDropdownPicker(
-                    title: L10n.tr("最多保留条数"),
-                    selection: $screenshotHistoryMaxCount,
-                    options: [
-                        SettingsPickerOption(50, L10n.tr("50 条")),
-                        SettingsPickerOption(100, L10n.tr("100 条（默认）")),
-                        SettingsPickerOption(200, L10n.tr("200 条")),
-                        SettingsPickerOption(500, L10n.tr("500 条")),
-                    ]
-                )
-            } header: {
-                Text(L10n.tr("截图与录屏历史"))
+            if pluginRegistry.isEnabled(OneBoardPluginID.screenshot)
+                || pluginRegistry.isEnabled(OneBoardPluginID.screenRecording) {
+                Section {
+                    SettingsDropdownPicker(
+                        title: L10n.tr("保留时长"),
+                        selection: $screenshotHistoryRetentionDays,
+                        options: [
+                            SettingsPickerOption(7, L10n.tr("7 天")),
+                            SettingsPickerOption(30, L10n.tr("30 天（默认）")),
+                            SettingsPickerOption(90, L10n.tr("90 天")),
+                            SettingsPickerOption(-1, L10n.tr("永久保留")),
+                        ]
+                    )
+                    SettingsDropdownPicker(
+                        title: L10n.tr("最多保留条数"),
+                        selection: $screenshotHistoryMaxCount,
+                        options: [
+                            SettingsPickerOption(50, L10n.tr("50 条")),
+                            SettingsPickerOption(100, L10n.tr("100 条（默认）")),
+                            SettingsPickerOption(200, L10n.tr("200 条")),
+                            SettingsPickerOption(500, L10n.tr("500 条")),
+                        ]
+                    )
+                } header: {
+                    Text(L10n.tr("截图与录屏历史"))
+                }
             }
         }
         .onChange(of: maxClipboardItems) { _, _ in applyClipboardRetention() }

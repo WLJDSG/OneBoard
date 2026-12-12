@@ -113,3 +113,78 @@ public final class HostManagedHelperRuntime {
         isRunning = false
     }
 }
+
+/// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。
+@objc public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
+    @MainActor func activate()
+    @MainActor func deactivate()
+}
+
+/// 官方原生 `.bundle` 插件运行时：校验代码签名 → 动态加载 Bundle → 激活/停用入口对象。
+@MainActor
+public final class NativeBundlePluginRuntime {
+    public let manifest: OneBoardPluginManifest
+    public let bundleURL: URL
+    public private(set) var isLoaded = false
+    public private(set) var isActive = false
+
+    private let onLog: @MainActor @Sendable (OneBoardPluginLogEntry) -> Void
+    private var loadedBundle: Bundle?
+    private var entryInstance: OneBoardNativePluginEntryPoint?
+
+    public init(
+        manifest: OneBoardPluginManifest,
+        bundleURL: URL,
+        onLog: @escaping @MainActor @Sendable (OneBoardPluginLogEntry) -> Void = { _ in }
+    ) {
+        self.manifest = manifest
+        self.bundleURL = bundleURL
+        self.onLog = onLog
+    }
+
+    public func activate(verifySignature: Bool = true) throws {
+        guard !isActive else { return }
+        if !isLoaded {
+            if verifySignature {
+                try OneBoardNativeCodeSignatureVerifier.verifyCodeSignature(
+                    at: bundleURL,
+                    expectedTeamID: manifest.expectedTeamID
+                )
+            }
+            guard let bundle = Bundle(url: bundleURL) else {
+                throw OneBoardPluginValidationError.nativeBundleLoadFailed("Cannot create Bundle at \(bundleURL.path)")
+            }
+            do {
+                try bundle.loadAndReturnError()
+            } catch {
+                throw OneBoardPluginValidationError.nativeBundleLoadFailed(error.localizedDescription)
+            }
+            guard let principalType = bundle.principalClass as? NSObject.Type,
+                  let instance = principalType.init() as? OneBoardNativePluginEntryPoint
+            else {
+                throw OneBoardPluginValidationError.nativeBundleLoadFailed("Principal class does not conform to OneBoardNativePluginEntryPoint")
+            }
+            loadedBundle = bundle
+            entryInstance = instance
+            isLoaded = true
+        }
+        entryInstance?.activate()
+        isActive = true
+        onLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Activated native bundle \(manifest.name)"))
+    }
+
+    public func deactivate() {
+        guard isActive else { return }
+        entryInstance?.deactivate()
+        isActive = false
+        onLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Deactivated native bundle \(manifest.name)"))
+    }
+
+    public func unload() {
+        deactivate()
+        entryInstance = nil
+        loadedBundle?.unload()
+        loadedBundle = nil
+        isLoaded = false
+    }
+}

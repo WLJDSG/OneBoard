@@ -101,6 +101,16 @@ private enum PendingUninstallTarget: Identifiable {
     }
 }
 
+private struct PendingDependencyAction: Identifiable {
+    enum Kind {
+        case enableWithDependencies(target: OneBoardPluginDescriptor, dependencies: [OneBoardPluginDescriptor])
+        case disableWithDependents(target: OneBoardPluginDescriptor, dependents: [OneBoardPluginDescriptor])
+    }
+
+    let id = UUID()
+    let kind: Kind
+}
+
 struct BuiltinPluginsSettingsView: View {
     @Binding var selectedSection: PluginsSectionTab
 
@@ -115,6 +125,7 @@ struct BuiltinPluginsSettingsView: View {
     @State private var showAddThirdPartySheet = false
     @State private var pendingInstallItem: OneBoardMarketplaceItem?
     @State private var pendingUninstallTarget: PendingUninstallTarget?
+    @State private var pendingDependencyAction: PendingDependencyAction?
     @State private var statusBanner: (text: String, isError: Bool)?
 
     private let categoryOrder: [OneBoardPluginCategory] = [
@@ -183,14 +194,62 @@ struct BuiltinPluginsSettingsView: View {
             presenting: pendingUninstallTarget
         ) { target in
             Button(L10n.tr("取消"), role: .cancel) {}
+            if case .external(let record) = target,
+               let subdirs = record.manifest.dataSubdirectories, !subdirs.isEmpty {
+                Button(L10n.tr("卸载并清理本地数据"), role: .destructive) {
+                    performUninstall(target, removeLocalData: true)
+                }
+            }
             Button(L10n.tr("确认卸载"), role: .destructive) {
                 performUninstall(target)
             }
         } message: { target in
-            if target.isBuiltin {
-                Text(L10n.format("将卸载「%@」并立即停用其快捷键与菜单入口，随时可在「插件市场」重新安装。", target.displayName))
-            } else {
-                Text(L10n.format("将移除「%@」并清理该插件的本地配置。", target.displayName))
+            switch target {
+            case .builtin(let desc):
+                let deps = registry.installedDependents(of: desc.id)
+                if deps.isEmpty {
+                    Text(L10n.format("将卸载「%@」并立即停用其页面、快捷键、菜单入口与权限，随时可在「插件市场」重新安装。", desc.displayName))
+                } else {
+                    let depNames = deps.map(\.displayName).joined(separator: "、")
+                    Text(L10n.format("「%@」依赖此插件，卸载「%@」将一并卸载这些插件。", depNames, desc.displayName))
+                }
+            case .external(let record):
+                if let subdirs = record.manifest.dataSubdirectories, !subdirs.isEmpty {
+                    Text(L10n.format("将删除「%@」的本地插件包，并可选清理其本地数据（不影响 iCloud 备份）。", record.manifest.name))
+                } else {
+                    Text(L10n.format("将删除「%@」的本地插件包并清理该插件的本地配置。", record.manifest.name))
+                }
+            }
+        }
+        .alert(
+            L10n.tr("插件依赖变更"),
+            isPresented: Binding(
+                get: { pendingDependencyAction != nil },
+                set: { if !$0 { pendingDependencyAction = nil } }
+            ),
+            presenting: pendingDependencyAction
+        ) { action in
+            Button(L10n.tr("取消"), role: .cancel) {}
+            switch action.kind {
+            case .enableWithDependencies(let target, _):
+                Button(L10n.tr("一并启用")) {
+                    registry.enableWithDependencies(target.id)
+                    showBanner(L10n.format("已启用 %@ 及所需依赖", target.displayName), isError: false)
+                }
+            case .disableWithDependents(let target, _):
+                Button(L10n.tr("一并禁用"), role: .destructive) {
+                    registry.disableWithDependents(target.id)
+                    showBanner(L10n.format("已禁用 %@ 及依赖它的插件", target.displayName), isError: false)
+                }
+            }
+        } message: { action in
+            switch action.kind {
+            case .enableWithDependencies(let target, let deps):
+                let names = deps.map(\.displayName).joined(separator: "、")
+                Text(L10n.format("启用「%@」需要先安装并启用「%@」，是否一并启用？", target.displayName, names))
+            case .disableWithDependents(let target, let dependents):
+                let names = dependents.map(\.displayName).joined(separator: "、")
+                Text(L10n.format("「%@」依赖「%@」，禁用后这些插件也将一并禁用。", names, target.displayName))
             }
         }
     }
@@ -460,6 +519,8 @@ struct BuiltinPluginsSettingsView: View {
 
     private func builtinPluginRow(_ descriptor: OneBoardPluginDescriptor) -> some View {
         let enabled = registry.isEnabled(descriptor.id)
+        let depNames = descriptor.requiredPluginIDs.compactMap { registry.descriptor(for: $0)?.displayName }
+        let permCount = descriptor.systemPermissions.count
         return HStack(spacing: 11) {
             SettingsBadgeIcon(
                 symbol: descriptor.systemImage,
@@ -475,6 +536,12 @@ struct BuiltinPluginsSettingsView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(SettingsPalette.accent)
                     runtimeBadge(isNative: true)
+                    if !depNames.isEmpty {
+                        metaPill(L10n.format("依赖：%@", depNames.joined(separator: "、")), color: .orange)
+                    }
+                    if permCount > 0 {
+                        metaPill(L10n.format("%@ 项权限", String(permCount)), color: .secondary)
+                    }
                 }
                 if !descriptor.summary.isEmpty {
                     Text(descriptor.summary)
@@ -490,7 +557,9 @@ struct BuiltinPluginsSettingsView: View {
             .controlSize(.small)
             Toggle("", isOn: Binding(
                 get: { registry.isEnabled(descriptor.id) },
-                set: { registry.setEnabled($0, for: descriptor.id) }
+                set: { next in
+                    requestToggleBuiltin(descriptor, enabled: next)
+                }
             ))
             .labelsHidden()
             .toggleStyle(.switch)
@@ -637,6 +706,10 @@ struct BuiltinPluginsSettingsView: View {
                 Spacer()
             }
 
+            if q.isEmpty && marketFilter == .all {
+                presetPacksBar
+            }
+
             if filtered.isEmpty {
                 SettingsCard {
                     HStack {
@@ -667,6 +740,43 @@ struct BuiltinPluginsSettingsView: View {
         }
     }
 
+    private var presetPacksBar: some View {
+        HStack(spacing: 8) {
+            ForEach(FeaturePluginRegistry.officialPresetPacks) { pack in
+                let allActive = pack.pluginIDs.allSatisfy { registry.isInstalled($0) && registry.isEnabled($0) }
+                HStack(spacing: 8) {
+                    Image(systemName: pack.systemImage)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.tr(pack.title))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Text(L10n.tr(pack.summary))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button(allActive ? L10n.tr("已启用") : L10n.tr("一键安装")) {
+                        let affected = registry.applyPresetPack(pack)
+                        if affected.isEmpty {
+                            showBanner(L10n.format("「%@」中的插件已全部启用", L10n.tr(pack.title)), isError: false)
+                        } else {
+                            showBanner(L10n.format("已应用「%@」（启用 %@ 个插件）", L10n.tr(pack.title), String(affected.count)), isError: false)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(allActive)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(SettingsPalette.border))
+            }
+        }
+    }
+
     private func marketPluginCard(_ plugin: UnifiedMarketPlugin) -> some View {
         let isInstalled: Bool = {
             switch plugin.backing {
@@ -675,6 +785,7 @@ struct BuiltinPluginsSettingsView: View {
             }
         }()
         let isEnabled = registry.isEnabled(plugin.id)
+        let isDownloading = store.downloadingPluginIDs.contains(plugin.id)
 
         return SettingsCard {
             VStack(alignment: .leading, spacing: 8) {
@@ -721,11 +832,24 @@ struct BuiltinPluginsSettingsView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 6)
-                    if isInstalled {
+                    if isDownloading {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text(L10n.tr("下载中…"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if isInstalled {
                         if !isEnabled {
                             Button(L10n.tr("启用")) {
-                                registry.setEnabled(true, for: plugin.id)
-                                showBanner(L10n.format("已启用 %@", plugin.name), isError: false)
+                                switch plugin.backing {
+                                case .builtinOfficial(let desc):
+                                    requestToggleBuiltin(desc, enabled: true)
+                                case .external:
+                                    registry.setEnabled(true, for: plugin.id)
+                                    showBanner(L10n.format("已启用 %@", plugin.name), isError: false)
+                                }
                             }
                             .controlSize(.small)
                         } else {
@@ -740,8 +864,7 @@ struct BuiltinPluginsSettingsView: View {
                         Button(L10n.tr("安装")) {
                             switch plugin.backing {
                             case .builtinOfficial(let desc):
-                                registry.reinstallBuiltin(desc.id)
-                                showBanner(L10n.format("已安装 %@", desc.displayName), isError: false)
+                                requestInstallBuiltin(desc)
                             case .external(let item):
                                 pendingInstallItem = item
                             }
@@ -965,6 +1088,16 @@ struct BuiltinPluginsSettingsView: View {
             .background(Color.purple.opacity(0.12), in: Capsule())
     }
 
+    private func metaPill(_ label: String, color: Color) -> some View {
+        Text(label)
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(0.10), in: Capsule())
+            .lineLimit(1)
+    }
+
     // MARK: - Actions
 
     private func showBanner(_ text: String, isError: Bool) {
@@ -982,14 +1115,53 @@ struct BuiltinPluginsSettingsView: View {
         }
     }
 
-    private func performUninstall(_ target: PendingUninstallTarget) {
+    private func requestToggleBuiltin(_ descriptor: OneBoardPluginDescriptor, enabled: Bool) {
+        if enabled {
+            let missingDeps = registry.missingOrDisabledDependencies(for: descriptor.id)
+            if missingDeps.isEmpty {
+                registry.setEnabled(true, for: descriptor.id)
+                showBanner(L10n.format("已启用 %@", descriptor.displayName), isError: false)
+            } else {
+                pendingDependencyAction = PendingDependencyAction(
+                    kind: .enableWithDependencies(target: descriptor, dependencies: missingDeps)
+                )
+            }
+        } else {
+            let dependents = registry.enabledDependents(of: descriptor.id)
+            if dependents.isEmpty {
+                registry.setEnabled(false, for: descriptor.id)
+            } else {
+                pendingDependencyAction = PendingDependencyAction(
+                    kind: .disableWithDependents(target: descriptor, dependents: dependents)
+                )
+            }
+        }
+    }
+
+    private func requestInstallBuiltin(_ descriptor: OneBoardPluginDescriptor) {
+        let missingDeps = registry.missingOrDisabledDependencies(for: descriptor.id)
+        if missingDeps.isEmpty {
+            registry.reinstallBuiltin(descriptor.id)
+            showBanner(L10n.format("已安装 %@", descriptor.displayName), isError: false)
+        } else {
+            pendingDependencyAction = PendingDependencyAction(
+                kind: .enableWithDependencies(target: descriptor, dependencies: missingDeps)
+            )
+        }
+    }
+
+    private func performUninstall(_ target: PendingUninstallTarget, removeLocalData: Bool = false) {
         switch target {
         case .builtin(let descriptor):
-            registry.uninstallBuiltin(descriptor.id)
-            showBanner(L10n.format("已卸载 %@", descriptor.displayName), isError: false)
+            let removed = registry.uninstallBuiltinWithDependents(descriptor.id)
+            if removed.count > 1 {
+                showBanner(L10n.format("已卸载 %@ 及关联依赖插件", descriptor.displayName), isError: false)
+            } else {
+                showBanner(L10n.format("已卸载 %@", descriptor.displayName), isError: false)
+            }
         case .external(let record):
             do {
-                try store.uninstallPlugin(id: record.id)
+                try store.uninstallPlugin(id: record.id, removeLocalData: removeLocalData)
                 showBanner(L10n.format("已卸载 %@", record.manifest.name), isError: false)
             } catch {
                 showBanner(error.localizedDescription, isError: true)

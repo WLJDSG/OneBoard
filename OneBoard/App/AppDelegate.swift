@@ -47,7 +47,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         plugins.startEnabledPlugins()
 
         HotkeyManager.registerAll()
-        LauncherCoordinator.shared.startIfNeeded()
+        if plugins.isEnabled(OneBoardPluginID.launcher) {
+            LauncherCoordinator.shared.startIfNeeded()
+        }
         if plugins.isEnabled(OneBoardPluginID.clipboard) {
             setupPasteboardObserver()
         }
@@ -221,12 +223,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
+        let plugins = FeaturePluginRegistry.shared
         for url in urls {
             if let request = FinderTerminalRequest(commandURL: url) {
+                guard plugins.isEnabled(OneBoardPluginID.finderEnhancements) else { continue }
                 FinderTerminalOpener.open(directoryURL: request.directoryURL, terminal: request.terminal)
                 continue
             }
             if let request = FinderOCRRequest(commandURL: url) {
+                let requiredPlugin = request.mode == .translate ? OneBoardPluginID.translation : OneBoardPluginID.ocr
+                guard plugins.isEnabled(requiredPlugin) else { continue }
                 ScreenshotViewModel.shared.openImageFileFromFinder(
                     request.fileURL,
                     translate: request.mode == .translate
@@ -234,11 +240,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 continue
             }
             if let request = FinderKnowledgeBaseRequest(commandURL: url) {
+                guard plugins.isEnabled(OneBoardPluginID.localIntelligence) else { continue }
                 ScreenMemoryFileIndexer.addFromFinder(urls: request.urls, autoIndex: request.autoIndex)
                 AppLogger.app.info("[AppDelegate] 已将 \(request.urls.count) 个项目加入本地知识库")
                 continue
             }
-            guard let request = FinderFileCreationRequest(commandURL: url) else { continue }
+            guard plugins.isEnabled(OneBoardPluginID.finderEnhancements),
+                  let request = FinderFileCreationRequest(commandURL: url) else { continue }
             do {
                 let fileURL = try FinderFileCreator.create(kind: request.kind, in: request.directoryURL)
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])

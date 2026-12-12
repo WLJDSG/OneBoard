@@ -210,7 +210,8 @@ enum QuickLaunchBindings {
         case "screenshot", "screenshotHistory": return OneBoardPluginID.screenshot
         case "screenRecording": return OneBoardPluginID.screenRecording
         case "screenMemory", "knowledgeBase", "fileIndex", "webArchive": return OneBoardPluginID.localIntelligence
-        case "translate", "textTools", "polish", "summarize", "explainError",
+        case "translate": return OneBoardPluginID.translation
+        case "textTools", "polish", "summarize", "explainError",
              "openPolish", "openSummarize", "openExplainError",
              "localIP", "json", "jwt", "timestamp", "crypto", "diff",
              "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean":

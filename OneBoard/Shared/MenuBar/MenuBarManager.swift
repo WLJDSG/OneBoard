@@ -124,8 +124,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             mainMenuPanel.makeKeyAndOrderFront(nil)
             return
         }
-        Task { @MainActor in
-            _ = await GeminiAccountViewModel.shared.syncExternalAntigravityAccount()
+        if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.aiAccounts) {
+            Task { @MainActor in
+                _ = await GeminiAccountViewModel.shared.syncExternalAntigravityAccount()
+            }
         }
 
         let panel: NSPanel
@@ -221,8 +223,16 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func openTextToolsFromPopover() { closeMainMenuPanel(); openTextTools() }
     @MainActor func openNetworkCaptureFromPopover() { closeMainMenuPanel(); openNetworkCapture() }
     @MainActor func openGatewayFromPopover() { closeMainMenuPanel(); openGatewaySwitcher() }
-    @MainActor func openCommandPaletteFromPopover() { closeMainMenuPanel(); LauncherCoordinator.shared.openCommandPalette() }
-    @MainActor func openLaunchpadFromPopover() { closeMainMenuPanel(); LauncherCoordinator.shared.openLaunchpad() }
+    @MainActor func openCommandPaletteFromPopover() {
+        closeMainMenuPanel()
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.launcher) else { return }
+        LauncherCoordinator.shared.openCommandPalette()
+    }
+    @MainActor func openLaunchpadFromPopover() {
+        closeMainMenuPanel()
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.launcher) else { return }
+        LauncherCoordinator.shared.openLaunchpad()
+    }
     @MainActor func openScreenshotHistoryFromPopover() { closeMainMenuPanel(); ScreenshotHistoryTimelineWindowManager.shared.show() }
     @MainActor func openScreenRecordingFromPopover() { closeMainMenuPanel(); ScreenRecordingOverlayController.shared.toggleOrStart() }
     @MainActor func openSettingsFromPopover() { closeMainMenuPanel(); openSettings() }
@@ -381,7 +391,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     @MainActor @objc private func createDesktopFile(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? String, let kind = FinderFileKind(rawValue: value) else { return }
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.finderEnhancements),
+              let value = sender.representedObject as? String,
+              let kind = FinderFileKind(rawValue: value) else { return }
         DesktopFileCreation.create(kind: kind)
     }
 
@@ -392,7 +404,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openTranslation() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.translation) else { return }
             TranslationPanelWindowManager.shared.show(sourceText: "")
         }
     }
@@ -588,6 +600,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openGatewaySwitcher() {
         Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.gateway) else { return }
             showGatewaySwitcherPanel()
         }
     }

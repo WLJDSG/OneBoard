@@ -10,6 +10,9 @@
 - 非核心官方内置插件可彻底卸载并在「插件市场」一键重装，卸载状态随 `uninstalledPluginIDs` 持久化
 - 插件设置页按 OneBoard 设置规范重做：顶栏分段选择器、可折叠核心本体区、双列市场卡片、卸载确认、市场源与三方导入 Sheet、开发者热重载面板
 - 插件超时改为由 JavaScriptCore VM 看门狗真实中断执行，纯计算死循环不再占住线程或拖死主线程
+- 插件协议升级至 v2：支持 `kind = nativeBundle` 的签名原生 `.bundle`、`pluginApiVersion`、`requiredPluginIDs` 强依赖、`systemPermissions` / `providedCapabilities` / `optionalCapabilities` 声明，以及 `.obplugin.zip` 归档安装（按 CPU 架构解析下载地址与 SHA-256、Ed25519 验签、`ditto` 解压、原生入口 `activate()`/`deactivate()` 托管）
+- 插件依赖与权限改为按启用态动态聚合：禁用/卸载前置插件时级联禁用/卸载依赖方，启用依赖方时一键补齐前置；「授权」页只展示已启用插件的权限并集，未安装插件的权限不再出现也不主动申请；OCR/翻译、日历/待办、知识库/剪贴板等松耦合能力在对应插件停用后自动隐藏入口
+- 新增官方推荐预设包（效率基础包 / 开发增强包 / AI 工作台）与插件状态快照导出、恢复，启用列表经 App Group 同步给访达扩展等系统扩展
 
 ### 修复
 - 修复插件 JS 超时后释放 `JSContext` 阻塞主线程导致测试与应用卡死的问题
@@ -17,6 +20,7 @@
 
 ### 优化
 - 拆分 `OneBoardKit` 巨型 target：`OneBoardLocalIntelligence` 彻底剥离 MLX 依赖并接管屏幕记忆本地嵌入引擎与设置视图，新增 `OneBoardAppUninstaller`、`OneBoardMouseScrolling` 独立 target，经 `OneBoardCoreExports` 再导出；`FeaturePlugin` 按职责拆分为 `Core/Plugins/` 七个文件，全部业务文件收敛至 1,000 行以内
+- 插件卸载可勾选清理本地数据目录（严格限定在 `Application Support/OneBoard` 内，不触碰 iCloud）；拆分「历史记录」「日历日程」为独立设置页，新增 `script/build_plugin_catalog.py` 打包 `.obplugin.zip` 并生成 v2 `catalog.json`
 
 ## [1.0.19] - 2026-12-13
 

@@ -392,13 +392,18 @@ struct SettingsView: View {
                 || pluginRegistry.isEnabled(OneBoardPluginID.screenshot)
                 || pluginRegistry.isEnabled(OneBoardPluginID.screenRecording)
         case .translation, .recognition:
-            return pluginRegistry.isEnabled(OneBoardPluginID.textTools)
+            return pluginRegistry.isEnabled(OneBoardPluginID.ocr)
+                || pluginRegistry.isEnabled(OneBoardPluginID.translation)
         case .schedule, .todo, .calendar:
             return pluginRegistry.isEnabled(OneBoardPluginID.todo)
                 || pluginRegistry.isEnabled(OneBoardPluginID.calendar)
         case .files, .contextMenu:
             return pluginRegistry.isEnabled(OneBoardPluginID.fileStaging)
+                || pluginRegistry.isEnabled(OneBoardPluginID.finderEnhancements)
                 || pluginRegistry.isEnabled(OneBoardPluginID.appUninstaller)
+        case .launcher, .mouseScrolling:
+            return pluginRegistry.isEnabled(OneBoardPluginID.launcher)
+                || pluginRegistry.isEnabled(OneBoardPluginID.mouseScrolling)
         case .macStatus:
             return pluginRegistry.isEnabled(OneBoardPluginID.systemStatus)
         case .gateway:
@@ -409,7 +414,9 @@ struct SettingsView: View {
             return pluginRegistry.isEnabled(OneBoardPluginID.aiAccounts)
         case .intelligence:
             return pluginRegistry.isEnabled(OneBoardPluginID.localIntelligence)
-        case .launcher, .mouseScrolling, .appSettings, .hotkeys, .authorization, .plugins, .storage, .iCloud, .about:
+        case .authorization:
+            return !pluginRegistry.activeSystemPermissions().isEmpty
+        case .appSettings, .hotkeys, .plugins, .storage, .iCloud, .about:
             return true
         }
     }
@@ -472,57 +479,127 @@ struct SettingsView: View {
     }
 
     private var authorizationSettings: some View {
-        SettingsForm {
-            Section {
-                permissionRow(title: L10n.tr("辅助功能"), icon: "accessibility", iconColor: .blue, description: "", isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .accessibility) })
-                permissionRow(title: L10n.tr("屏幕录制"), icon: "record.circle", iconColor: .indigo, description: "", isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .screenRecording) })
-                permissionRow(title: L10n.tr("通知"), icon: "bell.fill", iconColor: .red, description: "", isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
-                permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
-                permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
-                permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: "", isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
-                automationPermissionRow
-            } header: { Text(L10n.tr("隐私权限")) }
+        let activePermissions = pluginRegistry.activeSystemPermissions()
+        let privacyPermissions = activePermissions.filter { $0.kind.isPrivacyPermission }
+        let systemCapPermissions = activePermissions.filter { !$0.kind.isPrivacyPermission }
 
-            Section {
-                capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: "", isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
-                finderExtensionRow
-                FolderPreviewAuthorizationRow()
-                if let error = systemCapabilities.errorMessage {
-                    HStack(spacing: 6) {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                        Spacer()
-                        Button {
-                            systemCapabilities.errorMessage = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .task(id: error) {
-                        try? await Task.sleep(for: .seconds(4))
-                        if systemCapabilities.errorMessage == error {
-                            systemCapabilities.errorMessage = nil
-                        }
-                    }
+        return SettingsForm {
+            if activePermissions.isEmpty {
+                Section {
+                    Text(L10n.tr("当前已启用的插件无需额外系统权限。"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
                 }
-            } header: { Text(L10n.tr("系统能力")) }
+            }
+
+            if !privacyPermissions.isEmpty {
+                Section {
+                    ForEach(privacyPermissions) { item in
+                        dynamicPrivacyPermissionRow(item)
+                    }
+                } header: { Text(L10n.tr("隐私权限")) }
+            }
+
+            if !systemCapPermissions.isEmpty {
+                Section {
+                    ForEach(systemCapPermissions) { item in
+                        dynamicSystemCapabilityRow(item)
+                    }
+                    if let error = systemCapabilities.errorMessage {
+                        HStack(spacing: 6) {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                            Spacer()
+                            Button {
+                                systemCapabilities.errorMessage = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .task(id: error) {
+                            try? await Task.sleep(for: .seconds(4))
+                            if systemCapabilities.errorMessage == error {
+                                systemCapabilities.errorMessage = nil
+                            }
+                        }
+                    }
+                } header: { Text(L10n.tr("系统能力")) }
+            }
         }
         .onAppear { systemCapabilities.errorMessage = nil }
         .onDisappear { systemCapabilities.errorMessage = nil }
     }
 
-    private var finderExtensionRow: some View {
+    @ViewBuilder
+    private func dynamicPrivacyPermissionRow(_ item: AggregatedSystemPermission) -> some View {
+        let summary = item.consumerSummary
+        switch item.kind {
+        case .accessibility:
+            permissionRow(title: L10n.tr("辅助功能"), icon: "accessibility", iconColor: .blue, description: summary, isGranted: systemCapabilities.accessibilityGranted, isRequesting: systemCapabilities.permissionRequestingKind == .accessibility, onRequest: { systemCapabilities.setAccessibilityEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .accessibility) })
+        case .screenRecording:
+            permissionRow(title: L10n.tr("屏幕录制"), icon: "record.circle", iconColor: .indigo, description: summary, isGranted: systemCapabilities.screenRecordingGranted, isRequesting: systemCapabilities.permissionRequestingKind == .screenRecording, onRequest: { systemCapabilities.setScreenRecordingEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .screenRecording) })
+        case .notifications:
+            permissionRow(title: L10n.tr("通知"), icon: "bell.fill", iconColor: .red, description: summary, isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
+        case .calendar:
+            permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: summary, isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
+        case .reminders:
+            permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: summary, isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
+        case .fullDiskAccess:
+            permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: summary, isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
+        case .automation:
+            automationPermissionRow(detail: summary)
+        case .gatewayHelper, .finderExtension, .folderPreview, .appManagement:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func dynamicSystemCapabilityRow(_ item: AggregatedSystemPermission) -> some View {
+        let summary = item.consumerSummary
+        switch item.kind {
+        case .gatewayHelper:
+            capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: summary, isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
+        case .finderExtension:
+            finderExtensionRow(detail: summary)
+        case .folderPreview:
+            FolderPreviewAuthorizationRow()
+        case .appManagement:
+            appManagementRow(detail: summary)
+        case .accessibility, .screenRecording, .notifications, .calendar, .reminders, .fullDiskAccess, .automation:
+            EmptyView()
+        }
+    }
+
+    private func appManagementRow(detail: String) -> some View {
+        let capability = OneBoardSystemManagedCapability.appManagement
+        return AuthorizationRow(
+            title: capability.title,
+            icon: capability.icon,
+            iconColor: .orange,
+            detail: detail,
+            status: "按需授权",
+            connected: false
+        ) {
+            Button(L10n.tr("管理")) {
+                PermissionManager.shared.openSystemCapability(capability)
+            }
+            .buttonStyle(SettingsActionStyle())
+        }
+    }
+
+    private func finderExtensionRow(detail: String) -> some View {
         let capability = OneBoardSystemManagedCapability.finderExtension
         let enabled = systemCapabilities.finderExtensionEnabled
         return AuthorizationRow(
             title: capability.title,
             icon: capability.icon,
             iconColor: .blue,
-            detail: "",
+            detail: detail,
             status: enabled ? "已启用" : "未启用",
             connected: enabled
         ) {
@@ -533,14 +610,14 @@ struct SettingsView: View {
         }
     }
 
-    private var automationPermissionRow: some View {
+    private func automationPermissionRow(detail: String) -> some View {
         let isGranted = !systemCapabilities.browserAutomationGrantedNames.isEmpty
         let status = isGranted ? "已授权" : (systemCapabilities.browserAutomationHasDenied ? "已拒绝" : "按需授权")
         return AuthorizationRow(
             title: L10n.tr("自动化"),
             icon: "gearshape.2",
             iconColor: .teal,
-            detail: "",
+            detail: detail,
             status: status,
             connected: isGranted
         ) {

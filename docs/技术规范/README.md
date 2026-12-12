@@ -36,7 +36,7 @@
 | **官方重型插件（按稳定性剥离）** | `NetworkCapture`、`Screenshot`、`ScreenRecording`、`LocalIntelligence` + `ScreenMemory` | **轨道 2 原生进程**：剥离顺序先 `NetworkCapture` → 再 `Screenshot`/`ScreenRecording` → 高频迭代的回想与本地智能延后 |
 | **官方日常与系统插件** | `TextTools`、`Todo`、`Calendar`、`FileStaging`、`MouseScrolling`、`SystemStatus`、`Gateway`、`AppUninstaller` | 纯工具优先**轨道 1 JS 轻量**，涉及系统级监听/捕获的走**轨道 2 原生进程** |
 | **AI 客户端与账号插件** | `AIModels`、`CodexAccounts`、`DeepSeekAccounts`、`GeminiAccounts`、`WorkBuddyAccounts` | 宿主保留统一 AI 路由抽象（`AIProviderRegistry`），各厂商适配器以插件形态按需安装（注意与 Cargo 独立构建的 `ProxyRuntime` 边界） |
-| **系统扩展（轻量空壳）** | `OneBoardWidgets.appex`、`FinderSync`、`FolderPreviewExtension` | 受 macOS 机制限制随 `.app` 打包，读取 App Group 共享 `installed_plugins.json` 动态控制入口显隐 |
+| **系统扩展（轻量空壳）** | `OneBoardWidgets.appex`、`FinderSync`、`FolderPreviewExtension` | 受 macOS 机制限制随 `.app` 打包，读取 App Group `group.com.oneboard.shared` 的 `oneboard.plugins.enabled_ids` 动态控制入口显隐 |
 
 ### 强制技术约束（实现与评审红线）
 
@@ -44,8 +44,10 @@
 2. **双轨运行时与隔离前提**：
    - **轨道 1（JS 轻量插件）**：基于 `JavaScriptCore` 运行 `manifest.json + dist/index.js`，UI 通过声明式 JSON 交由宿主 `OneBoardDesignSystem` 原生 SwiftUI 渲染；因 JSCore 无公开同步中断 API，必须跑在独立子进程/XPC 或强制异步协作取消协议；
    - **轨道 2（原生独立进程插件）**：独立 `.oneboardplugin` bundle，由宿主通过 `Process` 按需拉起托管（附父进程退出守护，**不使用 `SMAppService` 注册动态插件**），经 `Run/<plugin-id>.sock` 走 JSON-RPC 2.0。
+   - **v2 补充形态（签名原生 `.bundle`）**：`kind = nativeBundle` 时先做 `codesign` 校验与 Team ID 同源校验，再 `Bundle.loadAndReturnError()` 并调用 `OneBoardNativePluginEntryPoint.activate()`/`deactivate()`；仅限官方同 Team ID 签名产物，不加载未签名或三方 `dylib`。
 3. **TCC 权限与安全红线**：
    - 屏幕录制、辅助功能等 TCC 权限由宿主本体统一持有并经受控 IPC 转发，避免多 bundle 重复授权；卸载插件时**严禁对宿主 bundle ID 执行 `tccutil`**；不新增系统输入监控权限。
    - 插件本体存 `Application Support/OneBoard/Plugins/<id>/`（卸载必删），数据存 `PluginData/<id>/`（卸载可选清理）；Bridge API 强制按 `manifest.json`（必含 `apiVersion`）最小权限校验，`http.fetch` 需防 SSRF 并校验重定向后最终域名，**永不向插件暴露 API Key 或 Keychain 凭据**。
    - 分发与兜底：市场包除 `SHA-256` 外需 Ed25519/Sigstore 验签（轨道 2 叠加 `codesign` + Team ID 校验），支持 `revoked` 远程撤回、入口数量预算与安全模式（按住 `Option` 或 3 分钟内崩溃两次禁用第三方插件）。
 4. **分阶段演进顺序（`P5-A`–`P5-D`）**：`P5-A`（`FeaturePluginRegistry` 支持按 `pluginID` 独立启停/令牌回收 + 22 模块逻辑懒加载）→ `P5-B`（轨道 2 试点：先 `NetworkCapture` 再 `Screenshot`/`ScreenRecording`，打通 IPC 事件与宿主 TCC 转发）→ `P5-C`（轨道 1 JSCore 隔离运行时 + 声明式渲染器 + 验签/撤回/安全模式市场 MVP）→ `P5-D`（本地热重载、开发者文档与 `WLJDSG/OneBoard-Plugins` 社区 PR 流水线）。
+5. **插件启用态是唯一可见性来源**：未安装或未启用的插件，其页面、菜单、快捷键、系统扩展入口与「授权」页权限行必须全部不可见，也不主动申请对应 TCC 权限；强依赖按 `requiredPluginIDs` 级联（禁用/卸载前置即级联禁用/卸载依赖方，启用依赖方时提示补齐前置），松耦合能力经 `isCapabilityAvailable(_:)` 动态降级隐藏，互不强绑。

@@ -24,8 +24,11 @@ public final class InstalledPluginStore: ObservableObject {
     private let devLinksStorageKey: String
     private let marketplaceURLStorageKey = "oneboard.plugins.marketplace_url"
     private let marketplaceSourcesStorageKey = "oneboard.plugins.marketplace_sources"
+    @Published public private(set) var downloadingPluginIDs: Set<String> = []
+
     private var runtimes: [String: JSPluginRuntime] = [:]
     private var helperRuntimes: [String: HostManagedHelperRuntime] = [:]
+    private var nativeRuntimes: [String: NativeBundlePluginRuntime] = [:]
     private var revokedPluginIDs: Set<String>
     private var cachedThirdPartyItemsBySource: [String: [OneBoardMarketplaceItem]] = [:]
 
@@ -375,13 +378,21 @@ public final class InstalledPluginStore: ObservableObject {
 
     @discardableResult
     public func installMarketplaceItemAsync(_ item: OneBoardMarketplaceItem) async throws -> InstalledPluginRecord {
-        if let urlString = item.downloadURL, let url = URL(string: urlString), item.bundledScript == nil {
+        downloadingPluginIDs.insert(item.id)
+        defer { downloadingPluginIDs.remove(item.id) }
+
+        if let urlString = item.resolvedDownloadURL, let url = URL(string: urlString), item.bundledScript == nil {
             let data = try await fetchData(from: url)
+            let lowerPath = url.path.lowercased()
+            if lowerPath.hasSuffix(".zip") || lowerPath.hasSuffix(".obplugin") || item.kind == .nativeBundle || item.kind == .helper {
+                return try installPluginArchive(data: data, item: item)
+            }
             let script = String(data: data, encoding: .utf8) ?? ""
             let resolved = OneBoardMarketplaceItem(
                 id: item.id,
                 name: item.name,
                 version: item.version,
+                pluginApiVersion: item.pluginApiVersion,
                 author: item.author,
                 summary: item.summary,
                 category: item.category,
@@ -390,14 +401,99 @@ public final class InstalledPluginStore: ObservableObject {
                 sizeLabel: item.sizeLabel,
                 verified: item.verified,
                 permissions: item.permissions,
+                requiredPluginIDs: item.requiredPluginIDs,
+                systemPermissions: item.systemPermissions,
+                providedCapabilities: item.providedCapabilities,
+                optionalCapabilities: item.optionalCapabilities,
                 bundledScript: script,
-                downloadURL: item.downloadURL,
-                sha256: item.sha256,
-                signature: item.signature
+                downloadURL: item.resolvedDownloadURL,
+                sha256: item.resolvedSHA256,
+                signature: item.signature,
+                expectedTeamID: item.expectedTeamID,
+                sourceID: item.sourceID,
+                sourceName: item.sourceName
             )
             return try installMarketplaceItem(resolved)
         }
         return try installMarketplaceItem(item)
+    }
+
+    /// 校验并解压 `.obplugin.zip` / `.zip` 官方或三方插件归档包到插件目录并加载。
+    @discardableResult
+    public func installPluginArchive(data: Data, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+        let requiredPublicKey: String?
+        if let configuredKey = officialPublicKeyBase64, !configuredKey.isEmpty {
+            requiredPublicKey = (item.signature != nil || item.verified) ? configuredKey : nil
+        } else {
+            requiredPublicKey = nil
+        }
+        try OneBoardPluginSignatureVerifier.verifyPackage(
+            pluginID: item.id,
+            payload: data,
+            expectedSHA256: item.resolvedSHA256,
+            signatureBase64: item.signature,
+            publicKeyBase64: requiredPublicKey,
+            revokedPluginIDs: revokedPluginIDs
+        )
+
+        let fm = FileManager.default
+        let stagingRoot = fm.temporaryDirectory.appendingPathComponent("oneboard-plugin-stage-\(UUID().uuidString)", isDirectory: true)
+        let archiveFile = stagingRoot.appendingPathComponent("package.zip")
+        let extractDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
+        defer { try? fm.removeItem(at: stagingRoot) }
+
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        try data.write(to: archiveFile, options: .atomic)
+
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-xk", archiveFile.path, extractDir.path]
+        let errPipe = Pipe()
+        ditto.standardError = errPipe
+        try ditto.run()
+        ditto.waitUntilExit()
+        guard ditto.terminationStatus == 0 else {
+            let errMsg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "ditto exit \(ditto.terminationStatus)"
+            throw OneBoardPluginValidationError.archiveExtractionFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let packageRoot = try locateManifestDirectory(in: extractDir)
+        let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: packageRoot)
+        if revokedPluginIDs.contains(manifest.id) {
+            throw OneBoardPluginValidationError.revokedPlugin(manifest.id)
+        }
+        if manifest.kind == .nativeBundle {
+            let bundleURL = packageRoot.appendingPathComponent(manifest.entry)
+            try OneBoardNativeCodeSignatureVerifier.verifyCodeSignature(
+                at: bundleURL,
+                expectedTeamID: manifest.expectedTeamID ?? item.expectedTeamID
+            )
+        }
+
+        try fm.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
+        let targetURL = pluginsRootURL.appendingPathComponent(manifest.id, isDirectory: true)
+        if fm.fileExists(atPath: targetURL.path) {
+            try fm.removeItem(at: targetURL)
+        }
+        try fm.moveItem(at: packageRoot, to: targetURL)
+        let record = try loadPlugin(from: targetURL, isDeveloperLink: false)
+        persistInstalledSnapshot()
+        appendLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Installed archive plugin \(manifest.name) v\(manifest.version)"))
+        return record
+    }
+
+    private func locateManifestDirectory(in extractDir: URL) throws -> URL {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: extractDir.appendingPathComponent("manifest.json").path) {
+            return extractDir
+        }
+        let children = (try? fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        for child in children {
+            if fm.fileExists(atPath: child.appendingPathComponent("manifest.json").path) {
+                return child
+            }
+        }
+        throw OneBoardPluginValidationError.missingEntryFile("manifest.json")
     }
 
     public func shutdownAllHelpers() {
@@ -405,6 +501,10 @@ public final class InstalledPluginStore: ObservableObject {
             helper.stop()
         }
         helperRuntimes.removeAll()
+        for native in nativeRuntimes.values {
+            native.unload()
+        }
+        nativeRuntimes.removeAll()
     }
 
     public func isHelperRunning(_ pluginID: String) -> Bool {
@@ -510,15 +610,20 @@ public final class InstalledPluginStore: ObservableObject {
         runtimes.removeValue(forKey: id)
         helperRuntimes[id]?.stop()
         helperRuntimes.removeValue(forKey: id)
+        nativeRuntimes[id]?.unload()
+        nativeRuntimes.removeValue(forKey: id)
         return try loadPlugin(from: existing.directoryURL, isDeveloperLink: existing.isDeveloperLink)
     }
 
-    public func uninstallPlugin(id: String) throws {
+    /// 彻底卸载插件：停止所有运行时、从注册表注销、物理删除本地插件包目录；可选清理本地插件数据目录（绝不触碰 iCloud 备份）。
+    public func uninstallPlugin(id: String, removeLocalData: Bool = false) throws {
         guard let existing = installedPlugins.first(where: { $0.id == id }) else { return }
         runtimes[id]?.dispose()
         runtimes.removeValue(forKey: id)
         helperRuntimes[id]?.stop()
         helperRuntimes.removeValue(forKey: id)
+        nativeRuntimes[id]?.unload()
+        nativeRuntimes.removeValue(forKey: id)
         registry.unload(id)
         JSPluginRuntime.clearKVStorage(for: id, userDefaults: userDefaults)
         installedPlugins.removeAll { $0.id == id }
@@ -530,7 +635,29 @@ public final class InstalledPluginStore: ObservableObject {
         } else if FileManager.default.fileExists(atPath: existing.directoryURL.path) {
             try FileManager.default.removeItem(at: existing.directoryURL)
         }
-        appendLog(OneBoardPluginLogEntry(pluginID: id, level: "info", message: "Uninstalled plugin \(id)"))
+
+        if removeLocalData, let dataSubdirs = existing.manifest.dataSubdirectories, !dataSubdirs.isEmpty {
+            let appDataRoot = pluginsRootURL.deletingLastPathComponent().standardizedFileURL
+            for subdir in dataSubdirs {
+                guard (try? OneBoardPluginManifestValidator.validateRelativePath(subdir)) != nil else { continue }
+                let target = appDataRoot.appendingPathComponent(subdir).standardizedFileURL
+                guard target.path.hasPrefix(appDataRoot.path + "/"),
+                      FileManager.default.fileExists(atPath: target.path) else { continue }
+                try? FileManager.default.removeItem(at: target)
+            }
+        }
+        persistInstalledSnapshot()
+        appendLog(OneBoardPluginLogEntry(pluginID: id, level: "info", message: "Uninstalled plugin \(id) (removeLocalData=\(removeLocalData))"))
+    }
+
+    private func persistInstalledSnapshot() {
+        let snapshot = registry.exportStateSnapshot()
+        try? FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(snapshot) {
+            try? data.write(to: pluginsRootURL.appendingPathComponent("installedPlugins.json"), options: .atomic)
+        }
     }
 
     public func invokeCommand(pluginID: String, commandID: String, input: String = "") throws -> String {
@@ -604,10 +731,15 @@ public final class InstalledPluginStore: ObservableObject {
             summary: manifest.summary ?? "",
             category: manifest.category ?? .developer,
             systemImage: manifest.icon ?? "puzzlepiece.extension.fill",
-            isCore: false
+            isCore: false,
+            requiredPluginIDs: manifest.requiredPluginIDs ?? [],
+            systemPermissions: manifest.systemPermissions ?? [],
+            providedCapabilities: manifest.providedCapabilities ?? [],
+            optionalCapabilities: manifest.optionalCapabilities ?? []
         )
 
         let entryURL = directoryURL.appendingPathComponent(manifest.entry)
+        let companionHelperURL = manifest.helperEntry.map { directoryURL.appendingPathComponent($0) }
         let pluginID = manifest.id
 
         registry.registerDescriptor(
@@ -618,6 +750,11 @@ public final class InstalledPluginStore: ObservableObject {
                     self?.startJSRuntimeIfNeeded(manifest: manifest, entryURL: entryURL)
                 case .helper:
                     self?.startHelperRuntimeIfNeeded(manifest: manifest, entryURL: entryURL)
+                case .nativeBundle:
+                    self?.startNativeBundleIfNeeded(manifest: manifest, bundleURL: entryURL)
+                    if let helperURL = companionHelperURL {
+                        self?.startHelperRuntimeIfNeeded(manifest: manifest, entryURL: helperURL)
+                    }
                 case .builtin:
                     break
                 }
@@ -627,6 +764,7 @@ public final class InstalledPluginStore: ObservableObject {
                 self?.runtimes.removeValue(forKey: pluginID)
                 self?.helperRuntimes[pluginID]?.stop()
                 self?.helperRuntimes.removeValue(forKey: pluginID)
+                self?.nativeRuntimes[pluginID]?.deactivate()
             }
         )
 
@@ -637,6 +775,11 @@ public final class InstalledPluginStore: ObservableObject {
                 lastError = startJSRuntimeIfNeeded(manifest: manifest, entryURL: entryURL)
             case .helper:
                 lastError = startHelperRuntimeIfNeeded(manifest: manifest, entryURL: entryURL)
+            case .nativeBundle:
+                lastError = startNativeBundleIfNeeded(manifest: manifest, bundleURL: entryURL)
+                if lastError == nil, let helperURL = companionHelperURL {
+                    lastError = startHelperRuntimeIfNeeded(manifest: manifest, entryURL: helperURL)
+                }
             case .builtin:
                 break
             }
@@ -680,7 +823,7 @@ public final class InstalledPluginStore: ObservableObject {
 
     @discardableResult
     private func startHelperRuntimeIfNeeded(manifest: OneBoardPluginManifest, entryURL: URL) -> String? {
-        guard manifest.kind == .helper else { return nil }
+        guard manifest.kind == .helper || manifest.helperEntry != nil else { return nil }
         helperRuntimes[manifest.id]?.stop()
         let runtime = HostManagedHelperRuntime(
             manifest: manifest,
@@ -692,6 +835,27 @@ public final class InstalledPluginStore: ObservableObject {
         do {
             try runtime.start()
             helperRuntimes[manifest.id] = runtime
+            return nil
+        } catch {
+            let msg = error.localizedDescription
+            appendLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "error", message: msg))
+            return msg
+        }
+    }
+
+    @discardableResult
+    private func startNativeBundleIfNeeded(manifest: OneBoardPluginManifest, bundleURL: URL) -> String? {
+        guard manifest.kind == .nativeBundle else { return nil }
+        let runtime = nativeRuntimes[manifest.id] ?? NativeBundlePluginRuntime(
+            manifest: manifest,
+            bundleURL: bundleURL,
+            onLog: { [weak self] entry in
+                self?.appendLog(entry)
+            }
+        )
+        do {
+            try runtime.activate(verifySignature: true)
+            nativeRuntimes[manifest.id] = runtime
             return nil
         } catch {
             let msg = error.localizedDescription

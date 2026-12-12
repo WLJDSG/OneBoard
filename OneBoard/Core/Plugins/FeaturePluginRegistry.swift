@@ -18,10 +18,13 @@ public enum OneBoardPluginID {
     public static let cloudSync = "com.oneboard.plugin.cloud-sync"
 
     public static let clipboard = "com.oneboard.plugin.clipboard"
+    public static let ocr = "com.oneboard.plugin.ocr"
+    public static let translation = "com.oneboard.plugin.translation"
     public static let textTools = "com.oneboard.plugin.text-tools"
     public static let todo = "com.oneboard.plugin.todo"
     public static let calendar = "com.oneboard.plugin.calendar"
     public static let fileStaging = "com.oneboard.plugin.file-staging"
+    public static let finderEnhancements = "com.oneboard.plugin.finder-enhancements"
     public static let mouseScrolling = "com.oneboard.plugin.mouse-scrolling"
     public static let systemStatus = "com.oneboard.plugin.system-status"
     public static let gateway = "com.oneboard.plugin.gateway"
@@ -35,7 +38,75 @@ public enum OneBoardPluginID {
     public static let screenMemoryClipboard = "com.oneboard.plugin.screen-memory-clipboard"
 }
 
-/// 插件元数据描述：定义插件展示信息、所属分类以及是否属于不可关闭的微内核本体。
+/// 插件所需的 macOS 系统隐私权限与系统托管能力枚举（用于「授权」页按需动态聚合）。
+public enum OneBoardSystemPermissionKind: String, CaseIterable, Hashable, Sendable, Codable {
+    case accessibility
+    case screenRecording
+    case notifications
+    case calendar
+    case reminders
+    case fullDiskAccess
+    case automation
+    case gatewayHelper
+    case finderExtension
+    case folderPreview
+    case appManagement
+
+    public var isPrivacyPermission: Bool {
+        switch self {
+        case .accessibility, .screenRecording, .notifications, .calendar, .reminders, .fullDiskAccess, .automation:
+            return true
+        case .gatewayHelper, .finderExtension, .folderPreview, .appManagement:
+            return false
+        }
+    }
+}
+
+/// 单条系统权限需求声明。
+public struct OneBoardPluginSystemPermissionRequirement: Hashable, Sendable, Codable {
+    public let kind: OneBoardSystemPermissionKind
+    public let isRequired: Bool
+    public let reason: String
+
+    public init(
+        kind: OneBoardSystemPermissionKind,
+        isRequired: Bool = false,
+        reason: String = ""
+    ) {
+        self.kind = kind
+        self.isRequired = isRequired
+        self.reason = reason
+    }
+}
+
+/// 跨插件可提供/可消费的抽象能力协议标识。
+public enum OneBoardPluginCapabilityID: String, CaseIterable, Hashable, Sendable, Codable {
+    case ocrService = "oneboard.capability.ocr"
+    case translationService = "oneboard.capability.translation"
+    case aiCompletion = "oneboard.capability.ai-completion"
+    case todoQuery = "oneboard.capability.todo-query"
+    case launcherCommands = "oneboard.capability.launcher-commands"
+}
+
+/// 动态聚合后的单条系统权限展示项（由当前已安装且已启用插件求并集生成）。
+public struct AggregatedSystemPermission: Identifiable, Hashable, Sendable {
+    public var id: OneBoardSystemPermissionKind { kind }
+    public let kind: OneBoardSystemPermissionKind
+    public let isRequired: Bool
+    public let consumerNames: [String]
+
+    public var consumerSummary: String {
+        consumerNames.joined(separator: " · ")
+    }
+
+    public init(kind: OneBoardSystemPermissionKind, isRequired: Bool, consumerNames: [String]) {
+        self.kind = kind
+        self.isRequired = isRequired
+        self.consumerNames = consumerNames
+    }
+}
+
+/// 插件元数据描述：定义插件展示信息、所属分类、强依赖、系统权限声明与能力协议。
 public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
     public let id: String
     public let displayName: String
@@ -44,6 +115,10 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
     public let systemImage: String
     public let isCore: Bool
     public let defaultEnabled: Bool
+    public let requiredPluginIDs: [String]
+    public let systemPermissions: [OneBoardPluginSystemPermissionRequirement]
+    public let providedCapabilities: [OneBoardPluginCapabilityID]
+    public let optionalCapabilities: [OneBoardPluginCapabilityID]
 
     public init(
         id: String,
@@ -52,7 +127,11 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
         category: OneBoardPluginCategory = .dailyTools,
         systemImage: String = "puzzlepiece.extension.fill",
         isCore: Bool = false,
-        defaultEnabled: Bool = true
+        defaultEnabled: Bool = true,
+        requiredPluginIDs: [String] = [],
+        systemPermissions: [OneBoardPluginSystemPermissionRequirement] = [],
+        providedCapabilities: [OneBoardPluginCapabilityID] = [],
+        optionalCapabilities: [OneBoardPluginCapabilityID] = []
     ) {
         self.id = id
         self.displayName = displayName
@@ -61,6 +140,10 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
         self.systemImage = systemImage
         self.isCore = isCore
         self.defaultEnabled = defaultEnabled
+        self.requiredPluginIDs = requiredPluginIDs
+        self.systemPermissions = systemPermissions
+        self.providedCapabilities = providedCapabilities
+        self.optionalCapabilities = optionalCapabilities
     }
 }
 
@@ -205,6 +288,7 @@ public final class FeaturePluginRegistry: ObservableObject {
             startedPluginIDs.insert(id)
             lifecycleHandlers[id]?.onEnable?()
         }
+        syncEnabledPluginIDsToAppGroup()
     }
 
     @discardableResult
@@ -323,6 +407,153 @@ public final class FeaturePluginRegistry: ObservableObject {
         return true
     }
 
+    // MARK: - 强依赖解析与级联启停 / 卸载
+
+    /// 返回指定插件尚未安装或尚未启用的前置强依赖（按拓扑序去重）。
+    public func missingOrDisabledDependencies(for pluginID: String) -> [OneBoardPluginDescriptor] {
+        var visited = Set<String>()
+        var result: [OneBoardPluginDescriptor] = []
+        func collect(_ id: String) {
+            guard let desc = descriptorByID[id] else { return }
+            for depID in desc.requiredPluginIDs where visited.insert(depID).inserted {
+                collect(depID)
+                if !isEnabled(depID), let depDesc = descriptorByID[depID] {
+                    result.append(depDesc)
+                }
+            }
+        }
+        collect(pluginID)
+        return result
+    }
+
+    /// 返回当前已启用且直接或间接强依赖 `pluginID` 的插件列表。
+    public func enabledDependents(of pluginID: String) -> [OneBoardPluginDescriptor] {
+        collectDependents(of: pluginID) { isEnabled($0) }
+    }
+
+    /// 返回当前已安装且直接或间接强依赖 `pluginID` 的插件列表。
+    public func installedDependents(of pluginID: String) -> [OneBoardPluginDescriptor] {
+        collectDependents(of: pluginID) { isInstalled($0) }
+    }
+
+    private func collectDependents(of targetID: String, matching predicate: (String) -> Bool) -> [OneBoardPluginDescriptor] {
+        var visited = Set<String>()
+        var result: [OneBoardPluginDescriptor] = []
+        func dfs(_ id: String) {
+            for desc in descriptors where desc.requiredPluginIDs.contains(id) {
+                guard visited.insert(desc.id).inserted else { continue }
+                dfs(desc.id)
+                if predicate(desc.id) {
+                    result.append(desc)
+                }
+            }
+        }
+        dfs(targetID)
+        return result
+    }
+
+    /// 启用指定插件及其全部前置强依赖（若前置已卸载则一并重装）。返回被启用的插件 ID 列表。
+    @discardableResult
+    public func enableWithDependencies(_ pluginID: String) -> [String] {
+        var affected: [String] = []
+        for dep in missingOrDisabledDependencies(for: pluginID) {
+            if !isInstalled(dep.id) {
+                if reinstallBuiltin(dep.id) { affected.append(dep.id) }
+            } else if enable(dep.id) {
+                affected.append(dep.id)
+            }
+        }
+        if !isInstalled(pluginID) {
+            if reinstallBuiltin(pluginID) { affected.append(pluginID) }
+        } else if enable(pluginID) {
+            affected.append(pluginID)
+        }
+        return affected
+    }
+
+    /// 禁用指定插件，并级联禁用全部强依赖它的已启用插件。返回被禁用的插件 ID 列表。
+    @discardableResult
+    public func disableWithDependents(_ pluginID: String) -> [String] {
+        if descriptorByID[pluginID]?.isCore == true { return [] }
+        var affected: [String] = []
+        for dependent in enabledDependents(of: pluginID) {
+            if disable(dependent.id) {
+                affected.append(dependent.id)
+            }
+        }
+        if disable(pluginID) {
+            affected.append(pluginID)
+        }
+        return affected
+    }
+
+    /// 卸载官方内置插件，并级联卸载全部强依赖它的已安装插件。返回被卸载的插件 ID 列表。
+    @discardableResult
+    public func uninstallBuiltinWithDependents(_ pluginID: String) -> [String] {
+        if descriptorByID[pluginID]?.isCore == true { return [] }
+        var affected: [String] = []
+        for dependent in installedDependents(of: pluginID) {
+            if uninstallBuiltin(dependent.id) {
+                affected.append(dependent.id)
+            }
+        }
+        if uninstallBuiltin(pluginID) {
+            affected.append(pluginID)
+        }
+        return affected
+    }
+
+    // MARK: - 动态系统权限聚合（仅统计已安装且已启用的插件）
+
+    /// 返回当前已安装且已启用插件所需的系统权限并集（按枚举声明顺序稳定排序）。
+    public func activeSystemPermissions() -> [AggregatedSystemPermission] {
+        var requiredByKind: [OneBoardSystemPermissionKind: Bool] = [:]
+        var consumersByKind: [OneBoardSystemPermissionKind: [String]] = [:]
+
+        for descriptor in descriptors where isInstalled(descriptor.id) && isEnabled(descriptor.id) {
+            for req in descriptor.systemPermissions {
+                requiredByKind[req.kind] = (requiredByKind[req.kind] ?? false) || req.isRequired
+                var names = consumersByKind[req.kind] ?? []
+                if !names.contains(descriptor.displayName) {
+                    names.append(descriptor.displayName)
+                }
+                consumersByKind[req.kind] = names
+            }
+        }
+
+        return OneBoardSystemPermissionKind.allCases.compactMap { kind in
+            guard let names = consumersByKind[kind], !names.isEmpty else { return nil }
+            return AggregatedSystemPermission(
+                kind: kind,
+                isRequired: requiredByKind[kind] ?? false,
+                consumerNames: names
+            )
+        }
+    }
+
+    /// 判断当前是否有任意已安装且已启用的插件需要指定系统权限。
+    public func requiresSystemPermission(_ kind: OneBoardSystemPermissionKind) -> Bool {
+        descriptors.contains { desc in
+            isInstalled(desc.id) && isEnabled(desc.id) && desc.systemPermissions.contains { $0.kind == kind }
+        }
+    }
+
+    // MARK: - 能力协议动态查询
+
+    /// 判断指定能力协议当前是否由至少一个已安装且已启用的插件提供。
+    public func isCapabilityAvailable(_ capability: OneBoardPluginCapabilityID) -> Bool {
+        descriptors.contains { desc in
+            isInstalled(desc.id) && isEnabled(desc.id) && desc.providedCapabilities.contains(capability)
+        }
+    }
+
+    /// 返回当前提供指定能力协议的全部已安装且已启用插件。
+    public func providers(for capability: OneBoardPluginCapabilityID) -> [OneBoardPluginDescriptor] {
+        descriptors.filter { desc in
+            isInstalled(desc.id) && isEnabled(desc.id) && desc.providedCapabilities.contains(capability)
+        }
+    }
+
     @discardableResult
     public func subscribe<Event: OneBoardDomainEvent>(
         _ eventType: Event.Type = Event.self,
@@ -375,13 +606,130 @@ public final class FeaturePluginRegistry: ObservableObject {
         }
     }
 
+    // MARK: - 预设场景包与状态快照（iCloud 换机恢复 / App Group 扩展同步）
+
+    public struct StateSnapshot: Codable, Equatable, Sendable {
+        public let installedPluginIDs: [String]
+        public let disabledPluginIDs: [String]
+        public let updatedAt: Date
+
+        public init(installedPluginIDs: [String], disabledPluginIDs: [String], updatedAt: Date = Date()) {
+            self.installedPluginIDs = installedPluginIDs
+            self.disabledPluginIDs = disabledPluginIDs
+            self.updatedAt = updatedAt
+        }
+    }
+
+    public struct PresetPack: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let title: String
+        public let summary: String
+        public let systemImage: String
+        public let pluginIDs: [String]
+
+        public init(id: String, title: String, summary: String, systemImage: String, pluginIDs: [String]) {
+            self.id = id
+            self.title = title
+            self.summary = summary
+            self.systemImage = systemImage
+            self.pluginIDs = pluginIDs
+        }
+    }
+
+    public static let officialPresetPacks: [PresetPack] = [
+        PresetPack(
+            id: "pack.essentials",
+            title: "效率基础包",
+            summary: "剪贴板、截图、OCR、翻译与快捷启动器",
+            systemImage: "sparkles",
+            pluginIDs: [
+                OneBoardPluginID.clipboard,
+                OneBoardPluginID.screenshot,
+                OneBoardPluginID.ocr,
+                OneBoardPluginID.translation,
+                OneBoardPluginID.launcher,
+            ]
+        ),
+        PresetPack(
+            id: "pack.developer",
+            title: "开发增强包",
+            summary: "文本与开发工具、网络抓包、网关、访达增强与 Mac 状态",
+            systemImage: "hammer.fill",
+            pluginIDs: [
+                OneBoardPluginID.textTools,
+                OneBoardPluginID.networkCapture,
+                OneBoardPluginID.gateway,
+                OneBoardPluginID.finderEnhancements,
+                OneBoardPluginID.systemStatus,
+            ]
+        ),
+        PresetPack(
+            id: "pack.ai-workbench",
+            title: "AI 工作台",
+            summary: "AI 供应商、Agent 客户端与本地知识库",
+            systemImage: "cpu.fill",
+            pluginIDs: [
+                OneBoardPluginID.aiAccounts,
+                OneBoardPluginID.aiModels,
+                OneBoardPluginID.localIntelligence,
+            ]
+        ),
+    ]
+
+    /// 一键安装并启用预设包中的全部插件及其强依赖。
+    @discardableResult
+    public func applyPresetPack(_ pack: PresetPack) -> [String] {
+        var affected: [String] = []
+        for pluginID in pack.pluginIDs where registeredPluginIDs.contains(pluginID) {
+            affected.append(contentsOf: enableWithDependencies(pluginID))
+        }
+        return Array(Set(affected)).sorted()
+    }
+
+    /// 导出当前插件安装与启停状态快照（供 iCloud 同步与换机恢复）。
+    public func exportStateSnapshot() -> StateSnapshot {
+        let installed = descriptors
+            .filter { !$0.isCore && isInstalled($0.id) }
+            .map(\.id)
+            .sorted()
+        let disabled = disabledPluginIDs
+            .filter { !uninstalledPluginIDs.contains($0) }
+            .sorted()
+        return StateSnapshot(installedPluginIDs: installed, disabledPluginIDs: disabled)
+    }
+
+    /// 从状态快照恢复插件安装与启停状态。
+    public func applyStateSnapshot(_ snapshot: StateSnapshot) {
+        let installedSet = Set(snapshot.installedPluginIDs)
+        let disabledSet = Set(snapshot.disabledPluginIDs)
+        for desc in descriptors where !desc.isCore {
+            if installedSet.contains(desc.id) {
+                if !isInstalled(desc.id) {
+                    _ = reinstallBuiltin(desc.id)
+                }
+                _ = setEnabled(!disabledSet.contains(desc.id), for: desc.id)
+            } else if isInstalled(desc.id) {
+                _ = uninstallBuiltin(desc.id)
+            }
+        }
+    }
+
+    /// 将当前已启用的插件 ID 同步到 App Group，供 FinderSync / FolderPreview / Widgets 扩展读取门控。
+    public func syncEnabledPluginIDsToAppGroup(suiteName: String = "group.com.oneboard.shared") {
+        guard let sharedDefaults = UserDefaults(suiteName: suiteName) else { return }
+        let enabledIDs = registeredPluginIDs.filter { isInstalled($0) && isEnabled($0) }.sorted()
+        sharedDefaults.set(enabledIDs, forKey: "oneboard.plugins.enabled_ids")
+    }
+
     private func persistDisabledPluginIDs() {
         let sorted = disabledPluginIDs.sorted()
         userDefaults.set(sorted, forKey: disabledStorageKey)
+        syncEnabledPluginIDsToAppGroup()
     }
 
     private func persistUninstalledPluginIDs() {
         let sorted = uninstalledPluginIDs.sorted()
         userDefaults.set(sorted, forKey: uninstalledStorageKey)
+        syncEnabledPluginIDsToAppGroup()
     }
 }

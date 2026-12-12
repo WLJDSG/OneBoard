@@ -1,7 +1,9 @@
+import OneBoardCore
 import SwiftUI
 
-/// 启动器设置页：快捷搜索与全屏启动台独立启停、替代 `⌘Space`、四指/五指捏合及可视化网格密度预设。
+/// 启动器与鼠标滚动设置页：按插件启停状态独立显隐启动器区块与鼠标滚动区块。
 struct LauncherSettingsView: View {
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @AppStorage(LauncherDefaultsKeys.commandPaletteEnabled) private var commandPaletteEnabled = true
     @AppStorage(LauncherDefaultsKeys.launchpadEnabled) private var launchpadEnabled = true
     @AppStorage(LauncherDefaultsKeys.columns) private var columns = LaunchpadLayoutState.defaultColumns
@@ -27,6 +29,7 @@ struct LauncherSettingsView: View {
 
     var body: some View {
         SettingsForm {
+            if pluginRegistry.isEnabled(OneBoardPluginID.launcher) {
             Section {
                 Toggle(L10n.tr("启用快捷搜索"), isOn: $commandPaletteEnabled)
                     .onChange(of: commandPaletteEnabled) { _, _ in
@@ -237,15 +240,23 @@ struct LauncherSettingsView: View {
                 }
             }
 
-            MouseScrollSettingsSections()
+            }
+
+            if pluginRegistry.isEnabled(OneBoardPluginID.mouseScrolling) {
+                MouseScrollSettingsSections()
+            }
         }
         .onAppear {
-            pinchMonitor.refreshNativeGestureState()
-            customFileSearchPaths = LauncherDefaultsKeys.customFileSearchPaths()
-            if commandPaletteEnabled || launchpadEnabled {
-                LauncherCoordinator.shared.applyPreferences()
+            if pluginRegistry.isEnabled(OneBoardPluginID.launcher) {
+                pinchMonitor.refreshNativeGestureState()
+                customFileSearchPaths = LauncherDefaultsKeys.customFileSearchPaths()
+                if commandPaletteEnabled || launchpadEnabled {
+                    LauncherCoordinator.shared.applyPreferences()
+                }
             }
-            MouseScrollService.shared.refresh()
+            if pluginRegistry.isEnabled(OneBoardPluginID.mouseScrolling) {
+                MouseScrollService.shared.refresh()
+            }
         }
     }
 

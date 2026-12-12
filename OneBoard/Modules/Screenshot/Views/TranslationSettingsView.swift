@@ -1,3 +1,4 @@
+import OneBoardCore
 import SwiftUI
 
 enum TranslationProviderPreset: String, CaseIterable, Identifiable {
@@ -34,6 +35,7 @@ enum TranslationProviderPreset: String, CaseIterable, Identifiable {
 }
 
 struct TranslationSettingsView: View {
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @AppStorage(Constants.UserDefaultsKeys.translationSourceLanguage) private var sourceLanguage = ""
     @AppStorage(Constants.UserDefaultsKeys.translationTargetLanguage) private var targetLanguage = "zh-Hans"
     @AppStorage(Constants.UserDefaultsKeys.ocrLanguage) private var ocrLanguage = "zh-Hans"
@@ -42,51 +44,76 @@ struct TranslationSettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
     @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
 
+    private var translationEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.translation) }
+    private var ocrEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.ocr) }
+    private var aiAvailable: Bool { pluginRegistry.isCapabilityAvailable(.aiCompletion) }
+
     var body: some View {
         SettingsForm {
-            Section {
-                languagePicker(L10n.tr("翻译源语言"), selection: $sourceLanguage, auto: true)
-                languagePicker(L10n.tr("翻译目标语言"), selection: $targetLanguage, auto: false)
-                SettingsDropdownPicker(
-                    title: L10n.tr("OCR 识别语言"),
-                    selection: $ocrLanguage,
-                    options: [
-                        SettingsPickerOption("zh-Hans", L10n.tr("中文（简体）")),
-                        SettingsPickerOption("zh-Hant", L10n.tr("中文（繁体）")),
-                        SettingsPickerOption("en-US", L10n.tr("英文")),
-                        SettingsPickerOption("ja-JP", L10n.tr("日文")),
-                    ]
-                )
-            } header: { Text(L10n.tr("语言偏好")) }
+            if translationEnabled || ocrEnabled {
+                Section {
+                    if translationEnabled {
+                        languagePicker(L10n.tr("翻译源语言"), selection: $sourceLanguage, auto: true)
+                        languagePicker(L10n.tr("翻译目标语言"), selection: $targetLanguage, auto: false)
+                    }
+                    if ocrEnabled {
+                        SettingsDropdownPicker(
+                            title: L10n.tr("OCR 识别语言"),
+                            selection: $ocrLanguage,
+                            options: [
+                                SettingsPickerOption("zh-Hans", L10n.tr("中文（简体）")),
+                                SettingsPickerOption("zh-Hant", L10n.tr("中文（繁体）")),
+                                SettingsPickerOption("en-US", L10n.tr("英文")),
+                                SettingsPickerOption("ja-JP", L10n.tr("日文")),
+                            ]
+                        )
+                    }
+                } header: { Text(L10n.tr("语言偏好")) }
+            }
 
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("翻译服务"),
-                    selection: $translationServiceType,
-                    options: TranslationServiceType.allCases.map { SettingsPickerOption($0.rawValue, L10n.tr($0.displayName)) }
-                )
-                if translationServiceType == TranslationServiceType.deepSeek.rawValue {
-                    AIConfiguredModelPicker(selection: $translationProviderID)
-                }
-            } header: { Text(L10n.tr("翻译服务")) }
+            if translationEnabled {
+                Section {
+                    let serviceOptions = TranslationServiceType.allCases
+                        .filter { aiAvailable || $0 != .deepSeek }
+                        .map { SettingsPickerOption($0.rawValue, L10n.tr($0.displayName)) }
+                    SettingsDropdownPicker(
+                        title: L10n.tr("翻译服务"),
+                        selection: $translationServiceType,
+                        options: serviceOptions
+                    )
+                    if aiAvailable, translationServiceType == TranslationServiceType.deepSeek.rawValue {
+                        AIConfiguredModelPicker(selection: $translationProviderID)
+                    }
+                } header: { Text(L10n.tr("翻译服务")) }
+            }
 
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("文字识别服务"),
-                    selection: $ocrServiceType,
-                    options: [
-                        SettingsPickerOption("apple", L10n.tr("Apple Vision（离线）")),
-                        SettingsPickerOption("third_party", L10n.tr("AI 识别")),
-                    ]
-                )
-                if ocrServiceType == "third_party" {
-                    AIConfiguredModelPicker(selection: $ocrProviderID)
-                }
-            } header: { Text(L10n.tr("文字识别")) }
+            if ocrEnabled {
+                Section {
+                    let ocrOptions: [SettingsPickerOption<String>] = aiAvailable
+                        ? [
+                            SettingsPickerOption("apple", L10n.tr("Apple Vision（离线）")),
+                            SettingsPickerOption("third_party", L10n.tr("AI 识别")),
+                        ]
+                        : [
+                            SettingsPickerOption("apple", L10n.tr("Apple Vision（离线）")),
+                        ]
+                    SettingsDropdownPicker(
+                        title: L10n.tr("文字识别服务"),
+                        selection: $ocrServiceType,
+                        options: ocrOptions
+                    )
+                    if aiAvailable, ocrServiceType == "third_party" {
+                        AIConfiguredModelPicker(selection: $ocrProviderID)
+                    }
+                } header: { Text(L10n.tr("文字识别")) }
+            }
         }
         .onAppear {
-            if TranslationServiceType(rawValue: translationServiceType) == nil {
+            if TranslationServiceType(rawValue: translationServiceType) == nil || (!aiAvailable && translationServiceType == TranslationServiceType.deepSeek.rawValue) {
                 translationServiceType = TranslationServiceType.apple.rawValue
+            }
+            if !aiAvailable && ocrServiceType == "third_party" {
+                ocrServiceType = "apple"
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import OneBoardCore
 import SwiftUI
 
 /// 「文件与访达」设置页：整合访达右键菜单、新建文件类型（含桌面新建）、文件暂存区与应用卸载残留清理。
@@ -35,11 +36,20 @@ struct FileSettingsView: View {
         }
     }
 
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @ObservedObject private var stagingViewModel = FileStagingViewModel.shared
     @ObservedObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @State private var settings = FinderContextMenuSettings.load()
     @State private var customExtension = ""
     @State private var customError: String?
+
+    private var finderEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.finderEnhancements) }
+    private var fileStagingEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.fileStaging) }
+    private var appUninstallerEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.appUninstaller) }
+    private var ocrOrTranslationEnabled: Bool {
+        pluginRegistry.isEnabled(OneBoardPluginID.ocr) || pluginRegistry.isEnabled(OneBoardPluginID.translation)
+    }
+    private var knowledgeBaseEnabled: Bool { pluginRegistry.isEnabled(OneBoardPluginID.localIntelligence) }
 
     private var customEnabledExtensions: [String] {
         let builtin = Set(Self.builtinFileTypes.map(\.ext))
@@ -60,17 +70,21 @@ struct FileSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !systemCapabilities.finderExtensionEnabled {
-                    extensionNoticeBanner
+                if finderEnabled {
+                    if !systemCapabilities.finderExtensionEnabled {
+                        extensionNoticeBanner
+                    }
+
+                    actionsCard
+
+                    fileTypesCard
+                        .opacity(settings.masterEnabled ? 1 : 0.48)
+                        .disabled(!settings.masterEnabled)
                 }
 
-                actionsCard
-
-                fileTypesCard
-                    .opacity(settings.masterEnabled ? 1 : 0.48)
-                    .disabled(!settings.masterEnabled)
-
-                bottomStagingAndCleanupRow
+                if fileStagingEnabled || appUninstallerEnabled {
+                    bottomStagingAndCleanupRow
+                }
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
             .padding(.top, 8)
@@ -189,38 +203,42 @@ struct FileSettingsView: View {
                         )
                     }
 
-                    rowDivider
+                    if ocrOrTranslationEnabled {
+                        rowDivider
 
-                    // 4. OCR 识别 / 翻译图片
-                    actionRow(
-                        symbol: "text.viewfinder",
-                        color: .teal,
-                        title: L10n.tr("OCR 识别 / 翻译图片"),
-                        scene: L10n.tr("选中图片"),
-                        isOn: $settings.ocrEnabled
-                    ) {
-                        compactEnumPicker(
-                            selection: $settings.ocrMode,
-                            allCases: FinderOCRMode.allCases,
-                            title: { L10n.tr($0.displayName) }
-                        )
+                        // 4. OCR 识别 / 翻译图片
+                        actionRow(
+                            symbol: "text.viewfinder",
+                            color: .teal,
+                            title: L10n.tr("OCR 识别 / 翻译图片"),
+                            scene: L10n.tr("选中图片"),
+                            isOn: $settings.ocrEnabled
+                        ) {
+                            compactEnumPicker(
+                                selection: $settings.ocrMode,
+                                allCases: FinderOCRMode.allCases,
+                                title: { L10n.tr($0.displayName) }
+                            )
+                        }
                     }
 
-                    rowDivider
+                    if knowledgeBaseEnabled {
+                        rowDivider
 
-                    // 5. 加入本地知识库
-                    actionRow(
-                        symbol: "books.vertical.fill",
-                        color: .purple,
-                        title: L10n.tr("加入本地知识库"),
-                        scene: L10n.tr("选中文档 / 目录"),
-                        isOn: $settings.knowledgeBaseEnabled
-                    ) {
-                        compactEnumPicker(
-                            selection: knowledgeBaseIndexModeBinding,
-                            allCases: KnowledgeBaseIndexMode.allCases,
-                            title: \.title
-                        )
+                        // 5. 加入本地知识库
+                        actionRow(
+                            symbol: "books.vertical.fill",
+                            color: .purple,
+                            title: L10n.tr("加入本地知识库"),
+                            scene: L10n.tr("选中文档 / 目录"),
+                            isOn: $settings.knowledgeBaseEnabled
+                        ) {
+                            compactEnumPicker(
+                                selection: knowledgeBaseIndexModeBinding,
+                                allCases: KnowledgeBaseIndexMode.allCases,
+                                title: \.title
+                            )
+                        }
                     }
                 }
                 .opacity(settings.masterEnabled ? 1 : 0.48)
@@ -502,48 +520,52 @@ struct FileSettingsView: View {
 
     private var bottomStagingAndCleanupRow: some View {
         HStack(alignment: .top, spacing: 14) {
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(L10n.tr("文件暂存区"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Text(L10n.format("%@ 个文件", String(stagingViewModel.stagedFiles.count)))
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
+            if fileStagingEnabled {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(L10n.tr("文件暂存区"))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                    Text(L10n.format("%@ 个文件", String(stagingViewModel.stagedFiles.count)))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.055), in: Capsule())
+                                }
+                                Text(L10n.tr("把文件拖到刘海即可暂存"))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.055), in: Capsule())
+                                    .lineLimit(1)
                             }
-                            Text(L10n.tr("把文件拖到刘海即可暂存"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        if !stagingViewModel.stagedFiles.isEmpty {
-                            Button(L10n.tr("清空")) {
-                                let files = stagingViewModel.stagedFiles
-                                Task {
-                                    for file in files {
-                                        await stagingViewModel.removeFile(file)
+                            Spacer(minLength: 4)
+                            if !stagingViewModel.stagedFiles.isEmpty {
+                                Button(L10n.tr("清空")) {
+                                    let files = stagingViewModel.stagedFiles
+                                    Task {
+                                        for file in files {
+                                            await stagingViewModel.removeFile(file)
+                                        }
                                     }
                                 }
+                                .buttonStyle(SettingsActionStyle())
                             }
-                            .buttonStyle(SettingsActionStyle())
                         }
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .frame(maxWidth: .infinity)
-
-            AppUninstallerSettingsCard()
                 .frame(maxWidth: .infinity)
+            }
+
+            if appUninstallerEnabled {
+                AppUninstallerSettingsCard()
+                    .frame(maxWidth: .infinity)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -1,5 +1,54 @@
 import CryptoKit
 import Foundation
+import Security
+
+/// macOS 原生 `.bundle` 与辅助二进制代码签名校验器（Team ID 同源校验）。
+public enum OneBoardNativeCodeSignatureVerifier {
+    /// 获取当前宿主进程的 Apple Developer Team ID（开发期 ad-hoc 签名时返回 nil）。
+    public static func currentHostTeamID() -> String? {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess, let selfCode else {
+            return nil
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, SecCSFlags(), &staticCode) == errSecSuccess, let staticCode else {
+            return nil
+        }
+        return teamIdentifier(of: staticCode)
+    }
+
+    public static func teamIdentifier(of staticCode: SecStaticCode) -> String? {
+        var infoCF: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &infoCF) == errSecSuccess,
+              let info = infoCF as? [String: Any],
+              let teamID = info[kSecCodeInfoTeamIdentifier as String] as? String,
+              !teamID.isEmpty
+        else {
+            return nil
+        }
+        return teamID
+    }
+
+    /// 校验原生插件 `.bundle` 或可执行文件的 macOS 代码签名及 Team ID。
+    public static func verifyCodeSignature(at url: URL, expectedTeamID: String? = nil) throws {
+        var staticCode: SecStaticCode?
+        let createStatus = SecStaticCodeCreateWithPath(url as CFURL, SecCSFlags(), &staticCode)
+        guard createStatus == errSecSuccess, let staticCode else {
+            throw OneBoardPluginValidationError.codeSignatureInvalid("SecStaticCodeCreateWithPath status=\(createStatus)")
+        }
+        let checkStatus = SecStaticCodeCheckValidity(staticCode, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
+        guard checkStatus == errSecSuccess else {
+            throw OneBoardPluginValidationError.codeSignatureInvalid("SecStaticCodeCheckValidity status=\(checkStatus)")
+        }
+        let requiredTeamID = expectedTeamID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetTeamID = (requiredTeamID?.isEmpty == false) ? requiredTeamID : currentHostTeamID()
+        if let targetTeamID, !targetTeamID.isEmpty {
+            guard let actualTeamID = teamIdentifier(of: staticCode), actualTeamID == targetTeamID else {
+                throw OneBoardPluginValidationError.codeSignatureInvalid("Team ID mismatch (expected \(targetTeamID))")
+            }
+        }
+    }
+}
 
 /// 插件供应链验签与吊销校验器（SHA-256 + Ed25519 + revoked 黑名单）。
 public enum OneBoardPluginSignatureVerifier {
@@ -51,11 +100,12 @@ public enum OneBoardPluginSignatureVerifier {
     }
 }
 
-/// 插件市场索引条目。
+/// 插件市场索引条目（支持 v2 架构分包下载地址、系统权限与强依赖声明）。
 public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let version: String
+    public let pluginApiVersion: Int?
     public let author: String
     public let summary: String
     public let category: OneBoardPluginCategory
@@ -64,17 +114,49 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
     public let sizeLabel: String
     public let verified: Bool
     public let permissions: [OneBoardPluginPermission]
+    public let requiredPluginIDs: [String]?
+    public let systemPermissions: [OneBoardPluginSystemPermissionRequirement]?
+    public let providedCapabilities: [OneBoardPluginCapabilityID]?
+    public let optionalCapabilities: [OneBoardPluginCapabilityID]?
     public let bundledScript: String?
     public let downloadURL: String?
+    public let arm64DownloadURL: String?
+    public let x86_64DownloadURL: String?
     public let sha256: String?
+    public let arm64Sha256: String?
+    public let x86_64Sha256: String?
     public let signature: String?
+    public let expectedTeamID: String?
     public let sourceID: String?
     public let sourceName: String?
+
+    /// 按当前 CPU 架构解析优先下载地址。
+    public var resolvedDownloadURL: String? {
+        #if arch(arm64)
+        return arm64DownloadURL ?? downloadURL
+        #elseif arch(x86_64)
+        return x86_64DownloadURL ?? downloadURL
+        #else
+        return downloadURL
+        #endif
+    }
+
+    /// 按当前 CPU 架构解析对应的 SHA-256 摘要。
+    public var resolvedSHA256: String? {
+        #if arch(arm64)
+        return arm64Sha256 ?? sha256
+        #elseif arch(x86_64)
+        return x86_64Sha256 ?? sha256
+        #else
+        return sha256
+        #endif
+    }
 
     public init(
         id: String,
         name: String,
         version: String,
+        pluginApiVersion: Int? = nil,
         author: String,
         summary: String,
         category: OneBoardPluginCategory,
@@ -83,16 +165,26 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         sizeLabel: String = "12 KB",
         verified: Bool = true,
         permissions: [OneBoardPluginPermission] = [],
+        requiredPluginIDs: [String]? = nil,
+        systemPermissions: [OneBoardPluginSystemPermissionRequirement]? = nil,
+        providedCapabilities: [OneBoardPluginCapabilityID]? = nil,
+        optionalCapabilities: [OneBoardPluginCapabilityID]? = nil,
         bundledScript: String? = nil,
         downloadURL: String? = nil,
+        arm64DownloadURL: String? = nil,
+        x86_64DownloadURL: String? = nil,
         sha256: String? = nil,
+        arm64Sha256: String? = nil,
+        x86_64Sha256: String? = nil,
         signature: String? = nil,
+        expectedTeamID: String? = nil,
         sourceID: String? = nil,
         sourceName: String? = nil
     ) {
         self.id = id
         self.name = name
         self.version = version
+        self.pluginApiVersion = pluginApiVersion
         self.author = author
         self.summary = summary
         self.category = category
@@ -101,10 +193,19 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         self.sizeLabel = sizeLabel
         self.verified = verified
         self.permissions = permissions
+        self.requiredPluginIDs = requiredPluginIDs
+        self.systemPermissions = systemPermissions
+        self.providedCapabilities = providedCapabilities
+        self.optionalCapabilities = optionalCapabilities
         self.bundledScript = bundledScript
         self.downloadURL = downloadURL
+        self.arm64DownloadURL = arm64DownloadURL
+        self.x86_64DownloadURL = x86_64DownloadURL
         self.sha256 = sha256
+        self.arm64Sha256 = arm64Sha256
+        self.x86_64Sha256 = x86_64Sha256
         self.signature = signature
+        self.expectedTeamID = expectedTeamID
         self.sourceID = sourceID
         self.sourceName = sourceName
     }
@@ -150,7 +251,7 @@ public struct OneBoardMarketplaceCatalog: Codable, Sendable {
     public let revoked: [String]
     public let plugins: [OneBoardMarketplaceItem]
 
-    public init(schemaVersion: Int = 1, revoked: [String] = [], plugins: [OneBoardMarketplaceItem] = []) {
+    public init(schemaVersion: Int = 2, revoked: [String] = [], plugins: [OneBoardMarketplaceItem] = []) {
         self.schemaVersion = schemaVersion
         self.revoked = revoked
         self.plugins = plugins

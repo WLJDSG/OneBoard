@@ -9,6 +9,7 @@ public struct LocalIntelligenceSettingsView: View {
     @ObservedObject private var hostBridge = LocalIntelligenceHostBridge.shared
     @ObservedObject private var modelManager = LocalModelManager.shared
     @ObservedObject private var backendRouter = IntelligenceBackendRouter.shared
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
 
     @AppStorage private var fileIndexEnabled: Bool
     @AppStorage private var fileIndexScopeRaw: String
@@ -55,7 +56,9 @@ public struct LocalIntelligenceSettingsView: View {
                 ))
                 .disabled(!hostBridge.isMemoryCaptureEnabled())
 
-                Toggle(L10n.tr("记住剪贴板"), isOn: $clipboardMemoryEnabled)
+                if pluginRegistry.isEnabled(OneBoardPluginID.clipboard) {
+                    Toggle(L10n.tr("记住剪贴板"), isOn: $clipboardMemoryEnabled)
+                }
 
                 HStack(spacing: 8) {
                     hostBridge.makeIndexStatusView()

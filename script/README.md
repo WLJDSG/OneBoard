@@ -15,6 +15,7 @@
 | `release_github.sh` | 提取更新日志、打包 DMG、生成 `releases.json` 与 SHA-256 并发布到 GitHub Releases |
 | `extract_changelog.py` | 从 `CHANGELOG.md` 提取指定版本的更新日志段落 |
 | `build_releases_manifest.py` | 从 `CHANGELOG.md` 与历史 Release 生成静态 `releases.json` 清单 |
+| `build_plugin_catalog.py` | 打包插件目录为 `.obplugin.zip` 并生成含 SHA-256 校验的 v2 插件仓库 `catalog.json` |
 | `build_dmg.py` | 生成 DMG 窗口布局与可移植的 Finder 背景书签 |
 | `verify_dmg.sh` | 挂载并校验镜像内容、签名与结构 |
 | `bundle_resources.py` | 复制并校验 SwiftPM 依赖所需的资源 bundle |

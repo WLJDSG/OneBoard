@@ -367,7 +367,7 @@ extension CommandPaletteProviders {
     ) -> [CommandPaletteItem] {
         let plugins = FeaturePluginRegistry.shared
         var results: [CommandPaletteItem] = []
-        if plugins.isEnabled(OneBoardPluginID.textTools) {
+        if plugins.isEnabled(OneBoardPluginID.translation) {
             results.append(CommandPaletteItem(
                 id: "fallback.translate",
                 kind: .fallback,
@@ -382,6 +382,8 @@ extension CommandPaletteProviders {
                     TranslationPanelWindowManager.shared.show(sourceText: query)
                 }
             ))
+        }
+        if plugins.isEnabled(OneBoardPluginID.textTools) {
             results.append(CommandPaletteItem(
                 id: "fallback.ai",
                 kind: .fallback,
@@ -503,7 +505,7 @@ extension CommandPaletteProviders {
             )
         }
 
-        if !query.isEmpty {
+        if !query.isEmpty, FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) {
             let directRisk = ShellCommandRiskAnalyzer.analyze(query)
             let aiPrompt = "请针对 macOS zsh 为以下需求生成一行终端命令，并逐项解释每个参数含义与潜在破坏性风险（高危操作请额外给出安全预览命令）：\n\(query)"
             results.append(CommandPaletteItem(

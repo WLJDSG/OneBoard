@@ -45,6 +45,15 @@ final class FinderSyncController: FIFinderSync {
         let settings = FinderContextMenuSettings.load()
         guard settings.masterEnabled else { return nil }
 
+        let enabledPluginIDs = UserDefaults(suiteName: "group.com.oneboard.shared")?.stringArray(forKey: "oneboard.plugins.enabled_ids")
+        func isPluginEnabled(_ id: String) -> Bool {
+            guard let enabledPluginIDs else { return true }
+            return enabledPluginIDs.contains(id)
+        }
+        let finderPluginEnabled = isPluginEnabled("com.oneboard.plugin.finder-enhancements")
+        let ocrOrTranslateEnabled = isPluginEnabled("com.oneboard.plugin.ocr") || isPluginEnabled("com.oneboard.plugin.translation")
+        let knowledgeBasePluginEnabled = isPluginEnabled("com.oneboard.plugin.local-intelligence")
+
         let controller = FIFinderSyncController.default()
         let context = FinderMenuContext(
             targetedURL: controller.targetedURL(),
@@ -54,7 +63,7 @@ final class FinderSyncController: FIFinderSync {
         let menu = NSMenu(title: "")
 
         // 1. 在当前路径打开终端
-        if settings.terminalEnabled, let directoryURL = context.directoryURL {
+        if finderPluginEnabled, settings.terminalEnabled, let directoryURL = context.directoryURL {
             let terminalTitle = settings.preferredTerminal == .terminal
                 ? "在当前路径打开终端"
                 : "在 \(settings.preferredTerminal.displayName) 中打开"
@@ -75,7 +84,7 @@ final class FinderSyncController: FIFinderSync {
 
         // 2. 复制路径（扩展进程内直接写剪贴板，零延迟不抢焦点）
         let copyTargets = context.copyTargetURLs
-        if settings.copyPathEnabled, !copyTargets.isEmpty {
+        if finderPluginEnabled, settings.copyPathEnabled, !copyTargets.isEmpty {
             let copyTitle: String
             if context.selectedItemURLs.count > 1 {
                 copyTitle = "复制 \(context.selectedItemURLs.count) 个路径"
@@ -96,7 +105,7 @@ final class FinderSyncController: FIFinderSync {
         }
 
         // 3. 新建文件子菜单
-        if settings.newFileEnabled, let directoryURL = context.directoryURL {
+        if finderPluginEnabled, settings.newFileEnabled, let directoryURL = context.directoryURL {
             let newFileSubmenu = NSMenu(title: "新建文件")
             for kind in settings.enabledFileTypes.compactMap(FinderFileKind.init(rawValue:)) {
                 let item = NSMenuItem(
@@ -119,7 +128,8 @@ final class FinderSyncController: FIFinderSync {
         }
 
         // 4. OCR 识别 / 翻译图片（仅选中图片文件时显示）
-        if settings.ocrEnabled,
+        if ocrOrTranslateEnabled,
+           settings.ocrEnabled,
            menuKind == .contextualMenuForItems,
            let imageURL = context.selectedImageURLs.first {
             let ocrItem = NSMenuItem(
@@ -134,7 +144,8 @@ final class FinderSyncController: FIFinderSync {
         }
 
         // 5. 加入本地知识库（仅选中文件/目录时显示）
-        if settings.knowledgeBaseEnabled,
+        if knowledgeBasePluginEnabled,
+           settings.knowledgeBaseEnabled,
            menuKind == .contextualMenuForItems,
            !context.selectedItemURLs.isEmpty {
             let kbItem = NSMenuItem(

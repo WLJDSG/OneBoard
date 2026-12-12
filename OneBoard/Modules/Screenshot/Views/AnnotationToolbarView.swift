@@ -1,10 +1,12 @@
 import AppKit
+import OneBoardCore
 import SwiftUI
 
 /// 标注工具栏（独立悬浮窗）
 struct AnnotationToolbarView: View {
     @ObservedObject var annotationService: AnnotationService
     @ObservedObject var viewModel: AnnotationViewModel
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
 
     var onToolSelected: ((AnnotationTool) -> Void)? = nil
     let onComplete: (NSImage) -> Void
@@ -316,31 +318,35 @@ struct AnnotationToolbarView: View {
                 onClose()
             }
 
-            iconActionButton("OCR", icon: .ocr) {
-                viewModel.commitPendingTextInput()
-                let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
-                handleOCROutput(rendered)
+            if pluginRegistry.isCapabilityAvailable(.ocrService) {
+                iconActionButton("OCR", icon: .ocr) {
+                    viewModel.commitPendingTextInput()
+                    let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
+                    handleOCROutput(rendered)
+                }
             }
 
-            Button {
-                viewModel.commitPendingTextInput()
-                let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
-                handleTranslationOutput(rendered)
-            } label: {
-                HStack(spacing: 4) {
-                    AnnotationVectorIcon(kind: .translate, size: 14)
-                    Text(L10n.tr("翻译"))
-                        .font(OneBoardFont.callout)
-                        .fixedSize(horizontal: true, vertical: true)
+            if pluginRegistry.isCapabilityAvailable(.translationService) {
+                Button {
+                    viewModel.commitPendingTextInput()
+                    let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
+                    handleTranslationOutput(rendered)
+                } label: {
+                    HStack(spacing: 4) {
+                        AnnotationVectorIcon(kind: .translate, size: 14)
+                        Text(L10n.tr("翻译"))
+                            .font(OneBoardFont.callout)
+                            .fixedSize(horizontal: true, vertical: true)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 30)
+                    .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 30)
+                .buttonStyle(.plain)
                 .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
+                .modifier(ToolbarIconHoverHighlight(cornerRadius: OneBoardRadius.sm))
+                .help(L10n.tr("识别选区文字并翻译"))
             }
-            .buttonStyle(.plain)
-            .contentShape(RoundedRectangle(cornerRadius: OneBoardRadius.sm))
-            .modifier(ToolbarIconHoverHighlight(cornerRadius: OneBoardRadius.sm))
-            .help(L10n.tr("识别选区文字并翻译"))
 
             iconActionButton(L10n.tr("完成 Enter"), icon: .check, prominent: true) {
                 viewModel.commitPendingTextInput()

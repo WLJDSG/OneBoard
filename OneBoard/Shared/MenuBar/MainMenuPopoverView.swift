@@ -68,7 +68,7 @@ struct MainMenuPopoverView: View {
             }
 
             VStack(spacing: 2) {
-                if plugins.isEnabled(OneBoardPluginID.fileStaging) {
+                if plugins.isEnabled(OneBoardPluginID.finderEnhancements) {
                     SubmenuTriggerRow(
                         title: L10n.tr("在桌面新建文件"),
                         icon: "doc.badge.plus",
@@ -91,7 +91,7 @@ struct MainMenuPopoverView: View {
                     .onHover { if $0 { submenu.closeAll() } }
                 }
 
-                if LauncherCoordinator.shared.isCommandPaletteEnabled {
+                if plugins.isEnabled(OneBoardPluginID.launcher), LauncherCoordinator.shared.isCommandPaletteEnabled {
                     PopoverActionRow(
                         title: L10n.tr("快捷搜索"),
                         icon: "magnifyingglass",
@@ -103,7 +103,7 @@ struct MainMenuPopoverView: View {
                     .onHover { if $0 { submenu.closeAll() } }
                 }
 
-                if LauncherCoordinator.shared.isLaunchpadEnabled {
+                if plugins.isEnabled(OneBoardPluginID.launcher), LauncherCoordinator.shared.isLaunchpadEnabled {
                     PopoverActionRow(
                         title: L10n.tr("启动台"),
                         icon: "square.grid.3x3.fill",
