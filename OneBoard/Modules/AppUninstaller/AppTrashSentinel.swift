@@ -6,8 +6,8 @@ import OneBoardCore
 /// - 提前缓存已安装应用的 Bundle ID 与嵌套扩展信息，即使 `~/.Trash` 受 TCC 限制无法读取，也能在应用从应用程序目录移出时准确扫描残留；
 /// - 同时保留 `~/.Trash` 监听以覆盖从下载/桌面直接拖入废纸篓的应用，并按 Bundle ID 去重防重复弹窗。
 @MainActor
-final class AppTrashSentinel: ObservableObject {
-    static let shared = AppTrashSentinel()
+public final class AppTrashSentinel: ObservableObject {
+    public static let shared = AppTrashSentinel()
 
     @Published private(set) var isRunning = false
 
@@ -31,7 +31,7 @@ final class AppTrashSentinel: ObservableObject {
         self.trashURL = home.appendingPathComponent(".Trash", isDirectory: true)
     }
 
-    var isEnabled: Bool {
+    public var isEnabled: Bool {
         get {
             UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.appUninstallerSentinelEnabled) as? Bool ?? true
         }
@@ -45,7 +45,7 @@ final class AppTrashSentinel: ObservableObject {
         }
     }
 
-    func start() {
+    public func start() {
         guard NSClassFromString("XCTestCase") == nil else { return }
         guard isEnabled else {
             stop()
@@ -119,7 +119,7 @@ final class AppTrashSentinel: ObservableObject {
         }
     }
 
-    func stop() {
+    public func stop() {
         for task in pendingScanTasks.values {
             task.cancel()
         }

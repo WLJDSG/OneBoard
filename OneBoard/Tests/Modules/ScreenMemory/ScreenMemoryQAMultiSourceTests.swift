@@ -1,6 +1,7 @@
 import XCTest
 import GRDB
 @testable import OneBoardKit
+@testable import OneBoardLocalIntelligence
 
 /// 问答级评测集（P0#3）+ 多源记忆（文件/剪贴板）与实体索引回归。
 /// 覆盖四块：实体抽取与「和谁聊过天」意图命中、证据按会话分组、答案级校验断言、放宽重检索。

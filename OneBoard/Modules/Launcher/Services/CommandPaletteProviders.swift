@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OneBoardCore
 
 /// 聚合命令面板的所有数据源：内联工具、待办快建、本机应用、OneBoard 动作、剪贴板、AI 账号、网关与自然文本兜底动作。
 @MainActor
@@ -162,8 +163,10 @@ final class CommandPaletteProviders {
             ))
         }
 
+        let plugins = FeaturePluginRegistry.shared
+
         // 2. todo / 待办 快速创建
-        if let todoText = extractTodoPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.todo), let todoText = extractTodoPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "todo.quick.\(todoText)",
                 kind: .todoCreate,
@@ -182,7 +185,7 @@ final class CommandPaletteProviders {
         }
 
         // 2.2 mem / 回忆 / 回想 快捷入口
-        if let memQuery = Self.extractScreenMemoryPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let memQuery = Self.extractScreenMemoryPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "screenMemory.open.\(memQuery)",
                 kind: .oneboardAction,
@@ -199,7 +202,7 @@ final class CommandPaletteProviders {
             ))
         }
         // 2.25 kb / 知识库 / 关于我 直达个人知识库标签
-        if let kbQuery = Self.extractKnowledgePrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let kbQuery = Self.extractKnowledgePrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "screenMemory.kb.\(kbQuery)",
                 kind: .oneboardAction,
@@ -216,7 +219,7 @@ final class CommandPaletteProviders {
             ))
         }
         // 2.3 mem: / 问： 直达问答：打开窗口后自动提问并生成带证据的答案
-        if let askQuery = Self.extractDirectAskPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let askQuery = Self.extractDirectAskPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "screenMemory.ask.\(askQuery)",
                 kind: .oneboardAction,
@@ -273,7 +276,7 @@ final class CommandPaletteProviders {
         }
 
         // 2.5 tr / 翻译 与 ask / ? 显式快捷入口
-        if let translateText = extractTranslatePrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.textTools), let translateText = extractTranslatePrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "quick.translate.\(translateText)",
                 kind: .oneboardAction,
@@ -290,7 +293,7 @@ final class CommandPaletteProviders {
                 }
             ))
         }
-        if let askText = extractAskPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.textTools), let askText = extractAskPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "quick.ask.\(askText)",
                 kind: .oneboardAction,
@@ -307,7 +310,7 @@ final class CommandPaletteProviders {
                 }
             ))
         }
-        if let clipArg = Self.extractClipCommandURL(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let clipArg = Self.extractClipCommandURL(trimmed) {
             items.append(CommandPaletteItem(
                 id: "quick.webarchive",
                 kind: .oneboardAction,
@@ -346,14 +349,19 @@ final class CommandPaletteProviders {
         let appItems = buildAppItems(query: trimmed, usage: usage, dismissPalette: dismissPalette)
         items.append(contentsOf: appItems)
 
-        // 4. OneBoard 工具动作
+        // 4. OneBoard 工具动作与已安装外部插件命令
         items.append(contentsOf: buildOneBoardActionItems(query: trimmed, usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad))
+        items.append(contentsOf: buildInstalledPluginCommandItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
 
         // 5. AI 账号 / 供应商切换（已按要求在 Command+Space 搜索中屏蔽剪贴板与截图记录）
-        items.append(contentsOf: buildAIItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+        if plugins.isEnabled(OneBoardPluginID.aiModels) || plugins.isEnabled(OneBoardPluginID.aiAccounts) {
+            items.append(contentsOf: buildAIItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+        }
 
         // 7. 网关方案切换
-        items.append(contentsOf: buildGatewayItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+        if plugins.isEnabled(OneBoardPluginID.gateway) {
+            items.append(contentsOf: buildGatewayItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+        }
 
         // 7.5 跨浏览器标签页混合召回（最多 3 条，权重低于精确应用）
         if browserTabSearchEnabled, !browserTabSnapshot.tabs.isEmpty {
@@ -459,7 +467,7 @@ final class CommandPaletteProviders {
             ("screenRecording", L10n.tr("录屏"), "record.circle.fill", 0xDC2626, 34),
         ]
 
-        for action in defaultActions {
+        for action in defaultActions where QuickLaunchBindings.isToolEnabled(action.id) {
             let itemID = "action:\(action.id)"
             let stat = usage[itemID]
             let bonus = FuzzyPinyinMatcher.frecencyBonus(useCount: stat?.useCount ?? 0, lastUsedAt: stat?.lastUsedAt)
@@ -488,6 +496,82 @@ final class CommandPaletteProviders {
         return Array(candidates.prefix(8))
     }
 
+
+    func buildInstalledPluginCommandItems(
+        query: String,
+        usage: [String: LauncherUsageRecord],
+        dismissPalette: @escaping @MainActor () -> Void
+    ) -> [CommandPaletteItem] {
+        let lower = query.lowercased()
+        let isExplicitPluginPrefix = lower == "p" || lower.hasPrefix("p ") || query == "插件" || query.hasPrefix("插件 ")
+        let filterQuery: String
+        if lower.hasPrefix("p ") {
+            filterQuery = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if query.hasPrefix("插件 ") {
+            filterQuery = String(query.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if lower == "p" || query == "插件" {
+            filterQuery = ""
+        } else {
+            filterQuery = query
+        }
+
+        let registry = FeaturePluginRegistry.shared
+        var results: [CommandPaletteItem] = []
+        for record in InstalledPluginStore.shared.installedPlugins where registry.isEnabled(record.id) {
+            for cmd in record.commands {
+                let keyword = (cmd.keyword ?? cmd.id).lowercased()
+                var matched = isExplicitPluginPrefix && filterQuery.isEmpty
+                var commandInput = ""
+                var baseScore: Double = 88
+
+                if !filterQuery.isEmpty {
+                    let filterLower = filterQuery.lowercased()
+                    if filterLower == keyword {
+                        matched = true
+                        baseScore = 96
+                    } else if filterLower.hasPrefix(keyword + " ") {
+                        matched = true
+                        baseScore = 97
+                        commandInput = String(filterQuery.dropFirst(keyword.count + 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if cmd.title.localizedCaseInsensitiveContains(filterQuery)
+                        || record.manifest.name.localizedCaseInsensitiveContains(filterQuery)
+                        || keyword.contains(filterLower) {
+                        matched = true
+                        baseScore = 90
+                    }
+                }
+
+                guard matched else { continue }
+                let itemID = "plugin:\(record.id):\(cmd.id)"
+                let stat = usage[itemID]
+                let bonus = FuzzyPinyinMatcher.frecencyBonus(useCount: stat?.useCount ?? 0, lastUsedAt: stat?.lastUsedAt)
+                let pluginID = record.id
+                let commandID = cmd.id
+                results.append(CommandPaletteItem(
+                    id: itemID,
+                    kind: .oneboardAction,
+                    title: cmd.title,
+                    subtitle: record.manifest.name,
+                    badge: L10n.tr("插件"),
+                    icon: .symbol(name: cmd.icon ?? record.manifest.icon ?? "puzzlepiece.extension.fill", colorHex: 0x7C3AED),
+                    score: baseScore + bonus,
+                    fileURL: nil,
+                    execute: { [store] in
+                        store.recordUsage(itemID: itemID)
+                        dismissPalette()
+                        Task { @MainActor in
+                            if let output = try? await InstalledPluginStore.shared.invokeCommandAsync(pluginID: pluginID, commandID: commandID, input: commandInput),
+                               !output.isEmpty {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(output, forType: .string)
+                            }
+                        }
+                    }
+                ))
+            }
+        }
+        return results
+    }
 
     func extractTodoPrefix(_ query: String) -> String? {
         let lower = query.lowercased()

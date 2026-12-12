@@ -1,10 +1,13 @@
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
-struct MouseScrollSettingsView: View {
+public struct MouseScrollSettingsView: View {
+    public init() {}
     @ObservedObject private var service = MouseScrollService.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    public var body: some View {
         SettingsForm {
             MouseScrollSettingsSections()
         }
@@ -15,7 +18,8 @@ struct MouseScrollSettingsView: View {
 }
 
 /// 可复用的鼠标滚动配置分区，供「启动与交互」设置页内嵌使用。
-struct MouseScrollSettingsSections: View {
+public struct MouseScrollSettingsSections: View {
+    public init() {}
     @ObservedObject private var service = MouseScrollService.shared
     @State private var showAdvanced = false
 
@@ -66,15 +70,15 @@ struct MouseScrollSettingsSections: View {
         service.update(settings)
     }
 
-    var body: some View {
+    public var body: some View {
         Section {
             Toggle(L10n.tr("启用鼠标滚动调整"), isOn: binding(\.enabled))
             if service.configuration.enabled && service.status != "已启用" && service.status != "已关闭" {
                 HStack {
                     Text(L10n.tr(service.status)).foregroundStyle(.secondary)
                     Spacer()
-                    if service.configuration.enabled && !PermissionManager.shared.hasAccessibilityPermission {
-                        Button(L10n.tr("辅助功能授权")) { PermissionManager.shared.promptAccessibilityPermission() }
+                    if service.configuration.enabled && !OneBoardModuleHooks.hasAccessibilityPermission() {
+                        Button(L10n.tr("辅助功能授权")) { OneBoardModuleHooks.promptAccessibilityPermission() }
                         Button(L10n.tr("重试")) { service.refresh() }
                     }
                 }

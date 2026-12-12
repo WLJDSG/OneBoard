@@ -125,13 +125,23 @@ final class CaptureRuntime {
         return AppStoragePaths.networkCaptureDir
     }
     static var executable: URL? {
-        let paths = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mitmproxy.app/Contents/MacOS/mitmdump").path,
-                     ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_ENGINE"] ?? ""]
+        let externalPluginDir = InstalledPluginStore.shared.pluginsRootURL
+            .appendingPathComponent(OneBoardPluginID.networkCapture, isDirectory: true)
+        let paths = [
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mitmproxy.app/Contents/MacOS/mitmdump").path,
+            externalPluginDir.appendingPathComponent("mitmproxy.app/Contents/MacOS/mitmdump").path,
+            ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_ENGINE"] ?? "",
+        ]
         return paths.first { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
     static var addon: URL? {
-        let paths = [Bundle.main.resourceURL?.appendingPathComponent("Capture/oneboard_capture.py").path ?? "",
-                     ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_ADDON"] ?? ""]
+        let externalPluginDir = InstalledPluginStore.shared.pluginsRootURL
+            .appendingPathComponent(OneBoardPluginID.networkCapture, isDirectory: true)
+        let paths = [
+            Bundle.main.resourceURL?.appendingPathComponent("Capture/oneboard_capture.py").path ?? "",
+            externalPluginDir.appendingPathComponent("oneboard_capture.py").path,
+            ProcessInfo.processInfo.environment["ONEBOARD_CAPTURE_ADDON"] ?? "",
+        ]
         return paths.first { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
     func start(_ configuration: CaptureConfiguration, certificateOnly: Bool = false, replayOnly: Bool = false) throws {

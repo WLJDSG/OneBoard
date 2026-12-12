@@ -2,6 +2,22 @@
 
 本文件记录 OneBoard 每个正式版本的变更内容；发版脚本会自动提取对应版本段落同步至 GitHub Release Notes。
 
+## [1.0.20] - 2026-12-13
+
+### 新增
+- 新增微内核插件体系（`P5-A`–`P5-D`）：内置模块可在「设置 → 插件」独立启停、核心本体不可停用，Launcher 与快捷键按启用状态联动过滤；支持外部 `.oneboardplugin` 安装、`manifest.json` 校验（含 `minHostVersion` 与路径穿越拦截）、SHA-256 + Ed25519 验签、吊销自动停用与安全模式；提供 JavaScriptCore 沙箱与宿主托管 Helper 双轨运行时，以及插件市场与开发者热重载三标签页
+- 插件市场支持官方内置模块、官方 JS 扩展与三方市场源（JSON 索引可添加/启停/刷新/移除，按源缓存）；支持通过远端 `manifest.json`/`.js` 直链或本地目录导入三方插件
+- 非核心官方内置插件可彻底卸载并在「插件市场」一键重装，卸载状态随 `uninstalledPluginIDs` 持久化
+- 插件设置页按 OneBoard 设置规范重做：顶栏分段选择器、可折叠核心本体区、双列市场卡片、卸载确认、市场源与三方导入 Sheet、开发者热重载面板
+- 插件超时改为由 JavaScriptCore VM 看门狗真实中断执行，纯计算死循环不再占住线程或拖死主线程
+
+### 修复
+- 修复插件 JS 超时后释放 `JSContext` 阻塞主线程导致测试与应用卡死的问题
+- 修复插件开关不生效：关闭或卸载后全局快捷键、截图子进程、菜单栏图标与主弹窗入口仍可被触发
+
+### 优化
+- 拆分 `OneBoardKit` 巨型 target：`OneBoardLocalIntelligence` 彻底剥离 MLX 依赖并接管屏幕记忆本地嵌入引擎与设置视图，新增 `OneBoardAppUninstaller`、`OneBoardMouseScrolling` 独立 target，经 `OneBoardCoreExports` 再导出；`FeaturePlugin` 按职责拆分为 `Core/Plugins/` 七个文件，全部业务文件收敛至 1,000 行以内
+
 ## [1.0.19] - 2026-12-13
 
 ### 新增

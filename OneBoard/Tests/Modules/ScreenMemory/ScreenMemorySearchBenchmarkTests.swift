@@ -1,6 +1,7 @@
 import XCTest
 import GRDB
 @testable import OneBoardKit
+@testable import OneBoardLocalIntelligence
 
 /// 本地知识库检索与上下文多场景基准评测集：
 /// 覆盖跨语言主体词专一性、长操作文档召回与源码噪音降权、科学常数防混淆及事实停用词过滤。

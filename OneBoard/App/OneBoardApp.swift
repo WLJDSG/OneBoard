@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import KeyboardShortcuts
+import OneBoardCore
 
 // 入口点已移至 App_minimal/main.swift（模块隔离架构）
 // 此文件仅保留设置窗口相关类型
@@ -31,6 +32,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case mouseScrolling
     case macStatus
     case launcher
+    case plugins
     case storage
     case iCloud
     case about
@@ -85,6 +87,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return L10n.tr("日历")
         case .macStatus: return L10n.tr("Mac 状态")
         case .launcher: return L10n.tr("启动与交互")
+        case .plugins: return L10n.tr("插件")
         case .storage: return L10n.tr("数据与备份")
         case .iCloud: return L10n.tr("iCloud 备份")
         case .about: return L10n.tr("关于")
@@ -117,6 +120,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
         case .launcher: return L10n.tr("配置快捷搜索、全屏启动台、触控板手势与鼠标滚轮平滑。")
+        case .plugins: return L10n.tr("启用或停用内置功能模块，按需精简常驻服务与侧边栏。")
         case .storage: return L10n.tr("查看本机占用，把设置备份到 iCloud。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
         case .about: return L10n.tr("一个轻巧、专注的 macOS 效率工具。")
@@ -149,6 +153,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .macStatus: return "cpu.fill"
         case .launcher: return "square.grid.3x3.fill"
+        case .plugins: return "puzzlepiece.extension.fill"
         case .storage: return "externaldrive.badge.icloud"
         case .iCloud: return "icloud.fill"
         case .about: return "info.circle.fill"
@@ -181,6 +186,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .appSettings: return .gray
         case .hotkeys: return .purple
         case .authorization: return .blue
+        case .plugins: return .purple
         case .storage: return .blue
         case .iCloud: return .cyan
         case .about: return .gray
@@ -306,11 +312,11 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
 struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.history.rawValue
-    @AppStorage(Constants.UserDefaultsKeys.ocrServiceType) private var ocrServiceType = "apple"
-    @AppStorage(Constants.UserDefaultsKeys.ocrAIProviderID) private var ocrProviderID = ""
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
+    @State private var pluginSectionTab: PluginsSectionTab = .installed
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @StateObject private var gatewayViewModel = GatewayViewModel.shared
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -324,7 +330,7 @@ struct SettingsView: View {
                         navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
                         navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .macStatus, .gateway])
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .storage])
+                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .plugins, .storage])
                     }
                 }.scrollIndicators(.hidden)
                 Spacer(minLength: 12)
@@ -343,10 +349,17 @@ struct SettingsView: View {
                     Text(selectedSettingsTab.title)
                         .font(.system(size: 24, weight: .semibold))
                     Spacer()
+                    if selectedSettingsTab == .plugins {
+                        SettingsSegmentedPicker(
+                            selection: $pluginSectionTab,
+                            options: PluginsSectionTab.allCases.map { SettingsPickerOption($0, $0.title) },
+                            compact: true
+                        )
+                    }
                 }
                 .padding(.horizontal, 28)
-                .padding(.top, 22)
-                .padding(.bottom, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
 
                 selectedSettingsContent
                     .id(selectedSettingsTab)
@@ -368,17 +381,51 @@ struct SettingsView: View {
     }
 
     private var selectedSettingsTab: SettingsTab {
-        SettingsTab.resolve(selectedTabRawValue)
+        let resolved = SettingsTab.resolve(selectedTabRawValue)
+        return isTabVisible(resolved) ? resolved : .plugins
     }
 
+    private func isTabVisible(_ tab: SettingsTab) -> Bool {
+        switch tab {
+        case .history, .general, .screenshotHistory:
+            return pluginRegistry.isEnabled(OneBoardPluginID.clipboard)
+                || pluginRegistry.isEnabled(OneBoardPluginID.screenshot)
+                || pluginRegistry.isEnabled(OneBoardPluginID.screenRecording)
+        case .translation, .recognition:
+            return pluginRegistry.isEnabled(OneBoardPluginID.textTools)
+        case .schedule, .todo, .calendar:
+            return pluginRegistry.isEnabled(OneBoardPluginID.todo)
+                || pluginRegistry.isEnabled(OneBoardPluginID.calendar)
+        case .files, .contextMenu:
+            return pluginRegistry.isEnabled(OneBoardPluginID.fileStaging)
+                || pluginRegistry.isEnabled(OneBoardPluginID.appUninstaller)
+        case .macStatus:
+            return pluginRegistry.isEnabled(OneBoardPluginID.systemStatus)
+        case .gateway:
+            return pluginRegistry.isEnabled(OneBoardPluginID.gateway)
+        case .aiModels:
+            return pluginRegistry.isEnabled(OneBoardPluginID.aiModels)
+        case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
+            return pluginRegistry.isEnabled(OneBoardPluginID.aiAccounts)
+        case .intelligence:
+            return pluginRegistry.isEnabled(OneBoardPluginID.localIntelligence)
+        case .launcher, .mouseScrolling, .appSettings, .hotkeys, .authorization, .plugins, .storage, .iCloud, .about:
+            return true
+        }
+    }
+
+    @ViewBuilder
     private func navigationGroup(_ title: String, tabs: [SettingsTab]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
-            ForEach(tabs) { tab in
-                SettingsNavigationItem(tab: tab, selected: tab == selectedSettingsTab, namespace: sidebarNamespace) {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                        selectedTabRawValue = tab.rawValue
+        let visibleTabs = tabs.filter { isTabVisible($0) }
+        if !visibleTabs.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
+                ForEach(visibleTabs) { tab in
+                    SettingsNavigationItem(tab: tab, selected: tab == selectedSettingsTab, namespace: sidebarNamespace) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                            selectedTabRawValue = tab.rawValue
+                        }
                     }
                 }
             }
@@ -414,6 +461,8 @@ struct SettingsView: View {
             MacStatusSettingsView()
         case .launcher, .mouseScrolling:
             LauncherSettingsView()
+        case .plugins:
+            BuiltinPluginsSettingsView(selectedSection: $pluginSectionTab)
         case .storage:
             StorageManagementSettingsView()
         case .iCloud:
@@ -524,37 +573,5 @@ struct SettingsView: View {
         }
     }
 
-    private var ocrSettings: some View {
-        SettingsForm {
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("OCR 服务"),
-                    selection: $ocrServiceType,
-                    options: [
-                        SettingsPickerOption("apple", L10n.tr("Apple Vision（离线免费）")),
-                        SettingsPickerOption("third_party", L10n.tr("AI 服务")),
-                    ]
-                )
-                if ocrServiceType == "third_party" {
-                    AIConfiguredModelPicker(selection: $ocrProviderID)
-
-                }
-                SettingsDropdownPicker(
-                    title: L10n.tr("识别语言"),
-                    selection: Binding(
-                        get: { UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrLanguage) ?? "zh-Hans" },
-                        set: { UserDefaults.standard.set($0, forKey: Constants.UserDefaultsKeys.ocrLanguage) }
-                    ),
-                    options: [
-                        SettingsPickerOption("zh-Hans", L10n.tr("中文（简体）")),
-                        SettingsPickerOption("zh-Hant", L10n.tr("中文（繁体）")),
-                        SettingsPickerOption("en-US", L10n.tr("英文")),
-                        SettingsPickerOption("ja-JP", L10n.tr("日文")),
-                        SettingsPickerOption("ko-KR", L10n.tr("韩文")),
-                    ]
-                )
-            } header: { Text(L10n.tr("OCR 文字识别")) }
-        }
-    }
-
 }
+

@@ -1,5 +1,6 @@
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardLocalIntelligence
 
 /// WordPiece 分词器行为对齐 HF BertTokenizer（do_lower_case=true）的关键用例。
 /// 用合成 vocab（不依赖模型下载）固定 token id 语义。

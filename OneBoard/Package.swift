@@ -40,6 +40,9 @@ let hostDocumentation = documentation(
     skipping: [
         "Modules/AIModels/ProxyRuntime/",
         "Modules/NetworkCapture/Runtime/",
+        "Modules/AppUninstaller/",
+        "Modules/MouseScrolling/",
+        "Modules/LocalIntelligence/Views/",
     ]
 ) + ["README.md"]
 let testDocumentation = documentation(in: ["Tests"])
@@ -89,8 +92,9 @@ let coreTarget = Target.target(
         "Localization/README.md",
         "Extensions/README.md",
         "Utilities/README.md",
+        "Plugins/README.md",
     ],
-    sources: ["Localization", "Extensions", "Utilities"],
+    sources: ["Localization", "Extensions", "Utilities", "Plugins"],
     swiftSettings: strictConcurrencySettings,
     linkerSettings: [
         .linkedFramework("LocalAuthentication"),
@@ -162,6 +166,7 @@ let localIntelligenceTarget = Target.target(
     name: "OneBoardLocalIntelligence",
     dependencies: [
         "OneBoardCore",
+        "OneBoardDesignSystem",
         "OneBoardTextTools",
         .product(name: "MLX", package: "mlx-swift"),
         .product(name: "MLXNN", package: "mlx-swift"),
@@ -175,14 +180,43 @@ let localIntelligenceTarget = Target.target(
         "README.md",
         "Services/README.md",
         "Services/IdleIntelligenceScheduler.swift",
-        "Views",
+        "Views/README.md",
     ],
     sources: [
         "Services/LocalModelManager.swift",
         "Services/LocalMLXLLMRunner.swift",
         "Services/IntelligenceBackendRouter.swift",
+        "Services/LocalIntelligenceHostBridge.swift",
+        "Services/ScreenMemoryBERTEncoder.swift",
+        "Services/ScreenMemoryWordPieceTokenizer.swift",
+        "Services/ScreenMemorySemanticEmbedder.swift",
+        "Views/LocalIntelligenceSettingsView.swift",
+        "Views/LocalPickerSheets.swift",
     ],
     swiftSettings: strictConcurrencySettings
+)
+
+let appUninstallerTarget = Target.target(
+    name: "OneBoardAppUninstaller",
+    dependencies: [
+        "OneBoardCore",
+        "OneBoardDesignSystem",
+        // 残留扫描需读取第三方 App 自带 SQLite 数据库。
+        .product(name: "GRDB", package: "GRDB.swift"),
+    ],
+    path: "Modules/AppUninstaller",
+    exclude: ["README.md"],
+    swiftSettings: strictConcurrencySettings
+)
+
+let mouseScrollingTarget = Target.target(
+    name: "OneBoardMouseScrolling",
+    dependencies: [
+        "OneBoardCore",
+        "OneBoardDesignSystem",
+    ],
+    path: "Modules/MouseScrolling",
+    exclude: ["README.md"]
 )
 
 let kitDependencies: [Target.Dependency] = [
@@ -192,17 +226,13 @@ let kitDependencies: [Target.Dependency] = [
     "OneBoardTextTools",
     "OneBoardNetworkCapture",
     "OneBoardLocalIntelligence",
+    "OneBoardAppUninstaller",
+    "OneBoardMouseScrolling",
     "CryptoBridge",
     .product(name: "LunarSwift", package: "lunar-swift"),
     .product(name: "GRDB", package: "GRDB.swift"),
     .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
     .product(name: "LaunchAtLogin", package: "LaunchAtLogin"),
-    .product(name: "MLX", package: "mlx-swift"),
-    .product(name: "MLXNN", package: "mlx-swift"),
-    .product(name: "MLXLLM", package: "mlx-swift-lm"),
-    .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
-    .product(name: "MLXHuggingFace", package: "mlx-swift-lm"),
-    .product(name: "Tokenizers", package: "swift-transformers"),
 ]
 
 let kitLinkerSettings: [LinkerSetting] = [
@@ -224,19 +254,19 @@ let kitTarget = Target.target(
     name: "OneBoardKit",
     dependencies: kitDependencies,
     path: ".",
-    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Database", "Core/Theme", "Modules/TextTools", "Modules/NetworkCapture", "Modules/LocalIntelligence/Services/LocalModelManager.swift", "Modules/LocalIntelligence/Services/LocalMLXLLMRunner.swift", "Modules/LocalIntelligence/Services/IntelligenceBackendRouter.swift", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
+    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "CryptoBridge", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Plugins", "Core/Database", "Core/Theme", "Modules/TextTools", "Modules/NetworkCapture", "Modules/AppUninstaller", "Modules/MouseScrolling", "Modules/LocalIntelligence/Services/LocalModelManager.swift", "Modules/LocalIntelligence/Services/LocalMLXLLMRunner.swift", "Modules/LocalIntelligence/Services/IntelligenceBackendRouter.swift", "Modules/LocalIntelligence/Services/LocalIntelligenceHostBridge.swift", "Modules/LocalIntelligence/Services/ScreenMemoryBERTEncoder.swift", "Modules/LocalIntelligence/Services/ScreenMemoryWordPieceTokenizer.swift", "Modules/LocalIntelligence/Services/ScreenMemorySemanticEmbedder.swift", "Modules/LocalIntelligence/Views", "Modules/AIModels/ProxyRuntime", "Modules/NetworkCapture/Runtime"] + hostDocumentation,
     sources: ["App", "Core", "Modules", "Shared"],
     linkerSettings: kitLinkerSettings
 )
 
 let testsTarget = Target.testTarget(
     name: "OneBoardTests",
-    dependencies: ["OneBoardKit", "OneBoardCore", "OneBoardPersistence", "OneBoardDesignSystem", "OneBoardTextTools", "OneBoardNetworkCapture", "OneBoardLocalIntelligence"],
+    dependencies: ["OneBoardKit", "OneBoardCore", "OneBoardPersistence", "OneBoardDesignSystem", "OneBoardTextTools", "OneBoardNetworkCapture", "OneBoardLocalIntelligence", "OneBoardAppUninstaller", "OneBoardMouseScrolling"],
     path: "Tests",
     exclude: testDocumentation
 )
 
-let packageTargets: [Target] = [cryptoBridgeTarget, appExecutableTarget, coreTarget, persistenceTarget, designSystemTarget, textToolsTarget, networkCaptureTarget, localIntelligenceTarget, kitTarget, testsTarget]
+let packageTargets: [Target] = [cryptoBridgeTarget, appExecutableTarget, coreTarget, persistenceTarget, designSystemTarget, textToolsTarget, networkCaptureTarget, localIntelligenceTarget, appUninstallerTarget, mouseScrollingTarget, kitTarget, testsTarget]
 
 let package = Package(
     name: "OneBoard",

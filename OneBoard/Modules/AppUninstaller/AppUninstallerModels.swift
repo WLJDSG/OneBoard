@@ -1,7 +1,8 @@
 import AppKit
 import Foundation
+import OneBoardCore
 
-struct TrashedAppInfo: Sendable, Equatable {
+public struct TrashedAppInfo: Sendable, Equatable {
     let bundleURL: URL
     let bundleID: String
     let appName: String
@@ -14,12 +15,12 @@ struct TrashedAppInfo: Sendable, Equatable {
     }
 }
 
-enum AppLeftoverCategory: String, CaseIterable, Sendable, Identifiable {
+public enum AppLeftoverCategory: String, CaseIterable, Sendable, Identifiable {
     case appData
     case cachesAndLogs
     case launchAgents
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -30,8 +31,8 @@ enum AppLeftoverCategory: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-struct AppLeftoverItem: Identifiable, Sendable, Equatable {
-    let id: String
+public struct AppLeftoverItem: Identifiable, Sendable, Equatable {
+    public let id: String
     let url: URL
     let title: String
     let displayPath: String
@@ -45,8 +46,8 @@ struct AppLeftoverItem: Identifiable, Sendable, Equatable {
     }
 }
 
-struct AppPermissionItem: Identifiable, Sendable, Equatable {
-    let id: String
+public struct AppPermissionItem: Identifiable, Sendable, Equatable {
+    public let id: String
     let serviceKey: String
     let displayName: String
     let symbolName: String
@@ -59,7 +60,7 @@ struct AppPermissionItem: Identifiable, Sendable, Equatable {
     }
 }
 
-struct AppUninstallScanResult: Sendable, Equatable {
+public struct AppUninstallScanResult: Sendable, Equatable {
     let app: TrashedAppInfo
     var leftovers: [AppLeftoverItem]
     var permissions: [AppPermissionItem]
@@ -74,7 +75,7 @@ struct AppUninstallScanResult: Sendable, Equatable {
     }
 }
 
-struct AppCleanupReport: Sendable, Equatable {
+public struct AppCleanupReport: Sendable, Equatable {
     let trashedCount: Int
     let freedBytes: Int64
     let resetPermissionsCount: Int

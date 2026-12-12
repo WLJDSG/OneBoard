@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 import OneBoardCore
 
-enum AppLeftoverScanner {
+public enum AppLeftoverScanner {
     /// 受保护的系统与本应用前缀，绝不纳入扫描与清理结果。
     private static let protectedPrefixes: [String] = [
         "com.oneboard.",
@@ -163,7 +163,7 @@ enum AppLeftoverScanner {
             : scanTCCPermissions(for: app.bundleID, homeDirectory: homeDirectory)
 
         let isRealHome = homeDirectory.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        let missingFDA = isRealHome && !PermissionManager.shared.hasFullDiskAccessPermission
+        let missingFDA = isRealHome && !OneBoardModuleHooks.hasFullDiskAccessPermission()
 
         return AppUninstallScanResult(
             app: app,
@@ -380,7 +380,7 @@ enum AppLeftoverScanner {
     }
 }
 
-enum AppLeftoverCleaner {
+public enum AppLeftoverCleaner {
     static func clean(
         result: AppUninstallScanResult,
         fileManager: FileManager = .default

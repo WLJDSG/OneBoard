@@ -1,6 +1,7 @@
 import XCTest
 import GRDB
 @testable import OneBoardKit
+@testable import OneBoardLocalIntelligence
 
 /// 语义向量（Tier 1）检索接入的回归测试：不依赖真实模型文件，
 /// 用合成向量直接写入向量表，验证「语义命中 / 语义相近 / modelTag 隔离」三级行为。

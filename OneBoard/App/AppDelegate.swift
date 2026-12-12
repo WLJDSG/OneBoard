@@ -1,5 +1,6 @@
 import AppKit
 import LaunchAtLogin
+import OneBoardCore
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -42,62 +43,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLogger.app.error("[AppDelegate] 数据库初始化失败: \(error)")
         }
 
-        MouseScrollService.shared.start()
+        let plugins = FeaturePluginRegistry.shared
+        plugins.startEnabledPlugins()
+
         HotkeyManager.registerAll()
         LauncherCoordinator.shared.startIfNeeded()
-        TodoServiceProvider.register()
-        PasteboardMonitor.shared.start()
-        setupPasteboardObserver()
-        DragDetector.shared.start()
-        ScreenMemoryCaptureScheduler.shared.startIfPermitted()
-        IdleIntelligenceScheduler.shared.start()
-        // 本地推理服务由 OneBoard 按需自动拉起，用户无需手动启动命令行。
-        Task { @MainActor in
-            guard IntelligenceBackendRouter.shared.mode != .cloudAI else { return }
-            await IntelligenceBackendRouter.shared.refreshLocalServiceStatus()
+        if plugins.isEnabled(OneBoardPluginID.clipboard) {
+            setupPasteboardObserver()
         }
-        // 设备电量采集不再依赖 Mac 状态浮窗首次打开；小组件和低电量提醒都需要后台持续轮询。
-        // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证定时任务不被系统推迟到用户打开页面。
-        updateBackgroundActivityAssertion(enabled: true)
-        DeviceBatteryMonitor.shared.start()
-        AppTrashSentinel.shared.start()
+        // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证设备电量与小组件定时任务不被推迟。
+        if plugins.isEnabled(OneBoardPluginID.systemStatus) {
+            updateBackgroundActivityAssertion(enabled: true)
+        }
         setupWidgetRefreshObservers()
-        WidgetSnapshotPublisher.shared.startObservingWidgetTodoActions { todoID in
-            await TodoListViewModel.shared.toggleCompleteByID(todoID)
-        }
-        _ = FileStagingViewModel.shared
-        _ = GatewayProfileStore.shared.initializeDefaultsIfNeeded()
-        Task { @MainActor in
-            _ = CodexAccountViewModel.shared
-            _ = GeminiAccountViewModel.shared
-            _ = WorkBuddyAccountViewModel.shared
-            _ = DeepSeekAccountViewModel.shared
-            WidgetSnapshotPublisher.shared.publishQuotas()
-            AIModelSwitcherViewModel.shared.resumeProxyIfNeeded()
-            AppleRemindersSyncService.shared.startObserving {
-                await TodoListViewModel.shared.syncWithAppleReminders()
-            }
-            AppleCalendarSyncService.shared.startObserving()
-            await TodoListViewModel.shared.syncWithAppleReminders()
-        }
         setupDefaultSettings()
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                AIModelSwitcherViewModel.shared.reload()
-                CodexAccountViewModel.shared.refreshState()
-                GeminiAccountViewModel.shared.refreshState()
+                if plugins.isEnabled(OneBoardPluginID.aiModels) {
+                    AIModelSwitcherViewModel.shared.reload()
+                }
+                if plugins.isEnabled(OneBoardPluginID.aiAccounts) {
+                    CodexAccountViewModel.shared.refreshState()
+                    GeminiAccountViewModel.shared.refreshState()
+                }
                 MenuBarManager.shared.updateCalendarStatusItemVisibility()
                 MenuBarManager.shared.updateMacStatusItemVisibility()
                 QuickLaunchBindings.register(forceScreenshotSync: true)
                 LauncherCoordinator.shared.reloadFromSync()
-                TodoReminderService.shared.cancelDisabledTodoReminders()
-                await TodoListViewModel.shared.rescheduleActiveReminders()
+                if plugins.isEnabled(OneBoardPluginID.todo) {
+                    TodoReminderService.shared.cancelDisabledTodoReminders()
+                    await TodoListViewModel.shared.rescheduleActiveReminders()
+                }
             }
         }
         notificationCapabilityObserver = NotificationCenter.default.addObserver(forName: .systemCapabilityStatusDidChange, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                TodoReminderService.shared.cancelDisabledTodoReminders()
-                await TodoListViewModel.shared.rescheduleActiveReminders()
+                if plugins.isEnabled(OneBoardPluginID.todo) {
+                    TodoReminderService.shared.cancelDisabledTodoReminders()
+                    await TodoListViewModel.shared.rescheduleActiveReminders()
+                }
             }
         }
         Task { @MainActor in CloudSyncViewModel.shared.startIfEnabled() }
@@ -105,22 +89,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Cmd+Q 修复：设置隐藏主菜单
         setupHiddenMainMenu()
 
-        // 待办面板仅通过快捷键或菜单触发，不再创建屏幕顶部透明触发区。
-        _ = TodoListViewModel.shared
         Task { @MainActor in
-            TopAcrylicClipboardWindowManager.shared.prewarm()
-            ScreenshotHistoryStore.shared.prewarmThumbnails()
+            if plugins.isEnabled(OneBoardPluginID.screenshot) || plugins.isEnabled(OneBoardPluginID.screenRecording) {
+                ScreenshotHistoryStore.shared.prewarmThumbnails()
+            }
         }
 
         Task {
-            await ClipboardRepository().applyRetentionPolicy()
-            await TodoRepository().applyRetentionPolicy()
+            let clipboardEnabled = await MainActor.run { FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.clipboard) }
+            let todoEnabled = await MainActor.run { FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) }
+            if clipboardEnabled {
+                await ClipboardRepository().applyRetentionPolicy()
+            }
+            if todoEnabled {
+                await TodoRepository().applyRetentionPolicy()
 
-            // 检查过期待办
-            let overdue = try? await TodoRepository().fetchOverdue()
-            if let overdue, !overdue.isEmpty {
-                await MainActor.run {
-                    TodoReminderService.shared.notifyOverdue(items: overdue)
+                // 检查过期待办
+                let overdue = try? await TodoRepository().fetchOverdue()
+                if let overdue, !overdue.isEmpty {
+                    await MainActor.run {
+                        TodoReminderService.shared.notifyOverdue(items: overdue)
+                    }
                 }
             }
         }
@@ -279,6 +268,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenMemoryCaptureScheduler.shared.stop()
         IdleIntelligenceScheduler.shared.stop()
         StepGuideRecorder.shared.stopRecording()
+        InstalledPluginStore.shared.shutdownAllHelpers()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
         AppLogger.app.notice("[AppDelegate] OneBoard 已退出")
     }

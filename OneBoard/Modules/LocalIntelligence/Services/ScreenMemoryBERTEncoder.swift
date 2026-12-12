@@ -5,7 +5,7 @@ import MLXNN
 /// BERT encoder（bge-small-zh-v1.5 架构）：embedding + 4 层 transformer + CLS 池化 + L2 归一化。
 /// 权重直接从 HuggingFace 原始 `model.safetensors` 读取（键名映射后注入模块树），
 /// 加载后转 float16，常驻内存约 50MB。仅推理，无训练路径。
-final class ScreenMemoryBERTEncoder: Module {
+public final class ScreenMemoryBERTEncoder: Module {
 
     // 属性名刻意与 HF 权重键分段保持一致（word_embeddings / LayerNorm 等），
     // 这样 ModuleParameters.unflattened 可以直接按路径注入。
@@ -16,7 +16,7 @@ final class ScreenMemoryBERTEncoder: Module {
     private let numHeads: Int
     private let headDim: Int
 
-    struct Configuration {
+    public struct Configuration {
         let vocabSize: Int
         let hiddenSize: Int
         let numLayers: Int
@@ -25,7 +25,7 @@ final class ScreenMemoryBERTEncoder: Module {
         let maxPositionEmbeddings: Int
         let typeVocabSize: Int
 
-        static func fromJSON(at url: URL) -> Configuration? {
+        public static func fromJSON(at url: URL) -> Configuration? {
             guard let data = try? Data(contentsOf: url),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let vocabSize = json["vocab_size"] as? Int,
@@ -48,7 +48,7 @@ final class ScreenMemoryBERTEncoder: Module {
         )
     }
 
-    init(configuration: Configuration) {
+    public init(configuration: Configuration) {
         numHeads = configuration.numHeads
         headDim = configuration.hiddenSize / configuration.numHeads
         embeddings = BertEmbeddings(configuration: configuration)
@@ -58,7 +58,7 @@ final class ScreenMemoryBERTEncoder: Module {
     }
 
     /// 从 safetensors 数组字典注入权重；多余键（MLM head 等）忽略，缺关键键则报错。
-    func loadWeights(_ arrays: [String: MLXArray]) throws {
+    public func loadWeights(_ arrays: [String: MLXArray]) throws {
         var mapped: [String: MLXArray] = [:]
         var seenKeys = Set<String>()
         for (rawKey, value) in arrays {
@@ -89,7 +89,7 @@ final class ScreenMemoryBERTEncoder: Module {
     }
 
     /// 前向：输入 [batch, seq] token 与掩码 → 返回每句 CLS 向量（[batch, hidden]，已 L2 归一化）。
-    func encode(tokenIDs: MLXArray, attentionMask: MLXArray) -> MLXArray {
+    public func encode(tokenIDs: MLXArray, attentionMask: MLXArray) -> MLXArray {
         let seqLen = tokenIDs.dim(1)
         let batch = tokenIDs.dim(0)
         let positionIds = broadcast(MLXArray(Int32(0)..<Int32(seqLen)), to: [batch, seqLen])

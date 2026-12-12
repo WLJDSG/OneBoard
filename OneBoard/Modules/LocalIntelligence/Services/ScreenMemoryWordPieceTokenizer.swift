@@ -4,13 +4,13 @@ import Foundation
 /// `BertTokenizer(do_lower_case: true)` 行为对齐：清洗控制字符、小写化、
 /// 去音调符号、CJK 字符两侧加空格、贪心最长匹配切子词。
 /// vocab 从模型目录的 `vocab.txt` 读取，token id 以文件为准。
-struct ScreenMemoryWordPieceTokenizer {
+public struct ScreenMemoryWordPieceTokenizer: Sendable {
 
-    struct EncodedInput {
+    public struct EncodedInput: Sendable {
         /// [CLS] + 子词 + [SEP]，已按 maxSequenceLength 截断。
-        let tokenIDs: [Int32]
+        public let tokenIDs: [Int32]
         /// 与 tokenIDs 等长，真实 token 为 1。
-        let attentionMask: [Int32]
+        public let attentionMask: [Int32]
     }
 
     private let vocab: [String: Int32]
@@ -18,7 +18,7 @@ struct ScreenMemoryWordPieceTokenizer {
     private let sepID: Int32
     private let unkID: Int32
     private let padID: Int32
-    let maxSequenceLength: Int
+    public let maxSequenceLength: Int
 
     private static let maxWordChars = 100
 
@@ -28,7 +28,7 @@ struct ScreenMemoryWordPieceTokenizer {
         (0x2B740, 0x2B81F), (0x2B820, 0x2CEAF), (0xF900, 0xFAFF), (0x2F800, 0x2FA1F),
     ]
 
-    init?(modelDirectory: URL, maxSequenceLength: Int = 512) {
+    public init?(modelDirectory: URL, maxSequenceLength: Int = 512) {
         let vocabURL = modelDirectory.appendingPathComponent("vocab.txt")
         guard let raw = try? String(contentsOf: vocabURL, encoding: .utf8) else { return nil }
         var table: [String: Int32] = [:]
@@ -49,7 +49,7 @@ struct ScreenMemoryWordPieceTokenizer {
     }
 
     /// 编码单句：返回模型输入 token 序列与注意力掩码。
-    func encode(_ text: String) -> EncodedInput {
+    public func encode(_ text: String) -> EncodedInput {
         let pieces = wordPieceTokens(for: text)
         let budget = maxSequenceLength - 2
         var ids: [Int32] = [clsID]
@@ -61,7 +61,7 @@ struct ScreenMemoryWordPieceTokenizer {
     }
 
     /// 批量编码并 pad 到同一长度，返回 [batch, seq]。
-    func encodeBatch(_ texts: [String]) -> (tokenIDs: [[Int32]], masks: [[Int32]]) {
+    public func encodeBatch(_ texts: [String]) -> (tokenIDs: [[Int32]], masks: [[Int32]]) {
         let encoded = texts.map { encode($0) }
         let maxLen = encoded.map(\.tokenIDs.count).max() ?? 2
         var ids: [[Int32]] = []

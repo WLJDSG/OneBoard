@@ -7,5 +7,5 @@
 新增常量先归入 `Constants` 的对应分组，避免魔法数字散落到各模块。
 
 [返回 Core](../README.md) · [工程结构](../../README.md)
-- [FeaturePlugin.swift](FeaturePlugin.swift) — 微内核功能插件契约（`OneBoardFeaturePlugin`、`FeaturePluginRegistry`）与领域事件总线（`DomainEventBus`）
+- [FeaturePlugin.swift](FeaturePlugin.swift) — 拆分后的占位说明，插件契约与运行时见 [Core/Plugins](../Plugins/README.md)
 - [ModuleContracts.swift](ModuleContracts.swift) — 跨模块轻量能力钩子（解耦独立业务 Target 与 AI 服务）

@@ -1,5 +1,6 @@
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardAppUninstaller
 
 final class AppUninstallerTests: XCTestCase {
     func testScannerFindsBlenderLikeLeftoversIncludingExtensionsDarwinCacheAndSharedFileList() throws {

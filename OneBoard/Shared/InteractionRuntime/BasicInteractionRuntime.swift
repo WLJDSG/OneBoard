@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import OneBoardCore
 
 /// Each role runs the signed executable with its own main run loop, without AppDelegate
 /// or any clipboard, capture-workbench, account, or menu-bar business services.
@@ -241,6 +242,11 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
         force: Bool = false
     ) {
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot), !keys.isEmpty else {
+            screenshotKeys = []
+            stop(.screenshot)
+            return
+        }
         screenshotKeys = keys.sorted()
         start(.screenshot)
         if let child = children[.screenshot], child.ready,
@@ -253,6 +259,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     }
 
     func capture() {
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) else { return }
         if screenshotReady { send(.init(command: "capture"), to: .screenshot) }
         else {
             capturePending = true; start(.screenshot)
@@ -338,7 +345,13 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                 let now = ProcessInfo.processInfo.systemUptime
                 self.failures[role] = (self.failures[role] ?? []).filter { now - $0 < 60 } + [now]
                 if role == .screenshot { QuickLaunchBindings.register() }
-                if self.failures[role, default: []].count <= 3 {
+                let shouldRestart: Bool = {
+                    if role == .screenshot {
+                        return FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) && !self.screenshotKeys.isEmpty
+                    }
+                    return FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.mouseScrolling)
+                }()
+                if shouldRestart, self.failures[role, default: []].count <= 3 {
                     Task { try? await Task.sleep(for: .seconds(1)); self.start(role) }
                 } else if role == .scroll { MouseScrollService.shared.reportRuntimeStatus("滚轮进程异常，请重新启用") }
             })

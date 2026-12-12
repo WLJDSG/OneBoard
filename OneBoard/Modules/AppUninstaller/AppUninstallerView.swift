@@ -1,8 +1,10 @@
 import AppKit
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
 @MainActor
-final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
+public final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
     static let shared = AppUninstallerWindowManager()
 
     private var panel: NSPanel?
@@ -48,7 +50,7 @@ final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
         panel = nil
     }
 
-    func windowWillClose(_ notification: Notification) {
+    public func windowWillClose(_ notification: Notification) {
         panel?.delegate = nil
         panel?.contentView = nil
         panel = nil
@@ -141,7 +143,7 @@ struct AppUninstallerPopupView: View {
                     .buttonStyle(SettingsActionStyle())
                     .controlSize(.small)
                     Button(L10n.tr("去授权")) {
-                        PermissionManager.shared.openFullDiskAccessSettings()
+                        OneBoardModuleHooks.openFullDiskAccessSettings()
                     }
                     .buttonStyle(SettingsActionStyle(prominent: true))
                     .controlSize(.small)
@@ -450,11 +452,12 @@ struct AppUninstallerPopupView: View {
 }
 
 /// 嵌入「设置 → 文件与 Finder」中的应用卸载残留清理设置卡片。
-struct AppUninstallerSettingsCard: View {
+public struct AppUninstallerSettingsCard: View {
+    public init() {}
     @AppStorage(Constants.UserDefaultsKeys.appUninstallerSentinelEnabled) private var sentinelEnabled = true
     @AppStorage(Constants.UserDefaultsKeys.appUninstallerIncludeSystemLibrary) private var includeSystemLibrary = false
 
-    var body: some View {
+    public var body: some View {
         SettingsCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {

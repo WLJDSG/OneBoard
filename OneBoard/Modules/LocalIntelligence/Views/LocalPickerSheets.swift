@@ -1,17 +1,23 @@
 import AppKit
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 
-/// 原生 SwiftUI 应用黑名单选择器：直接复用 `InstalledAppIndex`，避免 `NSOpenPanel` 触发 Powerbox XPC 卡死。
-struct BlacklistAppPickerSheet: View {
-    @ObservedObject private var appIndex = InstalledAppIndex.shared
+/// 原生 SwiftUI 应用黑名单选择器：通过 `LocalIntelligenceHostBridge` 复用已安装应用索引，避免 `NSOpenPanel` 触发 Powerbox XPC 卡死。
+public struct BlacklistAppPickerSheet: View {
+    @ObservedObject private var hostBridge = LocalIntelligenceHostBridge.shared
     @Environment(\.dismiss) private var dismiss
 
-    @Binding var selectedBundleIDs: [String]
+    @Binding public var selectedBundleIDs: [String]
     @State private var searchText = ""
 
-    private var filteredApps: [InstalledAppEntry] {
+    public init(selectedBundleIDs: Binding<[String]>) {
+        self._selectedBundleIDs = selectedBundleIDs
+    }
+
+    private var filteredApps: [LocalIntelligenceAppEntry] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let list = appIndex.apps
+        let list = hostBridge.installedApps()
         guard !trimmed.isEmpty else { return list }
         return list.filter {
             $0.localizedName.localizedCaseInsensitiveContains(trimmed)
@@ -20,7 +26,7 @@ struct BlacklistAppPickerSheet: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(L10n.tr("选择不记录的应用"))
@@ -51,7 +57,7 @@ struct BlacklistAppPickerSheet: View {
                             toggle(bundleID: entry.bundleID)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(nsImage: appIndex.icon(for: entry.appURL))
+                                Image(nsImage: hostBridge.appIcon(entry.appURL))
                                     .resizable()
                                     .frame(width: 24, height: 24)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -85,7 +91,7 @@ struct BlacklistAppPickerSheet: View {
         .padding(16)
         .frame(width: 460)
         .onAppear {
-            appIndex.refreshIfStale()
+            hostBridge.refreshInstalledAppsIfStale()
         }
     }
 
@@ -96,19 +102,19 @@ struct BlacklistAppPickerSheet: View {
             selectedBundleIDs.append(bundleID)
             selectedBundleIDs.sort()
         }
-        UserDefaults.standard.set(selectedBundleIDs, forKey: ScreenMemoryCaptureScheduler.blacklistDefaultsKey)
+        UserDefaults.standard.set(selectedBundleIDs, forKey: hostBridge.blacklistDefaultsKey)
     }
 }
 
 /// 原生异步目录浏览器：在后台线程枚举子目录，彻底替代会因 SMB/NAS 挂载卷卡死主线程的 `NSOpenPanel`。
-struct DirectoryBrowserSheet: View {
+public struct DirectoryBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    let title: String
-    let initialDirectory: URL
-    let initiallySelectedPaths: Set<String>
-    let showLocalQuickLocations: Bool
-    let onSelect: ([URL]) -> Void
+    public let title: String
+    public let initialDirectory: URL
+    public let initiallySelectedPaths: Set<String>
+    public let showLocalQuickLocations: Bool
+    public let onSelect: ([URL]) -> Void
 
     @State private var currentDirectory: URL
     @State private var subdirectories: [URL] = []
@@ -116,7 +122,7 @@ struct DirectoryBrowserSheet: View {
     @State private var loadError: String?
     @State private var selectedPaths: Set<String>
 
-    init(
+    public init(
         title: String,
         initialDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         initiallySelectedPaths: Set<String> = [],
@@ -164,7 +170,7 @@ struct DirectoryBrowserSheet: View {
         "Data"
     ]
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title)
@@ -363,10 +369,12 @@ struct DirectoryBrowserSheet: View {
             } catch {
                 errMsg = error.localizedDescription
             }
-            DispatchQueue.main.async {
+            let finalDirs = dirs
+            let finalErr = errMsg
+            Task { @MainActor in
                 guard self.currentDirectory.path == targetPath else { return }
-                self.subdirectories = dirs
-                self.loadError = errMsg
+                self.subdirectories = finalDirs
+                self.loadError = finalErr
                 self.isLoading = false
             }
         }

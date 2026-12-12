@@ -33,16 +33,19 @@
 | --- | --- | --- |
 | **本体自带（不可卸载）** | `App` 宿主外壳、`OneBoardCore`、`OneBoardPersistence`、`OneBoardDesignSystem`、`Launcher`（命令面板骨架）、通用/快捷键/权限/数据设置、插件管理与插件市场、`Updates`、`CloudSync`（核心同步底座） | 宿主内核，不静态捆绑重型业务依赖 |
 | **默认预装（可停用/卸载）** | `Clipboard`（剪贴板） | 首次安装默认启用，同时作为领域事件源供插件订阅 |
-| **官方重型插件（优先物理剥离）** | `LocalIntelligence` + `ScreenMemory`、`NetworkCapture`、`Screenshot`、`ScreenRecording` | **轨道 2 原生进程**：主包移除 `mlx-swift` 与抓包运行时，崩溃隔离，卸载即删目录 |
+| **官方重型插件（按稳定性剥离）** | `NetworkCapture`、`Screenshot`、`ScreenRecording`、`LocalIntelligence` + `ScreenMemory` | **轨道 2 原生进程**：剥离顺序先 `NetworkCapture` → 再 `Screenshot`/`ScreenRecording` → 高频迭代的回想与本地智能延后 |
 | **官方日常与系统插件** | `TextTools`、`Todo`、`Calendar`、`FileStaging`、`MouseScrolling`、`SystemStatus`、`Gateway`、`AppUninstaller` | 纯工具优先**轨道 1 JS 轻量**，涉及系统级监听/捕获的走**轨道 2 原生进程** |
-| **AI 客户端与账号插件** | `AIModels`、`CodexAccounts`、`DeepSeekAccounts`、`GeminiAccounts`、`WorkBuddyAccounts` | 宿主保留统一 AI 路由抽象（`AIProviderRegistry`），各厂商适配器以插件形态按需安装 |
+| **AI 客户端与账号插件** | `AIModels`、`CodexAccounts`、`DeepSeekAccounts`、`GeminiAccounts`、`WorkBuddyAccounts` | 宿主保留统一 AI 路由抽象（`AIProviderRegistry`），各厂商适配器以插件形态按需安装（注意与 Cargo 独立构建的 `ProxyRuntime` 边界） |
 | **系统扩展（轻量空壳）** | `OneBoardWidgets.appex`、`FinderSync`、`FolderPreviewExtension` | 受 macOS 机制限制随 `.app` 打包，读取 App Group 共享 `installed_plugins.json` 动态控制入口显隐 |
 
 ### 强制技术约束（实现与评审红线）
 
 1. **禁止第三方 `dlopen` / `.dylib`**：macOS 下不加载第三方 Swift 动态库（避免 Swift ABI 强绑定、Hardened Runtime 公证风险与进程崩溃传播）。
-2. **双轨运行时**：
-   - **轨道 1（JS 轻量插件）**：基于系统自带 `JavaScriptCore` 运行 `manifest.json + dist/index.js`，UI 通过声明式 JSON 交由宿主 `OneBoardDesignSystem` 原生 SwiftUI 渲染，零公证签名门槛；
-   - **轨道 2（原生独立进程插件）**：独立 `.oneboardplugin` bundle，经本地 Unix Domain Socket（`Run/<plugin-id>.sock`）走 JSON-RPC 2.0，安装校验 `SHA-256` 与 `codesign`。
-3. **存储隔离与权限红线**：插件本体存 `Application Support/OneBoard/Plugins/<id>/`（卸载必删），数据存 `PluginData/<id>/`（卸载可选清理）；Bridge API 强制按 `manifest.json` 的 `permissions` 校验，**永不向插件暴露 API Key 或 Keychain 凭据**；不新增系统输入监控权限。
-4. **分阶段演进顺序**：M1（`FeaturePluginRegistry` 支持按 `pluginID` 独立启停/令牌回收 + 22 模块逻辑懒加载）→ M2（轨道 2 + 静态 `registry.json` 插件市场 MVP，优先剥离本地知识库与抓包）→ M3（轨道 1 JSCore 沙箱与声明式渲染器 + 官方示范插件迁移）→ M4（本地热重载、URL 安装与 `WLJDSG/OneBoard-Plugins` 社区 PR 流水线）。
+2. **双轨运行时与隔离前提**：
+   - **轨道 1（JS 轻量插件）**：基于 `JavaScriptCore` 运行 `manifest.json + dist/index.js`，UI 通过声明式 JSON 交由宿主 `OneBoardDesignSystem` 原生 SwiftUI 渲染；因 JSCore 无公开同步中断 API，必须跑在独立子进程/XPC 或强制异步协作取消协议；
+   - **轨道 2（原生独立进程插件）**：独立 `.oneboardplugin` bundle，由宿主通过 `Process` 按需拉起托管（附父进程退出守护，**不使用 `SMAppService` 注册动态插件**），经 `Run/<plugin-id>.sock` 走 JSON-RPC 2.0。
+3. **TCC 权限与安全红线**：
+   - 屏幕录制、辅助功能等 TCC 权限由宿主本体统一持有并经受控 IPC 转发，避免多 bundle 重复授权；卸载插件时**严禁对宿主 bundle ID 执行 `tccutil`**；不新增系统输入监控权限。
+   - 插件本体存 `Application Support/OneBoard/Plugins/<id>/`（卸载必删），数据存 `PluginData/<id>/`（卸载可选清理）；Bridge API 强制按 `manifest.json`（必含 `apiVersion`）最小权限校验，`http.fetch` 需防 SSRF 并校验重定向后最终域名，**永不向插件暴露 API Key 或 Keychain 凭据**。
+   - 分发与兜底：市场包除 `SHA-256` 外需 Ed25519/Sigstore 验签（轨道 2 叠加 `codesign` + Team ID 校验），支持 `revoked` 远程撤回、入口数量预算与安全模式（按住 `Option` 或 3 分钟内崩溃两次禁用第三方插件）。
+4. **分阶段演进顺序（`P5-A`–`P5-D`）**：`P5-A`（`FeaturePluginRegistry` 支持按 `pluginID` 独立启停/令牌回收 + 22 模块逻辑懒加载）→ `P5-B`（轨道 2 试点：先 `NetworkCapture` 再 `Screenshot`/`ScreenRecording`，打通 IPC 事件与宿主 TCC 转发）→ `P5-C`（轨道 1 JSCore 隔离运行时 + 声明式渲染器 + 验签/撤回/安全模式市场 MVP）→ `P5-D`（本地热重载、开发者文档与 `WLJDSG/OneBoard-Plugins` 社区 PR 流水线）。

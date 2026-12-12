@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import OneBoardKit
+@testable import OneBoardMouseScrolling
 
 final class MouseScrollTests: XCTestCase {
     func testWebPaneLandmarksAreIndependentScrollTargets() {

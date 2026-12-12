@@ -9,6 +9,10 @@
 - [MouseScrollService.swift](MouseScrollService.swift)
 - [MouseScrollConfiguration.swift](MouseScrollConfiguration.swift)
 
+## 构建边界
+
+编译为独立 SwiftPM target `OneBoardMouseScrolling`，只依赖 `OneBoardCore` 与 `OneBoardDesignSystem`；交互进程状态、权限查询与应用装配经宿主闭包和 `OneBoardModuleHooks` 注入，不再直接引用 `BasicInteractionHost` 或 `PermissionManager`，避免与 `OneBoardKit` 形成双向依赖。
+
 ## 代码归属
 
 以持续累积目标距离、逐帧追随的方式独立实现平滑滚轮。按真实帧间隔计算指数响应，同向输入不重置曲线，反向立即清空旧动量；起步在首个显示帧响应，不采用大比例即时跳动。保留整数像素余量与有限收尾时间。

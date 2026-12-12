@@ -77,5 +77,10 @@ public enum OneBoardModuleHooks {
     @MainActor
     public static var promptAccessibilityPermission: () -> Void = {}
 
+    nonisolated(unsafe) public static var hasFullDiskAccessPermission: @Sendable () -> Bool = { false }
+
+    @MainActor
+    public static var openFullDiskAccessSettings: () -> Void = {}
+
     nonisolated(unsafe) public static var readSelectedText: @Sendable () async -> String = { "" }
 }

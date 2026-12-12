@@ -39,26 +39,21 @@ public enum ProcessRunner {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
-        let lock = NSLock()
-        var stdoutData = Data()
-        var stderrData = Data()
+        let stdoutBox = LockedDataBox()
+        let stderrBox = LockedDataBox()
         let readGroup = DispatchGroup()
 
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
             let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            lock.lock()
-            stdoutData = data
-            lock.unlock()
+            stdoutBox.set(data)
             readGroup.leave()
         }
 
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
             let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            lock.lock()
-            stderrData = data
-            lock.unlock()
+            stderrBox.set(data)
             readGroup.leave()
         }
 
@@ -89,10 +84,8 @@ public enum ProcessRunner {
         }
 
         _ = readGroup.wait(timeout: .now() + 1.0)
-        lock.lock()
-        let finalOut = stdoutData
-        let finalErr = stderrData
-        lock.unlock()
+        let finalOut = stdoutBox.get()
+        let finalErr = stderrBox.get()
 
         let status: Int32 = timedOut ? -1 : process.terminationStatus
         return ProcessRunResult(
@@ -101,5 +94,18 @@ public enum ProcessRunner {
             stderrData: finalErr,
             timedOut: timedOut
         )
+    }
+}
+
+private final class LockedDataBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func set(_ newValue: Data) {
+        lock.withLock { data = newValue }
+    }
+
+    func get() -> Data {
+        lock.withLock { data }
     }
 }

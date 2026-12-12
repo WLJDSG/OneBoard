@@ -1,13 +1,17 @@
 import AppKit
+import OneBoardCore
 
 /// 只订阅滚轮事件，复用辅助功能权限；不建立键盘或输入监控监听。
 @MainActor
-final class MouseScrollService: NSObject, ObservableObject {
-    static let shared = MouseScrollService()
+public final class MouseScrollService: NSObject, ObservableObject {
+    nonisolated(unsafe) public static var isExternalRuntimeActive: () -> Bool = { false }
+    public static var onConfigureExternalHost: (@MainActor (MouseScrollConfiguration) -> Void)?
+    public static var onStopExternalHost: (@MainActor () -> Void)?
+    public static let shared = MouseScrollService()
     static let eventMarker: Int64 = 0x4F4E4542534352
 
-    @Published private(set) var configuration = MouseScrollConfiguration.load()
-    @Published private(set) var status = "已关闭"
+    @Published public private(set) var configuration = MouseScrollConfiguration.load()
+    @Published public private(set) var status = "已关闭"
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var displayLink: CADisplayLink?
@@ -77,7 +81,7 @@ final class MouseScrollService: NSObject, ObservableObject {
         }
     }
 
-    func start() {
+    public func start() {
         guard observers.isEmpty else { return }
         for name in [Notification.Name.permissionFlowCompleted, .systemCapabilityStatusDidChange,
                      NSApplication.didBecomeActiveNotification] {
@@ -88,16 +92,16 @@ final class MouseScrollService: NSObject, ObservableObject {
         refresh()
     }
 
-    func update(_ value: MouseScrollConfiguration) {
+    public func update(_ value: MouseScrollConfiguration) {
         configuration = value.validated
         configuration.save()
         removeTap()
         refresh()
     }
 
-    func refresh() {
-        if BasicInteractionRuntime.role == nil {
-            BasicInteractionHost.shared.configureMouse(configuration)
+    public func refresh() {
+        if !Self.isExternalRuntimeActive() {
+            Self.onConfigureExternalHost?(configuration)
             if !configuration.enabled { status = "已关闭" }
             return
         }
@@ -130,21 +134,21 @@ final class MouseScrollService: NSObject, ObservableObject {
         status = "已启用"
     }
 
-    func stop() {
-        if BasicInteractionRuntime.role == nil { BasicInteractionHost.shared.stop(.scroll) }
+    public func stop() {
+        if !Self.isExternalRuntimeActive() { Self.onStopExternalHost?() }
         removeTap()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         status = "已关闭"
     }
 
-    func applyRuntimeConfiguration(_ value: MouseScrollConfiguration) {
+    public func applyRuntimeConfiguration(_ value: MouseScrollConfiguration) {
         configuration = value.validated
         removeTap()
         refresh()
     }
 
-    func reportRuntimeStatus(_ value: String) { status = value }
+    public func reportRuntimeStatus(_ value: String) { status = value }
 
     private func removeTap() {
         cancelAnimation()

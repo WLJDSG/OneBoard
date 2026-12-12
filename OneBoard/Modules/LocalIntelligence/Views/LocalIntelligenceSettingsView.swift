@@ -1,65 +1,71 @@
 import AppKit
+import OneBoardCore
+import OneBoardDesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// 「设置 → 本地知识库」：回想开关、本地模型状态、文件索引范围与隐私黑名单。
-struct LocalIntelligenceSettingsView: View {
-    @ObservedObject private var idleScheduler = IdleIntelligenceScheduler.shared
-    @ObservedObject private var memoryScheduler = ScreenMemoryCaptureScheduler.shared
+public struct LocalIntelligenceSettingsView: View {
+    @ObservedObject private var hostBridge = LocalIntelligenceHostBridge.shared
     @ObservedObject private var modelManager = LocalModelManager.shared
     @ObservedObject private var backendRouter = IntelligenceBackendRouter.shared
 
-    @AppStorage(ScreenMemoryFileIndexer.enabledDefaultsKey) private var fileIndexEnabled = true
-    @AppStorage(ScreenMemoryFileIndexer.scopeModeDefaultsKey) private var fileIndexScopeRaw = ScreenMemoryFileIndexScopeMode.fullHome.rawValue
+    @AppStorage private var fileIndexEnabled: Bool
+    @AppStorage private var fileIndexScopeRaw: String
     @AppStorage(Constants.UserDefaultsKeys.webArchiveDirectoryPath) private var webArchiveDirPath = ""
-    @AppStorage(ScreenMemoryClipboardBridge.enabledDefaultsKey) private var clipboardMemoryEnabled = true
+    @AppStorage private var clipboardMemoryEnabled: Bool
 
-    @State private var customDirectories: [URL] = ScreenMemoryFileIndexer.customDirectories
-    @State private var networkDirectories: [URL] = ScreenMemoryFileIndexer.networkDirectories
-    @State private var mountedNASVolumes: [URL] = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+    @State private var customDirectories: [URL] = []
+    @State private var networkDirectories: [URL] = []
+    @State private var mountedNASVolumes: [URL] = []
     @State private var nasOnlineByPath: [String: Bool] = [:]
-    @State private var showNetworkPathInput = false
-    @State private var networkPathInput = ""
-    @State private var networkPathChecking = false
-    @State private var networkPathMessage: String?
-    @State private var networkPathMessageIsError = false
     @State private var customBlacklist: [String] = []
     @State private var showingDownloadConfirm = false
     @State private var showingBlacklistPicker = false
     @State private var activeOpenPanel: NSOpenPanel?
 
+    public init() {
+        let bridge = LocalIntelligenceHostBridge.shared
+        _fileIndexEnabled = AppStorage(wrappedValue: true, bridge.fileIndexEnabledDefaultsKey)
+        _fileIndexScopeRaw = AppStorage(wrappedValue: bridge.defaultFileIndexScopeRawValue, bridge.fileIndexScopeModeDefaultsKey)
+        _clipboardMemoryEnabled = AppStorage(wrappedValue: true, bridge.clipboardMemoryEnabledDefaultsKey)
+    }
+
     private func formatBytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: max(0, value), countStyle: .file)
     }
 
-    var body: some View {
+    public var body: some View {
         SettingsForm {
             // MARK: - 1. 回想
             Section {
                 Toggle(L10n.tr("开启回想"), isOn: Binding(
-                    get: { memoryScheduler.isEnabled },
+                    get: { hostBridge.isMemoryCaptureEnabled() },
                     set: { next in
-                        memoryScheduler.isEnabled = next
+                        hostBridge.setMemoryCaptureEnabled(next)
                         if next && modelManager.shouldPromptDownloadOnEnable {
                             showingDownloadConfirm = true
                         }
                     }
                 ))
 
-                Toggle(L10n.tr("空闲时自动整理"), isOn: $idleScheduler.isEnabled)
-                    .disabled(!memoryScheduler.isEnabled)
+                Toggle(L10n.tr("空闲时自动整理"), isOn: Binding(
+                    get: { hostBridge.isIdleOrganizeEnabled() },
+                    set: { hostBridge.setIdleOrganizeEnabled($0) }
+                ))
+                .disabled(!hostBridge.isMemoryCaptureEnabled())
 
                 Toggle(L10n.tr("记住剪贴板"), isOn: $clipboardMemoryEnabled)
 
                 HStack(spacing: 8) {
-                    ScreenMemoryIndexStatusView()
+                    hostBridge.makeIndexStatusView()
                     Spacer(minLength: 8)
                     Button(L10n.tr("知识库")) {
-                        ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
+                        hostBridge.openKnowledgeBase()
                     }
                     .buttonStyle(SettingsActionStyle())
                     Button(L10n.tr("打开回想")) {
-                        ScreenMemoryWindowManager.shared.show()
+                        hostBridge.openRecallWindow()
                     }
                     .buttonStyle(SettingsActionStyle(prominent: true))
                 }
@@ -120,13 +126,13 @@ struct LocalIntelligenceSettingsView: View {
                     SettingsDropdownPicker(
                         title: L10n.tr("本机范围"),
                         selection: $fileIndexScopeRaw,
-                        options: ScreenMemoryFileIndexScopeMode.allCases.map {
+                        options: hostBridge.fileIndexScopeOptions.map {
                             SettingsPickerOption($0.rawValue, L10n.tr($0.displayName))
                         },
                         width: 150
                     )
 
-                    if fileIndexScopeRaw == ScreenMemoryFileIndexScopeMode.custom.rawValue {
+                    if fileIndexScopeRaw == hostBridge.customFileIndexScopeRawValue {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text(L10n.tr("自定义目录"))
@@ -146,7 +152,7 @@ struct LocalIntelligenceSettingsView: View {
                                                 Text(dir.lastPathComponent).font(.system(size: 11))
                                                 Button {
                                                     customDirectories.removeAll { $0 == dir }
-                                                    ScreenMemoryFileIndexer.customDirectories = customDirectories
+                                                    hostBridge.setCustomDirectories(customDirectories)
                                                 } label: {
                                                     Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                                                 }
@@ -310,9 +316,9 @@ struct LocalIntelligenceSettingsView: View {
         }
         .onAppear {
             modelManager.refreshStatus()
-            customDirectories = ScreenMemoryFileIndexer.customDirectories
-            networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-            mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+            customDirectories = hostBridge.getCustomDirectories()
+            networkDirectories = hostBridge.getNetworkDirectories()
+            mountedNASVolumes = hostBridge.mountedNetworkVolumes()
             refreshNASOnlineStatus()
             loadCustomBlacklist()
             Task { await backendRouter.refreshLocalServiceStatus() }
@@ -587,40 +593,6 @@ struct LocalIntelligenceSettingsView: View {
         }
     }
 
-    private func modelStatusRow(_ desc: LocalMLXModelDescriptor) -> some View {
-        let state = modelManager.states[desc.kind] ?? .notInstalled
-        return HStack(spacing: 9) {
-            Circle()
-                .fill(state.isInstalled ? Color.green : SettingsPalette.accent.opacity(0.6))
-                .frame(width: 7, height: 7)
-            Text(desc.displayName)
-                .font(.system(size: 13, weight: .medium))
-            Spacer(minLength: 8)
-            switch state {
-            case .installed(let bytes):
-                Text(L10n.format("已就绪 · %@", formatBytes(bytes)))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.green)
-            case .downloading(let progress):
-                HStack(spacing: 6) {
-                    ProgressView(value: progress)
-                        .frame(width: 64)
-                    Text("\(Int((progress * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            case .failed:
-                Text(L10n.tr("下载失败"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.orange)
-            case .notInstalled:
-                Text(L10n.tr("未下载"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
     // MARK: - 辅助操作
 
     private func revealModelsDirectory() {
@@ -674,7 +646,7 @@ struct LocalIntelligenceSettingsView: View {
             initialDirectory: initial
         ) { urls in
             if let first = urls.first {
-                WebArchiveService.setArchiveDirectory(first)
+                hostBridge.setWebArchiveDirectory(first)
             }
         }
     }
@@ -685,103 +657,71 @@ struct LocalIntelligenceSettingsView: View {
             allowsMultipleSelection: true,
             initialDirectory: FileManager.default.homeDirectoryForCurrentUser
         ) { urls in
-            var dirs = ScreenMemoryFileIndexer.customDirectories
+            var dirs = hostBridge.getCustomDirectories()
             for url in urls where !dirs.contains(url) {
                 dirs.append(url)
             }
-            ScreenMemoryFileIndexer.customDirectories = dirs
+            hostBridge.setCustomDirectories(dirs)
             customDirectories = dirs
-            Task.detached(priority: .utility) {
-                _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-            }
+            hostBridge.triggerIncrementalScan(urls, 64)
         }
     }
 
     private func chooseNetworkDirectories() {
-        let initialNASDir = ScreenMemoryFileIndexer.mountedNetworkVolumes().first
+        let initialNASDir = hostBridge.mountedNetworkVolumes().first
             ?? URL(fileURLWithPath: "/Network", isDirectory: true)
         presentNativeDirectoryPanel(
             title: L10n.tr("选择 NAS / 网络目录"),
             allowsMultipleSelection: true,
             initialDirectory: initialNASDir
         ) { urls in
-            var dirs = ScreenMemoryFileIndexer.networkDirectories
+            var dirs = hostBridge.getNetworkDirectories()
             for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
                 dirs.append(url)
             }
-            ScreenMemoryFileIndexer.networkDirectories = dirs
-            networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-            mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+            hostBridge.setNetworkDirectories(dirs)
+            networkDirectories = hostBridge.getNetworkDirectories()
+            mountedNASVolumes = hostBridge.mountedNetworkVolumes()
             refreshNASOnlineStatus()
-            Task.detached(priority: .utility) {
-                _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-            }
+            hostBridge.triggerIncrementalScan(urls, 64)
         }
     }
 
     /// 后台探测 NAS 目录在线状态，避免在视图渲染路径上做网络路径 stat。
     private func refreshNASOnlineStatus() {
         let dirs = networkDirectories
+        let onlineProbe = hostBridge.isNetworkDirectoryOnline
         DispatchQueue.global(qos: .utility).async {
             var result: [String: Bool] = [:]
             for dir in dirs {
-                result[dir.standardizedFileURL.path] = ScreenMemoryFileIndexer.isNetworkDirectoryOnline(dir)
+                result[dir.standardizedFileURL.path] = onlineProbe(dir)
             }
-            DispatchQueue.main.async { self.nasOnlineByPath = result }
-        }
-    }
-
-    /// 手动输入路径：后台解析并添加，不依赖系统打开面板。
-    private func submitNetworkPathInput() {
-        let raw = networkPathInput
-        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !networkPathChecking else { return }
-        networkPathChecking = true
-        networkPathMessage = nil
-        DispatchQueue.global(qos: .userInitiated).async {
-            let resolution = ScreenMemoryFileIndexer.resolveNetworkPathInput(raw)
-            DispatchQueue.main.async {
-                self.networkPathChecking = false
-                switch resolution {
-                case .resolved(let url):
-                    self.addNetworkDirectory(url)
-                    self.networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                    self.refreshNASOnlineStatus()
-                    self.networkPathInput = ""
-                    self.showNetworkPathInput = false
-                case .notMounted:
-                    self.networkPathMessageIsError = true
-                    self.networkPathMessage = L10n.tr("该网络共享尚未挂载，请先在 Finder 中连接后再添加")
-                case .invalid:
-                    self.networkPathMessageIsError = true
-                    self.networkPathMessage = L10n.tr("路径不存在或不可读")
-                }
-            }
+            let finalResult = result
+            Task { @MainActor in self.nasOnlineByPath = finalResult }
         }
     }
 
     private func addNetworkDirectory(_ url: URL) {
-        var dirs = ScreenMemoryFileIndexer.networkDirectories
+        var dirs = hostBridge.getNetworkDirectories()
         if !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
             dirs.append(url)
-            ScreenMemoryFileIndexer.networkDirectories = dirs
-            networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+            hostBridge.setNetworkDirectories(dirs)
+            networkDirectories = hostBridge.getNetworkDirectories()
         }
         refreshNASOnlineStatus()
-        Task.detached(priority: .utility) {
-            _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: [url], limit: 64)
-        }
+        hostBridge.triggerIncrementalScan([url], 64)
     }
 
     private func removeNetworkDirectory(_ url: URL) {
-        var dirs = ScreenMemoryFileIndexer.networkDirectories
+        var dirs = hostBridge.getNetworkDirectories()
         dirs.removeAll { $0.standardizedFileURL.path == url.standardizedFileURL.path }
-        ScreenMemoryFileIndexer.networkDirectories = dirs
-        networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+        hostBridge.setNetworkDirectories(dirs)
+        networkDirectories = hostBridge.getNetworkDirectories()
         refreshNASOnlineStatus()
     }
 
     private func loadCustomBlacklist() {
-        customBlacklist = (UserDefaults.standard.stringArray(forKey: ScreenMemoryCaptureScheduler.blacklistDefaultsKey) ?? [])
+        customBlacklist = (UserDefaults.standard.stringArray(forKey: hostBridge.blacklistDefaultsKey) ?? [])
             .sorted()
     }
 
@@ -791,7 +731,7 @@ struct LocalIntelligenceSettingsView: View {
 
     private func removeBlacklistBundleID(_ bundleID: String) {
         customBlacklist.removeAll { $0 == bundleID }
-        UserDefaults.standard.set(customBlacklist, forKey: ScreenMemoryCaptureScheduler.blacklistDefaultsKey)
+        UserDefaults.standard.set(customBlacklist, forKey: hostBridge.blacklistDefaultsKey)
     }
 
     private func appDisplayName(for bundleID: String) -> String {
@@ -803,12 +743,17 @@ struct LocalIntelligenceSettingsView: View {
 }
 
 /// 首次开启回想或点击下载本地模型时的体积与用途确认弹窗（设置页与回想窗口共用）。
-struct LocalModelDownloadConfirmSheet: View {
+public struct LocalModelDownloadConfirmSheet: View {
     @ObservedObject private var modelManager = LocalModelManager.shared
-    let onSkip: () -> Void
-    let onConfirm: () -> Void
+    public let onSkip: () -> Void
+    public let onConfirm: () -> Void
 
-    var body: some View {
+    public init(onSkip: @escaping () -> Void, onConfirm: @escaping () -> Void) {
+        self.onSkip = onSkip
+        self.onConfirm = onConfirm
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.tr("下载本地 AI 模型？"))
                 .font(.system(size: 16, weight: .semibold))

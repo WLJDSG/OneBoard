@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import LaunchAtLogin
+import OneBoardCore
 
 
 final class ClipboardPanel: NSPanel {
@@ -385,33 +386,69 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     @MainActor @objc private func captureScreenshot() {
+        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) else { return }
         BasicInteractionHost.shared.capture()
     }
 
     @objc private func openTranslation() {
-        Task { @MainActor in TranslationPanelWindowManager.shared.show(sourceText: "") }
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            TranslationPanelWindowManager.shared.show(sourceText: "")
+        }
     }
 
-    @objc private func openNetworkCapture() { Task { @MainActor in CaptureWindowManager.shared.show() } }
-    @objc private func openTextTools() { Task { @MainActor in TextToolsWindowManager.shared.show() } }
-    @objc private func openLocalIP() { Task { @MainActor in TextToolsWindowManager.shared.show(tool: .ip) } }
+    @objc private func openNetworkCapture() {
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.networkCapture) else { return }
+            CaptureWindowManager.shared.show()
+        }
+    }
+    @objc private func openTextTools() {
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            TextToolsWindowManager.shared.show()
+        }
+    }
+    @objc private func openLocalIP() {
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            TextToolsWindowManager.shared.show(tool: .ip)
+        }
+    }
 
     @objc private func openClipboard() {
-        Task { @MainActor in showClipboardAsFloatingWindow() }
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.clipboard) else { return }
+            showClipboardAsFloatingWindow()
+        }
     }
 
     @objc private func openFileShelf() {
-        Task { @MainActor in FileStagingViewModel.shared.showFloatingShelf() }
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.fileStaging) else { return }
+            FileStagingViewModel.shared.showFloatingShelf()
+        }
     }
 
     @objc private func openFileProcessing() {
-        Task { @MainActor in FileProcessingWindowManager.shared.show() }
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.fileStaging) else { return }
+            FileProcessingWindowManager.shared.show()
+        }
     }
 
     @objc private func openCalendar() {
-        Task { @MainActor in CalendarPanelWindowManager.shared.show() }
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.calendar) || FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) else { return }
+            CalendarPanelWindowManager.shared.show()
+        }
     }
-    @objc private func openMacStatus() { Task { @MainActor in MacStatusWindowManager.shared.card.toggle() } }
+    @objc private func openMacStatus() {
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.systemStatus) else { return }
+            MacStatusWindowManager.shared.card.toggle()
+        }
+    }
 
     @MainActor func configureAuxiliaryStatusItems(calendar: NSStatusItem, macStatus: NSStatusItem) {
         calendarStatusItem = calendar
@@ -441,9 +478,11 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @MainActor func updateMacStatusItemVisibility() {
         guard let item = macStatusItem else { return }
+        let pluginEnabled = FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.systemStatus)
         let defaults = UserDefaults.standard
-        let visible = defaults.object(forKey: Constants.UserDefaultsKeys.macStatusShowInMenuBar) == nil
+        let prefVisible = defaults.object(forKey: Constants.UserDefaultsKeys.macStatusShowInMenuBar) == nil
             || defaults.bool(forKey: Constants.UserDefaultsKeys.macStatusShowInMenuBar)
+        let visible = pluginEnabled && prefVisible
         item.isVisible = visible
         if visible {
             updateMacStatusLabel()
@@ -455,9 +494,11 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @MainActor func updateCalendarStatusItemVisibility() {
         guard let item = calendarStatusItem else { return }
+        let pluginEnabled = FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.calendar)
         let defaults = UserDefaults.standard
-        let visible = defaults.object(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar) == nil
+        let prefVisible = defaults.object(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar) == nil
             || defaults.bool(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar)
+        let visible = pluginEnabled && prefVisible
         item.isVisible = visible
         if visible {
             if let button = item.button { CalendarPanelWindowManager.shared.attach(to: button) }

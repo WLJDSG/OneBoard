@@ -1,16 +1,17 @@
 import Foundation
+import OneBoardCore
 import MLX
 
 /// 屏幕时光机本地语义嵌入服务：bge-small-zh-v1.5（MLX，fp16，约 50MB 常驻）。
 /// 模型文件按需下载（huggingface.co，失败回退 hf-mirror.com 镜像），首次安装约 96MB；
 /// 加载懒触发，空闲 5 分钟自动卸载释放内存。所有文本仅在本地推理，不出机器。
-actor ScreenMemorySemanticEmbedder {
+public actor ScreenMemorySemanticEmbedder {
 
-    nonisolated static let shared = ScreenMemorySemanticEmbedder()
+    public nonisolated static let shared = ScreenMemorySemanticEmbedder()
 
     /// 向量表 modelTag：换模型时旧向量不清库，按 tag 区分。
-    nonisolated static var modelTag: String { LocalEmbeddingModelOption.current.modelTag }
-    nonisolated static var embeddingDim: Int { LocalEmbeddingModelOption.current.embeddingDim }
+    public nonisolated static var modelTag: String { LocalEmbeddingModelOption.current.modelTag }
+    public nonisolated static var embeddingDim: Int { LocalEmbeddingModelOption.current.embeddingDim }
 
     private enum LoadState {
         case idle
@@ -25,11 +26,11 @@ actor ScreenMemorySemanticEmbedder {
     private var downloadInFlight = false
 
     /// 统一存放在 ~/Library/Application Support/OneBoard/Models/<folderName>（独立于 .app 包，重装自动复用）。
-    nonisolated static var modelDirectoryURL: URL {
+    public nonisolated static var modelDirectoryURL: URL {
         LocalEmbeddingModelOption.current.directoryURL
     }
 
-    func reloadForActiveModelChange() {
+    public func reloadForActiveModelChange() {
         state = .idle
         downloadFailedThisSession = false
         uninstallTask?.cancel()
@@ -38,7 +39,7 @@ actor ScreenMemorySemanticEmbedder {
     }
 
     /// 主动卸载嵌入模型并回收 MLX Metal 缓存池（后台批次结束或系统内存吃紧时调用）。
-    func unload() {
+    public func unload() {
         state = .idle
         uninstallTask?.cancel()
         uninstallTask = nil
@@ -57,7 +58,7 @@ actor ScreenMemorySemanticEmbedder {
     }
 
     /// 将早期放在 ScreenMemory/model/bge-small-zh-v1.5 的模型无损迁移到 Models/ 目录，避免重复下载。
-    nonisolated static func migrateLegacyModelIfNeeded() {
+    public nonisolated static func migrateLegacyModelIfNeeded() {
         let fm = FileManager.default
         let target = modelDirectoryURL
         let legacy = legacyModelDirectoryURL
@@ -88,20 +89,20 @@ actor ScreenMemorySemanticEmbedder {
         return true
     }
 
-    nonisolated static var isModelPresent: Bool {
+    public nonisolated static var isModelPresent: Bool {
         migrateLegacyModelIfNeeded()
         return hasValidFiles(in: modelDirectoryURL)
     }
 
     /// 模型是否已就绪（文件在本地）。UI/调度器用它决定走不走模型通道。
-    nonisolated var isAvailable: Bool {
+    public nonisolated var isAvailable: Bool {
         Self.isModelPresent
     }
 
     // MARK: - 对外接口
 
     /// 查询单句嵌入。模型未安装返回 nil（调用方回退 hash bucket），不触发下载。
-    func embed(_ text: String) async -> [Float]? {
+    public func embed(_ text: String) async -> [Float]? {
         guard await ensureLoaded() else { return nil }
         guard case .ready(let model, let tokenizer) = state else { return nil }
         touch()
@@ -110,7 +111,7 @@ actor ScreenMemorySemanticEmbedder {
     }
 
     /// 检索查询专用的嵌入编码：对中文 BGE 模型自动拼接官方检索指令前缀，提升短问句对长段落的区分度。
-    func embedQuery(_ text: String) async -> [Float]? {
+    public func embedQuery(_ text: String) async -> [Float]? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let current = LocalEmbeddingModelOption.current
@@ -126,7 +127,7 @@ actor ScreenMemorySemanticEmbedder {
 
     /// 批量嵌入（写入路径与空闲回填用）。低电量模式跳过——OCR 队列同样策略。
     /// 按文本长度分桶并按微批次（8 条/片）推理，避免单次大矩阵 padding 引起数百 MB~GB 峰值。
-    func embedBatch(_ texts: [String]) async -> [[Float]?] {
+    public func embedBatch(_ texts: [String]) async -> [[Float]?] {
         guard !texts.isEmpty else { return [] }
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return texts.map { _ in nil } }
         guard await ensureLoaded() else { return texts.map { _ in nil } }
@@ -168,7 +169,7 @@ actor ScreenMemorySemanticEmbedder {
 
     /// 确保模型文件已下载（缺失则拉取）。供空闲调度器与深搜入口调用；
     /// 查询路径不调用它，避免用户输入被网络下载卡住。
-    func ensureModelInstalled() async -> Bool {
+    public func ensureModelInstalled() async -> Bool {
         if Self.isModelPresent { return true }
         guard !downloadFailedThisSession, !downloadInFlight else {
             return Self.isModelPresent
@@ -290,12 +291,12 @@ actor ScreenMemorySemanticEmbedder {
 }
 
 /// [Float] 向量 <-> Data 的编解码（little-endian float32），供向量表存储。
-enum ScreenMemoryVectorCodec {
-    static func encode(_ vector: [Float]) -> Data {
+public enum ScreenMemoryVectorCodec {
+    public static func encode(_ vector: [Float]) -> Data {
         vector.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
-    static func decode(_ data: Data) -> [Float]? {
+    public static func decode(_ data: Data) -> [Float]? {
         guard data.count == (data.count / MemoryLayout<Float>.size) * MemoryLayout<Float>.size, !data.isEmpty else { return nil }
         return data.withUnsafeBytes { raw in
             Array(raw.bindMemory(to: Float.self))
@@ -303,7 +304,7 @@ enum ScreenMemoryVectorCodec {
     }
 
     /// 余弦相似度；长度不一致或任一为零向量返回 0。
-    static func cosine(_ a: [Float], _ b: [Float]) -> Float {
+    public static func cosine(_ a: [Float], _ b: [Float]) -> Float {
         guard a.count == b.count, !a.isEmpty else { return 0 }
         var dot: Float = 0
         var normA: Float = 0

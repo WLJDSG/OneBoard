@@ -20,7 +20,7 @@
 
 ## 编译与运行关系
 
-`App_minimal` 编译为 OneBoard 可执行程序；`Core/Localization`、`Core/Extensions` 与 `Core/Utilities` 编译为底层基础库 `OneBoardCore`；`Core/Database` 与 `Core/Theme` 分别编译为 `OneBoardPersistence` 与 `OneBoardDesignSystem`；`Modules/TextTools`、`Modules/NetworkCapture` 与 `Modules/LocalIntelligence` 核心推理引擎分别编译为独立业务库 `OneBoardTextTools`、`OneBoardNetworkCapture` 与 `OneBoardLocalIntelligence`；`App`、`Shared` 与其余功能模块编译为 `OneBoardKit`，密码 C 接口单独编译为 `CryptoBridge`。
+`App_minimal` 编译为 OneBoard 可执行程序；`Core/Localization`、`Core/Extensions`、`Core/Utilities` 与 `Core/Plugins` 编译为底层基础库 `OneBoardCore`；`Core/Database` 与 `Core/Theme` 分别编译为 `OneBoardPersistence` 与 `OneBoardDesignSystem`；`Modules/TextTools`、`Modules/NetworkCapture`、`Modules/LocalIntelligence`（含设置视图与本地嵌入引擎）、`Modules/AppUninstaller` 与 `Modules/MouseScrolling` 分别编译为独立业务库 `OneBoardTextTools`、`OneBoardNetworkCapture`、`OneBoardLocalIntelligence`、`OneBoardAppUninstaller`、`OneBoardMouseScrolling`；`App`、`Shared` 与其余功能模块编译为 `OneBoardKit`，密码 C 接口单独编译为 `CryptoBridge`。独立业务库通过 `Core/OneBoardCoreExports.swift` 再导出给 `OneBoardKit`，跨库依赖一律经由 `OneBoardModuleHooks` 注入的闭包或 `OneBoardCore` 中的通知/事件契约，不反向引用 `OneBoardKit`。
 
 以下实现直接归属对应功能，保留各自构建方式：
 

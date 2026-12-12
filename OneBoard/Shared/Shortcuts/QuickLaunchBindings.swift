@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 import KeyboardShortcuts
+import OneBoardCore
 
 struct QuickLaunchBinding: Codable {
     var kind = "app"
@@ -201,6 +202,34 @@ enum QuickLaunchBindings {
         ("效率与系统", efficiencyAndSystemIDs),
         ("AI 文本与开发", aiAndDevIDs),
     ]
+
+    /// 内置工具 ID 到微内核插件 ID 的统一映射：用于快捷键、启动器与菜单栏一致过滤已停用模块。
+    static func pluginID(forTool target: String) -> String? {
+        switch target {
+        case "clipboard": return OneBoardPluginID.clipboard
+        case "screenshot", "screenshotHistory": return OneBoardPluginID.screenshot
+        case "screenRecording": return OneBoardPluginID.screenRecording
+        case "screenMemory", "knowledgeBase", "fileIndex", "webArchive": return OneBoardPluginID.localIntelligence
+        case "translate", "textTools", "polish", "summarize", "explainError",
+             "openPolish", "openSummarize", "openExplainError",
+             "localIP", "json", "jwt", "timestamp", "crypto", "diff",
+             "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean":
+            return OneBoardPluginID.textTools
+        case "gateway": return OneBoardPluginID.gateway
+        case "networkCapture": return OneBoardPluginID.networkCapture
+        case "fileProcessing": return OneBoardPluginID.fileStaging
+        case "todo", "addTodo": return OneBoardPluginID.todo
+        case "calendar": return OneBoardPluginID.calendar
+        case "status": return OneBoardPluginID.systemStatus
+        case "commandPalette", "launchpad": return OneBoardPluginID.launcher
+        default: return nil
+        }
+    }
+
+    static func isToolEnabled(_ target: String) -> Bool {
+        guard let pluginID = pluginID(forTool: target) else { return true }
+        return FeaturePluginRegistry.shared.isEnabled(pluginID)
+    }
 
     static func pinyinInitials(for text: String) -> String {
         let camelSpaced = text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
@@ -515,14 +544,24 @@ enum QuickLaunchBindings {
     static func register(forceScreenshotSync: Bool = false) {
         let preset = QuickLaunchModifierPreset.current()
         defer {
-            let screenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
-            if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(screenshotKeys.map(name)) }
-            else { KeyboardShortcuts.enable(screenshotKeys.map(name)) }
-            BasicInteractionHost.shared.configureScreenshotKeys(
-                screenshotKeys,
-                modifiers: preset.carbonModifiers,
-                force: forceScreenshotSync
-            )
+            let screenshotEnabled = isToolEnabled("screenshot")
+            let rawScreenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
+            if screenshotEnabled {
+                if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(rawScreenshotKeys.map(name)) }
+                else { KeyboardShortcuts.enable(rawScreenshotKeys.map(name)) }
+                BasicInteractionHost.shared.configureScreenshotKeys(
+                    rawScreenshotKeys,
+                    modifiers: preset.carbonModifiers,
+                    force: forceScreenshotSync
+                )
+            } else {
+                KeyboardShortcuts.disable(rawScreenshotKeys.map(name))
+                BasicInteractionHost.shared.configureScreenshotKeys(
+                    [],
+                    modifiers: preset.carbonModifiers,
+                    force: true
+                )
+            }
         }
         OptionHoldBindingsPanel.shared.start()
         migrate()
@@ -537,9 +576,11 @@ enum QuickLaunchBindings {
         let replaceSpotlight = LauncherDefaultsKeys.isFeatureEnabled(LauncherDefaultsKeys.commandPaletteEnabled)
             && UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight)
         for (index, key) in allKeyIDs.enumerated() {
-            let shouldSkipSpace = (key == "Space" && replaceSpotlight && bindings[key]?.target == "commandPalette")
+            let binding = bindings[key]
+            let isDisabledTool = binding?.kind == "tool" && !isToolEnabled(binding?.target ?? "")
+            let shouldSkipSpace = (key == "Space" && replaceSpotlight && binding?.target == "commandPalette")
             KeyboardShortcuts.setShortcut(
-                (bindings[key] == nil || shouldSkipSpace) ? nil : .init(keys[index], modifiers: preset.modifierFlags),
+                (binding == nil || isDisabledTool || shouldSkipSpace) ? nil : .init(keys[index], modifiers: preset.modifierFlags),
                 for: name(key)
             )
         }
@@ -573,6 +614,7 @@ enum QuickLaunchBindings {
             url.queryItems = [URLQueryItem(name: "name", value: binding.target)]
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
+            guard isToolEnabled(binding.target) else { return }
             let preservesCurrentOneBoardWindows = binding.target == "screenRecording"
                 || binding.target == "screenshot"
                 || binding.target == "webArchive"

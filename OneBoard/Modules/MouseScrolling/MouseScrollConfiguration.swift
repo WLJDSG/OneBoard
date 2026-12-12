@@ -1,15 +1,24 @@
 import Foundation
 
-struct MouseScrollConfiguration: Codable, Equatable {
-    static let storageKey = "mouseScrollConfiguration"
-    var enabled = false
-    var smooth = true
-    var reverse = false
-    var minimumStep = 25.0
-    var speed = 1.0
-    var duration = 0.35
+public struct MouseScrollConfiguration: Codable, Equatable, Sendable {
+    public static let storageKey = "mouseScrollConfiguration"
+    public var enabled = false
+    public var smooth = true
+    public var reverse = false
+    public var minimumStep = 25.0
+    public var speed = 1.0
+    public var duration = 0.35
 
-    var validated: Self {
+    public init(enabled: Bool = false, smooth: Bool = true, reverse: Bool = false, minimumStep: Double = 25.0, speed: Double = 1.0, duration: Double = 0.35) {
+        self.enabled = enabled
+        self.smooth = smooth
+        self.reverse = reverse
+        self.minimumStep = minimumStep
+        self.speed = speed
+        self.duration = duration
+    }
+
+    public var validated: Self {
         var value = self
         value.minimumStep = minimumStep.isFinite ? min(100, max(1, minimumStep)) : 25
         value.speed = speed.isFinite ? min(5, max(0.1, speed)) : 1
@@ -17,13 +26,13 @@ struct MouseScrollConfiguration: Codable, Equatable {
         return value
     }
 
-    static func load(from defaults: UserDefaults = .standard) -> Self {
+    public static func load(from defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: storageKey),
               let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return value.validated
     }
 
-    func save(to defaults: UserDefaults = .standard) {
+    public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(validated) { defaults.set(data, forKey: Self.storageKey) }
     }
 

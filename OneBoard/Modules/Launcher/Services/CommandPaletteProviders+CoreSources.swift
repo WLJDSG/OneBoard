@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OneBoardCore
 
 extension CommandPaletteProviders {
     // MARK: - Providers
@@ -96,7 +97,7 @@ extension CommandPaletteProviders {
         openLaunchpad: @escaping @MainActor () -> Void
     ) -> [CommandPaletteItem] {
         var results: [CommandPaletteItem] = []
-        for tool in cachedToolItems {
+        for tool in cachedToolItems where QuickLaunchBindings.isToolEnabled(tool.id) {
             let rawScore = FuzzyPinyinMatcher.matchScore(query: query, against: [tool.titleEntry, tool.idEntry])
             guard rawScore > 0 else { continue }
             let itemID = "action:\(tool.id)"
@@ -364,8 +365,10 @@ extension CommandPaletteProviders {
         query: String,
         dismissPalette: @escaping @MainActor () -> Void
     ) -> [CommandPaletteItem] {
-        [
-            CommandPaletteItem(
+        let plugins = FeaturePluginRegistry.shared
+        var results: [CommandPaletteItem] = []
+        if plugins.isEnabled(OneBoardPluginID.textTools) {
+            results.append(CommandPaletteItem(
                 id: "fallback.translate",
                 kind: .fallback,
                 title: L10n.format("翻译「%@」", query),
@@ -378,8 +381,8 @@ extension CommandPaletteProviders {
                     dismissPalette()
                     TranslationPanelWindowManager.shared.show(sourceText: query)
                 }
-            ),
-            CommandPaletteItem(
+            ))
+            results.append(CommandPaletteItem(
                 id: "fallback.ai",
                 kind: .fallback,
                 title: L10n.format("用 AI 润色 / 问答「%@」", query),
@@ -392,8 +395,10 @@ extension CommandPaletteProviders {
                     dismissPalette()
                     TextToolsWindowManager.shared.show(tool: .polish, text: query, autoRun: true)
                 }
-            ),
-            CommandPaletteItem(
+            ))
+        }
+        if plugins.isEnabled(OneBoardPluginID.todo) {
+            results.append(CommandPaletteItem(
                 id: "fallback.todo",
                 kind: .fallback,
                 title: L10n.format("添加到待办「%@」", query),
@@ -406,22 +411,23 @@ extension CommandPaletteProviders {
                     TodoListViewModel.shared.addTodo(text: query, showsFeedback: true)
                     dismissPalette()
                 }
-            ),
-            CommandPaletteItem(
-                id: "fallback.web",
-                kind: .fallback,
-                title: L10n.format("使用默认浏览器搜索「%@」", query),
-                subtitle: L10n.tr("调用系统默认搜索引擎"),
-                badge: L10n.tr("网页搜索"),
-                icon: .symbol(name: "safari.fill", colorHex: 0x2563EB),
-                score: 10,
-                fileURL: nil,
-                execute: {
-                    dismissPalette()
-                    Self.performSystemWebSearch(query)
-                }
-            ),
-        ]
+            ))
+        }
+        results.append(CommandPaletteItem(
+            id: "fallback.web",
+            kind: .fallback,
+            title: L10n.format("使用默认浏览器搜索「%@」", query),
+            subtitle: L10n.tr("调用系统默认搜索引擎"),
+            badge: L10n.tr("网页搜索"),
+            icon: .symbol(name: "safari.fill", colorHex: 0x2563EB),
+            score: 10,
+            fileURL: nil,
+            execute: {
+                dismissPalette()
+                Self.performSystemWebSearch(query)
+            }
+        ))
+        return results
     }
 
     private static func performSystemWebSearch(_ query: String) {
