@@ -65,71 +65,47 @@ struct GatewaySettingsView: View {
             viewModel.displayService.isEmpty ? nil : viewModel.displayService,
             viewModel.snapshot.interfaceName
         ].compactMap { $0 }.joined(separator: " · ")
+        let gatewayText = viewModel.displayGateway.isEmpty ? L10n.tr("未检测到") : viewModel.displayGateway
+        let dnsText = viewModel.snapshot.dnsServers.isEmpty ? L10n.tr("未设置") : viewModel.snapshot.dnsServers.joined(separator: ", ")
 
         return SettingsCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(hasNetwork ? SettingsPalette.teal : Color.secondary.opacity(0.4))
-                        .frame(width: 7, height: 7)
-                    Text(L10n.tr("当前网络"))
-                        .font(.system(size: 14, weight: .semibold))
-                    if !servicePill.isEmpty {
-                        Text(servicePill)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(Color.primary.opacity(0.05), in: Capsule())
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(hasNetwork ? SettingsPalette.teal : Color.secondary.opacity(0.4))
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(viewModel.activeProfile?.title ?? L10n.tr("当前网络"))
+                            .font(.system(size: 14, weight: .semibold))
+                        if !servicePill.isEmpty {
+                            Text(servicePill)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.05), in: Capsule())
+                        }
                     }
-                    Spacer()
-                    Button {
-                        viewModel.refresh()
-                    } label: {
-                        Label(viewModel.isRefreshing ? L10n.tr("刷新中…") : L10n.tr("刷新状态"), systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(viewModel.isRefreshing)
+                    Text("\(L10n.tr("网关")) \(gatewayText)  ·  DNS \(dnsText)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
 
-                HStack(spacing: 0) {
-                    networkMetric(
-                        title: L10n.tr("当前网关"),
-                        value: viewModel.displayGateway.isEmpty ? L10n.tr("未检测到") : viewModel.displayGateway
-                    )
-                    Divider().padding(.vertical, 8)
-                    networkMetric(
-                        title: L10n.tr("网络服务"),
-                        value: viewModel.displayService.isEmpty ? L10n.tr("未检测到") : viewModel.displayService
-                    )
-                    Divider().padding(.vertical, 8)
-                    networkMetric(
-                        title: "DNS",
-                        value: viewModel.snapshot.dnsServers.isEmpty ? L10n.tr("未设置") : viewModel.snapshot.dnsServers.joined(separator: ", ")
-                    )
+                Spacer(minLength: 8)
+
+                Button {
+                    viewModel.refresh()
+                } label: {
+                    Label(viewModel.isRefreshing ? L10n.tr("刷新中…") : L10n.tr("刷新"), systemImage: "arrow.clockwise")
                 }
-                .frame(minHeight: 54)
-                .background(SettingsPalette.accent.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(SettingsActionStyle())
+                .disabled(viewModel.isRefreshing)
             }
-            .padding(16)
+            .padding(14)
         }
-    }
-
-    private func networkMetric(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(value)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     private var profilesCard: some View {
@@ -260,25 +236,12 @@ private struct GatewayProfileRowCard: View {
                         .padding(.vertical, 2)
                         .background(SettingsPalette.teal.opacity(0.1), in: Capsule())
                     }
-                    Text(L10n.tr(profile.mode.displayName))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.05), in: Capsule())
                 }
 
                 Text(summary)
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-
-                if !profile.description.isEmpty {
-                    Text(profile.description)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
             }
 
             Spacer(minLength: 8)

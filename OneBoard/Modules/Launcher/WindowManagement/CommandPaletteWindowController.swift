@@ -248,10 +248,31 @@ final class CommandPaletteWindowController {
             case 126: // Up arrow
                 self.viewModel.moveSelection(-1)
                 return nil
+            case 1: // S
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags == [.command, .shift], self.viewModel.selectedItem?.kind == .browserTab {
+                    self.viewModel.archiveSelectedBrowserTab()
+                    return nil
+                }
+                return event
             case 8: // C
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if flags == [.command, .shift], self.viewModel.selectedItem?.kind == .file {
                     self.viewModel.copySelectedFilePath()
+                    return nil
+                }
+                if flags == [.command], self.viewModel.selectedItem?.kind == .browserTab {
+                    let selectedLength = (self.panel?.firstResponder as? NSTextView)?.selectedRange().length ?? 0
+                    if selectedLength == 0 {
+                        self.viewModel.copySelectedItemSecondaryURL()
+                        return nil
+                    }
+                }
+                return event
+            case 13: // W
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags == [.command], self.viewModel.selectedItem?.kind == .browserTab {
+                    self.viewModel.closeSelectedBrowserTab()
                     return nil
                 }
                 return event

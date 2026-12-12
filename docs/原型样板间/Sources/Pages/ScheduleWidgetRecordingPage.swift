@@ -158,47 +158,76 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                     .frame(width: 420)
 
                     SettingsCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("录屏首尾轻剪辑、GIF 导出与按键回显")
-                                    .font(.system(size: 13.5, weight: .semibold))
+                        let hasCustomTrim = state.trimStart > 0.05 || state.trimEnd < 8.35
+                        VStack(alignment: .leading, spacing: 10) {
+                            // 顶部紧凑操作栏：未选区间显示「保存到桌面」，拖动选区后智能切换为「保存裁剪片段」
+                            HStack(spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Circle().fill(Color.red).frame(width: 7, height: 7)
+                                    Text("录屏预览 · 08.4s")
+                                        .font(.system(size: 13, weight: .semibold))
+                                }
                                 Spacer()
-                                Text("原生 ImageIO")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.blue)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.blue.opacity(0.12), in: Capsule())
+                                Button("导出 GIF") {}
+                                    .buttonStyle(SettingsActionStyle())
+                                if hasCustomTrim {
+                                    Button("重置选区") {
+                                        state.trimStart = 0
+                                        state.trimEnd = 8.4
+                                    }
+                                    .buttonStyle(SettingsActionStyle())
+                                }
+                                Button(hasCustomTrim ? "保存裁剪片段" : "保存到桌面") {}
+                                    .buttonStyle(SettingsActionStyle(prominent: true))
+                                Button("复制") {}
+                                    .buttonStyle(SettingsActionStyle())
+                                Button {
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11.5))
+                                }
+                                .buttonStyle(SettingsActionStyle())
                             }
 
+                            // 影院深色视频舞台
                             ZStack(alignment: .bottom) {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color(white: 0.11))
-                                    .frame(height: 144)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(white: 0.08), Color(white: 0.13)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .frame(height: 152)
                                     .overlay(
-                                        VStack(spacing: 5) {
-                                            Text("录屏预览画面（总长 08.4s · H.264 MP4）")
-                                                .font(.system(size: 12, weight: .medium))
-                                                .foregroundStyle(.white.opacity(0.88))
-                                            Text("复用 SecureInputMonitor：安全输入锁定时自动隐藏按键胶囊")
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                                    )
+                                    .overlay(
+                                        VStack(spacing: 6) {
+                                            Image(systemName: "play.circle.fill")
+                                                .font(.system(size: 32))
+                                                .foregroundStyle(.white.opacity(0.86))
+                                            Text("H.264 MP4 · 支持拖动窗口空白处移动")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(.white.opacity(0.55))
                                         }
                                     )
                                 if state.showKeystrokeOverlay {
                                     Text("\(state.modifierPreset.rawValue) A")
-                                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
                                         .foregroundStyle(.white)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 6)
-                                        .background(Color.black.opacity(0.76), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.25)))
-                                        .padding(.bottom, 12)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(.ultraThinMaterial, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22)))
+                                        .padding(.bottom, 10)
                                 }
                             }
 
-                            // 与 VideoTrimTrackView 一致的胶片时间轴：拖手柄选区间，时间轴半透明遮罩出未选片段
-                            VStack(spacing: 6) {
+                            // 紧凑胶片时间轴
+                            VStack(spacing: 8) {
                                 GeometryReader { geo in
                                     let width = max(1, geo.size.width)
                                     let duration = 8.4
@@ -210,23 +239,23 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                                             ForEach(0..<12, id: \.self) { index in
                                                 Rectangle()
                                                     .fill(LinearGradient(
-                                                        colors: [Color(red: 0.20, green: 0.34, blue: 0.52), Color(red: 0.52, green: 0.36, blue: 0.24)],
+                                                        colors: [Color(red: 0.18, green: 0.30, blue: 0.46), Color(red: 0.44, green: 0.32, blue: 0.24)],
                                                         startPoint: index % 2 == 0 ? .topLeading : .bottomLeading,
                                                         endPoint: index % 2 == 0 ? .bottomTrailing : .topTrailing
                                                     ))
-                                                    .frame(width: width / 12, height: 62)
+                                                    .frame(width: width / 12, height: 50)
                                             }
                                         }
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                                        Rectangle().fill(Color.black.opacity(0.55)).frame(width: startX)
-                                        Rectangle().fill(Color.black.opacity(0.55))
+                                        Rectangle().fill(Color.black.opacity(0.58)).frame(width: startX)
+                                        Rectangle().fill(Color.black.opacity(0.58))
                                             .frame(width: max(0, width - endX))
                                             .offset(x: endX)
 
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
                                             .strokeBorder(SettingsPalette.accent, lineWidth: 2)
-                                            .frame(width: selectionWidth, height: 62)
+                                            .frame(width: selectionWidth, height: 50)
                                             .offset(x: startX)
                                             .allowsHitTesting(false)
 
@@ -252,60 +281,52 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                                             )
                                     }
                                 }
-                                .frame(height: 62)
+                                .frame(height: 50)
 
-                                HStack(spacing: 8) {
-                                    Text("起点").font(.system(size: 10.5)).foregroundStyle(.secondary)
-                                    Text(String(format: "0:%04.1f", state.trimStart))
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    Spacer()
-                                    Text(String(format: "选中 0:%04.1f", state.trimEnd - state.trimStart))
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Text("终点").font(.system(size: 10.5)).foregroundStyle(.secondary)
-                                    Text(String(format: "0:%04.1f", state.trimEnd))
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                }
-                            }
-                            .padding(10)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                            HStack(spacing: 8) {
-                                Text("拖动两侧手柄选择区间，画面会实时预览")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("无损裁剪") {}
-                                    .buttonStyle(SettingsActionStyle(prominent: true))
-                            }
-
-                            VStack(spacing: 10) {
+                                // 单行播放与选区控制条（无右下角冗余按钮）
                                 HStack(spacing: 10) {
-                                    Text("GIF 参数").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-                                    SettingsSegmentedPicker(
-                                        selection: $state.gifFPS,
-                                        options: [10, 15, 24].map { SettingsPickerOption($0, "\($0) fps") },
-                                        compact: true
-                                    )
-                                    SettingsSegmentedPicker(
-                                        selection: $state.gifWidth,
-                                        options: ["原尺寸", "720px", "480px"].map { SettingsPickerOption($0, $0) },
-                                        compact: true
-                                    )
-                                    Text("按上方区间导出")
-                                        .font(.system(size: 10.5))
+                                    Button {} label: {
+                                        Image(systemName: "pause.fill")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .frame(width: 24, height: 22)
+                                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Text(String(format: "0:%04.1f / 0:%04.1f", state.trimStart, state.trimEnd))
+                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
                                         .foregroundStyle(.secondary)
+
+                                    Text(String(format: "选区 %.1fs", state.trimEnd - state.trimStart))
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(hasCustomTrim ? SettingsPalette.accent : .secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background((hasCustomTrim ? SettingsPalette.accent : Color.secondary).opacity(0.12), in: Capsule())
+
                                     Spacer()
-                                }
-                                HStack(spacing: 8) {
+
                                     Toggle("按键回显", isOn: $state.showKeystrokeOverlay)
                                         .toggleStyle(.switch)
                                         .controlSize(.small)
-                                    Spacer()
-                                    Button("导出 GIF") {}
-                                        .buttonStyle(SettingsActionStyle(prominent: true))
                                 }
+                            }
+                            .padding(10)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            HStack(spacing: 8) {
+                                Text("GIF 参数").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                                SettingsSegmentedPicker(
+                                    selection: $state.gifFPS,
+                                    options: [10, 15, 24].map { SettingsPickerOption($0, "\($0) fps") },
+                                    compact: true
+                                )
+                                SettingsSegmentedPicker(
+                                    selection: $state.gifWidth,
+                                    options: ["原尺寸", "720px", "480px"].map { SettingsPickerOption($0, $0) },
+                                    compact: true
+                                )
+                                Spacer()
                             }
                         }
                         .padding(16)

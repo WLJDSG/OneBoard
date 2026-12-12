@@ -82,10 +82,19 @@ extension ScreenMemoryExplorerView {
                 }
                 .buttonStyle(SettingsActionStyle(prominent: true))
                 if isLocalFile, let path = hit.frame.urlOrPath {
-                    Button(L10n.tr("打开原文件")) {
+                    let isArchived = hit.frame.sourceType == 1 && WebArchiveService.isArchivedFilePath(path)
+                    Button(isArchived ? L10n.tr("查看离线版") : L10n.tr("打开原文件")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
                     }
                     .buttonStyle(SettingsActionStyle())
+                    if isArchived,
+                       let fm = WebArchiveService.parseFrontmatter(from: ocrText),
+                       let originalURL = URL(string: fm.url) {
+                        Button(L10n.tr("打开原网页")) {
+                            NSWorkspace.shared.open(originalURL)
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
                 } else if isWebURL, let raw = hit.frame.urlOrPath, let url = URL(string: raw) {
                     Button(L10n.tr("打开网页")) {
                         NSWorkspace.shared.open(url)

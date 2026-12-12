@@ -235,6 +235,8 @@ enum ScreenMemoryEntityExtractor {
             "grok", "poe", "kimi", "doubao", "豆包", "google", "github", "finder", "safari", "chrome",
             "文件传输助手", "订阅号", "服务号", "公众号", "聊天", "群聊", "朋友圈", "通讯录",
             "搜索", "设置", "主页", "工作台", "新建标签页", "无标题", "untitled",
+            "代理", "网关", "本地知识库", "个人知识库", "回想", "剪贴板", "快捷搜索", "启动台",
+            "终端", "terminal", "xcode", "vscode",
         ]
         return nonPersons.contains(lower)
     }

@@ -149,4 +149,45 @@ final class FileDropTargetTests: XCTestCase {
         XCTAssertGreaterThan(NotchShelfAnimationLayout.showDuration, 0)
         XCTAssertGreaterThan(NotchShelfAnimationLayout.hideDuration, 0)
     }
+
+    @MainActor
+    func testFileDragSourceDelaysWindowOrderingAndSupportsCopyAndGeneric() throws {
+        let source = FileDragSource.Source()
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+        XCTAssertTrue(source.shouldDelayWindowOrdering(for: event))
+        XCTAssertEqual(source.draggingSession(NSDraggingSession(), sourceOperationMaskFor: .outsideApplication), [.copy, .generic])
+    }
+
+    @MainActor
+    func testFirstMouseClickTargetAndStaleLocalFilePruning() throws {
+        let receiver = FirstMouseClickTarget.Receiver()
+        XCTAssertTrue(receiver.acceptsFirstMouse(for: nil))
+
+        let host = FileShelfHostingView(rootView: Text("×").frame(width: 24, height: 24).overlay(FirstMouseClickTarget {}))
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 24, height: 24),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(host.hitTest(CGPoint(x: 12, y: 12)) is FirstMouseClickTarget.Receiver)
+
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("valid-\(UUID().uuidString).txt")
+        try Data("ok".utf8).write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        XCTAssertFalse(FileStagingViewModel.isStaleLocalStagedFile(path: tempFile.path))
+        XCTAssertTrue(FileStagingViewModel.isStaleLocalStagedFile(path: "/tmp/non-existent-\(UUID().uuidString).yaml"))
+        XCTAssertFalse(FileStagingViewModel.isStaleLocalStagedFile(path: "/Volumes/UnmountedOfflineDisk-\(UUID().uuidString)/doc.pdf"))
+    }
 }

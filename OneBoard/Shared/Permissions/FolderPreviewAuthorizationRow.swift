@@ -11,7 +11,7 @@ struct FolderPreviewAuthorizationRow: View {
             title: capability.title,
             icon: capability.icon,
             iconColor: .teal,
-            detail: capability.detail,
+            detail: "",
             status: enabled ? "已启用" : "未启用",
             connected: enabled
         ) {

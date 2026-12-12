@@ -10,6 +10,7 @@ struct LauncherSettingsView: View {
     @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
     @AppStorage(LauncherDefaultsKeys.fileSearchEnabled) private var fileSearchEnabled = true
     @AppStorage(LauncherDefaultsKeys.fileSearchScopeMode) private var fileSearchScopeModeRaw = FileSearchScopeMode.home.rawValue
+    @AppStorage(LauncherDefaultsKeys.browserTabSearchEnabled) private var browserTabSearchEnabled = true
 
     @StateObject private var launchpadVM = LaunchpadViewModel.shared
     @StateObject private var pinchMonitor = TrackpadPinchMonitor.shared
@@ -109,6 +110,20 @@ struct LauncherSettingsView: View {
                                 }
                                 .padding(.top, 2)
                             }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(L10n.tr("搜索浏览器标签页"))
+                                Text(L10n.tr("支持 Chrome、Safari、Arc、Edge，输入 tab / t 前缀可只搜标签页"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $browserTabSearchEnabled)
+                                .labelsHidden()
                         }
                     }
                 }

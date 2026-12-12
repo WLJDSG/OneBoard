@@ -84,13 +84,12 @@ struct FileStagingView: View {
     }
 
     private func fileTile(_ file: StagedFile) -> some View {
-        ZStack(alignment: .topTrailing) {
+        let dragURL: URL = file.fileURL.hasPrefix("file://")
+            ? (URL(string: file.fileURL) ?? URL(fileURLWithPath: file.fileURL))
+            : URL(fileURLWithPath: file.fileURL)
+        return ZStack(alignment: .topTrailing) {
             VStack(spacing: 6) {
                 thumbnail(for: file)
-                    .onDrag {
-                        let url = URL(fileURLWithPath: file.fileURL)
-                        return NSItemProvider(contentsOf: url) ?? NSItemProvider(object: file.fileName as NSString)
-                    }
 
                 Text(file.fileName)
                     .font(.system(size: 11))
@@ -103,6 +102,11 @@ struct FileStagingView: View {
             .background(
                 RoundedRectangle(cornerRadius: OneBoardRadius.md)
                     .fill(FeaturePalette.accent.opacity(0.04))
+            )
+            .overlay(
+                FileDragSource(url: dragURL) { dragging in
+                    viewModel.isDraggingOut = dragging
+                }
             )
 
             Button {

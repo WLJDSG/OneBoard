@@ -17,3 +17,32 @@
 [UI 组件库与图标库参考](UI图标与组件库.md)汇总可复用的组件、动效与图标资源；[截图开源参考](截图开源参考.md)和[鼠标滚动开源参考](鼠标滚动开源参考.md)是选型资料，均不替代当前实现与验收结果。
 
 构建、签名及源码分发见[打包与修复流程](../打包与修复流程/README.md)。不要在技术规范中按日期堆叠修复经过。
+
+## 微内核与插件化演进目标（规划基线）
+
+为控制单体应用体积、常驻内存与设置膨胀并开放用户自主扩展，OneBoard 规划向**极简宿主内核 + 双轨插件运行时 + 零运维插件市场**演进。完整设计见[下一代智能与效率能力演进方案（模块五）](../方案设计/下一代智能与效率能力演进方案.md)，交互原型已沉淀在[原型样板间](../原型样板间/README.md)（`--surface settings --tab plugins`，含已安装 / 插件市场 / 开发者三子页）。
+
+### 现有代码底座
+
+- [FeaturePlugin.swift](../../OneBoard/Core/Utilities/FeaturePlugin.swift)：已定义 `OneBoardDomainEvent`、`DomainEventBus`、`OneBoardFeaturePlugin` 与 `FeaturePluginRegistry`；
+- [OneBoardPluginsBootstrap.swift](../../OneBoard/App/OneBoardPluginsBootstrap.swift) 与 [OneBoardModuleHooksBootstrap.swift](../../OneBoard/App/OneBoardModuleHooksBootstrap.swift)：现有微内核装配与跨模块钩子入口。
+
+### 本体与插件边界
+
+| 归属层级 | 包含模块 | 运行形态与约束 |
+| --- | --- | --- |
+| **本体自带（不可卸载）** | `App` 宿主外壳、`OneBoardCore`、`OneBoardPersistence`、`OneBoardDesignSystem`、`Launcher`（命令面板骨架）、通用/快捷键/权限/数据设置、插件管理与插件市场、`Updates`、`CloudSync`（核心同步底座） | 宿主内核，不静态捆绑重型业务依赖 |
+| **默认预装（可停用/卸载）** | `Clipboard`（剪贴板） | 首次安装默认启用，同时作为领域事件源供插件订阅 |
+| **官方重型插件（优先物理剥离）** | `LocalIntelligence` + `ScreenMemory`、`NetworkCapture`、`Screenshot`、`ScreenRecording` | **轨道 2 原生进程**：主包移除 `mlx-swift` 与抓包运行时，崩溃隔离，卸载即删目录 |
+| **官方日常与系统插件** | `TextTools`、`Todo`、`Calendar`、`FileStaging`、`MouseScrolling`、`SystemStatus`、`Gateway`、`AppUninstaller` | 纯工具优先**轨道 1 JS 轻量**，涉及系统级监听/捕获的走**轨道 2 原生进程** |
+| **AI 客户端与账号插件** | `AIModels`、`CodexAccounts`、`DeepSeekAccounts`、`GeminiAccounts`、`WorkBuddyAccounts` | 宿主保留统一 AI 路由抽象（`AIProviderRegistry`），各厂商适配器以插件形态按需安装 |
+| **系统扩展（轻量空壳）** | `OneBoardWidgets.appex`、`FinderSync`、`FolderPreviewExtension` | 受 macOS 机制限制随 `.app` 打包，读取 App Group 共享 `installed_plugins.json` 动态控制入口显隐 |
+
+### 强制技术约束（实现与评审红线）
+
+1. **禁止第三方 `dlopen` / `.dylib`**：macOS 下不加载第三方 Swift 动态库（避免 Swift ABI 强绑定、Hardened Runtime 公证风险与进程崩溃传播）。
+2. **双轨运行时**：
+   - **轨道 1（JS 轻量插件）**：基于系统自带 `JavaScriptCore` 运行 `manifest.json + dist/index.js`，UI 通过声明式 JSON 交由宿主 `OneBoardDesignSystem` 原生 SwiftUI 渲染，零公证签名门槛；
+   - **轨道 2（原生独立进程插件）**：独立 `.oneboardplugin` bundle，经本地 Unix Domain Socket（`Run/<plugin-id>.sock`）走 JSON-RPC 2.0，安装校验 `SHA-256` 与 `codesign`。
+3. **存储隔离与权限红线**：插件本体存 `Application Support/OneBoard/Plugins/<id>/`（卸载必删），数据存 `PluginData/<id>/`（卸载可选清理）；Bridge API 强制按 `manifest.json` 的 `permissions` 校验，**永不向插件暴露 API Key 或 Keychain 凭据**；不新增系统输入监控权限。
+4. **分阶段演进顺序**：M1（`FeaturePluginRegistry` 支持按 `pluginID` 独立启停/令牌回收 + 22 模块逻辑懒加载）→ M2（轨道 2 + 静态 `registry.json` 插件市场 MVP，优先剥离本地知识库与抓包）→ M3（轨道 1 JSCore 沙箱与声明式渲染器 + 官方示范插件迁移）→ M4（本地热重载、URL 安装与 `WLJDSG/OneBoard-Plugins` 社区 PR 流水线）。

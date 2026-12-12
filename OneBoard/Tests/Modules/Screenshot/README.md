@@ -6,6 +6,7 @@
 - [GoogleTranslationServiceTests.swift](GoogleTranslationServiceTests.swift) — 限流 HTML 返回可操作错误且不泄露响应体。
 - [LongScreenshotOverlayRegressionTests.swift](LongScreenshotOverlayRegressionTests.swift) — 固定页脚、快速滚动、噪声、暗色稀疏屏与 Retina 文本滚动的匹配及无缝追加。
 - [MosaicPixelsTests.swift](MosaicPixelsTests.swift) — 调整马赛克区域时重叠方块保持稳定。
+- [PinnedScreenshotWindowTests.swift](PinnedScreenshotWindowTests.swift) — 置顶贴图滚轮/捏合中心等比缩放与最小/最大边界夹取。
 - [ScreenshotExperienceRegressionTests.swift](ScreenshotExperienceRegressionTests.swift) — 旧字号夹取、静止重复行不追加、sRGB/Retina 采样、callout 撤销、弹窗前后序、菜单栏/程序坞排除、多屏采集与失败槽位。
 - [ScreenshotHistoryTests.swift](ScreenshotHistoryTests.swift) — 标注层 Codable 往返、历史保存/重载/更新/裁剪/删除、清除撤销与样式批量应用、Gemini 双额度分组。
 - [ScreenshotMagnifierTests.swift](ScreenshotMagnifierTests.swift) — 放大镜跟随拖动并在松开消失、跨屏不等待旧 exit、渲染原像素与可读面板、Retina 中心与屏幕边缘。

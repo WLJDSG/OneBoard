@@ -11,6 +11,7 @@ struct LocalIntelligenceSettingsView: View {
 
     @AppStorage(ScreenMemoryFileIndexer.enabledDefaultsKey) private var fileIndexEnabled = true
     @AppStorage(ScreenMemoryFileIndexer.scopeModeDefaultsKey) private var fileIndexScopeRaw = ScreenMemoryFileIndexScopeMode.fullHome.rawValue
+    @AppStorage(Constants.UserDefaultsKeys.webArchiveDirectoryPath) private var webArchiveDirPath = ""
     @AppStorage(ScreenMemoryClipboardBridge.enabledDefaultsKey) private var clipboardMemoryEnabled = true
 
     @State private var customDirectories: [URL] = ScreenMemoryFileIndexer.customDirectories
@@ -25,8 +26,7 @@ struct LocalIntelligenceSettingsView: View {
     @State private var customBlacklist: [String] = []
     @State private var showingDownloadConfirm = false
     @State private var showingBlacklistPicker = false
-    @State private var showingCustomDirPicker = false
-    @State private var showingNetworkDirPicker = false
+    @State private var activeOpenPanel: NSOpenPanel?
 
     private func formatBytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: max(0, value), countStyle: .file)
@@ -237,6 +237,31 @@ struct LocalIntelligenceSettingsView: View {
                         }
                     }
                 }
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.tr("网页离线归档"))
+                            .font(.system(size: 13, weight: .medium))
+                        Text(webArchiveDirPath.isEmpty ? L10n.tr("未设置归档目录") : webArchiveDirPath)
+                            .font(.system(size: 11, design: webArchiveDirPath.isEmpty ? .default : .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                    if !webArchiveDirPath.isEmpty {
+                        Button(L10n.tr("打开")) {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: webArchiveDirPath))
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                    Button(webArchiveDirPath.isEmpty ? L10n.tr("选择目录") : L10n.tr("更改目录")) {
+                        chooseWebArchiveDirectory()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                }
             } header: {
                 Text(L10n.tr("文件索引"))
             }
@@ -306,42 +331,6 @@ struct LocalIntelligenceSettingsView: View {
         }
         .sheet(isPresented: $showingBlacklistPicker) {
             BlacklistAppPickerSheet(selectedBundleIDs: $customBlacklist)
-        }
-        .sheet(isPresented: $showingCustomDirPicker) {
-            DirectoryBrowserSheet(
-                title: L10n.tr("选择本机扫描目录"),
-                initiallySelectedPaths: Set(customDirectories.map { $0.standardizedFileURL.path })
-            ) { urls in
-                var dirs = ScreenMemoryFileIndexer.customDirectories
-                for url in urls where !dirs.contains(url) {
-                    dirs.append(url)
-                }
-                ScreenMemoryFileIndexer.customDirectories = dirs
-                customDirectories = dirs
-                Task.detached(priority: .utility) {
-                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-                }
-            }
-        }
-        .sheet(isPresented: $showingNetworkDirPicker) {
-            DirectoryBrowserSheet(
-                title: L10n.tr("选择 NAS / 网络目录"),
-                initialDirectory: URL(fileURLWithPath: "/Volumes", isDirectory: true),
-                initiallySelectedPaths: Set(networkDirectories.map { $0.standardizedFileURL.path }),
-                showLocalQuickLocations: false
-            ) { urls in
-                var dirs = ScreenMemoryFileIndexer.networkDirectories
-                for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
-                    dirs.append(url)
-                }
-                ScreenMemoryFileIndexer.networkDirectories = dirs
-                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
-                refreshNASOnlineStatus()
-                Task.detached(priority: .utility) {
-                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-                }
-            }
         }
     }
 
@@ -640,12 +629,94 @@ struct LocalIntelligenceSettingsView: View {
         NSWorkspace.shared.activateFileViewerSelecting([dir])
     }
 
+    private func presentNativeDirectoryPanel(
+        title: String,
+        allowsMultipleSelection: Bool,
+        initialDirectory: URL? = nil,
+        completion: @escaping @MainActor ([URL]) -> Void
+    ) {
+        if let existing = activeOpenPanel {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = allowsMultipleSelection
+        panel.prompt = L10n.tr("选择")
+        if let initialDirectory {
+            panel.directoryURL = initialDirectory
+        }
+        let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow
+        activeOpenPanel = panel
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { response in
+            let selected = response == .OK ? panel.urls : []
+            Task { @MainActor in
+                activeOpenPanel = nil
+                hostWindow?.makeKeyAndOrderFront(nil)
+                guard !selected.isEmpty else { return }
+                completion(selected)
+            }
+        }
+    }
+
+    private func chooseWebArchiveDirectory() {
+        let initial = webArchiveDirPath.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser
+            : URL(fileURLWithPath: webArchiveDirPath, isDirectory: true)
+        presentNativeDirectoryPanel(
+            title: L10n.tr("选择网页离线归档目录"),
+            allowsMultipleSelection: false,
+            initialDirectory: initial
+        ) { urls in
+            if let first = urls.first {
+                WebArchiveService.setArchiveDirectory(first)
+            }
+        }
+    }
+
     private func chooseCustomScanDirectories() {
-        showingCustomDirPicker = true
+        presentNativeDirectoryPanel(
+            title: L10n.tr("选择本机扫描目录"),
+            allowsMultipleSelection: true,
+            initialDirectory: FileManager.default.homeDirectoryForCurrentUser
+        ) { urls in
+            var dirs = ScreenMemoryFileIndexer.customDirectories
+            for url in urls where !dirs.contains(url) {
+                dirs.append(url)
+            }
+            ScreenMemoryFileIndexer.customDirectories = dirs
+            customDirectories = dirs
+            Task.detached(priority: .utility) {
+                _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+            }
+        }
     }
 
     private func chooseNetworkDirectories() {
-        showingNetworkDirPicker = true
+        let initialNASDir = ScreenMemoryFileIndexer.mountedNetworkVolumes().first
+            ?? URL(fileURLWithPath: "/Network", isDirectory: true)
+        presentNativeDirectoryPanel(
+            title: L10n.tr("选择 NAS / 网络目录"),
+            allowsMultipleSelection: true,
+            initialDirectory: initialNASDir
+        ) { urls in
+            var dirs = ScreenMemoryFileIndexer.networkDirectories
+            for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
+                dirs.append(url)
+            }
+            ScreenMemoryFileIndexer.networkDirectories = dirs
+            networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+            mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
+            refreshNASOnlineStatus()
+            Task.detached(priority: .utility) {
+                _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
+            }
+        }
     }
 
     /// 后台探测 NAS 目录在线状态，避免在视图渲染路径上做网络路径 stat。

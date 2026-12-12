@@ -11,21 +11,49 @@ struct MacStatusSettingsView: View {
     @State private var showingShortcutsGuide = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var previewText: String {
+        switch mode {
+        case "cpu": return "CPU 18%"
+        case "memory": return L10n.tr("内存 14.2 / 24 GB")
+        default: return "↑ 1.2 MB/s  ↓ 8.4 MB/s"
+        }
+    }
+
     var body: some View {
         SettingsForm {
             Section {
+                HStack(spacing: 10) {
+                    Text(L10n.tr("菜单栏效果预览"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 7) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(SettingsPalette.accent)
+                        Text(previewText)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                    .opacity(showInMenuBar ? 1 : 0.45)
+                }
                 Toggle(L10n.tr("在菜单栏显示 Mac 状态"), isOn: $showInMenuBar)
-                SettingsSegmentedPicker(
-                    title: L10n.tr("菜单栏显示"),
-                    selection: $mode,
-                    options: [
-                        SettingsPickerOption("network", L10n.tr("上传 / 下载速度")),
-                        SettingsPickerOption("cpu", L10n.tr("CPU 使用率")),
-                        SettingsPickerOption("memory", L10n.tr("内存使用率")),
-                    ]
-                )
-                .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: mode)
-                .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: showInMenuBar)
+                if showInMenuBar {
+                    SettingsSegmentedPicker(
+                        title: L10n.tr("显示指标"),
+                        selection: $mode,
+                        options: [
+                            SettingsPickerOption("network", L10n.tr("上传 / 下载速度")),
+                            SettingsPickerOption("cpu", L10n.tr("CPU 使用率")),
+                            SettingsPickerOption("memory", L10n.tr("内存使用率")),
+                        ]
+                    )
+                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: mode)
+                }
+            } header: {
+                Text(L10n.tr("菜单栏监控"))
             }
 
             Section {
@@ -54,9 +82,16 @@ struct MacStatusSettingsView: View {
                         ]
                     )
                 }
-                Button(L10n.tr("配置 iPhone / iPad 快捷指令同步…")) {
-                    showingShortcutsGuide = true
-                    Task { await batteryMonitor.refreshNow() }
+                HStack {
+                    Text(L10n.tr("iPhone / iPad 快捷指令同步"))
+                        .font(.system(size: 13))
+                    Spacer()
+                    Button(L10n.tr("配置")) {
+                        showingShortcutsGuide = true
+                        Task { await batteryMonitor.refreshNow() }
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
                 }
             } header: {
                 Text(L10n.tr("多设备电量"))

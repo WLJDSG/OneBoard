@@ -16,5 +16,6 @@
 - [ScreenMemoryTextIndex.swift](ScreenMemoryTextIndex.swift) — 中文 bigram 切分、口语词过滤、FTS 表达式与文本重叠度计算，以及查询近似匹配（前缀扩展 + 单字容错）与编辑距离。
 - [ScreenMemoryQueryExpansion.swift](ScreenMemoryQueryExpansion.swift) — 离线语义联想词表与 AI 联想词清洗（剥序号/引号、去重、剔原词）：搜 ai 联想 gemini/chatgpt 等强相关词，词表先行、AI 补充。
 - [ScreenMemoryThumbnailCache.swift](ScreenMemoryThumbnailCache.swift) — 后台解码的缩略图缓存（ImageIO + NSCache），加密帧先解密再解码，避免列表滚动时同步处理全尺寸 HEIC。
+- [WebArchiveService.swift](WebArchiveService.swift) — 网页去噪离线归档服务：三级采集（浏览器 DOM / URLSession / SPA 离屏渲染 / 剪贴板）、禁网 WKWebView 提取 Markdown、配图本地化与知识库入库/撤销。
 
 [返回 ScreenMemory](../README.md)

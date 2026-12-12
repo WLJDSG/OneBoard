@@ -251,8 +251,20 @@ struct NotchShelfView: View {
             }
 
             if viewModel.stagedFiles.isEmpty {
-                HStack(spacing: 8) {
+                VStack(spacing: 8) {
                     Image(systemName: "doc.on.doc").font(.system(size: 16)).foregroundStyle(.white.opacity(0.32))
+                    Button {
+                        LanDropWindowManager.shared.show()
+                    } label: {
+                        Label(L10n.tr("扫码互传"), systemImage: "iphone.and.arrow.forward")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(.white.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("开启局域网扫码互传，从手机传文件或文本到 Mac"))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -261,18 +273,35 @@ struct NotchShelfView: View {
                         HStack(spacing: 8) {
                             ForEach(viewModel.stagedFiles) { file in
                                 HStack(spacing: 6) {
+                                    let dragURL: URL = file.fileURL.hasPrefix("file://")
+                                        ? (URL(string: file.fileURL) ?? URL(fileURLWithPath: file.fileURL))
+                                        : URL(fileURLWithPath: file.fileURL)
                                     HStack(spacing: 6) {
                                         FileStagingImage(file: file, usesThumbnail: false).frame(width: 24, height: 24)
                                         Text(file.fileName).font(.system(size: 11, weight: .medium)).lineLimit(1)
                                             .frame(maxWidth: 88, alignment: .leading)
                                     }.padding(.vertical, 6).overlay(
-                                        FileDragSource(url: URL(fileURLWithPath: file.fileURL)) { dragging in
-                                            viewModel.isDraggingOut = dragging
-                                        }
+                                        FileDragSource(
+                                            url: dragURL,
+                                            onDragStateChange: { dragging in
+                                                viewModel.isDraggingOut = dragging
+                                            },
+                                            onMissingFile: {
+                                                Task { await viewModel.removeFile(file) }
+                                            }
+                                        )
                                     )
-                                    Button { Task { await viewModel.removeFile(file) } } label: {
-                                        Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).frame(width: 18, height: 24)
-                                    }.buttonStyle(.plain).help(L10n.tr("移出暂存，不删除原文件"))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white.opacity(0.65))
+                                        .frame(width: 18, height: 24)
+                                        .contentShape(Rectangle())
+                                        .overlay(
+                                            FirstMouseClickTarget {
+                                                Task { await viewModel.removeFile(file) }
+                                            }
+                                        )
+                                        .help(L10n.tr("移出暂存，不删除原文件"))
                                 }
                                 .padding(.leading, 8).padding(.trailing, 4)
                                 .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
@@ -295,6 +324,24 @@ struct NotchShelfView: View {
                         }
                         .buttonStyle(.plain)
                         .help(L10n.tr("压缩、抽音频、打包与清除 EXIF"))
+
+                        Button {
+                            let urls: [URL] = viewModel.stagedFiles.map { item in
+                                item.fileURL.hasPrefix("file://")
+                                    ? (URL(string: item.fileURL) ?? URL(fileURLWithPath: item.fileURL))
+                                    : URL(fileURLWithPath: item.fileURL)
+                            }
+                            LanDropWindowManager.shared.show(files: urls)
+                        } label: {
+                            Label(L10n.tr("传给手机"), systemImage: "iphone.and.arrow.forward")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color.teal.opacity(0.85), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("生成局域网二维码传给手机或接收手机文件"))
 
                         Spacer(minLength: 4)
 

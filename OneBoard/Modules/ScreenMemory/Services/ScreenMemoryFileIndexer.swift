@@ -279,7 +279,13 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     @discardableResult
     func scanIncremental(dirs: [URL]? = nil, limit: Int = 32, fullList: Bool = false) throws -> Int {
         guard Self.isEnabled else { return 0 }
-        let localRoots = dirs ?? Self.configuredDirectories
+        var localRoots = dirs ?? Self.configuredDirectories
+        if dirs == nil, let archiveDir = WebArchiveService.archiveDirectoryURL {
+            let archivePath = archiveDir.standardizedFileURL.path
+            if !localRoots.contains(where: { $0.standardizedFileURL.path == archivePath }) {
+                localRoots.append(archiveDir)
+            }
+        }
         let networkRoots = dirs == nil ? Self.networkDirectories : []
         let onlineNetworkRoots = networkRoots.filter { Self.isNetworkDirectoryOnline($0) }
         let offlineNetworkPrefixes = Set(networkRoots.filter { !Self.isNetworkDirectoryOnline($0) }.map(\.path))
@@ -343,7 +349,11 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
         if fullList {
             let validPaths = Set(candidates.map(\.path))
-            try store.pruneFileIndex(validPaths: validPaths, preservingPrefixes: offlineNetworkPrefixes)
+            var preserved = offlineNetworkPrefixes
+            if let archivePath = WebArchiveService.archiveDirectoryURL?.standardizedFileURL.path {
+                preserved.insert(archivePath)
+            }
+            try store.pruneFileIndex(validPaths: validPaths, preservingPrefixes: preserved)
         }
         _ = try? store.pruneExcludedFileFrames(
             includeCodeFiles: Self.includeCodeFiles,

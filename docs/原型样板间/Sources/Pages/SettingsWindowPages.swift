@@ -16,10 +16,11 @@ struct SettingsWindowPrototypeView: View {
                         navigationGroup("日常工具", tabs: [.history, .translation, .schedule, .files])
                         navigationGroup("系统增强", tabs: [.launcher, .macStatus, .gateway])
                         navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup("应用", tabs: [.appSettings, .hotkeys, .authorization, .storage])
+                        navigationGroup("应用", tabs: [.plugins, .appSettings, .hotkeys, .authorization, .storage])
                     }
                 }
                 .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
                 Spacer(minLength: 8)
             }
             .padding(14)
@@ -44,6 +45,12 @@ struct SettingsWindowPrototypeView: View {
                         Toggle("模拟安全输入锁定", isOn: $state.secureInputLocked)
                             .toggleStyle(.switch)
                             .controlSize(.small)
+                    } else if state.selectedSettingsTab == .plugins {
+                        SettingsSegmentedPicker(
+                            selection: $state.pluginSectionTab,
+                            options: ProtoPluginSectionTab.allCases.map { SettingsPickerOption($0, $0.rawValue) },
+                            compact: true
+                        )
                     }
                 }
                 .padding(.horizontal, 28)
@@ -58,6 +65,16 @@ struct SettingsWindowPrototypeView: View {
         .sheet(isPresented: Binding(get: { state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
             if let key = state.editingKeycap {
                 keycapBindingSheet(for: key)
+            }
+        }
+        .sheet(isPresented: Binding(get: { state.pluginPendingInstallID != nil }, set: { if !$0 { state.pluginPendingInstallID = nil } })) {
+            if let id = state.pluginPendingInstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                pluginInstallSheet(for: item)
+            }
+        }
+        .sheet(isPresented: Binding(get: { state.pluginPendingUninstallID != nil }, set: { if !$0 { state.pluginPendingUninstallID = nil } })) {
+            if let id = state.pluginPendingUninstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                pluginUninstallSheet(for: item)
             }
         }
     }
@@ -87,6 +104,8 @@ struct SettingsWindowPrototypeView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch state.selectedSettingsTab {
+        case .plugins:
+            pluginsPage
         case .hotkeys:
             hotkeysPage
         case .history:
@@ -114,9 +133,7 @@ struct SettingsWindowPrototypeView: View {
                             SettingsPickerOption(-1, "永久"),
                         ]
                     )
-                } header: { Text("剪贴板历史") } footer: {
-                    Text("超出容量或保留时长的普通记录会自动清理；收藏内容不受影响。")
-                }
+                } header: { Text("剪贴板历史") }
 
                 Section {
                     SettingsDropdownPicker(
@@ -139,9 +156,7 @@ struct SettingsWindowPrototypeView: View {
                             SettingsPickerOption(500, "500 条"),
                         ]
                     )
-                } header: { Text("截图与录屏历史") } footer: {
-                    Text("修改后立即按新规则清理超出的截图与录屏记录。")
-                }
+                } header: { Text("截图与录屏历史") }
             }
         case .translation:
             // 1:1 还原真实 TranslationSettingsView.swift
@@ -226,6 +241,7 @@ struct SettingsWindowPrototypeView: View {
                                 options: ["主目录（~）", "桌面与文稿", "自定义目录"].map { SettingsPickerOption($0, $0) }
                             )
                         }
+                        Toggle("搜索浏览器标签页（支持 tab / t 前缀）", isOn: $state.browserTabSearchEnabled)
                         LabeledContent("终端命令速查（sh / cmd）") {
                             Text("本地模板 + AI 生成与静态高危拦截")
                                 .foregroundStyle(.secondary)
@@ -251,39 +267,78 @@ struct SettingsWindowPrototypeView: View {
                     if state.mouseScrollMasterEnabled {
                         Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
                         Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
-                        HStack {
-                            Text("最短步长").frame(width: 72, alignment: .leading)
-                            Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
-                            Text("\(Int(state.scrollMinStep))").monospacedDigit().frame(width: 40, alignment: .trailing)
-                        }
-                        HStack {
-                            Text("速度增益").frame(width: 72, alignment: .leading)
-                            Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
-                            Text(String(format: "%.1f", state.scrollSpeed)).monospacedDigit().frame(width: 40, alignment: .trailing)
-                        }
-                        HStack {
-                            Text("持续时间").frame(width: 72, alignment: .leading)
-                            Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
-                            Text(String(format: "%.2f", state.scrollDuration)).monospacedDigit().frame(width: 40, alignment: .trailing)
-                        }
-                        Button("恢复默认参数") {
-                            state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
+                        SettingsSegmentedPicker(
+                            title: "手感预设",
+                            selection: $state.mouseScrollPreset,
+                            options: ["柔和", "标准", "跟手"].map { SettingsPickerOption($0, $0) },
+                            compact: true
+                        )
+                        DisclosureGroup("高级参数", isExpanded: $state.showMouseScrollAdvanced) {
+                            VStack(spacing: 10) {
+                                HStack {
+                                    Text("最短步长").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                    Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
+                                    Text("\(Int(state.scrollMinStep)) px").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                }
+                                HStack {
+                                    Text("速度增益").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                    Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
+                                    Text(String(format: "%.1fx", state.scrollSpeed)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                }
+                                HStack {
+                                    Text("持续时间").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                    Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
+                                    Text(String(format: "%.2fs", state.scrollDuration)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                }
+                                HStack {
+                                    Spacer()
+                                    Button("恢复默认参数") {
+                                        state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
+                                    }
+                                    .buttonStyle(SettingsActionStyle())
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(.top, 6)
                         }
                     }
                 } header: { Text("鼠标滚动") }
                 .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
         case .macStatus:
-            // 1:1 还原真实 MacStatusSettingsView.swift
             SettingsForm {
                 Section {
+                    HStack(spacing: 10) {
+                        Text("菜单栏效果预览")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(SettingsPalette.accent)
+                            Text(state.macStatusMenuMode == "上传 / 下载速度"
+                                 ? "↑ 1.2 MB/s  ↓ 8.4 MB/s"
+                                 : (state.macStatusMenuMode == "CPU 使用率" ? "CPU 18%" : "内存 14.2 / 24 GB"))
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .opacity(state.macStatusShowInMenuBar ? 1 : 0.45)
+                    }
                     Toggle("在菜单栏显示 Mac 状态", isOn: $state.macStatusShowInMenuBar)
-                    SettingsSegmentedPicker(
-                        title: "菜单栏显示",
-                        selection: $state.macStatusMenuMode,
-                        options: ["上传 / 下载速度", "CPU 使用率", "内存使用率"].map { SettingsPickerOption($0, $0) }
-                    )
-                }
+                    if state.macStatusShowInMenuBar {
+                        SettingsSegmentedPicker(
+                            title: "显示指标",
+                            selection: $state.macStatusMenuMode,
+                            options: ["上传 / 下载速度", "CPU 使用率", "内存使用率"].map { SettingsPickerOption($0, $0) },
+                            compact: true
+                        )
+                    }
+                } header: { Text("菜单栏监控") }
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
                 Section {
                     Toggle("USB / Wi-Fi 读取已配对 iPhone / iPad", isOn: $state.usbWiFiBatteryEnabled)
                     Toggle("低电量提醒通知", isOn: $state.lowBatteryAlertEnabled)
@@ -291,55 +346,66 @@ struct SettingsWindowPrototypeView: View {
                         SettingsSegmentedPicker(
                             title: "提醒阈值",
                             selection: $state.lowBatteryThreshold,
-                            options: [15, 20, 30].map { SettingsPickerOption($0, "\($0)%") }
+                            options: [15, 20, 30].map { SettingsPickerOption($0, "\($0)%") },
+                            compact: true
                         )
                     }
-                    Button("配置 iPhone / iPad 快捷指令同步…") {}
+                    HStack {
+                        Text("iPhone / iPad 快捷指令同步")
+                            .font(.system(size: 13))
+                        Spacer()
+                        Button("配置") {}
+                            .buttonStyle(SettingsActionStyle())
+                            .controlSize(.small)
+                    }
                 } header: { Text("多设备电量") }
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
         case .gateway:
-            // 1:1 还原真实 GatewaySettingsView.swift
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 8) {
-                                Circle().fill(Color.teal).frame(width: 7, height: 7)
-                                Text("当前网络").font(.system(size: 14, weight: .semibold))
-                                Text("Wi-Fi · en0").font(.system(size: 11)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8).padding(.vertical, 2.5)
-                                    .background(Color.primary.opacity(0.05), in: Capsule())
-                                Spacer()
-                                Button("刷新状态") {}
+                        HStack(spacing: 12) {
+                            Circle().fill(Color.teal).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("代理网关").font(.system(size: 14, weight: .semibold))
+                                    Text("Wi-Fi · en0").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.05), in: Capsule())
+                                }
+                                Text("本机 192.168.31.147  ·  网关 192.168.31.3  ·  DNS 192.168.31.3")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
                             }
-                            HStack(spacing: 0) {
-                                gatewayMetric("当前网关", "10.0.1.1")
-                                Divider().padding(.vertical, 6)
-                                gatewayMetric("网络服务", "Wi-Fi")
-                                Divider().padding(.vertical, 6)
-                                gatewayMetric("DNS", "10.0.1.1, 223.5.5.5")
-                            }
-                            .background(SettingsPalette.accent.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                            Spacer()
+                            Button("刷新") {}
+                                .buttonStyle(SettingsActionStyle())
                         }
-                        .padding(16)
+                        .padding(14)
                     }
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                     SettingsCard {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("网关配置").font(.system(size: 14, weight: .semibold))
+                                Text("2").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
                                 Spacer()
-                                Button("新增网关") {}.buttonStyle(SettingsActionStyle(prominent: true))
+                                Button("+ 新增网关") {}.buttonStyle(SettingsActionStyle(prominent: true))
                             }
-                            gatewayProfileRow("公司透明代理", "10.0.1.1 · DNS 10.0.1.1", active: state.selectedGateway.contains("10.0.1.1")) {
-                                state.selectedGateway = "公司透明代理 (10.0.1.1)"
+                            gatewayProfileRow("国内网关", "网关 192.168.31.1 · DNS 192.168.31.1", active: state.selectedGateway.contains("10.0.1.1") == false && state.selectedGateway.contains("192.168.31.1")) {
+                                state.selectedGateway = "国内网关 (192.168.31.1)"
                             }
-                            gatewayProfileRow("家里旁路由", "192.168.50.2 · DNS 192.168.50.2", active: state.selectedGateway.contains("192.168.50.2")) {
-                                state.selectedGateway = "家里旁路由 (192.168.50.2)"
+                            gatewayProfileRow("代理网关", "网关 192.168.31.3 · DNS 192.168.31.3", active: state.selectedGateway.contains("10.0.1.1") || state.selectedGateway.contains("192.168.31.3")) {
+                                state.selectedGateway = "代理网关 (192.168.31.3)"
                             }
                         }
-                        .padding(16)
+                        .padding(14)
                     }
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 24)
@@ -442,7 +508,6 @@ struct SettingsWindowPrototypeView: View {
                         }
                     }
                 } header: { Text("网页离线归档") }
-                .prototypeStatus(.iterating("网页离线归档"), highlightIterating: state.highlightIteratingOnly)
             }
         case .appSettings, .about:
             // 合并页：通用（外观 / 语言 / 启动）+ 关于与更新
@@ -526,15 +591,12 @@ struct SettingsWindowPrototypeView: View {
                     SettingsCard {
                         VStack(alignment: .leading, spacing: 12) {
                             let total = max(1, state.dbSizeMB + state.screenshotSizeMB + state.recallImageSizeMB + state.localModelSizeMB + state.captureSizeMB + state.cacheSizeMB)
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("本机数据")
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text(String(format: "共占用 %.1f MB", total))
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                }
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("本机数据")
+                                    .font(.system(size: 14, weight: .semibold))
                                 Spacer()
+                                Text(String(format: "%.2f GB", total / 1024))
+                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
                             }
 
                             GeometryReader { geo in
@@ -553,13 +615,13 @@ struct SettingsWindowPrototypeView: View {
                                         .frame(width: max(6, geo.size.width * (state.cacheSizeMB / total)))
                                 }
                             }
-                            .frame(height: 10)
+                            .frame(height: 8)
                             .clipShape(Capsule())
 
-                            HStack(spacing: 12) {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
                                 storageLegend("主数据库", state.dbSizeMB, .blue)
                                 storageLegend("截图与录屏", state.screenshotSizeMB, .indigo)
-                                storageLegend("回想画面", state.recallImageSizeMB, .purple)
+                                storageLegend("回想原图", state.recallImageSizeMB, .purple)
                                 storageLegend("本地模型", state.localModelSizeMB, .orange)
                                 storageLegend("抓包与缓存", state.captureSizeMB + state.cacheSizeMB, .teal)
                             }
@@ -567,27 +629,50 @@ struct SettingsWindowPrototypeView: View {
                             Divider().opacity(0.45)
 
                             HStack(spacing: 8) {
-                                Text(state.storageActionMessage)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
+                                Button("打开目录") { state.storageActionMessage = "已在 Finder 中显示" }
+                                    .buttonStyle(SettingsActionStyle())
+                                Button("清理缓存") { state.clearTemporaryCaches() }
+                                    .buttonStyle(SettingsActionStyle())
+                                Button("清理回想原图") {}
+                                    .buttonStyle(SettingsActionStyle())
                                 Spacer(minLength: 8)
-                                Button("在 Finder 中显示") {
-                                    state.storageActionMessage = "已在 Finder 中显示"
-                                }
-                                .buttonStyle(SettingsActionStyle())
-                                Button("清理临时缓存") {
-                                    state.clearTemporaryCaches()
-                                }
-                                .buttonStyle(SettingsActionStyle())
-                                Button("压缩整理数据库") {
-                                    state.vacuumDatabase()
-                                }
-                                .buttonStyle(SettingsActionStyle(prominent: true))
+                                Button("整理数据库") { state.vacuumDatabase() }
+                                    .buttonStyle(SettingsActionStyle(prominent: true))
                             }
                         }
                         .padding(16)
                     }
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                    SettingsCard {
+                        VStack(spacing: 0) {
+                            backupRow {
+                                HStack {
+                                    Text("原图保留").font(.system(size: 13, weight: .medium))
+                                    Spacer()
+                                    Text("14 天").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                }
+                            }
+                            backupDivider
+                            backupRow {
+                                HStack {
+                                    Text("摘要保留").font(.system(size: 13, weight: .medium))
+                                    Spacer()
+                                    Text("365 天").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                }
+                            }
+                            backupDivider
+                            backupRow {
+                                HStack {
+                                    Text("个人知识库").font(.system(size: 13, weight: .medium))
+                                    Spacer()
+                                    Text("5 条").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                     SettingsCard {
                         VStack(spacing: 0) {
@@ -685,11 +770,7 @@ struct SettingsWindowPrototypeView: View {
                         }
                         .buttonStyle(SettingsActionStyle())
                     }
-
-                    Text("备份包含设置、配置与可选个人知识库，不含截图、录屏和抓包内容。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                 }
                 .padding(.top, 8)
                 .padding(.horizontal, 28)
@@ -788,41 +869,26 @@ struct SettingsWindowPrototypeView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.orange.opacity(0.32)))
                 }
 
-                Text("可视化快捷启动")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-
                 // 白色键盘卡片 + 顶部嵌入「速启触发修饰键」
                 SettingsCard {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 14) {
                         HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("速启触发修饰键")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text("整套字母/数字绑定、独立截图进程与长按速查面板同步切换，无需逐个重绑")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text("点击键位配置快捷键")
+                                .font(.system(size: 13.5, weight: .semibold))
                             Spacer()
-                            SettingsSegmentedPicker(
-                                selection: $state.modifierPreset,
-                                options: QuickLaunchModifierPreset.allCases.map { SettingsPickerOption($0, $0.rawValue) },
-                                compact: true
-                            )
+                            HStack(spacing: 8) {
+                                Text("触发修饰键")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                SettingsSegmentedPicker(
+                                    selection: $state.modifierPreset,
+                                    options: QuickLaunchModifierPreset.allCases.map { SettingsPickerOption($0, $0.rawValue) },
+                                    compact: true
+                                )
+                            }
                         }
-                        .padding(10)
-                        .background(SettingsPalette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
 
                         Divider().opacity(0.45)
-
-                        VStack(spacing: 3) {
-                            Text("点击键位配置快捷键")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("按 \(state.modifierPreset.rawValue) ＋ 键位执行，按住 \(state.modifierPreset.rawValue) 1 秒查看。")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
 
                         VStack(spacing: 6) {
                             ForEach(0..<keyboardRows.count, id: \.self) { row in
@@ -962,5 +1028,445 @@ struct SettingsWindowPrototypeView: View {
         }
         .padding(20)
         .frame(width: 360)
+    }
+
+    // MARK: - 插件与插件市场（已安装 / 插件市场 / 开发者）
+
+    private var pluginsPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if !state.pluginToastMessage.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SettingsPalette.teal)
+                        Text(state.pluginToastMessage)
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Button { state.pluginToastMessage = "" } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(SettingsPalette.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+
+                switch state.pluginSectionTab {
+                case .installed:
+                    pluginsInstalledView
+                case .market:
+                    pluginsMarketView
+                case .developer:
+                    pluginsDeveloperView
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
+        .buttonStyle(SettingsActionStyle())
+        .toggleStyle(SettingsToggleStyle())
+    }
+
+    private var pluginsInstalledView: some View {
+        let installed = state.pluginItems.filter(\.isInstalled)
+        let enabledCount = installed.filter(\.isEnabled).count
+        let totalMB = installed.reduce(0.0) { $0 + $1.sizeMB }
+        let updatableCount = installed.filter { $0.latestVersion != nil }.count
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("已安装 \(installed.count) 个 · 已启用 \(enabledCount) 个 · 占用 \(String(format: "%.1f MB", totalMB))")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if updatableCount > 0 {
+                    Button("全部更新 (\(updatableCount))") {
+                        for p in installed where p.latestVersion != nil {
+                            state.updatePlugin(p.id)
+                        }
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                } else {
+                    Button("检查更新") {
+                        state.pluginToastMessage = "所有已安装插件均为最新版本"
+                    }
+                }
+            }
+
+            SettingsCard {
+                VStack(spacing: 0) {
+                    if installed.isEmpty {
+                        HStack {
+                            Text("暂未安装插件").font(.system(size: 13)).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("前往插件市场") { state.pluginSectionTab = .market }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
+                        }
+                        .padding(16)
+                    } else {
+                        ForEach(Array(installed.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 {
+                                Divider().opacity(0.45).padding(.horizontal, 16)
+                            }
+                            installedPluginRow(item)
+                        }
+                    }
+                }
+            }
+            .prototypeStatus(.iterating("微内核插件管理"), highlightIterating: state.highlightIteratingOnly)
+        }
+    }
+
+    private func installedPluginRow(_ item: ProtoPluginItem) -> some View {
+        HStack(spacing: 12) {
+            SettingsBadgeIcon(symbol: item.icon, color: item.isEnabled ? item.color : .gray, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .opacity(item.isEnabled ? 1 : 0.6)
+                    Text("v\(item.version)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    pluginRuntimeBadge(item.runtime)
+                    Text(String(format: "%.1f MB", item.sizeMB))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                Text(item.summary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let latest = item.latestVersion {
+                Button("更新 v\(latest)") { state.updatePlugin(item.id) }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+            Button {
+                state.pluginToastMessage = "打开「\(item.name)」插件配置"
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .help("插件设置")
+            Button("卸载") {
+                state.pluginUninstallDeleteData = false
+                state.pluginPendingUninstallID = item.id
+            }
+            Toggle("", isOn: Binding(
+                get: { item.isEnabled },
+                set: { _ in state.togglePluginEnabled(item.id) }
+            ))
+            .labelsHidden()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    private var pluginsMarketView: some View {
+        let categories = ["全部", "官方", "效率工具", "AI 扩展", "系统增强"]
+        let query = state.pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = state.pluginItems.filter { item in
+            let matchCat: Bool = {
+                switch state.pluginMarketCategory {
+                case "全部": return true
+                case "官方": return item.isOfficial
+                default: return item.category == state.pluginMarketCategory
+                }
+            }()
+            let matchQuery = query.isEmpty
+                || item.name.lowercased().contains(query)
+                || item.summary.lowercased().contains(query)
+                || item.category.lowercased().contains(query)
+            return matchCat && matchQuery
+        }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField("搜索插件名称或能力", text: $state.pluginSearchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                    if !state.pluginSearchQuery.isEmpty {
+                        Button { state.pluginSearchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.border))
+                .frame(width: 220)
+
+                HStack(spacing: 6) {
+                    ForEach(categories, id: \.self) { cat in
+                        let active = state.pluginMarketCategory == cat
+                        Button(cat) { state.pluginMarketCategory = cat }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .white : .secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(active ? SettingsPalette.accent : Color.primary.opacity(0.05), in: Capsule())
+                    }
+                }
+                Spacer()
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(filtered) { item in
+                    marketPluginCard(item)
+                }
+            }
+            .prototypeStatus(.iterating("零运维静态插件市场"), highlightIterating: state.highlightIteratingOnly)
+        }
+    }
+
+    private func marketPluginCard(_ item: ProtoPluginItem) -> some View {
+        SettingsCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    SettingsBadgeIcon(symbol: item.icon, color: item.color, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(item.name)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .lineLimit(1)
+                            if item.isOfficial {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(SettingsPalette.accent)
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Text("v\(item.version)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            pluginRuntimeBadge(item.runtime)
+                            Text(String(format: "%.1f MB", item.sizeMB))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                }
+
+                Text(item.summary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    Text(item.permissions.prefix(2).joined(separator: " · "))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if item.isInstalled {
+                        if let latest = item.latestVersion {
+                            Button("更新 v\(latest)") { state.updatePlugin(item.id) }
+                                .buttonStyle(SettingsActionStyle(prominent: true))
+                        } else {
+                            Text("已安装")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(SettingsPalette.teal)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
+                        }
+                    } else {
+                        Button("安装") {
+                            state.pluginPendingInstallID = item.id
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func pluginRuntimeBadge(_ runtime: ProtoPluginRuntime) -> some View {
+        let color: Color = runtime == .js ? .teal : .purple
+        return Text(runtime.rawValue)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private var pluginsDeveloperView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("本地开发目录").font(.system(size: 13.5, weight: .semibold))
+                        Spacer()
+                        Button("全部重载") {
+                            for idx in state.devPlugins.indices {
+                                state.devPlugins[idx].lastReload = "00:22:31"
+                            }
+                            state.pluginDevLogs.append("[00:22:31] [HotReload] 已重载全部本地插件")
+                            state.pluginToastMessage = "已重载 \(state.devPlugins.count) 个本地插件"
+                        }
+                        Button("+ 加载目录…") {
+                            let count = state.devPlugins.count + 1
+                            state.devPlugins.append(.init(
+                                id: "dev.local.sample-\(count)",
+                                name: "自定义插件 #\(count)",
+                                path: "~/Projects/oneboard-plugin-\(count)",
+                                version: "0.1.0-dev",
+                                watching: true,
+                                lastReload: "00:22:35"
+                            ))
+                            state.pluginDevLogs.append("[00:22:35] [Host] 已挂载本地开发插件 #\(count)")
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+
+                    ForEach(state.devPlugins) { dev in
+                        HStack(spacing: 10) {
+                            Circle().fill(Color.green).frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(dev.name).font(.system(size: 13, weight: .semibold))
+                                    Text("v\(dev.version)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
+                                    Text("热重载 · \(dev.lastReload)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(SettingsPalette.teal)
+                                }
+                                Text(dev.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("重载") {
+                                state.pluginDevLogs.append("[00:22:40] [HotReload] \(dev.id) 重新加载完成 (11ms)")
+                            }
+                            Button("移除") {
+                                state.devPlugins.removeAll { $0.id == dev.id }
+                            }
+                        }
+                        .padding(10)
+                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(SettingsPalette.border))
+                    }
+                }
+                .padding(14)
+            }
+            .prototypeStatus(.iterating("开发者本地热重载"), highlightIterating: state.highlightIteratingOnly)
+
+            SettingsCard {
+                HStack(spacing: 10) {
+                    Text("从仓库安装").font(.system(size: 13, weight: .semibold))
+                    TextField("输入插件仓库或清单地址", text: $state.pluginCustomURL)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.border))
+                    Button("解析安装") {
+                        let target = state.pluginCustomURL.isEmpty ? "owner/oneboard-demo" : state.pluginCustomURL
+                        state.pluginDevLogs.append("[00:22:44] [Source] 解析第三方源清单 -> \(target)")
+                        state.pluginToastMessage = "已解析远端 manifest.json（第三方未审核源）"
+                    }
+                }
+                .padding(14)
+            }
+
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("运行日志").font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        Button("清空") { state.pluginDevLogs.removeAll() }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        if state.pluginDevLogs.isEmpty {
+                            Text("暂无日志").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.tertiary)
+                        } else {
+                            ForEach(state.pluginDevLogs.suffix(8), id: \.self) { line in
+                                Text(line)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private func pluginInstallSheet(for item: ProtoPluginItem) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                SettingsBadgeIcon(symbol: item.icon, color: item.color, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.name).font(.system(size: 15, weight: .semibold))
+                        Text("v\(item.version)").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 6) {
+                        pluginRuntimeBadge(item.runtime)
+                        Text(item.isOfficial ? "官方校验" : "社区开源").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(String(format: "%.1f MB", item.sizeMB)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Divider().opacity(0.45)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("申请权限").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                ForEach(item.permissions, id: \.self) { perm in
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield").font(.system(size: 11.5)).foregroundStyle(SettingsPalette.accent)
+                        Text(perm).font(.system(size: 12.5))
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("取消") { state.pluginPendingInstallID = nil }
+                Button("确认安装") {
+                    state.installPlugin(item.id)
+                    state.pluginPendingInstallID = nil
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
+    }
+
+    private func pluginUninstallSheet(for item: ProtoPluginItem) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("卸载「\(item.name)」？")
+                .font(.system(size: 15, weight: .semibold))
+            Toggle("同时清理本地数据（PluginData）", isOn: $state.pluginUninstallDeleteData)
+                .font(.system(size: 12.5))
+            HStack(spacing: 8) {
+                Spacer()
+                Button("取消") { state.pluginPendingUninstallID = nil }
+                Button("确认卸载") {
+                    state.uninstallPlugin(item.id, deleteData: state.pluginUninstallDeleteData)
+                    state.pluginPendingUninstallID = nil
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+        .padding(18)
+        .frame(width: 320)
     }
 }

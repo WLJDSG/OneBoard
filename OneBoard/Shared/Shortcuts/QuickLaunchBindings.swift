@@ -158,7 +158,8 @@ enum QuickLaunchBindings {
         ("screenRecording", L10n.tr("录屏"), "record.circle.fill"),
         ("screenMemory", L10n.tr("回想"), "sparkles"),
         ("knowledgeBase", L10n.tr("个人知识库"), "brain.head.profile"),
-        ("fileIndex", L10n.tr("文件索引"), "folder.badge.magnifyingglass"),
+        ("fileIndex", L10n.tr("文件索引"), "doc.text.magnifyingglass"),
+        ("webArchive", L10n.tr("归档当前网页"), "doc.richtext.fill"),
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
         ("gateway", L10n.tr("网关"), "network"),
         ("networkCapture", L10n.tr("网络抓包"), "antenna.radiowaves.left.and.right"),
@@ -190,7 +191,7 @@ enum QuickLaunchBindings {
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
     ]
 
-    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex"]
+    static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex", "webArchive"]
     static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"]
     static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError", "calendar"]
@@ -228,7 +229,8 @@ enum QuickLaunchBindings {
         case "screenRecording": return ("record.circle.fill", .red)
         case "screenMemory": return ("sparkles", .blue)
         case "knowledgeBase": return ("brain.head.profile", .purple)
-        case "fileIndex": return ("folder.badge.magnifyingglass", .orange)
+        case "fileIndex": return ("doc.text.magnifyingglass", .orange)
+        case "webArchive": return ("doc.richtext.fill", .teal)
         case "translate": return ("character.bubble.fill", .teal)
         case "gateway": return ("network", .cyan)
         case "networkCapture": return ("antenna.radiowaves.left.and.right", .teal)
@@ -571,7 +573,12 @@ enum QuickLaunchBindings {
             url.queryItems = [URLQueryItem(name: "name", value: binding.target)]
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
-            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+            let preservesCurrentOneBoardWindows = binding.target == "screenRecording"
+                || binding.target == "screenshot"
+                || binding.target == "webArchive"
+            if !preservesCurrentOneBoardWindows {
+                NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+            }
             if let tool = textToolTarget(binding.target) {
                 Task { await TextToolsWindowManager.shared.showFromShortcut(tool: tool) }
                 return
@@ -593,6 +600,7 @@ enum QuickLaunchBindings {
             case "screenMemory": ScreenMemoryWindowManager.shared.show(initialTab: .qa)
             case "knowledgeBase": ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
             case "fileIndex": ScreenMemoryWindowManager.shared.show(initialTab: .files)
+            case "webArchive": WebArchiveHUDController.shared.triggerArchive()
             case "networkCapture": CaptureWindowManager.shared.show()
             case "fileProcessing": FileProcessingWindowManager.shared.show()
             case "commandPalette": LauncherCoordinator.shared.toggleCommandPalette()

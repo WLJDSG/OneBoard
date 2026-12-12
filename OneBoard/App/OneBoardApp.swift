@@ -431,17 +431,39 @@ struct SettingsView: View {
                 permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: "", isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
                 permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: "", isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
                 permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: "", isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
+                automationPermissionRow
             } header: { Text(L10n.tr("隐私权限")) }
 
             Section {
-                capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: L10n.tr("免密切换网关"), isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
+                capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: "", isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
                 finderExtensionRow
                 FolderPreviewAuthorizationRow()
                 if let error = systemCapabilities.errorMessage {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                    HStack(spacing: 6) {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Spacer()
+                        Button {
+                            systemCapabilities.errorMessage = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .task(id: error) {
+                        try? await Task.sleep(for: .seconds(4))
+                        if systemCapabilities.errorMessage == error {
+                            systemCapabilities.errorMessage = nil
+                        }
+                    }
                 }
             } header: { Text(L10n.tr("系统能力")) }
         }
+        .onAppear { systemCapabilities.errorMessage = nil }
+        .onDisappear { systemCapabilities.errorMessage = nil }
     }
 
     private var finderExtensionRow: some View {
@@ -451,7 +473,7 @@ struct SettingsView: View {
             title: capability.title,
             icon: capability.icon,
             iconColor: .blue,
-            detail: capability.detail,
+            detail: "",
             status: enabled ? "已启用" : "未启用",
             connected: enabled
         ) {
@@ -459,6 +481,24 @@ struct SettingsView: View {
                 PermissionManager.shared.openSystemCapability(capability)
             }
             .buttonStyle(SettingsActionStyle(prominent: !enabled))
+        }
+    }
+
+    private var automationPermissionRow: some View {
+        let isGranted = !systemCapabilities.browserAutomationGrantedNames.isEmpty
+        let status = isGranted ? "已授权" : (systemCapabilities.browserAutomationHasDenied ? "已拒绝" : "按需授权")
+        return AuthorizationRow(
+            title: L10n.tr("自动化"),
+            icon: "gearshape.2",
+            iconColor: .teal,
+            detail: "",
+            status: status,
+            connected: isGranted
+        ) {
+            Button(L10n.tr("管理")) {
+                PermissionManager.shared.openAutomationSettings()
+            }
+            .buttonStyle(SettingsActionStyle())
         }
     }
 
@@ -480,7 +520,7 @@ struct SettingsView: View {
 
     private var hotkeySettings: some View {
         SettingsForm {
-            Section { QuickLaunchSettingsView() } header: { Text(L10n.tr("可视化快捷启动")) }
+            Section { QuickLaunchSettingsView() }
         }
     }
 

@@ -162,9 +162,41 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         service.perform(withItems: validURLs)
     }
 
+    nonisolated static func isStaleLocalStagedFile(path: String, fileManager: FileManager = .default) -> Bool {
+        if fileManager.fileExists(atPath: path) {
+            return false
+        }
+        if path.hasPrefix("/Volumes/") {
+            let comps = path.split(separator: "/", omittingEmptySubsequences: true)
+            if comps.count >= 2 {
+                let volumeRoot = "/\(comps[0])/\(comps[1])"
+                if !fileManager.fileExists(atPath: volumeRoot) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
     func reloadFiles() async {
         do {
-            stagedFiles = try await repository.fetchAll()
+            let fetched = try await repository.fetchAll()
+            var valid: [StagedFile] = []
+            valid.reserveCapacity(fetched.count)
+            for file in fetched {
+                let resolvedPath: String = file.fileURL.hasPrefix("file://")
+                    ? (URL(string: file.fileURL)?.path ?? file.fileURL)
+                    : file.fileURL
+                if Self.isStaleLocalStagedFile(path: resolvedPath) {
+                    if let id = file.id {
+                        try? await repository.delete(id: id)
+                        thumbnailQueue.cancel(id: id)
+                    }
+                    continue
+                }
+                valid.append(file)
+            }
+            stagedFiles = valid
         } catch {
             AppLogger.fileStaging.error("[FileStaging] 加载失败: \(error)")
         }

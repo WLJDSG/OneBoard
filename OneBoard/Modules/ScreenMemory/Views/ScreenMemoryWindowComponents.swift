@@ -236,12 +236,29 @@ struct MemoryCardView: View {
 
     @State private var thumbnail: NSImage?
     @State private var isHovered = false
+    @State private var loadedArchiveOriginalURL: URL?
 
     private var imageURL: URL {
         ScreenMemoryStore.framesDirectory.appendingPathComponent(hit.frame.imageRelPath)
     }
 
+    private var isWebArchive: Bool {
+        guard hit.frame.sourceType == 1, let path = hit.frame.urlOrPath else { return false }
+        return WebArchiveService.isArchivedFilePath(path)
+    }
+
+    private var archiveOriginalURL: URL? {
+        guard isWebArchive else { return nil }
+        if let ocr = hit.frame.ocrText,
+           let fm = WebArchiveService.parseFrontmatter(from: ocr),
+           let url = URL(string: fm.url) {
+            return url
+        }
+        return loadedArchiveOriginalURL
+    }
+
     private var primaryActionLabel: String {
+        if isWebArchive { return L10n.tr("离线版") }
         if hit.frame.sourceType == 1 { return L10n.tr("打开原文件") }
         if hit.frame.sourceType == 2 { return L10n.tr("重新复制") }
         if let raw = hit.frame.urlOrPath, raw.hasPrefix("http://") || raw.hasPrefix("https://") {
@@ -264,6 +281,14 @@ struct MemoryCardView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.1), in: Capsule())
+                }
+                if isWebArchive {
+                    Text(L10n.tr("网页归档"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.teal)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.teal.opacity(0.12), in: Capsule())
                 }
                 Spacer()
                 if hit.matchReason != "时间轴" {
@@ -309,6 +334,18 @@ struct MemoryCardView: View {
                 guard thumbnail == nil, !hit.frame.imageRelPath.isEmpty else { return }
                 thumbnail = await ScreenMemoryThumbnailCache.shared.image(for: imageURL, isEncrypted: hit.frame.isEncrypted != 0)
             }
+            .task(id: hit.frame.id) {
+                guard isWebArchive,
+                      loadedArchiveOriginalURL == nil,
+                      WebArchiveService.parseFrontmatter(from: hit.frame.ocrText ?? "") == nil,
+                      let path = hit.frame.urlOrPath else { return }
+                let resolved = await Task.detached(priority: .utility) { () -> URL? in
+                    guard let content = try? String(contentsOfFile: path, encoding: .utf8),
+                          let fm = WebArchiveService.parseFrontmatter(from: content) else { return nil }
+                    return URL(string: fm.url)
+                }.value
+                loadedArchiveOriginalURL = resolved
+            }
 
             Text("\(hit.frame.appName) · \(hit.frame.windowTitle)")
                 .font(.system(size: 12, weight: .semibold))
@@ -331,6 +368,13 @@ struct MemoryCardView: View {
                     onOpenPrimary()
                 }
                 .buttonStyle(MemoryCardGhostButtonStyle())
+
+                if let originalURL = archiveOriginalURL {
+                    Button(L10n.tr("原网页")) {
+                        NSWorkspace.shared.open(originalURL)
+                    }
+                    .buttonStyle(MemoryCardGhostButtonStyle())
+                }
 
                 Spacer(minLength: 4)
 

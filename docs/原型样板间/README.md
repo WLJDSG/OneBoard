@@ -35,7 +35,7 @@ bash docs/原型样板间/run-preview.sh --surface settings --tab intelligence -
 
 | 窗口形态 | 对应的真实实现 | 原型展示内容 |
 | --- | --- | --- |
-| 设置窗口 | `App/OneBoardApp.swift` + 各设置页 | 真实 4 大分组 16 个设置页（含「本地知识库」、「数据与备份」含回想画面/本地模型占用与 iCloud E2EE 个人知识库开关） |
+| 设置窗口 | `App/OneBoardApp.swift` + 各设置页 | 真实 4 大分组 17 个设置页（含迭代中「插件：已安装 / 插件市场 / 开发者」、「本地知识库」、「数据与备份」含回想画面/本地模型占用与 iCloud E2EE 个人知识库开关） |
 | 回想 · 本地知识库 | `Modules/ScreenMemory/` + `Modules/LocalIntelligence/` | 顶部三标签（回想 / 个人知识库 / 文件与范围）、紧凑记录与隐私清理胶囊、本机问答与单行来源芯片、左列表右详情知识库、本机与 NAS 目录范围 |
 | 开发工具箱 | `Modules/TextTools/Views/TextToolsView.swift` | 3 分类手风琴侧栏，覆盖 AI 文本、JWT / JSON / 时间戳 / Diff / 正则 / Cron / UUID·ULID / 脱敏与洗表 / 二维码与扫码 / 本机 IP |
 | 菜单栏 / 命令面板 / 启动台 | `Shared/MenuBar/` + `Modules/Launcher/` | 主菜单栏浮窗、命令面板（`sh` 终端速查与 AI 风险解释、`cb`/`tr`/`ask`/`cron`）、全屏启动台 |

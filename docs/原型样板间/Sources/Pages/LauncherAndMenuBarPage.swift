@@ -60,14 +60,16 @@ struct LauncherAndMenuBarPrototypeView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(SettingsPalette.accent)
-                            TextField("输入 sh / cb / tr / ask / cron / ulid …", text: $state.paletteQuery)
+                            TextField("输入 tab / sh / cb / clip / drop / ask …", text: $state.paletteQuery)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 15, weight: .medium))
-                            Spacer()
+                                .font(.system(size: 14, weight: .medium))
+                            Spacer(minLength: 6)
                             HStack(spacing: 4) {
+                                quickPresetBtn("tab ", "tab")
                                 quickPresetBtn("sh 找出当前目录大于100M的文件并删除", "sh")
                                 quickPresetBtn("cb ECONNREFUSED", "cb")
-                                quickPresetBtn("cron 0 9 * * 1-5", "cron")
+                                quickPresetBtn("clip", "clip")
+                                quickPresetBtn("drop", "drop")
                                 quickPresetBtn("tr Secure Event Input blocks hotkeys", "tr")
                                 quickPresetBtn("ask Swift 如何零权限检测安全输入？", "ask")
                             }
@@ -111,7 +113,27 @@ struct LauncherAndMenuBarPrototypeView: View {
     private var paletteResultsView: some View {
         let q = state.paletteQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = q.lowercased()
-        if lower.hasPrefix("sh ") || lower.hasPrefix("cmd ") || lower == "sh" {
+        if lower.hasPrefix("tab") || lower.hasPrefix("t ") || q.hasPrefix("标签") {
+            browserTabResultsView
+        } else if lower.hasPrefix("drop") || q.hasPrefix("传手机") {
+            paletteRow(
+                "qrcode",
+                .teal,
+                "开启局域网扫码互传桥",
+                "自动带入当前剪贴板 / 暂存区，支持纯接收模式 · 5 分钟阅后即焚",
+                "扫码互传",
+                selected: true
+            )
+        } else if lower.hasPrefix("clip") || q.hasPrefix("归档") {
+            paletteRow(
+                "globe",
+                .teal,
+                "离线归档当前浏览器网页",
+                "去噪转 Markdown + 配图本地化 → 写入归档目录并进入「回想」",
+                "网页归档",
+                selected: true
+            )
+        } else if lower.hasPrefix("sh ") || lower.hasPrefix("cmd ") || lower == "sh" {
             VStack(alignment: .leading, spacing: 10) {
                 // 本地模板匹配 + 内联占位符参数
                 HStack(spacing: 10) {
@@ -228,9 +250,87 @@ struct LauncherAndMenuBarPrototypeView: View {
             VStack(spacing: 0) {
                 paletteRow("number.square.fill", .teal, "即时生成 ULID / UUID v7", "内联工具（支持 ulid / cron / md5 / sha256 / color）", "内联", selected: true)
                 Divider().opacity(0.35).padding(.horizontal, 16)
+                paletteRow("safari.fill", .blue, "Swift 6 Concurrency 迁移指南", "swift.org · Safari 窗口 1 · 标签页混合召回（最多 3 条）", "标签页", selected: false)
+                Divider().opacity(0.35).padding(.horizontal, 16)
                 paletteRow("doc.text.fill", .blue, "功能演进与体验增强方案.md", "Spotlight 本机文件搜索 · ⌘Y 预览 · ⌘⇧C 复制路径", "本机文件", selected: false)
             }
         }
+    }
+
+    private var browserTabResultsView: some View {
+        let tabs: [(id: String, icon: String, color: Color, title: String, domain: String, windowLabel: String)] = [
+            ("tab-1", "safari.fill", .blue, "Swift 6 Concurrency 迁移指南", "swift.org/migration", "Safari 窗口 1"),
+            ("tab-2", "globe", .orange, "OneBoard PR #42 · Feature Review", "github.com/WLJDSG/OneBoard", "Chrome 窗口 1"),
+            ("tab-3", "sparkle.magnifyingglass", .purple, "OneBoard 视觉规范 v1.0.18", "figma.com/file/oneboard", "Arc · Space 工作"),
+            ("tab-4", "network", .teal, "macOS NWListener Streaming", "developer.apple.com", "Edge 窗口 2"),
+        ]
+        return VStack(spacing: 0) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                if index > 0 { Divider().opacity(0.35).padding(.horizontal, 16) }
+                let selected = state.selectedBrowserTabID == tab.id
+                HStack(spacing: 10) {
+                    SettingsBadgeIcon(symbol: tab.icon, color: tab.color, size: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tab.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                        Text("\(tab.domain) · \(tab.windowLabel)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    if selected {
+                        HStack(spacing: 4) {
+                            tabActionPill("↵ 切换") { state.browserTabActionFeedback = "已激活 \(tab.windowLabel) · \(tab.title)" }
+                            tabActionPill("⌘C 复制") { state.browserTabActionFeedback = "已复制 https://\(tab.domain)" }
+                            tabActionPill("⌘W 关闭") { state.browserTabActionFeedback = "已关闭标签页并从缓存移除" }
+                            tabActionPill("⌘⇧S 归档") { state.browserTabActionFeedback = "已送入「网页去噪离线归档」" }
+                        }
+                    } else {
+                        Text("标签页")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tab.color)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(tab.color.opacity(0.12), in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(selected ? SettingsPalette.accent.opacity(0.08) : .clear)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    state.selectedBrowserTabID = tab.id
+                }
+            }
+
+            Divider().opacity(0.4)
+            HStack(spacing: 8) {
+                Text("已扫描 4 个运行中浏览器 · 28 个标签页（仅查运行中，绝不冷启动）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if !state.browserTabActionFeedback.isEmpty {
+                    Text(state.browserTabActionFeedback)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(SettingsPalette.accent)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(SettingsPalette.canvas.opacity(0.5))
+        }
+    }
+
+    private func tabActionPill(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(SettingsPalette.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
     }
 
     private func quickPresetBtn(_ query: String, _ label: String) -> some View {

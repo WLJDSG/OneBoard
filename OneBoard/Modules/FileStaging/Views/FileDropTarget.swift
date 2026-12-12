@@ -115,8 +115,11 @@ final class FileShelfHostingView<Content: View>: NSHostingView<Content> {
         guard let hit = super.hitTest(point) else { return nil }
         func receiver(in view: NSView) -> NSView? {
             guard !view.isHidden else { return nil }
-            if view is FileDropTarget.Destination || view is FileDragSource.Source {
+            if view is FileDropTarget.Destination || view is FileDragSource.Source || view is FirstMouseClickTarget.Receiver {
                 let local = view.convert(point, from: superview ?? self)
+                if view is FileDragSource.Source || view is FirstMouseClickTarget.Receiver, !view.visibleRect.isEmpty {
+                    return view.visibleRect.contains(local) ? view : nil
+                }
                 return view.bounds.contains(local) ? view : nil
             }
             return view.subviews.reversed().lazy.compactMap { receiver(in: $0) }.first
@@ -130,37 +133,48 @@ struct FileDragSource: NSViewRepresentable {
     let url: URL
     /// 拖拽会话开始与结束时回调，宿主用它阻止面板在拖动中途自动收起。
     var onDragStateChange: ((Bool) -> Void)?
+    var onMissingFile: (() -> Void)?
 
-    init(url: URL, onDragStateChange: ((Bool) -> Void)? = nil) {
+    init(url: URL, onDragStateChange: ((Bool) -> Void)? = nil, onMissingFile: (() -> Void)? = nil) {
         self.url = url
         self.onDragStateChange = onDragStateChange
+        self.onMissingFile = onMissingFile
     }
 
     func makeNSView(context: Context) -> Source { Source() }
     func updateNSView(_ view: Source, context: Context) {
         view.url = url
         view.dragStateChanged = onDragStateChange
+        view.missingFileHandler = onMissingFile
     }
 
     final class Source: NSView, NSDraggingSource {
         var url: URL?
         var dragStateChanged: ((Bool) -> Void)?
+        var missingFileHandler: (() -> Void)?
         private var startEvent: NSEvent?
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
         override func mouseDown(with event: NSEvent) { startEvent = event }
         override func mouseUp(with event: NSEvent) {
             startEvent = nil
             dragStateChanged?(false)
         }
         override func mouseDragged(with event: NSEvent) {
-            guard let start = startEvent, let url,
-                  !DragDetector.supportedDraggedFileURLs([url]).isEmpty else { return }
+            guard let start = startEvent, let url else { return }
+            let targetURL = url.standardizedFileURL
+            guard targetURL.isFileURL else { return }
+            guard FileManager.default.fileExists(atPath: targetURL.path) else {
+                startEvent = nil
+                missingFileHandler?()
+                return
+            }
             guard hypot(event.locationInWindow.x - start.locationInWindow.x,
                         event.locationInWindow.y - start.locationInWindow.y) >= 3 else { return }
             startEvent = nil
             dragStateChanged?(true)
-            let point = convert(event.locationInWindow, from: nil)
-            beginDraggingSession(with: [Self.draggingItem(url: url, at: point)], event: event, source: self)
+            let point = convert(start.locationInWindow, from: nil)
+            beginDraggingSession(with: [Self.draggingItem(url: targetURL, at: point)], event: start, source: self)
         }
         static func draggingItem(url: URL, at point: CGPoint) -> NSDraggingItem {
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -168,10 +182,42 @@ struct FileDragSource: NSViewRepresentable {
                                   contents: NSWorkspace.shared.icon(forFile: url.path))
             return item
         }
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            [.copy, .generic]
+        }
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             dragStateChanged?(false)
         }
         func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+    }
+}
+
+/// 在 `.nonactivatingPanel` 的 `ScrollView` 内穿透首次点击，避免 `NSScrollView` 吞掉关闭/删除按钮点击。
+struct FirstMouseClickTarget: NSViewRepresentable {
+    var onClick: () -> Void
+
+    func makeNSView(context: Context) -> Receiver { Receiver() }
+    func updateNSView(_ view: Receiver, context: Context) {
+        view.onClick = onClick
+    }
+
+    final class Receiver: NSView {
+        var onClick: (() -> Void)?
+        private var isTracking = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            isTracking = true
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { isTracking = false }
+            guard isTracking else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            if bounds.contains(local) {
+                onClick?()
+            }
+        }
     }
 }

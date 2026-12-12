@@ -139,6 +139,11 @@ struct ClipboardAndShelfPrototypeView: View {
                 Button("复制文字") { state.clipboardActionToast = "已复制图中 OCR 文本" }
                 Button("AI 解释报错") { state.clipboardActionToast = "已携带原图打开工具箱 · AI 解释报错" }
                     .buttonStyle(SettingsActionStyle(prominent: true))
+                Button {
+                    state.clipboardActionToast = "已开启局域网扫码互传（5 分钟有效）"
+                } label: {
+                    Label("传给手机", systemImage: "qrcode")
+                }
                 Spacer(minLength: 0)
             }
         }
@@ -159,6 +164,15 @@ struct ClipboardAndShelfPrototypeView: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
             Text(time).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+            Button {
+                state.clipboardActionToast = "已将文本「\(text.prefix(18))…」加入局域网扫码互传"
+            } label: {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsPalette.accent)
+            }
+            .buttonStyle(.plain)
+            .help("传给手机")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -205,19 +219,20 @@ struct NotchShelfPrototypeView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("屏幕顶部 · 鼠标停留 0.5 秒展开")
+            Text("屏幕顶部 · 鼠标停留 0.5 秒展开（下方同步预览 Mac 扫码互传浮窗与手机端 H5）")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
             shelf
                 .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
 
-            Text("批处理已移到独立「文件处理」窗口，刘海只负责快速拖入与拖走")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 18) {
+                lanDropMacSheetCard
+                lanDropMobileH5Card
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.vertical, 24)
+        .padding(.vertical, 16)
     }
 
     private var shelf: some View {
@@ -311,8 +326,20 @@ struct NotchShelfPrototypeView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(accent.opacity(0.9), in: Capsule())
+                Button {
+                    state.lanDropActive = true
+                    state.lanDropActionFeedback = "已从刘海暂存区带入 2 个文件"
+                } label: {
+                    Label("传给手机", systemImage: "iphone.and.arrow.forward")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.teal.opacity(0.85), in: Capsule())
+                }
+                .buttonStyle(.plain)
                 Spacer(minLength: 4)
-                Text("已压缩 2 项，省 84%")
+                Text("已压缩 2 项")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -355,6 +382,405 @@ struct NotchShelfPrototypeView: View {
         .padding(.leading, 8)
         .padding(.trailing, 4)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var lanDropCountdownText: String {
+        let mins = state.lanDropRemainingSeconds / 60
+        let secs = state.lanDropRemainingSeconds % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    private var lanDropMacSheetCard: some View {
+        VStack(spacing: 0) {
+            // 极简统一顶栏
+            HStack(spacing: 8) {
+                HStack(spacing: 5.5) {
+                    Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 9, height: 9)
+                    Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 9, height: 9)
+                    Circle().fill(Color(red: 0.15, green: 0.79, blue: 0.25)).frame(width: 9, height: 9)
+                }
+                .padding(.trailing, 4)
+
+                Circle().fill(Color.green).frame(width: 6.5, height: 6.5)
+                Text("扫码互传")
+                    .font(.system(size: 12.5, weight: .semibold))
+
+                Spacer(minLength: 4)
+
+                Button {
+                    state.lanDropRemainingSeconds += 300
+                    state.lanDropActionFeedback = "已延长 5 分钟"
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(lanDropCountdownText)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Text("+5m")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(SettingsPalette.accent)
+                    }
+                    .font(.system(size: 10.5))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+
+            Divider().opacity(0.35)
+
+            // 500×268 平衡双栏
+            HStack(spacing: 0) {
+                // 左栏：柔和背景 + 悬浮白底二维码 + 克制地址胶囊
+                VStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    qrMatrixView
+                        .frame(width: 126, height: 126)
+                        .padding(10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+
+                    Button {
+                        state.lanDropActionFeedback = "已复制局域网链接"
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("192.168.1.23:54821")
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary.opacity(0.82))
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 192)
+                .frame(maxHeight: .infinity)
+                .background(Color.primary.opacity(0.025))
+
+                Divider().opacity(0.35)
+
+                // 右栏：原生分段滑块 + 通透列表 + 固定底栏
+                VStack(alignment: .leading, spacing: 10) {
+                    // macOS 原生分段滑块
+                    HStack(spacing: 2) {
+                        lanDropSegmentButton("发往手机 3", id: "send")
+                        lanDropSegmentButton("已接收 2", id: "received")
+                    }
+                    .padding(2)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 6) {
+                            if state.lanDropActiveTab == "send" {
+                                lanDropItemRow(
+                                    icon: "doc.text.fill",
+                                    tint: SettingsPalette.accent,
+                                    title: "剪贴板文本",
+                                    subtitle: "bash script/dev_app.sh --install",
+                                    actionIcon: nil
+                                ) {}
+                                lanDropItemRow(
+                                    icon: "film.fill",
+                                    tint: .purple,
+                                    title: "OneBoard 录屏演示.mp4",
+                                    subtitle: "14.1 MB · 已就绪",
+                                    actionIcon: nil
+                                ) {}
+                                lanDropItemRow(
+                                    icon: "photo.fill",
+                                    tint: .blue,
+                                    title: "产品截图.png",
+                                    subtitle: "1.1 MB · 已就绪",
+                                    actionIcon: nil
+                                ) {}
+                            } else {
+                                lanDropItemRow(
+                                    icon: "photo.fill",
+                                    tint: .green,
+                                    title: "IMG_4821.HEIC",
+                                    subtitle: "4.2 MB · 已入暂存区",
+                                    actionIcon: "folder"
+                                ) {
+                                    state.lanDropActionFeedback = "已在 Finder 中显示"
+                                }
+                                lanDropItemRow(
+                                    icon: "doc.on.clipboard.fill",
+                                    tint: .teal,
+                                    title: "测试机验证码 849201",
+                                    subtitle: "已写入 Mac 剪贴板",
+                                    actionIcon: "doc.on.doc"
+                                ) {
+                                    state.lanDropActionFeedback = "已复制"
+                                }
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .hideAppKitScrollIndicators()
+
+                    // 固定紧凑底栏（消除底部空白）
+                    HStack(spacing: 6) {
+                        Button {
+                            state.lanDropActionFeedback = "选择文件添加到待发列表"
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                Text("拖入或选择文件发给手机")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.10), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            state.lanDropActionFeedback = "打开接收目录"
+                        } label: {
+                            Image(systemName: "folder")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开接收目录")
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(width: 500, height: 268, alignment: .topLeading)
+        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SettingsPalette.border))
+        .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
+    }
+
+    private func lanDropSegmentButton(_ title: String, id: String) -> some View {
+        let selected = state.lanDropActiveTab == id
+        return Button {
+            state.lanDropActiveTab = id
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background(
+                    selected ? SettingsPalette.surface : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func lanDropItemRow(
+        icon: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        actionIcon: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if let actionIcon {
+                Button(action: action) {
+                    Image(systemName: actionIcon)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var lanDropMobileH5Card: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.teal)
+                Text("手机端 H5 互传页")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("192.168.1.23")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            // 来自 Mac
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("来自 Mac")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("打包 ZIP 下载")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(SettingsPalette.accent)
+                }
+
+                mobileFileRow("OneBoard 录屏演示.mp4", "14.1 MB")
+                mobileFileRow("产品截图.png", "1.1 MB")
+
+                HStack(spacing: 6) {
+                    Text("bash script/dev_app.sh --install")
+                        .font(.system(size: 10, design: .monospaced))
+                        .lineLimit(1)
+                    Spacer()
+                    Text("一键复制")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(SettingsPalette.accent, in: Capsule())
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 7))
+            }
+
+            Divider().opacity(0.4)
+
+            // 发给 Mac
+            VStack(alignment: .leading, spacing: 6) {
+                Text("发给 Mac（原图无损直传）")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    Label("选择原图 / 文件", systemImage: "plus.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.teal, in: RoundedRectangle(cornerRadius: 8))
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("IMG_4821.HEIC · 流式直写")
+                            .font(.system(size: 10))
+                        Spacer()
+                        Text("68%")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.teal)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.1))
+                            Capsule().fill(Color.teal).frame(width: geo.size.width * 0.68)
+                        }
+                    }
+                    .frame(height: 5)
+                }
+
+                HStack(spacing: 6) {
+                    Text("输入要发给 Mac 的文本…")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Text("发送")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.accent)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsPalette.border.opacity(0.7)))
+            }
+        }
+        .padding(14)
+        .frame(width: 290, alignment: .topLeading)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SettingsPalette.border))
+    }
+
+    private func mobileFileRow(_ name: String, _ size: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(SettingsPalette.accent)
+            Text(name)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+            Spacer()
+            Text(size)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private var qrMatrixView: some View {
+        Canvas { context, size in
+            let grid = 15
+            let cell = size.width / CGFloat(grid)
+            let pattern: [[Int]] = [
+                [1,1,1,1,1,1,1,0,1,0,1,1,1,1,1],
+                [1,0,0,0,0,0,1,0,0,1,0,0,0,0,1],
+                [1,0,1,1,1,0,1,0,1,1,1,0,1,0,1],
+                [1,0,1,1,1,0,1,0,0,0,1,0,1,0,1],
+                [1,0,1,1,1,0,1,0,1,0,1,0,1,0,1],
+                [1,0,0,0,0,0,1,0,1,1,0,0,0,0,1],
+                [1,1,1,1,1,1,1,0,1,0,1,1,1,1,1],
+                [0,0,0,0,0,0,0,0,1,1,0,0,0,0,0],
+                [1,0,1,1,0,1,1,1,0,1,1,0,1,1,0],
+                [0,1,0,1,1,0,0,1,1,0,0,1,0,1,1],
+                [1,1,1,0,1,0,1,0,1,1,1,0,1,0,1],
+                [0,0,0,0,0,0,0,0,1,0,1,1,0,1,0],
+                [1,1,1,1,1,1,1,0,0,1,1,0,1,1,1],
+                [1,0,0,0,0,0,1,0,1,0,0,1,0,0,1],
+                [1,0,1,1,1,0,1,0,1,1,1,0,1,1,0],
+            ]
+            for r in 0..<grid {
+                for c in 0..<grid where pattern[r][c] == 1 {
+                    let rect = CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell)
+                    context.fill(Path(rect), with: .color(.black))
+                }
+            }
+        }
     }
 }
 
@@ -531,6 +957,18 @@ struct FileProcessingPrototypeView: View {
                     .padding(.vertical, 1)
                     .background(Color.primary.opacity(0.06), in: Capsule())
                 Spacer()
+                Button {
+                    state.lanDropActive = true
+                    state.lanDropActionFeedback = "已带入处理结果 2 项"
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
+                        Text("传给手机").font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(SettingsPalette.accent)
+                }
+                .buttonStyle(.plain)
+                Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                 Text("保存全部…").font(.system(size: 11)).foregroundStyle(SettingsPalette.accent)
                 Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                 Text("清空").font(.system(size: 11)).foregroundStyle(.secondary)

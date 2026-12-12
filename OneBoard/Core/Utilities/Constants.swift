@@ -112,6 +112,7 @@ public enum Constants {
         public static let deviceBatteryLowAlertThreshold = "device_battery_low_alert_threshold"
         public static let deviceBatteryCachedDevices = "device_battery_cached_devices"
         public static let ocrAIProviderID = "ocr_ai_provider_id"
+        public static let webArchiveDirectoryPath = "webArchiveDirectoryPath"
 
         // 软件更新
         public static let updateAutoCheckEnabled = "update_auto_check_enabled"

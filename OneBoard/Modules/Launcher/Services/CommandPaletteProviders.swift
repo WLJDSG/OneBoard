@@ -104,6 +104,10 @@ final class CommandPaletteProviders {
         screenMemoryHits: [ScreenMemorySearchHit] = [],
         knowledgeFacts: [ScreenMemoryFactRecord] = [],
         isPureFileMode: Bool = false,
+        browserTabSnapshot: BrowserTabSnapshot = .empty,
+        isPureTabMode: Bool = false,
+        browserTabSearchEnabled: Bool = LauncherDefaultsKeys.isFeatureEnabled(LauncherDefaultsKeys.browserTabSearchEnabled),
+        onCloseBrowserTab: ((BrowserTabEntry) -> Void)? = nil,
         fileIconProvider: ((SpotlightFileEntry) -> NSImage)? = nil,
         dismissPalette: @escaping @MainActor () -> Void,
         openLaunchpad: @escaping @MainActor () -> Void
@@ -124,6 +128,17 @@ final class CommandPaletteProviders {
                 dismissPalette: dismissPalette
             )
             return Array(fileItems.prefix(20))
+        }
+
+        if isPureTabMode {
+            let parsedTab = Self.parseBrowserTabQuery(trimmed)
+            return buildBrowserTabItems(
+                snapshot: browserTabSnapshot,
+                query: parsedTab.keyword,
+                isPureTabMode: true,
+                dismissPalette: dismissPalette,
+                onCloseTab: onCloseBrowserTab
+            )
         }
 
         var items: [CommandPaletteItem] = []
@@ -292,6 +307,40 @@ final class CommandPaletteProviders {
                 }
             ))
         }
+        if let clipArg = Self.extractClipCommandURL(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "quick.webarchive",
+                kind: .oneboardAction,
+                title: clipArg.isEmpty ? L10n.tr("归档当前网页到知识库") : L10n.format("归档网页「%@」", clipArg),
+                subtitle: L10n.tr("去噪提取正文并本地化配图，写入本地知识库"),
+                badge: L10n.tr("网页归档"),
+                icon: .symbol(name: "doc.richtext.fill", colorHex: 0x0D9488),
+                score: 986,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    WebArchiveHUDController.shared.triggerArchive(explicitURL: clipArg.isEmpty ? nil : clipArg)
+                }
+            ))
+        }
+        if Self.isLanDropCommand(trimmed) {
+            items.append(CommandPaletteItem(
+                id: "quick.landrop",
+                kind: .oneboardAction,
+                title: L10n.tr("开启局域网扫码互传桥"),
+                subtitle: L10n.tr("自动带入剪贴板或暂存区文件，支持跨机双向无损互传"),
+                badge: L10n.tr("扫码互传"),
+                icon: .symbol(name: "qrcode", colorHex: 0x0D9488),
+                score: 985,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    let stagedURLs = FileStagingViewModel.shared.stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
+                    let clipText = NSPasteboard.general.string(forType: .string)
+                    LanDropWindowManager.shared.show(files: stagedURLs, text: clipText)
+                }
+            ))
+        }
 
         // 3. 本机应用（使用原生图标，不展示运行状态）
         let appItems = buildAppItems(query: trimmed, usage: usage, dismissPalette: dismissPalette)
@@ -305,6 +354,17 @@ final class CommandPaletteProviders {
 
         // 7. 网关方案切换
         items.append(contentsOf: buildGatewayItems(query: trimmed, usage: usage, dismissPalette: dismissPalette))
+
+        // 7.5 跨浏览器标签页混合召回（最多 3 条，权重低于精确应用）
+        if browserTabSearchEnabled, !browserTabSnapshot.tabs.isEmpty {
+            items.append(contentsOf: buildBrowserTabItems(
+                snapshot: browserTabSnapshot,
+                query: trimmed,
+                isPureTabMode: false,
+                dismissPalette: dismissPalette,
+                onCloseTab: onCloseBrowserTab
+            ))
+        }
 
         // 8. 本机文件（Spotlight 异步结果，权重低于精确应用/工具命中）
         if !fileResults.isEmpty {
@@ -524,6 +584,27 @@ final class CommandPaletteProviders {
         return nil
     }
 
+
+    nonisolated static func extractClipCommandURL(_ rawQuery: String) -> String? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == "clip" || trimmed == "归档" {
+            return ""
+        }
+        if lower.hasPrefix("clip ") {
+            return String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.hasPrefix("归档 ") {
+            return String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    nonisolated static func isLanDropCommand(_ rawQuery: String) -> Bool {
+        let lower = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "drop" || lower.hasPrefix("drop ")
+            || lower == "传手机" || lower == "扫码互传" || lower == "传给手机"
+    }
 
     func extractAskPrefix(_ query: String) -> String? {
         let lower = query.lowercased()

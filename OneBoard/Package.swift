@@ -216,6 +216,7 @@ let kitLinkerSettings: [LinkerSetting] = [
     .linkedFramework("CoreMedia"),
     .linkedFramework("QuickLookUI"),
     .linkedFramework("WidgetKit"),
+    .linkedFramework("WebKit"),
 ]
 
 // 菜单栏引擎由独立 Xcode 工程构建，避免 SwiftPM 重复编译上游入口及服务。

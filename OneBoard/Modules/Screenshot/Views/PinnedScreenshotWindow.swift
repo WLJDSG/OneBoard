@@ -1,13 +1,19 @@
 import AppKit
 import SwiftUI
 
-/// 置顶贴图宿主视图：由 AppKit 直接处理左键拖动窗口和双击关闭，
-/// 避免 SwiftUI 的 onTapGesture 拦截 mouseDown 导致无边框贴图无法拖动。
+/// 置顶贴图宿主视图：由 AppKit 直接处理左键拖动窗口、双击关闭与滚轮/捏合等比缩放，
+/// 避免 SwiftUI 的 onTapGesture 拦截 mouseDown 或 scaleEffect 裁切窗口内容。
 final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
     private let onClose: () -> Void
+    private let baseSize: CGSize
+    private(set) var currentScale: CGFloat = 1.0
 
     init(image: NSImage, onClose: @escaping () -> Void) {
         self.onClose = onClose
+        self.baseSize = CGSize(
+            width: max(1, image.size.width),
+            height: max(1, image.size.height)
+        )
         super.init(rootView: PinnedScreenshotView(image: image, onClose: onClose))
     }
 
@@ -31,6 +37,49 @@ final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
             return
         }
         window?.performDrag(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let rawDelta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : (event.deltaY * 10.0)
+        guard abs(rawDelta) > 0.01 else { return }
+        let factor = min(max(1.0 + rawDelta * 0.008, 0.85), 1.15)
+        applyZoom(factor: factor)
+    }
+
+    override func magnify(with event: NSEvent) {
+        let factor = min(max(1.0 + event.magnification, 0.85), 1.15)
+        applyZoom(factor: factor)
+    }
+
+    func applyZoom(factor: CGFloat) {
+        guard let window else { return }
+        let result = Self.zoomedFrame(
+            currentFrame: window.frame,
+            baseSize: baseSize,
+            currentScale: currentScale,
+            scaleFactor: factor
+        )
+        currentScale = result.scale
+        window.setFrame(result.frame, display: true)
+    }
+
+    static func zoomedFrame(
+        currentFrame: NSRect,
+        baseSize: CGSize,
+        currentScale: CGFloat,
+        scaleFactor: CGFloat,
+        minScale: CGFloat = 0.15,
+        maxScale: CGFloat = 5.0
+    ) -> (frame: NSRect, scale: CGFloat) {
+        let safeBaseW = max(1, baseSize.width)
+        let safeBaseH = max(1, baseSize.height)
+        let effectiveMinScale = max(minScale, min(48.0 / safeBaseW, 48.0 / safeBaseH))
+        let nextScale = min(max(currentScale * scaleFactor, effectiveMinScale), maxScale)
+        let nextWidth = max(48, (safeBaseW * nextScale).rounded())
+        let nextHeight = max(48, (safeBaseH * nextScale).rounded())
+        let nextX = (currentFrame.midX - nextWidth / 2).rounded()
+        let nextY = (currentFrame.midY - nextHeight / 2).rounded()
+        return (NSRect(x: nextX, y: nextY, width: nextWidth, height: nextHeight), nextScale)
     }
 }
 
@@ -56,26 +105,11 @@ struct PinnedScreenshotView: View {
         return Image(nsImage: image)
     }
 
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
-
     var body: some View {
         screenshotImage
             .resizable()
             .interpolation(.none)
             .aspectRatio(contentMode: .fit)
-            .scaleEffect(scale)
-            .gesture(
-                MagnificationGesture()
-                    .onChanged { value in
-                        let delta = value / lastScale
-                        lastScale = value
-                        scale = min(max(scale * delta, 0.3), 5.0)
-                    }
-                    .onEnded { _ in
-                        lastScale = 1.0
-                    }
-            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -32,6 +32,7 @@ final class RecordingPreviewWindowManager {
         // 同上：管理器持有 panel 强引用，必须自行管理生命周期。
         panel.isReleasedWhenClosed = false
         panel.level = .floating
+        panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true
@@ -86,11 +87,15 @@ struct RecordingPreviewPopupView: View {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
     }
 
+    private var hasCustomTrim: Bool {
+        videoDuration > 0.25 && (trimStart > 0.05 || (videoDuration - trimEnd) > 0.05)
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
+                    Circle().fill(Color.red).frame(width: 7, height: 7)
                     Text("\(L10n.tr("录屏预览")) · \(record.formattedDuration)")
                         .font(.system(size: 13, weight: .semibold))
                 }
@@ -104,16 +109,31 @@ struct RecordingPreviewPopupView: View {
                 .controlSize(.small)
                 .tint(showGIFBar ? FeaturePalette.accent : nil)
 
-                Button(savedToDesktop ? L10n.tr("已保存到桌面") : L10n.tr("保存到桌面")) {
-                    if let exported = ScreenshotHistoryStore.shared.exportRecordingToDesktop(for: record) {
+                if hasCustomTrim {
+                    Button(L10n.tr("重置选区")) {
+                        trimStart = 0
+                        trimEnd = videoDuration
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if isExportingTrim { ProgressView().controlSize(.small) }
+                Button(hasCustomTrim
+                       ? L10n.tr("保存裁剪片段")
+                       : (savedToDesktop ? L10n.tr("已保存到桌面") : L10n.tr("保存到桌面"))) {
+                    if hasCustomTrim {
+                        runLosslessTrim()
+                    } else if let exported = ScreenshotHistoryStore.shared.exportRecordingToDesktop(for: record) {
                         savedToDesktop = true
                         NSWorkspace.shared.activateFileViewerSelecting([exported])
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .disabled(isExportingTrim)
 
-                Button(copiedFile ? L10n.tr("已复制") : L10n.tr("复制文件")) {
+                Button(copiedFile ? L10n.tr("已复制") : L10n.tr("复制")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.writeObjects([videoURL as NSURL])
                     copiedFile = true
@@ -122,12 +142,16 @@ struct RecordingPreviewPopupView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button(L10n.tr("删除"), role: .destructive) {
+                Button(role: .destructive) {
                     ScreenshotHistoryStore.shared.delete(id: record.id)
                     onClose()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help(L10n.tr("删除"))
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -140,7 +164,12 @@ struct RecordingPreviewPopupView: View {
 
             AVPlayerRepresentable(player: player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.black.opacity(0.92))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                )
 
             trimSection
             if showGIFBar {
@@ -221,32 +250,22 @@ struct RecordingPreviewPopupView: View {
                 .help(playback.isPlaying ? L10n.tr("暂停") : L10n.tr("从起点播放选区"))
 
                 Text("\(formatClock(playback.currentTime)) / \(formatClock(videoDuration))")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+
+                Text(String(format: "%.1fs", max(0, trimEnd - trimStart)))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(hasCustomTrim ? FeaturePalette.accent : .secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background((hasCustomTrim ? FeaturePalette.accent : Color.secondary).opacity(0.12), in: Capsule())
+
+                Spacer(minLength: 6)
 
                 Toggle(L10n.tr("循环选区"), isOn: $playback.loopSelection)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-
-                Text(playback.loopSelection
-                     ? L10n.tr("播放只走选区，到终点回到起点")
-                     : L10n.tr("播放只走选区，到终点即停"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 6)
-
-                if isExportingTrim { ProgressView().controlSize(.small) }
-                Button {
-                    runLosslessTrim()
-                } label: {
-                    Label(L10n.tr("无损裁剪"), systemImage: "scissors")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(isExportingTrim || videoDuration < 0.25)
             }
         }
         .padding(10)

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import EventKit
 import FinderSync
 import ScreenCaptureKit
@@ -50,6 +51,45 @@ final class PermissionManager {
                 settingName: OneBoardSystemManagedCapability.fullDiskAccess.title
             )
         }
+    }
+
+    @MainActor func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+            returnToSettingsWhenSystemSettingsCloses()
+        }
+    }
+
+    /// 只读探测当前正在运行的浏览器与媒体应用的 Automation（Apple Events）授权状态，绝不主动弹窗或冷启动应用。
+    func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool) {
+        let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        var targets: [(bundleID: String, name: String)] = SupportedBrowser.allCases.map {
+            ($0.bundleIdentifier, $0.displayName)
+        }
+        targets.append(("com.apple.Music", "音乐"))
+        targets.append(("com.spotify.client", "Spotify"))
+
+        var granted: [String] = []
+        var hasDenied = false
+
+        for target in targets where runningIDs.contains(target.bundleID) {
+            let bundleData = Data(target.bundleID.utf8)
+            var desc = AEAddressDesc()
+            let createStatus = bundleData.withUnsafeBytes { rawBuffer -> OSErr in
+                guard let baseAddress = rawBuffer.baseAddress else { return OSErr(paramErr) }
+                return AECreateDesc(typeApplicationBundleID, baseAddress, rawBuffer.count, &desc)
+            }
+            guard createStatus == noErr else { continue }
+            defer { AEDisposeDesc(&desc) }
+
+            let permStatus = AEDeterminePermissionToAutomateTarget(&desc, typeWildCard, typeWildCard, false)
+            if permStatus == noErr {
+                granted.append(target.name)
+            } else if permStatus == OSStatus(errAEEventNotPermitted) {
+                hasDenied = true
+            }
+        }
+        return (granted, hasDenied)
     }
 
     @MainActor func openSystemCapability(_ kind: OneBoardSystemManagedCapability) {

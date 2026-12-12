@@ -33,8 +33,6 @@ struct HistorySettingsView: View {
                 )
             } header: {
                 Text(L10n.tr("剪贴板历史"))
-            } footer: {
-                Text(L10n.tr("超出容量或保留时长的普通记录会自动清理；收藏内容不受影响。"))
             }
 
             Section {
@@ -60,8 +58,6 @@ struct HistorySettingsView: View {
                 )
             } header: {
                 Text(L10n.tr("截图与录屏历史"))
-            } footer: {
-                Text(L10n.tr("修改后立即按新规则清理超出的截图与录屏记录。"))
             }
         }
         .onChange(of: maxClipboardItems) { _, _ in applyClipboardRetention() }
@@ -249,7 +245,6 @@ struct StorageManagementSettingsView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 8)
                     Button(L10n.tr("打开目录")) {
                         NSWorkspace.shared.activateFileViewerSelecting([AppStoragePaths.applicationSupportRoot])
                     }
@@ -261,6 +256,14 @@ struct StorageManagementSettingsView: View {
                     .buttonStyle(SettingsActionStyle())
                     .disabled(isCompacting || isClearingFrames)
 
+                    Button(isClearingFrames ? L10n.tr("清理中…") : L10n.tr("清理回想原图")) {
+                        confirmClearFrames = true
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(isClearingFrames || usage.screenMemoryFrameBytes == 0)
+
+                    Spacer(minLength: 8)
+
                     Button(isCompacting ? L10n.tr("整理中…") : L10n.tr("整理数据库")) {
                         compactDatabase()
                     }
@@ -271,7 +274,7 @@ struct StorageManagementSettingsView: View {
                 Text(L10n.tr("本机数据"))
             }
 
-            // MARK: - 回想存储
+            // MARK: - 回想保留
             Section {
                 SettingsDropdownPicker(
                     title: L10n.tr("原图保留"),
@@ -296,33 +299,6 @@ struct StorageManagementSettingsView: View {
                     width: 108
                 )
 
-                HStack(spacing: 10) {
-                    Text(L10n.tr("回想原图"))
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer(minLength: 8)
-                    Text(formatBytes(usage.screenMemoryFrameBytes))
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Button(isClearingFrames ? L10n.tr("清理中…") : L10n.tr("清理")) {
-                        confirmClearFrames = true
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(isClearingFrames || usage.screenMemoryFrameBytes == 0)
-                }
-
-                HStack(spacing: 10) {
-                    Text(L10n.tr("本地模型"))
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer(minLength: 8)
-                    Text(formatBytes(usage.localModelBytes))
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Button(L10n.tr("打开目录")) {
-                        revealModelsDirectory()
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                }
-
                 Button {
                     ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
                 } label: {
@@ -342,7 +318,7 @@ struct StorageManagementSettingsView: View {
                 }
                 .buttonStyle(.plain)
             } header: {
-                Text(L10n.tr("回想存储"))
+                Text(L10n.tr("回想保留"))
             }
 
             // MARK: - iCloud 备份
@@ -350,8 +326,6 @@ struct StorageManagementSettingsView: View {
                 CloudSyncSettingsView(embeddedInSettingsForm: true)
             } header: {
                 Text(L10n.tr("iCloud 备份"))
-            } footer: {
-                Text(L10n.tr("备份不含截图、录屏与回想原图。"))
             }
         }
         .confirmationDialog(

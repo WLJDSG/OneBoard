@@ -282,9 +282,9 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 }
             }
 
-            // 3. L3 个人知识库提炼：从近期会话摘要 + 核心文档沉淀长期个人事实（每 4 小时自动一轮，或手动触发立即执行）
+            // 3. L3 个人知识库提炼：从近期会话摘要 + 核心文档沉淀长期个人事实（每小时自动一轮，或手动触发立即执行）
             let lastDistillTS = UserDefaults.standard.double(forKey: Self.lastKnowledgeDistillAtKey)
-            let shouldDistill = ignoreIdleCheck || (Date().timeIntervalSince1970 - lastDistillTS >= 4 * 3600)
+            let shouldDistill = ignoreIdleCheck || (Date().timeIntervalSince1970 - lastDistillTS >= 3600)
             if shouldDistill && !Task.isCancelled && Date().timeIntervalSince(batchStart) <= 300 {
                 let distilledCount = await self.distillKnowledgeFacts(isBackgroundIdle: !ignoreIdleCheck)
                 processed += distilledCount
@@ -320,8 +320,9 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 includeCodeFiles: ScreenMemoryFileIndexer.includeCodeFiles,
                 documentExtensions: ScreenMemoryFileIndexer.documentExtensions
             )
+            let distilledPaths = (try? ScreenMemoryStore.shared.distilledSourcePaths()) ?? []
             let s = (try? ScreenMemoryStore.shared.recentAnalyzedSessions(since: since, limit: 24)) ?? []
-            let f = (try? ScreenMemoryStore.shared.recentFileFramesForDistillation(limit: 12)) ?? []
+            let f = (try? ScreenMemoryStore.shared.recentFileFramesForDistillation(limit: 16, excludingPaths: distilledPaths)) ?? []
             let p = (try? ScreenMemoryStore.shared.recentEntities(types: [.person], limit: 8)) ?? []
             let e = (try? ScreenMemoryStore.shared.fetchFacts(limit: 25)) ?? []
             return (s, f, p, e)
@@ -335,7 +336,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 materialLines.append("[会话:\(s.id)] \(s.appName) - \(s.windowTitle)：\(summary)")
             }
         }
-        for f in files.prefix(12) {
+        for f in files.prefix(16) {
             let path = f.urlOrPath ?? f.windowTitle
             let preview = String((f.ocrText ?? "").prefix(320)).replacingOccurrences(of: "\n", with: " ")
             materialLines.append("[文件:\(path)] \(f.windowTitle)：\(preview)")
@@ -399,6 +400,37 @@ final class IdleIntelligenceScheduler: ObservableObject {
         if saved == 0 {
             saved = await Task.detached(priority: .utility) {
                 var count = 0
+                for file in files.prefix(8) {
+                    let path = file.urlOrPath ?? file.windowTitle
+                    guard let factText = Self.fallbackDocumentFact(from: file) else { continue }
+                    let subject = Self.fallbackDocumentSubject(from: file)
+                    if (try? ScreenMemoryStore.shared.upsertFact(
+                        category: .docKnowledge,
+                        subject: subject,
+                        fact: factText,
+                        sourceType: "file",
+                        sourceRefs: [path],
+                        confidence: 0.72
+                    )) != nil {
+                        count += 1
+                    }
+                }
+                for session in sessions.prefix(4) where count < 8 {
+                    guard let summary = session.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          summary.count >= 12 else { continue }
+                    let subject = session.appName.isEmpty ? session.windowTitle : session.appName
+                    guard !subject.isEmpty else { continue }
+                    if (try? ScreenMemoryStore.shared.upsertFact(
+                        category: .project,
+                        subject: subject,
+                        fact: String(summary.prefix(90)),
+                        sourceType: "session",
+                        sourceRefs: [session.windowTitle],
+                        confidence: 0.68
+                    )) != nil {
+                        count += 1
+                    }
+                }
                 for person in recentPersons where !ScreenMemoryEntityExtractor.isLikelyNonPersonName(person.value) {
                     if (try? ScreenMemoryStore.shared.upsertFact(
                         category: .person,
@@ -417,10 +449,52 @@ final class IdleIntelligenceScheduler: ObservableObject {
         return saved
     }
 
+    private nonisolated static func fallbackDocumentSubject(from frame: ScreenMemoryFrameRecord) -> String {
+        let raw = frame.ocrText ?? ""
+        if let fm = WebArchiveService.parseFrontmatter(from: raw), !fm.title.isEmpty {
+            return String(fm.title.prefix(36))
+        }
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: true).prefix(6) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("#") {
+                let heading = trimmed.drop(while: { $0 == "#" || $0 == " " })
+                if !heading.isEmpty { return String(heading.prefix(36)) }
+            }
+        }
+        return String(frame.windowTitle.prefix(36))
+    }
+
+    private nonisolated static func fallbackDocumentFact(from frame: ScreenMemoryFrameRecord) -> String? {
+        let raw = (frame.ocrText ?? "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+        var body = raw
+        if body.hasPrefix("---\n"), let end = body.range(of: "\n---", range: body.index(body.startIndex, offsetBy: 4)..<body.endIndex) {
+            body = String(body[end.upperBound...])
+        }
+        let lines = body.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("```") && !$0.hasPrefix("---") }
+        let joined = lines.prefix(3).joined(separator: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard joined.count >= 8 else { return nil }
+        return String(joined.prefix(100))
+    }
+
     nonisolated static func parseDistilledFactsJSON(_ raw: String) -> [(action: String, targetId: String, category: ScreenMemoryFactCategory, subject: String, fact: String, source: String)] {
-        guard let start = raw.firstIndex(of: "["), let end = raw.lastIndex(of: "]"), start <= end else { return [] }
-        let slice = String(raw[start...end])
-        guard let data = slice.data(using: .utf8),
+        let cleaned = raw
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateSlice: String
+        if let start = cleaned.firstIndex(of: "["), let end = cleaned.lastIndex(of: "]"), start <= end {
+            candidateSlice = String(cleaned[start...end])
+        } else if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start <= end {
+            candidateSlice = "[\(cleaned[start...end])]"
+        } else {
+            return []
+        }
+        guard let data = candidateSlice.data(using: .utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return arr.compactMap { obj in
             let action = ((obj["action"] as? String) ?? "add").lowercased()

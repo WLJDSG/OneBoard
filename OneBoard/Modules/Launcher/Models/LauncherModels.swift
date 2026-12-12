@@ -144,6 +144,7 @@ enum CommandPaletteItemKind: String, Sendable {
     case aiAccount
     case gateway
     case screenMemory
+    case browserTab
     case fallback
 
     var badgeTitle: String {
@@ -157,6 +158,7 @@ enum CommandPaletteItemKind: String, Sendable {
         case .aiAccount: return L10n.tr("AI 账号")
         case .gateway: return L10n.tr("网关")
         case .screenMemory: return L10n.tr("画面记忆")
+        case .browserTab: return L10n.tr("标签页")
         case .fallback: return L10n.tr("快捷操作")
         }
     }
@@ -209,6 +211,10 @@ struct CommandPaletteItem: Identifiable {
     let execute: @MainActor () -> Void
     /// 非空时在该行上方渲染一个分组标题（仅第一行需要设置，标题本身不可选中）。
     var sectionHeader: String? = nil
+    var secondaryURL: URL? = nil
+    var onCopyAction: (@MainActor () -> Void)? = nil
+    var onCloseAction: (@MainActor () -> Void)? = nil
+    var onArchiveAction: (@MainActor () -> Void)? = nil
 }
 
 enum LauncherDefaultsKeys {
@@ -222,6 +228,7 @@ enum LauncherDefaultsKeys {
     static let fileSearchEnabled = "launcher.fileSearchEnabled"
     static let fileSearchScopeMode = "launcher.fileSearchScopeMode"
     static let fileSearchCustomPaths = "launcher.fileSearchCustomPaths"
+    static let browserTabSearchEnabled = "launcher.browserTabSearchEnabled"
 
     static func isFeatureEnabled(_ key: String, defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key)

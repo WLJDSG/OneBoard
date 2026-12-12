@@ -84,37 +84,33 @@ struct QuickLaunchSettingsView: View {
                 )
             }
 
-            if !isHoldOverlay {
+            if isHoldOverlay {
+                VStack(spacing: 4) {
+                    Text(L10n.format("按住 %@，点击键位即可绑定", modifierPreset.displayName))
+                        .font(.headline)
+                    Text(L10n.tr("按下已绑定的键位执行，面板自动关闭。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
                 HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.tr("速启触发修饰键"))
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(L10n.tr("切换后整套键位绑定与截图快捷键同步更新，无需逐个重绑。"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(L10n.tr("点击键位配置快捷键"))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Spacer(minLength: 12)
-                    SettingsSegmentedPicker(
-                        selection: modifierPresetBinding,
-                        options: QuickLaunchModifierPreset.allCases.map { SettingsPickerOption($0, $0.symbol) },
-                        compact: true
-                    )
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("触发修饰键"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        SettingsSegmentedPicker(
+                            selection: modifierPresetBinding,
+                            options: QuickLaunchModifierPreset.allCases.map { SettingsPickerOption($0, $0.symbol) },
+                            compact: true
+                        )
+                    }
                 }
                 .padding(.horizontal, 4)
 
                 Divider().opacity(0.45)
-            }
-
-            VStack(spacing: 4) {
-                Text(isHoldOverlay
-                     ? L10n.format("按住 %@，点击键位即可绑定", modifierPreset.displayName)
-                     : L10n.tr("点击键位配置快捷键"))
-                    .font(.headline)
-                Text(isHoldOverlay
-                     ? L10n.tr("按下已绑定的键位执行，面板自动关闭。")
-                     : L10n.format("按 %@ ＋ 键位执行，按住 %@ 1 秒查看。", modifierPreset.displayName, modifierPreset.displayName))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             VStack(spacing: 6) {

@@ -11,6 +11,7 @@ protocol SystemPermissionProviding {
     var hasFinderExtensionEnabled: Bool { get }
     func checkAppManagementPermission() -> Bool?
     func checkFolderPreviewExtensionEnabled() -> Bool
+    func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool)
     func hasNotificationPermission() async -> Bool
     func showPermissionGuide(for kind: OneBoardPermissionKind)
     func resetAuthorization(for kind: OneBoardPermissionKind) throws
@@ -21,6 +22,7 @@ extension SystemPermissionProviding {
     var hasFinderExtensionEnabled: Bool { false }
     func checkAppManagementPermission() -> Bool? { nil }
     func checkFolderPreviewExtensionEnabled() -> Bool { false }
+    func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool) { ([], false) }
 }
 
 protocol GatewayHelperStatusProviding: Sendable {
@@ -64,6 +66,8 @@ final class SystemCapabilityViewModel: ObservableObject {
     @Published private(set) var appManagementGranted: Bool? = nil
     @Published private(set) var finderExtensionEnabled = false
     @Published private(set) var folderPreviewEnabled = false
+    @Published private(set) var browserAutomationGrantedNames: [String] = []
+    @Published private(set) var browserAutomationHasDenied = false
     @Published private(set) var notificationGranted = false
     @Published private(set) var calendarGranted = false
     @Published private(set) var remindersGranted = false
@@ -117,12 +121,17 @@ final class SystemCapabilityViewModel: ObservableObject {
             async let folderPreviewTask = Task.detached(priority: .utility) {
                 permissions.checkFolderPreviewExtensionEnabled()
             }.value
-            let (installed, appMgmt, folderPreview) = await (installedTask, appManagementTask, folderPreviewTask)
+            async let automationTask = Task.detached(priority: .utility) {
+                permissions.checkBrowserAutomationStatus()
+            }.value
+            let (installed, appMgmt, folderPreview, automation) = await (installedTask, appManagementTask, folderPreviewTask, automationTask)
             let granted = await permissions.hasNotificationPermission()
             await MainActor.run {
                 self.gatewayHelperInstalled = installed
                 self.appManagementGranted = appMgmt
                 self.folderPreviewEnabled = folderPreview
+                self.browserAutomationGrantedNames = automation.grantedNames
+                self.browserAutomationHasDenied = automation.hasDenied
                 self.notificationGranted = granted
                 UserDefaults.standard.set(granted, forKey: Constants.UserDefaultsKeys.notificationPermissionEnabled)
             }

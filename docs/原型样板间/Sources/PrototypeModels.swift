@@ -75,7 +75,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
     case history, translation, schedule, files
     case launcher, contextMenu, mouseScrolling, macStatus, gateway
     case aiModels, aiAccounts, intelligence
-    case appSettings, hotkeys, authorization, storage, iCloud, about
+    case plugins, appSettings, hotkeys, authorization, storage, iCloud, about
 
     var id: String { rawValue }
 
@@ -93,6 +93,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .aiModels: return "Agent 客户端"
         case .aiAccounts: return "供应商"
         case .intelligence: return "本地知识库"
+        case .plugins: return "插件"
         case .appSettings: return "通用"
         case .hotkeys: return "快捷键"
         case .authorization: return "授权"
@@ -116,6 +117,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .aiModels: return "sparkles.rectangle.stack.fill"
         case .aiAccounts: return "square.stack.3d.up.fill"
         case .intelligence: return "books.vertical.fill"
+        case .plugins: return "puzzlepiece.extension.fill"
         case .appSettings: return "slider.horizontal.3"
         case .hotkeys: return "keyboard.fill"
         case .authorization: return "lock.shield.fill"
@@ -139,6 +141,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .aiModels: return .indigo
         case .aiAccounts: return .blue
         case .intelligence: return .purple
+        case .plugins: return .purple
         case .appSettings: return .gray
         case .hotkeys: return .purple
         case .authorization: return .blue
@@ -288,6 +291,41 @@ struct ProtoKnowledgeFact {
     var source: String
 }
 
+enum ProtoPluginRuntime: String { case js = "JS 轻量", native = "原生进程" }
+
+enum ProtoPluginSectionTab: String, CaseIterable, Identifiable {
+    case installed = "已安装"
+    case market = "插件市场"
+    case developer = "开发者"
+    var id: String { rawValue }
+}
+
+struct ProtoPluginItem: Identifiable {
+    let id: String
+    var name: String
+    var summary: String
+    var icon: String
+    var color: Color
+    var version: String
+    var latestVersion: String?
+    var runtime: ProtoPluginRuntime
+    var category: String
+    var isOfficial: Bool
+    var sizeMB: Double
+    var permissions: [String]
+    var isInstalled: Bool
+    var isEnabled: Bool
+}
+
+struct ProtoDevPluginItem: Identifiable {
+    let id: String
+    var name: String
+    var path: String
+    var version: String
+    var watching: Bool
+    var lastReload: String
+}
+
 @MainActor
 final class PrototypeState: ObservableObject {
     @Published var darkMode = false
@@ -359,6 +397,8 @@ final class PrototypeState: ObservableObject {
     @Published var scrollMinStep: Double = 24
     @Published var scrollSpeed: Double = 1.6
     @Published var scrollDuration: Double = 0.45
+    @Published var mouseScrollPreset = "标准"
+    @Published var showMouseScrollAdvanced = false
     @Published var macStatusShowInMenuBar = true
     @Published var macStatusMenuMode = "上传 / 下载速度"
     @Published var usbWiFiBatteryEnabled = true
@@ -457,6 +497,19 @@ final class PrototypeState: ObservableObject {
     @Published var shellPortParam = "3000"
     @Published var shellActionFeedback = "⌘↩ 仅粘贴到当前活跃终端窗口，绝不自动发送回车执行"
 
+    // 跨浏览器标签页搜索（Tab Switcher）
+    @Published var browserTabSearchEnabled = true
+    @Published var selectedBrowserTabID = "tab-1"
+    @Published var browserTabActionFeedback = ""
+
+    // 局域网扫码互传桥（LAN Drop Bridge）
+    @Published var lanDropActive = true
+    @Published var lanDropRemainingSeconds = 298
+    @Published var lanDropSelectedInterface = "en0 · 192.168.1.23"
+    @Published var lanDropReceiveDir = "~/Downloads/OneBoard 互传"
+    @Published var lanDropActiveTab = "received"
+    @Published var lanDropActionFeedback = ""
+
     @Published var clipboardSearch = "ECONNREFUSED"
     @Published var clipboardFilter = "全部"
     @Published var clipboardActionToast = "已通过 Vision 后台索引 18 张截图，搜索零卡顿"
@@ -509,6 +562,69 @@ final class PrototypeState: ObservableObject {
     @Published var gifFPS = 15
     @Published var gifWidth = "720px"
     @Published var showKeystrokeOverlay = true
+
+    // 插件与插件市场（迭代中）
+    @Published var pluginSectionTab: ProtoPluginSectionTab = .installed
+    @Published var pluginSearchQuery = ""
+    @Published var pluginMarketCategory = "全部"
+    @Published var pluginPendingInstallID: String? = nil
+    @Published var pluginPendingUninstallID: String? = nil
+    @Published var pluginUninstallDeleteData = false
+    @Published var pluginCustomURL = ""
+    @Published var pluginToastMessage = ""
+    @Published var pluginItems: [ProtoPluginItem] = [
+        .init(id: "com.oneboard.plugin.knowledge-base", name: "本地知识库 · 回想", summary: "屏幕记忆、文件索引与本地 MLX 问答", icon: "books.vertical.fill", color: .purple, version: "1.2.0", latestVersion: "1.2.1", runtime: .native, category: "AI 扩展", isOfficial: true, sizeMB: 186.0, permissions: ["屏幕录制", "本地文件读取", "AI 路由"], isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.network-capture", name: "网络抓包工作台", summary: "HTTPS 抓包、Mock 服务与请求 Diff", icon: "antenna.radiowaves.left.and.right", color: .cyan, version: "1.1.0", latestVersion: nil, runtime: .native, category: "系统增强", isOfficial: true, sizeMB: 24.6, permissions: ["系统代理", "网络访问", "本地存储"], isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.text-tools", name: "开发工具箱", summary: "JSON、JWT、正则、Diff 与脱敏洗表", icon: "wrench.and.screwdriver.fill", color: .indigo, version: "1.0.4", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: true, sizeMB: 1.2, permissions: ["剪贴板读写", "本地存储"], isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.deepseek", name: "DeepSeek 账号", summary: "API Key 凭据、余额查询与模型接入", icon: "sparkles", color: .blue, version: "1.0.2", latestVersion: nil, runtime: .js, category: "AI 扩展", isOfficial: true, sizeMB: 0.4, permissions: ["网络白名单", "AI 供应商注册"], isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.screenshot", name: "截图与标注", summary: "窗口选区、长截图、贴图与 OCR 翻译", icon: "viewfinder", color: .teal, version: "1.1.3", latestVersion: nil, runtime: .native, category: "效率工具", isOfficial: true, sizeMB: 18.4, permissions: ["屏幕录制", "剪贴板读写"], isInstalled: true, isEnabled: false),
+        .init(id: "com.oneboard.plugin.codex", name: "Codex 账号", summary: "OpenAI OAuth 授权与工作区额度切换", icon: "cpu.fill", color: .indigo, version: "1.0.5", latestVersion: nil, runtime: .js, category: "AI 扩展", isOfficial: true, sizeMB: 0.6, permissions: ["网络白名单", "AI 供应商注册"], isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.mouse-scroll", name: "鼠标平滑滚动", summary: "滚轮平滑缓动、反转方向与手感预设", icon: "computermouse.fill", color: .blue, version: "1.0.1", latestVersion: nil, runtime: .native, category: "系统增强", isOfficial: true, sizeMB: 2.8, permissions: ["辅助功能"], isInstalled: false, isEnabled: false),
+        .init(id: "com.community.json-query", name: "JSONPath 速查", summary: "命令面板实时提取与过滤 JSON 字段", icon: "curlybraces", color: .orange, version: "0.9.3", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: false, sizeMB: 0.3, permissions: ["剪贴板读取"], isInstalled: false, isEnabled: false),
+        .init(id: "com.community.github-pr", name: "GitHub PR 速览", summary: "在命令面板查看待评审 PR 与 CI 状态", icon: "arrow.triangle.pull", color: .purple, version: "0.8.1", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: false, sizeMB: 0.5, permissions: ["网络白名单", "通知"], isInstalled: false, isEnabled: false),
+    ]
+    @Published var devPlugins: [ProtoDevPluginItem] = [
+        .init(id: "dev.local.json-query", name: "JSONPath 速查（开发版）", path: "~/Projects/oneboard-json-query", version: "0.9.4-dev", watching: true, lastReload: "00:18:42"),
+    ]
+    @Published var pluginDevLogs: [String] = [
+        "[00:18:40] [Host] JSCore 沙箱就绪 · 已加载 3 个 JS 插件",
+        "[00:18:42] [HotReload] dev.local.json-query 重新加载完成 (14ms)",
+        "[00:18:45] [IPC] com.oneboard.plugin.knowledge-base 心跳正常 (pid 48210)",
+    ]
+
+    func togglePluginEnabled(_ id: String) {
+        guard let idx = pluginItems.firstIndex(where: { $0.id == id }) else { return }
+        pluginItems[idx].isEnabled.toggle()
+        let p = pluginItems[idx]
+        pluginDevLogs.append("[00:22:10] [Lifecycle] \(p.id) -> \(p.isEnabled ? "enabled" : "disabled")")
+    }
+
+    func installPlugin(_ id: String) {
+        guard let idx = pluginItems.firstIndex(where: { $0.id == id }) else { return }
+        pluginItems[idx].isInstalled = true
+        pluginItems[idx].isEnabled = true
+        let p = pluginItems[idx]
+        pluginToastMessage = "已安装并启用「\(p.name)」"
+        pluginDevLogs.append("[00:22:15] [Market] SHA-256 校验通过，已安装 \(p.id) v\(p.version)")
+    }
+
+    func updatePlugin(_ id: String) {
+        guard let idx = pluginItems.firstIndex(where: { $0.id == id }),
+              let latest = pluginItems[idx].latestVersion else { return }
+        pluginItems[idx].version = latest
+        pluginItems[idx].latestVersion = nil
+        pluginToastMessage = "已更新「\(pluginItems[idx].name)」至 v\(latest)"
+        pluginDevLogs.append("[00:22:18] [Market] 热更新 \(id) -> v\(latest)")
+    }
+
+    func uninstallPlugin(_ id: String, deleteData: Bool) {
+        guard let idx = pluginItems.firstIndex(where: { $0.id == id }) else { return }
+        let name = pluginItems[idx].name
+        pluginItems[idx].isInstalled = false
+        pluginItems[idx].isEnabled = false
+        pluginToastMessage = deleteData ? "已卸载「\(name)」并清理本地数据" : "已卸载「\(name)」"
+        pluginDevLogs.append("[00:22:20] [Lifecycle] 已卸载 \(id)\(deleteData ? "（含 PluginData）" : "")")
+    }
 
     init(appVersion: String = ProcessInfo.processInfo.environment["ONEBOARD_PROTO_VERSION"] ?? "1.0.15") {
         self.appVersion = appVersion

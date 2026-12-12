@@ -41,6 +41,14 @@ struct OneBoardPrototypeApp {
            let tab = ProtoSettingsTab(rawValue: args[idx + 1]) {
             state.selectedSettingsTab = tab
         }
+        if let idx = args.firstIndex(of: "--plugin-tab"), args.count > idx + 1 {
+            let map: [String: ProtoPluginSectionTab] = [
+                "installed": .installed, "market": .market, "developer": .developer,
+            ]
+            if let parsed = map[args[idx + 1]] ?? ProtoPluginSectionTab(rawValue: args[idx + 1]) {
+                state.pluginSectionTab = parsed
+            }
+        }
         if let idx = args.firstIndex(of: "--kb-tab"), args.count > idx + 1 {
             state.kbActiveTab = args[idx + 1]
         }
@@ -62,6 +70,9 @@ struct OneBoardPrototypeApp {
         }
         if let idx = args.firstIndex(of: "--capture-layout"), args.count > idx + 1 {
             state.captureLayout = args[idx + 1]
+        }
+        if let idx = args.firstIndex(of: "--palette-query"), args.count > idx + 1 {
+            state.paletteQuery = args[idx + 1]
         }
 
         let isRendering = args.contains("--render")

@@ -297,19 +297,47 @@ extension ScreenMemoryStore {
         }
     }
 
+    /// 读取已在个人知识库中沉淀过的来源文件路径集合，避免反复提炼同一批文档。
+    func distilledSourcePaths() throws -> Set<String> {
+        let writer = try dbProvider()
+        return try writer.read { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT sourceRefs FROM memory_facts WHERE status = 'active'"
+            )
+            var paths = Set<String>()
+            let decoder = JSONDecoder()
+            for row in rows {
+                guard let json: String = row["sourceRefs"],
+                      let data = json.data(using: .utf8),
+                      let refs = try? decoder.decode([String].self, from: data) else {
+                    continue
+                }
+                for ref in refs where ref.contains("/") {
+                    paths.insert(URL(fileURLWithPath: ref).standardizedFileURL.path)
+                }
+            }
+            return paths
+        }
+    }
+
     /// 读取近期修改过的个人文档首块（供空闲期提炼文档知识用；严格排除源码、日志、README/CHANGELOG 与高敏文件）。
-    func recentFileFramesForDistillation(limit: Int = 6) throws -> [ScreenMemoryFrameRecord] {
+    func recentFileFramesForDistillation(limit: Int = 12, excludingPaths: Set<String> = []) throws -> [ScreenMemoryFrameRecord] {
         let writer = try dbProvider()
         return try writer.read { db in
             let candidates = try ScreenMemoryFrameRecord
                 .filter(Column("sourceType") == 1 && !Column("id").like("%#%"))
                 .order(Column("capturedAt").desc)
-                .limit(max(limit * 6, 36))
+                .limit(max(limit * 12, 120))
                 .fetchAll(db)
             var filtered: [ScreenMemoryFrameRecord] = []
             for frame in candidates {
                 guard let path = frame.urlOrPath else { continue }
-                let url = URL(fileURLWithPath: path)
+                let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+                if excludingPaths.contains(standardizedPath) || excludingPaths.contains(path) {
+                    continue
+                }
+                let url = URL(fileURLWithPath: standardizedPath)
                 let ext = url.pathExtension.lowercased()
                 guard ScreenMemoryFileIndexer.documentExtensions.contains(ext) else { continue }
                 guard !ScreenMemoryFileIndexer.shouldExcludeFile(url: url) else { continue }

@@ -13,6 +13,7 @@ final class CommandPaletteViewModel: ObservableObject {
     }
     @Published private(set) var isSearchingFiles: Bool = false
     @Published private(set) var isPureFileMode: Bool = false
+    @Published private(set) var isPureTabMode: Bool = false
     @Published private(set) var screenMemoryHits: [ScreenMemorySearchHit] = []
     @Published private(set) var knowledgeFacts: [ScreenMemoryFactRecord] = []
     /// 面板每次重新显示时递增，驱动搜索框重新拿回键盘焦点。
@@ -41,9 +42,11 @@ final class CommandPaletteViewModel: ObservableObject {
     private let fileSearchService = SpotlightFileSearchService()
     private var fileResults: [SpotlightFileEntry] = []
     private var portResults: [ListeningPortProcess] = []
+    private var browserTabSnapshot: BrowserTabSnapshot = .empty
     private var searchTask: Task<Void, Never>?
     private var fileSearchTask: Task<Void, Never>?
     private var portSearchTask: Task<Void, Never>?
+    private var browserTabTask: Task<Void, Never>?
     private var screenMemoryTask: Task<Void, Never>?
 
     /// 面板从 orderOut 状态重新显示时，SwiftUI 仍认为 @FocusState 为 true，
@@ -56,14 +59,17 @@ final class CommandPaletteViewModel: ObservableObject {
         previousFrontmostApp = previousApp
         fileSearchTask?.cancel()
         portSearchTask?.cancel()
+        browserTabTask?.cancel()
         screenMemoryTask?.cancel()
         fileSearchService.cancel()
         fileResults = []
         portResults = []
+        browserTabSnapshot = BrowserTabFetcher.shared.cachedSnapshot()
         screenMemoryHits = []
         knowledgeFacts = []
         isSearchingFiles = false
         isPureFileMode = false
+        isPureTabMode = false
         query = ""
         selectedIndex = 0
         InstalledAppIndex.shared.refreshIfStale()
@@ -71,6 +77,18 @@ final class CommandPaletteViewModel: ObservableObject {
         Task { [weak self] in
             await self?.providers.refreshVolatileCachesIfNeeded()
             self?.rebuildResults()
+        }
+        if LauncherDefaultsKeys.isFeatureEnabled(LauncherDefaultsKeys.browserTabSearchEnabled) {
+            let frontBundleID = previousApp?.bundleIdentifier
+            browserTabTask = Task { [weak self] in
+                let snapshot = await BrowserTabFetcher.shared.refreshIfStale(
+                    force: true,
+                    frontmostBundleID: frontBundleID
+                )
+                guard !Task.isCancelled, let self else { return }
+                self.browserTabSnapshot = snapshot
+                self.rebuildResults()
+            }
         }
     }
 
@@ -111,6 +129,18 @@ final class CommandPaletteViewModel: ObservableObject {
         onDismiss?()
     }
 
+    func copySelectedItemSecondaryURL() {
+        selectedItem?.onCopyAction?()
+    }
+
+    func closeSelectedBrowserTab() {
+        selectedItem?.onCloseAction?()
+    }
+
+    func archiveSelectedBrowserTab() {
+        selectedItem?.onArchiveAction?()
+    }
+
     private func scheduleSearch() {
         searchTask?.cancel()
         fileSearchTask?.cancel()
@@ -119,6 +149,33 @@ final class CommandPaletteViewModel: ObservableObject {
         rewriteTask?.cancel()
 
         let currentQuery = query
+        let parsedTab = CommandPaletteProviders.parseBrowserTabQuery(currentQuery)
+        isPureTabMode = parsedTab.isPureTabMode
+
+        if parsedTab.isPureTabMode {
+            fileSearchService.cancel()
+            fileResults = []
+            portResults = []
+            screenMemoryHits = []
+            knowledgeFacts = []
+            isSearchingFiles = false
+            isPureFileMode = false
+            rebuildResults()
+
+            let frontBundleID = previousFrontmostApp?.bundleIdentifier
+            browserTabTask?.cancel()
+            browserTabTask = Task { [weak self] in
+                let snapshot = await BrowserTabFetcher.shared.refreshIfStale(
+                    force: false,
+                    frontmostBundleID: frontBundleID
+                )
+                guard !Task.isCancelled, let self, self.query == currentQuery else { return }
+                self.browserTabSnapshot = snapshot
+                self.rebuildResults()
+            }
+            return
+        }
+
         let parsed = SpotlightFileSearchService.parseFileQuery(currentQuery)
         isPureFileMode = parsed.isPureFileMode
 
@@ -216,6 +273,16 @@ final class CommandPaletteViewModel: ObservableObject {
             screenMemoryHits: screenMemoryHits,
             knowledgeFacts: knowledgeFacts,
             isPureFileMode: isPureFileMode,
+            browserTabSnapshot: browserTabSnapshot,
+            isPureTabMode: isPureTabMode,
+            onCloseBrowserTab: { [weak self] tab in
+                BrowserTabFetcher.shared.removeTabFromCache(tab)
+                self?.browserTabSnapshot = BrowserTabFetcher.shared.cachedSnapshot()
+                self?.rebuildResults()
+                Task.detached(priority: .userInitiated) {
+                    _ = await BrowserTabFetcher.shared.closeTab(tab)
+                }
+            },
             fileIconProvider: { [fileSearchService] entry in
                 fileSearchService.icon(for: entry)
             },

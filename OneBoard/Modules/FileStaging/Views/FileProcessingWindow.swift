@@ -374,6 +374,17 @@ struct FileProcessingView: View {
                 }
                 Spacer()
                 if !model.processingOutputs.isEmpty {
+                    Button {
+                        LanDropWindowManager.shared.show(files: model.processingOutputs.map(\.url))
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
+                            Text(L10n.tr("传给手机")).font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(SettingsPalette.accent)
+                    }
+                    .buttonStyle(.plain)
+                    Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                     Button(L10n.tr("保存全部…")) { saveAll() }
                         .buttonStyle(.plain)
                         .font(.system(size: 11))

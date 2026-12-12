@@ -59,7 +59,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(FeaturePalette.accent)
 
             TextField(
-                L10n.tr("搜索应用、文件（f ）、工具，或输入 问：/ 知识库 / todo…"),
+                L10n.tr("搜索应用、标签页（tab ）、文件（f ）、工具…"),
                 text: $viewModel.query
             )
             .textFieldStyle(.plain)
@@ -113,7 +113,18 @@ struct CommandPaletteView: View {
     private var resultsList: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                if viewModel.results.isEmpty && viewModel.isPureFileMode {
+                if viewModel.results.isEmpty && viewModel.isPureTabMode {
+                    VStack(spacing: 8) {
+                        Image(systemName: "safari")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(L10n.tr("未检测到运行中的浏览器标签页"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 280)
+                } else if viewModel.results.isEmpty && viewModel.isPureFileMode {
                     VStack(spacing: 8) {
                         Image(systemName: viewModel.isSearchingFiles ? "magnifyingglass" : "doc.text.magnifyingglass")
                             .font(.system(size: 22, weight: .medium))
@@ -161,10 +172,12 @@ struct CommandPaletteView: View {
         let selected = viewModel.selectedItem
         let isFile = selected?.kind == .file
         let isMemory = selected?.kind == .screenMemory
+        let isBrowserTab = selected?.kind == .browserTab
         let isRecallAsk = selected?.id == "screenMemory.askInline" || selected?.id == "screenMemory.showAll"
         let hasFileURL = selected?.fileURL != nil && !isMemory
         let canPreview = viewModel.selectedPreviewURL != nil
         let enterLabel: String = {
+            if isBrowserTab { return L10n.tr("切换标签页") }
             if isFile { return L10n.tr("打开") }
             if isRecallAsk { return L10n.tr("直接提问") }
             if isMemory { return L10n.tr("打开该画面") }
@@ -174,6 +187,11 @@ struct CommandPaletteView: View {
         return HStack(spacing: 14) {
             hintTag("↑↓", label: L10n.tr("选择"))
             hintTag("⏎", label: enterLabel)
+            if isBrowserTab {
+                hintTag("⌘C", label: L10n.tr("复制链接"))
+                hintTag("⌘W", label: L10n.tr("关闭标签页"))
+                hintTag("⌘⇧S", label: L10n.tr("归档"))
+            }
             if hasFileURL {
                 hintTag("⌘⏎", label: L10n.tr("在 Finder 中显示"))
             }

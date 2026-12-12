@@ -341,6 +341,17 @@ struct TopClipboardQuickLookView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                Button {
+                    shareClipboardEntryToPhone()
+                } label: {
+                    Label(L10n.tr("传给手机"), systemImage: "qrcode")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.teal.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.teal)
+                }
+                .buttonStyle(.plain)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
@@ -416,6 +427,49 @@ struct TopClipboardQuickLookView: View {
             }.value
             guard !Task.isCancelled else { return }
             decodedImage = img
+        }
+    }
+
+    private func shareClipboardEntryToPhone() {
+        if entry.contentTypeEnum == .fileURL {
+            let raw = String(data: entry.data, encoding: .utf8) ?? entry.plainText ?? ""
+            let urls: [URL] = raw
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .compactMap { value in
+                    value.hasPrefix("file://") ? URL(string: value) : URL(fileURLWithPath: value)
+                }
+            if !urls.isEmpty {
+                onClose()
+                LanDropWindowManager.shared.show(files: urls)
+                return
+            }
+        }
+
+        if entry.isImage {
+            Task {
+                let rawData = await ClipboardRepository().resolveData(for: entry)
+                guard !rawData.isEmpty else { return }
+                let fileName = "clipboard-share-\(entry.id ?? Int64(Date().timeIntervalSince1970)).png"
+                let tempURL = AppStoragePaths.stagedOutputsDir.appendingPathComponent(fileName)
+                let written = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    do {
+                        try FileManager.default.createDirectory(at: AppStoragePaths.stagedOutputsDir, withIntermediateDirectories: true)
+                        try rawData.write(to: tempURL, options: .atomic)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }.value
+                guard written else { return }
+                onClose()
+                LanDropWindowManager.shared.show(files: [tempURL])
+            }
+        } else {
+            let text = entry.plainText ?? entry.previewText
+            onClose()
+            LanDropWindowManager.shared.show(text: text)
         }
     }
 }
