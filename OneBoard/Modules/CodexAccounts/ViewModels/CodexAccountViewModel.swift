@@ -161,6 +161,7 @@ final class CodexAccountViewModel: ObservableObject {
             try service.deleteAccount(id: id)
             statusMessage = "账号及其数据库凭据已删除"
             refreshState()
+            AIModelSwitcherViewModel.shared.removeCodexOfficialProfiles(forAccountID: id)
         } catch {
             statusMessage = error.localizedDescription
         }

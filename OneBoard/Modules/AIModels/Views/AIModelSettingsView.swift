@@ -79,10 +79,14 @@ struct AIModelSettingsView: View {
 
     private func scopeCount(for scope: AIServiceScope) -> Int {
         switch scope {
-        case .codex: return viewModel.profiles(for: .codex).count
-        case .claude: return viewModel.profiles(for: .claude).count
-        case .antigravity: return geminiViewModel.profiles.count + viewModel.profiles(for: .antigravity).count
-        case .workbuddy: return workBuddyViewModel.profiles.count + viewModel.profiles(for: .workbuddy).count
+        case .codex:
+            return codexAccountViewModel.profiles.count + viewModel.customProfiles(for: .codex).count
+        case .claude:
+            return viewModel.claudeOfficialProfiles.count + viewModel.customProfiles(for: .claude).count
+        case .antigravity:
+            return geminiViewModel.profiles.count + viewModel.customProfiles(for: .antigravity).count
+        case .workbuddy:
+            return workBuddyViewModel.profiles.count + viewModel.customProfiles(for: .workbuddy).count
         }
     }
 
@@ -174,6 +178,9 @@ struct AIModelSettingsView: View {
         }
         .onAppear {
             codexAccountViewModel.refreshState()
+            viewModel.pruneOrphanedCodexOfficialProfiles(
+                validAccountIDs: Set(codexAccountViewModel.profiles.map(\.id))
+            )
             geminiViewModel.refreshState()
             Task { await geminiViewModel.syncExternalAntigravityAccount() }
             geminiViewModel.refreshStatusesInBackground()
@@ -593,7 +600,7 @@ struct AIModelSettingsView: View {
                     }
                 }
             } else {
-                let claudeOfficials = viewModel.profiles(for: .claude).filter { $0.kind == .official }
+                let claudeOfficials = viewModel.claudeOfficialProfiles
                 if claudeOfficials.isEmpty {
                     officialEmptyCard(client: .claude)
                 } else {
@@ -772,7 +779,7 @@ struct AIModelSettingsView: View {
     }
 
     private var customProvidersSection: some View {
-        let customProfiles = viewModel.profiles(for: selectedClient).filter { $0.kind == .custom }
+        let customProfiles = viewModel.customProfiles(for: selectedClient)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(L10n.tr("已添加的第三方模型"))

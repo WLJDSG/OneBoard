@@ -43,6 +43,14 @@ final class AIModelSwitcherViewModel: ObservableObject {
         profiles.filter { $0.client == client }
     }
 
+    func customProfiles(for client: AIClient) -> [AIProviderProfile] {
+        profiles.filter { $0.client == client && $0.kind == .custom }
+    }
+
+    var claudeOfficialProfiles: [AIProviderProfile] {
+        profiles.filter { $0.client == .claude && $0.kind == .official && $0.officialAccountID != nil }
+    }
+
     func activeID(for client: AIClient) -> UUID? {
         store.activeID(for: client)
     }
@@ -648,6 +656,37 @@ final class AIModelSwitcherViewModel: ObservableObject {
         } catch {
             statusMessage = error.localizedDescription
         }
+    }
+
+    /// 清理无效的 Codex 官方账号影子/占位记录（`officialAccountID == nil` 或指向已删除账号），避免列表与计数失真。
+    func pruneOrphanedCodexOfficialProfiles(validAccountIDs: Set<UUID>) {
+        let orphanedIDs = store.profiles.compactMap { profile -> UUID? in
+            guard profile.client == .codex, profile.kind == .official else { return nil }
+            guard let accountID = profile.officialAccountID, validAccountIDs.contains(accountID) else {
+                return profile.id
+            }
+            return nil
+        }
+        guard !orphanedIDs.isEmpty else { return }
+        for id in orphanedIDs {
+            store.delete(id: id)
+        }
+        reload()
+    }
+
+    /// 删除 Codex 官方账号时联动清理关联的内部切换配置，防止留下孤儿记录。
+    func removeCodexOfficialProfiles(forAccountID accountID: UUID) {
+        let matchingIDs = store.profiles.compactMap { profile -> UUID? in
+            guard profile.client == .codex,
+                  profile.kind == .official,
+                  profile.officialAccountID == accountID else { return nil }
+            return profile.id
+        }
+        guard !matchingIDs.isEmpty else { return }
+        for id in matchingIDs {
+            store.delete(id: id)
+        }
+        reload()
     }
 
     func reload() {

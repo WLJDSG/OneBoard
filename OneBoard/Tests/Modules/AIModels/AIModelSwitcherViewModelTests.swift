@@ -269,6 +269,133 @@ final class AIModelSwitcherViewModelTests: XCTestCase {
         XCTAssertEqual(context.store.profiles.first(where: { $0.id == context.target.id })?.model, "gpt-5-mini")
         XCTAssertEqual(context.events.values, ["proxy.prepare", "codex.close", "config.write", "codex.launch"])
     }
+
+    func testPruneOrphanedCodexOfficialProfilesRemovesPlaceholderAndStaleRecords() throws {
+        let suiteName = "AIModelSwitcherViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude"
+        )
+        let validAccountID = UUID()
+        let staleAccountID = UUID()
+
+        var validCodexOfficial = AIProviderProfile(client: .codex, kind: .official, title: "Valid Codex", model: "gpt-5.4")
+        validCodexOfficial.officialAccountID = validAccountID
+        let placeholderCodexOfficial = AIProviderProfile(client: .codex, kind: .official, title: "OpenAI Official", model: "gpt-5.4")
+        var staleCodexOfficial = AIProviderProfile(client: .codex, kind: .official, title: "Stale Codex", model: "gpt-5.4")
+        staleCodexOfficial.officialAccountID = staleAccountID
+        let customCodex = AIProviderProfile(client: .codex, kind: .custom, title: "Relay", baseURL: "https://relay.example/v1", model: "gpt-test")
+        var validClaudeOfficial = AIProviderProfile(client: .claude, kind: .official, title: "Claude Official", model: "sonnet")
+        validClaudeOfficial.officialAccountID = UUID()
+        let antigravityCustom = AIProviderProfile(client: .antigravity, kind: .custom, title: "AGY Relay", baseURL: "https://agy.example/v1", model: "gemini-2.5-pro")
+
+        for profile in [validCodexOfficial, placeholderCodexOfficial, staleCodexOfficial, customCodex, validClaudeOfficial, antigravityCustom] {
+            store.save(profile)
+        }
+        store.setActiveID(placeholderCodexOfficial.id, for: .codex)
+
+        let events = AIModelSwitchEventLog()
+        let viewModel = AIModelSwitcherViewModel(
+            store: store,
+            vault: AIModelSwitchSecretVault(secrets: [:]),
+            writer: AIModelSwitchWriter(events: events),
+            proxyCoordinator: AIModelSwitchProxy(events: events),
+            applicationLifecycle: AIModelSwitchLifecycle(events: events, isRunning: false)
+        )
+
+        viewModel.pruneOrphanedCodexOfficialProfiles(validAccountIDs: [validAccountID])
+
+        let remainingIDs = Set(viewModel.profiles.map(\.id))
+        XCTAssertTrue(remainingIDs.contains(validCodexOfficial.id))
+        XCTAssertTrue(remainingIDs.contains(customCodex.id))
+        XCTAssertTrue(remainingIDs.contains(validClaudeOfficial.id))
+        XCTAssertTrue(remainingIDs.contains(antigravityCustom.id))
+        XCTAssertFalse(remainingIDs.contains(placeholderCodexOfficial.id))
+        XCTAssertFalse(remainingIDs.contains(staleCodexOfficial.id))
+        XCTAssertNil(store.activeID(for: .codex))
+    }
+
+    func testRemoveCodexOfficialProfilesForAccountIDOnlyDeletesMatchingOfficialProfile() throws {
+        let suiteName = "AIModelSwitcherViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude"
+        )
+        let targetAccountID = UUID()
+        let otherAccountID = UUID()
+
+        var targetOfficial = AIProviderProfile(client: .codex, kind: .official, title: "Target", model: "gpt-5.4")
+        targetOfficial.officialAccountID = targetAccountID
+        var otherOfficial = AIProviderProfile(client: .codex, kind: .official, title: "Other", model: "gpt-5.4")
+        otherOfficial.officialAccountID = otherAccountID
+        let customCodex = AIProviderProfile(client: .codex, kind: .custom, title: "Relay", baseURL: "https://relay.example/v1", model: "gpt-test")
+
+        for profile in [targetOfficial, otherOfficial, customCodex] {
+            store.save(profile)
+        }
+
+        let events = AIModelSwitchEventLog()
+        let viewModel = AIModelSwitcherViewModel(
+            store: store,
+            vault: AIModelSwitchSecretVault(secrets: [:]),
+            writer: AIModelSwitchWriter(events: events),
+            proxyCoordinator: AIModelSwitchProxy(events: events),
+            applicationLifecycle: AIModelSwitchLifecycle(events: events, isRunning: false)
+        )
+
+        viewModel.removeCodexOfficialProfiles(forAccountID: targetAccountID)
+
+        let remainingIDs = Set(viewModel.profiles.map(\.id))
+        XCTAssertFalse(remainingIDs.contains(targetOfficial.id))
+        XCTAssertTrue(remainingIDs.contains(otherOfficial.id))
+        XCTAssertTrue(remainingIDs.contains(customCodex.id))
+    }
+
+    func testCustomProfilesAndClaudeOfficialProfilesFiltering() throws {
+        let suiteName = "AIModelSwitcherViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AIProviderStore(
+            defaults: defaults,
+            profilesKey: "profiles",
+            activeCodexKey: "codex",
+            activeClaudeKey: "claude"
+        )
+        let codexOfficial = AIProviderProfile(client: .codex, kind: .official, title: "Codex Official", model: "gpt-5.4")
+        let codexCustom = AIProviderProfile(client: .codex, kind: .custom, title: "Codex Custom", baseURL: "https://relay.example/v1", model: "gpt-test")
+        var claudeOfficialValid = AIProviderProfile(client: .claude, kind: .official, title: "Claude Valid", model: "sonnet")
+        claudeOfficialValid.officialAccountID = UUID()
+        let claudeOfficialNil = AIProviderProfile(client: .claude, kind: .official, title: "Claude Placeholder", model: "sonnet")
+        let claudeCustom = AIProviderProfile(client: .claude, kind: .custom, title: "Claude Custom", baseURL: "https://claude.example/v1", model: "claude-3")
+
+        for profile in [codexOfficial, codexCustom, claudeOfficialValid, claudeOfficialNil, claudeCustom] {
+            store.save(profile)
+        }
+
+        let events = AIModelSwitchEventLog()
+        let viewModel = AIModelSwitcherViewModel(
+            store: store,
+            vault: AIModelSwitchSecretVault(secrets: [:]),
+            writer: AIModelSwitchWriter(events: events),
+            proxyCoordinator: AIModelSwitchProxy(events: events),
+            applicationLifecycle: AIModelSwitchLifecycle(events: events, isRunning: false)
+        )
+
+        XCTAssertEqual(viewModel.customProfiles(for: .codex).map(\.id), [codexCustom.id])
+        XCTAssertEqual(viewModel.customProfiles(for: .claude).map(\.id), [claudeCustom.id])
+        XCTAssertEqual(viewModel.claudeOfficialProfiles.map(\.id), [claudeOfficialValid.id])
+    }
 }
 
 private final class AIModelSwitchEventLog: @unchecked Sendable {
