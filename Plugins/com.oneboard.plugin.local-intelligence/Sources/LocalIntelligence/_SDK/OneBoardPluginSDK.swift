@@ -1040,15 +1040,23 @@ public final class PluginHoverCardController: ObservableObject {
 }
 
 public enum PluginAppGroupStore {
-    public static let suiteName = "group.com.oneboard.shared"
+    public static let suiteName = "2P7R7KYFWG.com.oneboard.mac.widgets"
 
     public static func containerURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
+        if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            return url
+        }
+        let fallback = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Group Containers/\(suiteName)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+        return fallback
     }
 
     public static func writeJSON<T: Encodable>(_ value: T, fileName: String, reloadWidgets: Bool = true) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
         guard let url = containerURL()?.appendingPathComponent(fileName),
-              let data = try? JSONEncoder().encode(value) else { return }
+              let data = try? encoder.encode(value) else { return }
         try? data.write(to: url, options: .atomic)
         if reloadWidgets {
             Task { @MainActor in
@@ -1058,9 +1066,11 @@ public enum PluginAppGroupStore {
     }
 
     public static func readJSON<T: Decodable>(_ type: T.Type, fileName: String) -> T? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
         guard let url = containerURL()?.appendingPathComponent(fileName),
               let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        return try? decoder.decode(type, from: data)
     }
 }
 
