@@ -74,11 +74,8 @@ final class QuickLaunchMigrationTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: QuickLaunchBindings.storageKey), data)
     }
 
-    func testMenuImagesShareHeightAndUptimeIncludesDays() {
+    func testMenuImagesShareHeight() {
         XCTAssertEqual(MenuBarManager.menuSymbol("calendar")?.size.height, 18)
         XCTAssertEqual(MenuBarManager.networkImage(upload: 1048576, download: 1024).size.height, 18)
-        XCTAssertEqual(MacStatusModel.uptimeText(23 * 3600), "23 小时")
-        XCTAssertEqual(MacStatusModel.uptimeText(24 * 3600), "1 天 0 小时")
-        XCTAssertEqual(MacStatusModel.uptimeText(49 * 3600), "2 天 1 小时")
     }
 }

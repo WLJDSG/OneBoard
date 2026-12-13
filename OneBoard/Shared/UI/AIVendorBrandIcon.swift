@@ -27,15 +27,6 @@ enum AIVendorBrand: Equatable {
     case workbuddy
     case generic
 
-    static func from(client: AIClient) -> AIVendorBrand {
-        switch client {
-        case .codex: return .codex
-        case .claude: return .claude
-        case .antigravity: return .antigravity
-        case .workbuddy: return .workbuddy
-        }
-    }
-
     static func from(presetID: String?, title: String = "", baseURL: String = "", model: String = "") -> AIVendorBrand {
         let combined = [presetID ?? "", title, baseURL, model]
             .joined(separator: " ")
@@ -46,21 +37,6 @@ enum AIVendorBrand: Equatable {
         if combined.contains("gemini") || combined.contains("google") || combined.contains("generativelanguage") { return .gemini }
         if combined.contains("claude") || combined.contains("anthropic") { return .claude }
         if combined.contains("openai") || combined.contains("codex") || combined.contains("chatgpt") || combined.contains("gpt-") { return .codex }
-        return .generic
-    }
-
-    static func from(profile: AIProviderProfile) -> AIVendorBrand {
-        let brand = from(
-            presetID: profile.presetID,
-            title: profile.title,
-            baseURL: profile.baseURL,
-            model: profile.model
-        )
-        if brand != .generic { return brand }
-        if profile.apiFormat == .geminiNative { return .gemini }
-        if profile.kind == .official {
-            return from(client: profile.client)
-        }
         return .generic
     }
 

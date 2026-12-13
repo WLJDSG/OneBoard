@@ -1,0 +1,39 @@
+{
+  "id": "com.oneboard.plugin.app-uninstaller",
+  "name": "应用卸载残留清理",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "AppUninstaller.bundle",
+  "author": "OneBoard",
+  "summary": "监听移入废纸篓的应用并扫描清理关联残留文件与系统隐私权限",
+  "category": "systemEnhancement",
+  "icon": "trash.circle.fill",
+  "permissions": [],
+  "systemPermissions": [
+    {
+      "kind": "appManagement",
+      "isRequired": false,
+      "reason": "彻底清理第三方应用与权限"
+    },
+    {
+      "kind": "fullDiskAccess",
+      "isRequired": false,
+      "reason": "扫描应用关联残留文件"
+    }
+  ],
+  "highlights": [
+    "自动监听拖入废纸篓的应用并触发智能残留扫描",
+    "精准识别 Preferences、Caches 与 LaunchAgents 关联文件",
+    "支持查看并重置该应用曾申请的系统隐私权限"
+  ],
+  "usageSteps": [
+    "将任意 .app 拖入废纸篓，自动弹出残留扫描窗口",
+    "勾选需要清理的偏好设置、缓存与后台守护配置",
+    "点击「清理所选残留」完成彻底卸载"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

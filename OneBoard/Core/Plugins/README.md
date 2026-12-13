@@ -10,10 +10,10 @@
 - [PluginSignatureVerifier.swift](PluginSignatureVerifier.swift) — SHA-256 摘要 + Ed25519 公钥验签与吊销列表校验，公钥可由 `Info.plist` 的 `OneBoardPluginMarketplacePublicKey` 覆盖。
 - [JSPluginRuntime.swift](JSPluginRuntime.swift) — 基于 JavaScriptCore 的轨道 1 沙箱：按声明权限拦截剪贴板/通知桥接，后台串行队列执行并带超时熔断。
 - [HostManagedHelperRuntime.swift](HostManagedHelperRuntime.swift) — 轨道 2 宿主托管 Helper 进程运行时，负责拉起、终止与回收；`InstalledPluginRecord` 记录安装态。
-- [InstalledPluginStore.swift](InstalledPluginStore.swift) — 外部插件安装/卸载、本地与开发者热重载、市场索引缓存、运行时日志、安全模式与 `shutdownAllHelpers()` 统一回收。
+- [InstalledPluginStore.swift](InstalledPluginStore.swift) — 外部插件安装/卸载、本地与开发者热重载、官方市场远端索引（默认 `WLJDSG/OneBoard-Plugins` `catalog.json`）与缓存、运行时日志、安全模式与 `shutdownAllHelpers()` 统一回收。
 
 ## 边界
 
-本目录只放与 UI 无关的插件机制；设置页在 `App/PluginsSettingsView.swift`，宿主装配与内置插件注册在 `App/OneBoardPluginsBootstrap.swift`，具体业务能力仍留在各 Modules。
+本目录只放与 UI 无关的插件机制；设置页在 `App/PluginsSettingsView.swift`，宿主装配与内置插件注册在 `App/OneBoardPluginsBootstrap.swift`，具体业务能力仍留在各 Modules；独立官方外部插件源码统一维护在根目录 [Plugins/](../../../Plugins/README.md)，通过 `script/release_plugins.sh` 增量签名并发布到 `WLJDSG/OneBoard-Plugins`。
 
 [返回 Core](../README.md) · [工程结构](../../README.md)

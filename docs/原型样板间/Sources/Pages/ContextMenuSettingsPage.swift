@@ -46,15 +46,17 @@ extension SettingsWindowPrototypeView {
     var filesAndFinderPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !state.contextMenuExtensionInstalled {
-                    extensionNoticeBanner
+                if !state.filesFocusBottom {
+                    if !state.contextMenuExtensionInstalled {
+                        extensionNoticeBanner
+                    }
+
+                    contextMenuActionsCard
+
+                    contextMenuFileTypesCard
+                        .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
+                        .disabled(!state.contextMenuMasterEnabled)
                 }
-
-                contextMenuActionsCard
-
-                contextMenuFileTypesCard
-                    .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
-                    .disabled(!state.contextMenuMasterEnabled)
 
                 filesAndCleanupRow
             }
@@ -463,81 +465,112 @@ extension SettingsWindowPrototypeView {
         .disabled(state.contextMenuEnabledFileTypes.isEmpty)
     }
 
-    // MARK: - 底部：文件暂存区 + 应用卸载残留清理
+    // MARK: - 底部：同构等高双卡（文件暂存与扫码互传 + 应用卸载残留清理）
 
     private var filesAndCleanupRow: some View {
         HStack(alignment: .top, spacing: 14) {
+            // 左卡：文件暂存与扫码互传（无底栏，扫码互传移至标题栏右侧）
             SettingsCard {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 10) {
-                        SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("文件暂存区")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Text("\(state.stagedFileCount) 个文件")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.055), in: Capsule())
-                            }
-                            Text("把文件拖到刘海即可暂存")
+                        SettingsBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 28)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("文件暂存与扫码互传")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("屏幕顶部灵动岛中转与局域网互传")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 4)
-                        if state.stagedFileCount > 0 {
-                            Button("清空") {
-                                state.stagedFileCount = 0
+                        Spacer(minLength: 6)
+                        Button {
+                            state.surface = .fileProcessing
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "qrcode")
+                                    .font(.system(size: 10.5))
+                                Text("扫码互传")
                             }
-                            .buttonStyle(SettingsActionStyle())
                         }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
+                    Divider().opacity(0.5)
+
+                    VStack(spacing: 0) {
+                        compactCardToggleRow("启用顶部灵动岛文件暂存区", isOn: $state.stagingNotchEnabled)
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+                        compactCardToggleRow("拖曳文件到屏幕顶部边缘自动展开", isOn: $state.stagingDragExpand)
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+                        compactCardToggleRow("拖出文件后自动从暂存列表移除", isOn: $state.stagingAutoRemove)
+                    }
+
+                    Spacer(minLength: 0)
                 }
-                .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity)
             .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
+            // 右卡：应用卸载残留清理（移除底栏说明，与左卡紧凑等高对齐）
             SettingsCard {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 10) {
-                        SettingsBadgeIcon(symbol: "trash.slash.fill", color: .red, size: 28)
-                        Text("应用卸载残留清理")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Spacer()
+                        SettingsBadgeIcon(symbol: "trash.circle.fill", color: .red, size: 28)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("应用卸载残留清理")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("应用移入废纸篓时自动扫描关联残留")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Text(state.uninstallAutoDetect ? "监听中" : "已暂停")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(state.uninstallAutoDetect ? SettingsPalette.teal : .secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background((state.uninstallAutoDetect ? SettingsPalette.teal : Color.primary).opacity(0.08), in: Capsule())
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
                     Divider().opacity(0.5)
-                    HStack {
-                        Text("移入废纸篓时自动检测残留")
-                            .font(.system(size: 12.5))
-                        Spacer()
-                        Toggle("", isOn: $state.uninstallAutoDetect)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+
+                    VStack(spacing: 0) {
+                        compactCardToggleRow("移入废纸篓时自动检测残留", isOn: $state.uninstallAutoDetect)
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+                        compactCardToggleRow("包含系统目录残留（需管理员授权）", isOn: $state.uninstallIncludeSystemDirs)
                     }
-                    HStack {
-                        Text("包含系统目录残留（需管理员授权）")
-                            .font(.system(size: 12.5))
-                        Spacer()
-                        Toggle("", isOn: $state.uninstallIncludeSystemDirs)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
+
+                    Spacer(minLength: 0)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity)
             .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func compactCardToggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(SettingsPalette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     private var normalizedCustomExtension: String {

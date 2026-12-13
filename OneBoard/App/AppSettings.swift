@@ -34,7 +34,7 @@ enum AppSettings {
 
     /// 翻译服务类型: "apple" | "google" | "deepseek"
     @AppStorage(Constants.UserDefaultsKeys.translationServiceType)
-    static var translationServiceType: String = TranslationServiceType.apple.rawValue
+    static var translationServiceType: String = "apple"
 
     /// 第三方翻译 API Key
     static var thirdPartyTranslationAPIKey: String {

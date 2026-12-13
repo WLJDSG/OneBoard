@@ -26,9 +26,12 @@ description: OneBoard 迭代后的工程卫生、后台能耗、本地化完整�
    - 扫描 `OneBoard/{App,Core,Modules,Shared}` 是否有新增裸 `print()`，统一收敛至 `AppLogger`。
    - 核对外部子进程调用优先使用 `ProcessRunner`（带超时与管道异步排空），避免裸 `waitUntilExit()` 无限阻塞。
    - 核对数据库操作通过 `DatabaseManager.shared.queue`（`any DatabaseWriter` / WAL `DatabasePool`）执行，避免单连接阻塞。
-5. **并发安全、代码规模与测试门禁**
+5. **插件体系、安全与边界隔离**
+   - 核对 `OneBoard/Resources/Info.plist` 中已配置 `OneBoardPluginMarketplacePublicKey`，且 `InstalledPluginStore` 默认官方目录不含硬编码示例插件。
+   - 核对独立外部插件源码位于根目录 `Plugins/`，不混入 `OneBoard/Package.swift` 或主程序打包脚本；新增外部插件需校验 `manifest.json` 必填字段与最小权限声明。
+6. **并发安全、代码规模与测试门禁**
    - 检查构建输出是否存在 `Invalid Exclude` 路径警告或 Swift 6 并发安全预警（如非隔离默认参数引用 `@MainActor` 单例、并发闭包捕获可变 `var`）。
    - 关注突破 1,000 行的视图或服务文件，按视图区块或 `extension` 同目录拆分并同步 `README.md`。
    - 核对 `OneBoard/Tests/Modules/` 是否覆盖全部功能模块，避免测试文件使用批次或日期前缀。
-6. **验证与交付**
+7. **验证与交付**
    - 按 `AGENTS.md` 约定使用 `nice -n 10 swift test --package-path OneBoard -j 4` 验证全绿（0 失败），更新 `CHANGELOG.md` 与 `docs/开发日志/`。

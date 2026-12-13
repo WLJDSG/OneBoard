@@ -14,8 +14,25 @@ final class PermissionManager {
     private init() {}
 
     private var didShowFileAccessGuide = false
+    private var confirmedScreenRecordingGrantedInSession = false
+    private var confirmedCalendarGrantedInSession = false
+    private var confirmedRemindersGrantedInSession = false
 
     private var systemSettingsObserver: NSObjectProtocol?
+    private var lastOpenedSystemSettingsAt: Date?
+
+    /// 当用户从 OneBoard 打开「系统设置」进行权限开关时，macOS 可能在用户点击「退出并重新打开」时终止进程；
+    /// 300 秒内或系统设置仍在前台时，视为处于权限变更流程中。
+    @MainActor var isRecentlyInSystemSettingsPermissionFlow: Bool {
+        if let opened = lastOpenedSystemSettingsAt, Date().timeIntervalSince(opened) <= 300 {
+            return true
+        }
+        return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+    }
+
+    @MainActor func clearSystemSettingsPermissionFlow() {
+        lastOpenedSystemSettingsAt = nil
+    }
 
     /// 菜单栏应用（accessory）在系统设置退出后不会被自动激活，设置窗口会落到其他窗口之后；
     /// 监听系统设置退出，把 OneBoard 设置窗口带回前台。
@@ -23,6 +40,7 @@ final class PermissionManager {
         if let systemSettingsObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(systemSettingsObserver)
         }
+        let registeredAt = Date()
         systemSettingsObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
@@ -37,7 +55,9 @@ final class PermissionManager {
                     self.systemSettingsObserver = nil
                 }
                 AppDragHelperPanel.shared.hide()
-                SettingsWindowManager.shared.bringToFront()
+                if Date().timeIntervalSince(registeredAt) <= 120 {
+                    SettingsWindowManager.shared.bringToFrontIfVisible()
+                }
                 NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
             }
         }
@@ -45,6 +65,7 @@ final class PermissionManager {
 
     @MainActor func openFullDiskAccessSettings() {
         if let url = OneBoardSystemManagedCapability.fullDiskAccess.settingsURL {
+            lastOpenedSystemSettingsAt = Date()
             NSWorkspace.shared.open(url)
             returnToSettingsWhenSystemSettingsCloses()
             AppDragHelperPanel.shared.show(
@@ -55,6 +76,7 @@ final class PermissionManager {
 
     @MainActor func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            lastOpenedSystemSettingsAt = Date()
             NSWorkspace.shared.open(url)
             returnToSettingsWhenSystemSettingsCloses()
         }
@@ -63,11 +85,16 @@ final class PermissionManager {
     /// 只读探测当前正在运行的浏览器与媒体应用的 Automation（Apple Events）授权状态，绝不主动弹窗或冷启动应用。
     func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool) {
         let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        var targets: [(bundleID: String, name: String)] = SupportedBrowser.allCases.map {
-            ($0.bundleIdentifier, $0.displayName)
-        }
-        targets.append(("com.apple.Music", "音乐"))
-        targets.append(("com.spotify.client", "Spotify"))
+        var targets: [(bundleID: String, name: String)] = [
+            ("com.apple.Safari", "Safari"),
+            ("com.google.Chrome", "Chrome"),
+            ("com.microsoft.edgemac", "Edge"),
+            ("com.brave.browser", "Brave"),
+            ("com.vivaldi.vivaldi", "Vivaldi"),
+            ("company.thebrowser.Arc", "Arc"),
+            ("com.apple.Music", "音乐"),
+            ("com.spotify.client", "Spotify"),
+        ]
 
         var granted: [String] = []
         var hasDenied = false
@@ -98,18 +125,19 @@ final class PermissionManager {
             openFullDiskAccessSettings()
         case .appManagement:
             if let url = kind.settingsURL {
+                lastOpenedSystemSettingsAt = Date()
                 NSWorkspace.shared.open(url)
                 returnToSettingsWhenSystemSettingsCloses()
                 AppDragHelperPanel.shared.show(settingName: kind.title)
             }
         case .finderExtension:
+            lastOpenedSystemSettingsAt = Date()
             openFinderExtensionSetting()
             returnToSettingsWhenSystemSettingsCloses()
         case .folderPreview:
-            if let url = kind.settingsURL {
-                NSWorkspace.shared.open(url)
-                returnToSettingsWhenSystemSettingsCloses()
-            }
+            lastOpenedSystemSettingsAt = Date()
+            openFinderExtensionSetting()
+            returnToSettingsWhenSystemSettingsCloses()
         }
     }
 
@@ -147,7 +175,99 @@ final class PermissionManager {
     }
 
     var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
-    var hasScreenRecordingPermission: Bool { CGPreflightScreenCaptureAccess() }
+    var hasScreenRecordingPermission: Bool {
+        CGPreflightScreenCaptureAccess() || confirmedScreenRecordingGrantedInSession
+    }
+
+    func markScreenRecordingGrantedInSession() {
+        confirmedScreenRecordingGrantedInSession = true
+    }
+
+    func markCalendarGrantedInSession() {
+        confirmedCalendarGrantedInSession = true
+    }
+
+    func markRemindersGrantedInSession() {
+        confirmedRemindersGrantedInSession = true
+    }
+
+    /// 只读查询用户级 `TCC.db` 中的指定服务授权状态（若数据库不可读或无记录返回 `nil`）。
+    private func checkUserTCCServiceIfReadable(_ service: String) -> Bool? {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+
+        let sql = "SELECT auth_value FROM access WHERE service = ? AND client = ?"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        service.withCString { cStr in
+            _ = sqlite3_bind_text(stmt, 1, cStr, -1, transient)
+        }
+        bundleID.withCString { cStr in
+            _ = sqlite3_bind_text(stmt, 2, cStr, -1, transient)
+        }
+        var foundRecord = false
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            foundRecord = true
+            if sqlite3_column_int(stmt, 0) == 2 {
+                return true
+            }
+        }
+        return foundRecord ? false : nil
+    }
+
+    func checkCalendarFromTCCIfReadable() -> Bool? {
+        checkUserTCCServiceIfReadable("kTCCServiceCalendar")
+    }
+
+    func checkRemindersFromTCCIfReadable() -> Bool? {
+        checkUserTCCServiceIfReadable("kTCCServiceReminders")
+    }
+
+    /// 只读查询 `TCC.db` 判断当前应用是否已获屏幕录制权限（若数据库不可读返回 `nil`，不触发任何系统弹窗）。
+    func checkScreenRecordingFromTCCIfReadable() -> Bool? {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        let candidates = [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
+        ]
+        var anyReadable = false
+        for path in candidates {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if let db { sqlite3_close(db) }
+                continue
+            }
+            defer { sqlite3_close(db) }
+
+            let sql = "SELECT auth_value FROM access WHERE service = 'kTCCServiceScreenCapture' AND client = ?"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+            defer { sqlite3_finalize(stmt) }
+            anyReadable = true
+
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            bundleID.withCString { cStr in
+                _ = sqlite3_bind_text(stmt, 1, cStr, -1, transient)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if sqlite3_column_int(stmt, 0) == 2 {
+                    return true
+                }
+            }
+        }
+        return anyReadable ? false : nil
+    }
     /// 通过只读探测 `TCC.db` 检测当前签名进程是否真正生效完全磁盘访问权限（不会触发系统弹窗）。
     var hasFullDiskAccessPermission: Bool {
         let candidates = [
@@ -164,8 +284,14 @@ final class PermissionManager {
         }
         return false
     }
-    var hasCalendarPermission: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
-    var hasRemindersPermission: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+    var hasCalendarPermission: Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        return confirmedCalendarGrantedInSession || status == .fullAccess || status == .authorized
+    }
+    var hasRemindersPermission: Bool {
+        let status = EKEventStore.authorizationStatus(for: .reminder)
+        return confirmedRemindersGrantedInSession || status == .fullAccess || status == .authorized
+    }
     var hasFinderExtensionEnabled: Bool { FIFinderSyncController.isExtensionEnabled }
 
     /// 只读查询 `TCC.db` 判断当前应用是否已获得「App 管理」权限；若数据库不可读返回 `nil`。
@@ -235,7 +361,9 @@ final class PermissionManager {
 
     func requestCalendarAccess() async -> Bool {
         do {
-            return try await AppleEventKitStore.shared.eventStore.requestFullAccessToEvents()
+            let granted = try await EKEventStore().requestFullAccessToEvents()
+            if granted { confirmedCalendarGrantedInSession = true }
+            return granted
         } catch {
             AppLogger.shared.error("[PermissionManager] 日历权限请求失败: \(error)")
             return false
@@ -244,7 +372,9 @@ final class PermissionManager {
 
     func requestRemindersAccess() async -> Bool {
         do {
-            return try await AppleEventKitStore.shared.eventStore.requestFullAccessToReminders()
+            let granted = try await EKEventStore().requestFullAccessToReminders()
+            if granted { confirmedRemindersGrantedInSession = true }
+            return granted
         } catch {
             AppLogger.shared.error("[PermissionManager] 提醒事项权限请求失败: \(error)")
             return false
@@ -265,9 +395,10 @@ final class PermissionManager {
     /// `CGPreflightScreenCaptureAccess()` 在同一进程生命周期内可能持续返回旧的 `false` 缓存；
     /// 主动触发截图时用 ScreenCaptureKit 做一次实时校验，确保授权后立即生效。
     func checkScreenRecordingPermissionLive() async -> Bool {
-        if CGPreflightScreenCaptureAccess() { return true }
+        if hasScreenRecordingPermission { return true }
         do {
             _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            markScreenRecordingGrantedInSession()
             return true
         } catch {
             return false
@@ -310,6 +441,9 @@ final class PermissionManager {
             urlStr = "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
         }
         if let url = URL(string: urlStr) {
+            Task { @MainActor in
+                PermissionManager.shared.lastOpenedSystemSettingsAt = Date()
+            }
             NSWorkspace.shared.open(url)
             Task { @MainActor in
                 PermissionManager.shared.returnToSettingsWhenSystemSettingsCloses()
@@ -356,6 +490,8 @@ final class PermissionManager {
         if let failure = failures.first {
             throw failure
         }
+        if kind == .calendar { confirmedCalendarGrantedInSession = false }
+        if kind == .reminders { confirmedRemindersGrantedInSession = false }
         syncStoredPermissionStates()
         NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
     }

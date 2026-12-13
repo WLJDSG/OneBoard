@@ -38,6 +38,80 @@ struct FolderPreviewPreferences {
     }
 }
 
+struct FolderSizeResult: Sendable, Equatable {
+    let bytes: Int64
+    let isPartial: Bool
+    let itemCount: Int
+    let isComputing: Bool
+
+    static let computing = FolderSizeResult(bytes: 0, isPartial: false, itemCount: 0, isComputing: true)
+}
+
+enum FolderSizeCalculator {
+    static let defaultMaxItems = 50_000
+    static let defaultTimeoutSeconds: TimeInterval = 4.0
+    private static let sizeKeys: Set<URLResourceKey> = [
+        .isRegularFileKey,
+        .isSymbolicLinkKey,
+        .isAliasFileKey,
+        .totalFileAllocatedSizeKey,
+        .fileSizeKey,
+        .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey,
+    ]
+
+    static func calculateDirectorySize(
+        at url: URL,
+        maxItems: Int? = defaultMaxItems,
+        timeoutSeconds: TimeInterval? = defaultTimeoutSeconds
+    ) -> FolderSizeResult {
+        let start = Date()
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: Array(sizeKeys),
+            options: [],
+            errorHandler: { _, _ in true }
+        ) else {
+            return FolderSizeResult(bytes: 0, isPartial: false, itemCount: 0, isComputing: false)
+        }
+
+        var totalBytes: Int64 = 0
+        var items = 0
+        var partial = false
+
+        for case let itemURL as URL in enumerator {
+            if Task.isCancelled {
+                partial = true
+                break
+            }
+            if let maxItems, items >= maxItems {
+                partial = true
+                break
+            }
+            if let timeoutSeconds, Date().timeIntervalSince(start) >= timeoutSeconds {
+                partial = true
+                break
+            }
+            items += 1
+            guard let values = try? itemURL.resourceValues(forKeys: sizeKeys) else { continue }
+            if values.isSymbolicLink == true || values.isAliasFile == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard values.isRegularFile == true else { continue }
+            guard FolderContentsLoader.isLocallyAvailable(
+                ubiquitous: values.isUbiquitousItem,
+                status: values.ubiquitousItemDownloadingStatus
+            ) else { continue }
+            let size = values.totalFileAllocatedSize ?? values.fileSize ?? 0
+            totalBytes += Int64(max(0, size))
+        }
+
+        return FolderSizeResult(bytes: totalBytes, isPartial: partial, itemCount: items, isComputing: false)
+    }
+}
+
 enum FolderContentsLoader {
     static let keys: Set<URLResourceKey> = [.nameKey, .isDirectoryKey, .isPackageKey,
         .isSymbolicLinkKey, .isAliasFileKey, .isHiddenKey, .fileSizeKey,
@@ -75,15 +149,24 @@ enum FolderContentsLoader {
         return status == .current || status == .downloaded
     }
 
-    static func sorted(_ entries: [FolderEntry], by sort: FolderSort, ascending: Bool) -> [FolderEntry] {
+    static func sorted(
+        _ entries: [FolderEntry],
+        by sort: FolderSort,
+        ascending: Bool,
+        directorySizes: [URL: FolderSizeResult] = [:]
+    ) -> [FolderEntry] {
         entries.sorted { lhs, rhs in
             if lhs.canEnter != rhs.canEnter { return lhs.canEnter }
             let result: ComparisonResult
             switch sort {
             case .name: result = lhs.name.localizedStandardCompare(rhs.name)
             case .size:
-                let a = lhs.isDirectory ? -1 : lhs.size ?? -1
-                let b = rhs.isDirectory ? -1 : rhs.size ?? -1
+                let a: Int64 = lhs.isDirectory
+                    ? (directorySizes[lhs.url]?.bytes ?? -1)
+                    : Int64(lhs.size ?? -1)
+                let b: Int64 = rhs.isDirectory
+                    ? (directorySizes[rhs.url]?.bytes ?? -1)
+                    : Int64(rhs.size ?? -1)
                 result = a == b ? .orderedSame : a < b ? .orderedAscending : .orderedDescending
             case .modified:
                 let a = lhs.modified ?? .distantPast, b = rhs.modified ?? .distantPast
@@ -108,9 +191,14 @@ final class FolderPreviewSession {
     private(set) var entries: [FolderEntry] = []
     private(set) var loading = false
     private(set) var error: Error?
+    private(set) var directorySizes: [URL: FolderSizeResult] = [:]
+    private(set) var currentTotalSize: FolderSizeResult = .computing
     var onChange: (() -> Void)?
+    var onSizeUpdate: (() -> Void)?
     let preferences: FolderPreviewPreferences
     private var task: Task<Void, Never>?
+    private var sizeTask: Task<Void, Never>?
+    private var sizeCache: [String: FolderSizeResult] = [:]
     private var loadingNotification: Task<Void, Never>?
     private var generation = 0
     private var pendingEnter: URL?
@@ -168,12 +256,14 @@ final class FolderPreviewSession {
         pendingEnter = nil
         loadingNotification?.cancel()
         task?.cancel()
+        sizeTask?.cancel()
         generation += 1
         guard let url = current?.url else { return }
         let token = generation, hidden = preferences.showHidden
         entries = []
         error = nil
         loading = true
+        currentTotalSize = .computing
         // Fast navigation needs one UI rebuild, without flashing an empty/loading view.
         // For slower storage, keep a visible loading state after a short grace period.
         loadingNotification = Task { [weak self] in
@@ -183,11 +273,10 @@ final class FolderPreviewSession {
             self.onChange?()
         }
         let boundary = root
-        let sort = preferences.sort, ascending = preferences.ascending
         let worker = Task.detached {
             let entries = try FolderContentsLoader.load(url, showHidden: hidden, within: boundary)
             try Task.checkCancellation()
-            return FolderContentsLoader.sorted(entries, by: sort, ascending: ascending)
+            return entries
         }
         task = Task { [weak self] in
             let result = await withTaskCancellationHandler(operation: { await worker.result }, onCancel: { worker.cancel() })
@@ -197,18 +286,15 @@ final class FolderPreviewSession {
             self.loading = false
             switch result {
             case .success(let entries):
-                guard self.preferences.sort == sort, self.preferences.ascending == ascending else {
-                    self.reload()
-                    return
-                }
-                self.entries = entries
+                self.entries = FolderContentsLoader.sorted(entries, by: self.preferences.sort, ascending: self.preferences.ascending, directorySizes: self.directorySizes)
                 if self.current?.selectFirstOnLoad == true {
-                    self.history[self.history.count - 1].selected = entries.first?.url
+                    self.history[self.history.count - 1].selected = self.entries.first?.url
                     self.history[self.history.count - 1].selectFirstOnLoad = false
                 }
                 if let selected = self.current?.selected, !self.entries.contains(where: { $0.url == selected }) {
                     self.history[self.history.count - 1].selected = nil
                 }
+                self.startDirectorySizeCalculation(for: url, entries: self.entries, token: token, unlimited: false)
             case .failure(let error): self.error = error
             }
             let deferredSelection = self.pendingEnter
@@ -222,8 +308,91 @@ final class FolderPreviewSession {
     }
 
     func resort() {
-        entries = FolderContentsLoader.sorted(entries, by: preferences.sort, ascending: preferences.ascending)
+        entries = FolderContentsLoader.sorted(entries, by: preferences.sort, ascending: preferences.ascending, directorySizes: directorySizes)
         onChange?()
+    }
+
+    func continueSizeCalculation() {
+        guard let url = current?.url else { return }
+        startDirectorySizeCalculation(for: url, entries: entries, token: generation, unlimited: true)
+    }
+
+    private func startDirectorySizeCalculation(for folderURL: URL, entries: [FolderEntry], token: Int, unlimited: Bool) {
+        sizeTask?.cancel()
+        let directFilesBytes: Int64 = entries.reduce(0) { sum, entry in
+            guard !entry.isDirectory, entry.isLocal, !entry.isLink else { return sum }
+            return sum + Int64(max(0, entry.size ?? 0))
+        }
+        let subdirs = entries.filter { $0.canEnter }
+        for dir in subdirs {
+            if !unlimited, let cached = sizeCache[dir.url.standardizedFileURL.path] {
+                directorySizes[dir.url] = cached
+            } else {
+                directorySizes[dir.url] = .computing
+            }
+        }
+        recomputeCurrentTotal(directFilesBytes: directFilesBytes, subdirs: subdirs)
+        onSizeUpdate?()
+
+        let pendingDirs = subdirs.filter { dir in
+            unlimited || sizeCache[dir.url.standardizedFileURL.path] == nil
+        }
+        guard !pendingDirs.isEmpty else { return }
+
+        sizeTask = Task { [weak self] in
+            var lastUIUpdate = Date.distantPast
+            for dir in pendingDirs {
+                if Task.isCancelled { return }
+                let dirURL = dir.url
+                let res = await Task.detached(priority: .utility) {
+                    FolderSizeCalculator.calculateDirectorySize(
+                        at: dirURL,
+                        maxItems: unlimited ? nil : FolderSizeCalculator.defaultMaxItems,
+                        timeoutSeconds: unlimited ? nil : FolderSizeCalculator.defaultTimeoutSeconds
+                    )
+                }.value
+                guard !Task.isCancelled, let self, self.generation == token else { return }
+                self.sizeCache[dirURL.standardizedFileURL.path] = res
+                self.directorySizes[dirURL] = res
+                self.recomputeCurrentTotal(directFilesBytes: directFilesBytes, subdirs: subdirs)
+                if Date().timeIntervalSince(lastUIUpdate) >= 0.15 {
+                    lastUIUpdate = Date()
+                    if self.preferences.sort == .size {
+                        self.entries = FolderContentsLoader.sorted(self.entries, by: .size, ascending: self.preferences.ascending, directorySizes: self.directorySizes)
+                    }
+                    self.onSizeUpdate?()
+                }
+            }
+            guard !Task.isCancelled, let self, self.generation == token else { return }
+            self.recomputeCurrentTotal(directFilesBytes: directFilesBytes, subdirs: subdirs)
+            if self.preferences.sort == .size {
+                self.entries = FolderContentsLoader.sorted(self.entries, by: .size, ascending: self.preferences.ascending, directorySizes: self.directorySizes)
+            }
+            self.onSizeUpdate?()
+        }
+    }
+
+    private func recomputeCurrentTotal(directFilesBytes: Int64, subdirs: [FolderEntry]) {
+        var total = directFilesBytes
+        var anyComputing = false
+        var anyPartial = false
+        var totalItems = entries.count
+        for dir in subdirs {
+            if let res = directorySizes[dir.url] {
+                total += res.bytes
+                totalItems += res.itemCount
+                if res.isComputing { anyComputing = true }
+                if res.isPartial { anyPartial = true }
+            } else {
+                anyComputing = true
+            }
+        }
+        currentTotalSize = FolderSizeResult(
+            bytes: total,
+            isPartial: anyPartial,
+            itemCount: totalItems,
+            isComputing: anyComputing
+        )
     }
 
     func close() {
@@ -233,6 +402,10 @@ final class FolderPreviewSession {
         loadingNotification = nil
         task?.cancel()
         task = nil
+        sizeTask?.cancel()
+        sizeTask = nil
+        directorySizes.removeAll()
+        sizeCache.removeAll()
         scopedURL?.stopAccessingSecurityScopedResource()
         scopedURL = nil
         root = nil
@@ -242,5 +415,5 @@ final class FolderPreviewSession {
         loading = false
     }
 
-    deinit { loadingNotification?.cancel(); task?.cancel(); scopedURL?.stopAccessingSecurityScopedResource() }
+    deinit { loadingNotification?.cancel(); task?.cancel(); sizeTask?.cancel(); scopedURL?.stopAccessingSecurityScopedResource() }
 }

@@ -6,10 +6,10 @@
 | --- | --- |
 | [App_minimal](App_minimal/README.md) | 极简程序入口，创建并持有菜单栏状态项 |
 | [App](App/README.md) | 应用启动、退出、全局设置及模块装配 |
-| [Core](Core/README.md) | 数据库、主题、本地化及基础工具 |
-| [Modules](Modules/README.md) | 19 个用户功能模块，含各模块职责说明 |
+| [Core](Core/README.md) | 数据库、主题、本地化、微内核插件底座及基础工具 |
+| [Modules](Modules/README.md) | 22 个用户功能模块，含各模块职责说明 |
 | [Shared](Shared/README.md) | 权限、快捷键、浮窗、Finder 请求等跨模块系统协调 |
-| [CryptoBridge](CryptoBridge/README.md) | Swift 调用静态密码库的 C 接口 |
+| [Modules](Modules/README.md) | 微内核仅保留核心更新与配置同步模块，业务能力由 `Plugins/` 提供 |
 | [FinderSync](FinderSync/README.md) | Finder 独立扩展及菜单请求 |
 | [FolderPreviewExtension](FolderPreviewExtension/README.md) | 文件夹 Quick Look 预览、目录导航和文件检查 |
 | [Widgets](Widgets/README.md) | WidgetKit 桌面小组件扩展，展示设备电量与 AI 额度 |
@@ -24,7 +24,7 @@
 
 以下实现直接归属对应功能，保留各自构建方式：
 
-- [模型代理](Modules/AIModels/ProxyRuntime/README.md)：Cargo 构建 Rust 可执行程序，宿主通过 AIProxyRuntime 管理子进程。
+- 模型代理已随 [com.oneboard.plugin.ai-hub](../Plugins/com.oneboard.plugin.ai-hub/README.md) 抽离为独立插件。
 
 FinderSync、FolderPreviewExtension 和 Widgets 由打包脚本构建为独立扩展。以上独立组件都不会作为 OneBoardKit 源码重复编译。
 
@@ -40,4 +40,4 @@ FinderSync、FolderPreviewExtension 和 Widgets 由打包脚本构建为独立�
 
 模型代理已移入所属功能模块；根目录不再单独维护 Vendor 与 ProxySidecar。各目录保留职责说明。App_minimal、CryptoBridge、FinderSync 保留独立边界，避免为目录形式改变程序入口、链接与扩展行为。
 
-构建与发布命令见[打包与修复流程](../docs/打包与修复流程/README.md)。
+构建与发布命令见[打包与修复流程](../docs/开发与发布/打包与发布流程.md)。

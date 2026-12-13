@@ -229,7 +229,7 @@ enum QuickLaunchBindings {
 
     static func isToolEnabled(_ target: String) -> Bool {
         guard let pluginID = pluginID(forTool: target) else { return true }
-        return FeaturePluginRegistry.shared.isEnabled(pluginID)
+        return FeaturePluginRegistry.shared.isActive(pluginID)
     }
 
     static func pinyinInitials(for text: String) -> String {
@@ -293,23 +293,23 @@ enum QuickLaunchBindings {
         }
     }
 
-    static func textToolTarget(_ target: String) -> TextTool? {
+    static func textToolTarget(_ target: String) -> String? {
         switch target {
-        case "textTools", "json": return .json
-        case "openPolish": return .polish
-        case "openSummarize": return .summarize
-        case "openExplainError": return .explainError
-        case "jwt": return .jwt
-        case "timestamp": return .timestamp
-        case "crypto": return .crypto
-        case "diff": return .diff
-        case "regex": return .regex
-        case "cron": return .cron
-        case "uuidUlid": return .uuidUlid
-        case "qrGen": return .qrGen
-        case "qrScan": return .qrScan
-        case "privacyClean": return .privacyClean
-        case "localIP": return .ip
+        case "textTools", "json": return "json"
+        case "openPolish": return "polish"
+        case "openSummarize": return "summarize"
+        case "openExplainError": return "explainError"
+        case "jwt": return "jwt"
+        case "timestamp": return "timestamp"
+        case "crypto": return "crypto"
+        case "diff": return "diff"
+        case "regex": return "regex"
+        case "cron": return "cron"
+        case "uuidUlid": return "uuidUlid"
+        case "qrGen": return "qrGen"
+        case "qrScan": return "qrScan"
+        case "privacyClean": return "privacyClean"
+        case "localIP": return "ip"
         default: return nil
         }
     }
@@ -341,8 +341,6 @@ enum QuickLaunchBindings {
             (.captureScreenshot, "screenshot", L10n.tr("截图"), "A"),
             (.translateSelectedText, "translate", L10n.tr("翻译"), "T"),
             (.showGatewaySwitcher, "gateway", L10n.tr("网关"), "G"),
-            (.toggleTodoPanel, "todo", L10n.tr("日程"), nil),
-            (.addSelectedTextToTodo, "addTodo", L10n.tr("选文到待办"), nil),
         ]
         let letters = rows.dropFirst().flatMap { $0 }
         for symbol in ["-", "="] {
@@ -391,6 +389,24 @@ enum QuickLaunchBindings {
             defaults.set(data, forKey: storageKey)
         }
         defaults.set(true, forKey: "quickLaunch.unbindBNDefaultsV1")
+    }
+
+    static func migrateUnbindTodoNumberDefaults(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "quickLaunch.unbindTodo12DefaultsV1") else { return }
+        var bindings = load(defaults: defaults)
+        var changed = false
+        if let one = bindings["1"], one.kind == "tool", one.target == "todo" {
+            bindings.removeValue(forKey: "1")
+            changed = true
+        }
+        if let two = bindings["2"], two.kind == "tool", two.target == "addTodo" {
+            bindings.removeValue(forKey: "2")
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(bindings) {
+            defaults.set(data, forKey: storageKey)
+        }
+        defaults.set(true, forKey: "quickLaunch.unbindTodo12DefaultsV1")
     }
 
     static func appDisplayInfo(for appURL: URL) -> (title: String, subtitle: String) {
@@ -567,6 +583,7 @@ enum QuickLaunchBindings {
         OptionHoldBindingsPanel.shared.start()
         migrate()
         migrateUnbindBNDefaults()
+        migrateUnbindTodoNumberDefaults()
         migrateRemoveShelfShortcut()
         migrateLauncherDefaults()
         migrateScreenshotHistoryDefault()
@@ -574,8 +591,9 @@ enum QuickLaunchBindings {
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
         let bindings = load()
-        let replaceSpotlight = LauncherDefaultsKeys.isFeatureEnabled(LauncherDefaultsKeys.commandPaletteEnabled)
-            && UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight)
+        let commandPaletteEnabled = UserDefaults.standard.object(forKey: "launcher.commandPaletteEnabled") as? Bool ?? true
+        let replaceSpotlight = commandPaletteEnabled
+            && UserDefaults.standard.bool(forKey: "launcher.replaceSpotlight")
         for (index, key) in allKeyIDs.enumerated() {
             let binding = bindings[key]
             let isDisabledTool = binding?.kind == "tool" && !isToolEnabled(binding?.target ?? "")
@@ -623,31 +641,35 @@ enum QuickLaunchBindings {
                 NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             }
             if let tool = textToolTarget(binding.target) {
-                Task { await TextToolsWindowManager.shared.showFromShortcut(tool: tool) }
+                _ = InstalledPluginStore.shared.performAction(
+                    forPluginID: OneBoardPluginID.textTools,
+                    action: "showFromShortcut",
+                    payloadJSON: "{\"tool\":\"\(tool)\"}"
+                )
                 return
             }
             switch binding.target {
             case "gateway": MenuBarManager.shared.toggleGatewaySwitcherPanel()
-            case "addTodo": TodoListViewModel.shared.addSelectedTextFromFrontmostApp()
+            case "addTodo": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "addTodo")
             case "clipboard": MenuBarManager.shared.showClipboardAsFloatingWindow()
-            case "calendar": CalendarPanelWindowManager.shared.show()
-            case "status": MacStatusWindowManager.shared.card.toggle()
-            case "todo": CalendarPanelWindowManager.shared.show()
+            case "calendar": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.calendar, action: "toggle")
+            case "status": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.systemStatus, action: "toggle")
+            case "todo": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "toggle")
             case "screenshot": BasicInteractionHost.shared.capture()
-            case "screenshotHistory": ScreenshotHistoryTimelineWindowManager.shared.toggle()
-            case "screenRecording": ScreenRecordingOverlayController.shared.toggleOrStart()
-            case "polish": Task { await TextToolsWindowManager.shared.showSelected(tool: .polish) }
-            case "summarize": Task { await TextToolsWindowManager.shared.showSelected(tool: .summarize) }
-            case "explainError": Task { await TextToolsWindowManager.shared.showSelected(tool: .explainError) }
-            case "translate": Task { await ScreenshotViewModel.shared.translateSelectedText() }
-            case "screenMemory": ScreenMemoryWindowManager.shared.show(initialTab: .qa)
-            case "knowledgeBase": ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
-            case "fileIndex": ScreenMemoryWindowManager.shared.show(initialTab: .files)
-            case "webArchive": WebArchiveHUDController.shared.triggerArchive()
-            case "networkCapture": CaptureWindowManager.shared.show()
-            case "fileProcessing": FileProcessingWindowManager.shared.show()
-            case "commandPalette": LauncherCoordinator.shared.toggleCommandPalette()
-            case "launchpad": LauncherCoordinator.shared.toggleLaunchpad()
+            case "screenshotHistory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "openHistory")
+            case "screenRecording": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "startScreenRecording")
+            case "polish": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"polish\"}")
+            case "summarize": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"summarize\"}")
+            case "explainError": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"explainError\"}")
+            case "translate": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "translateSelectedText")
+            case "screenMemory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"qa\"}")
+            case "knowledgeBase": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"knowledge\"}")
+            case "fileIndex": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"files\"}")
+            case "webArchive": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")
+            case "networkCapture": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "show")
+            case "fileProcessing": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging, action: "openFileProcessing")
+            case "commandPalette": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleCommandPalette")
+            case "launchpad": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleLaunchpad")
             default: break
             }
         default: break

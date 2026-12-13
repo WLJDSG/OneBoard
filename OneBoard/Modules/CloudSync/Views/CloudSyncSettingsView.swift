@@ -6,6 +6,7 @@ struct CloudSyncSettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.iCloudSyncEnabled) private var enabled = false
     @AppStorage(Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase) private var includeKnowledgeBase = false
     @StateObject private var viewModel = CloudSyncViewModel.shared
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @State private var connectionError: String?
     @State private var confirmRestore = false
     @State private var encryptionEnabled = CloudBackupEncryptionStore.shared.isEnabled
@@ -46,19 +47,21 @@ struct CloudSyncSettingsView: View {
                 Toggle(L10n.tr("自动备份到 iCloud"), isOn: Binding(get: { enabled }, set: { setEnabled($0) }))
             }
 
-            divider
+            if pluginRegistry.isActive(OneBoardPluginID.localIntelligence) {
+                divider
 
-            row {
-                Toggle(
-                    L10n.tr("包含个人知识库"),
-                    isOn: Binding(
-                        get: { includeKnowledgeBase },
-                        set: { next in
-                            includeKnowledgeBase = next
-                            if enabled { viewModel.syncNow() }
-                        }
+                row {
+                    Toggle(
+                        L10n.tr("包含个人知识库"),
+                        isOn: Binding(
+                            get: { includeKnowledgeBase },
+                            set: { next in
+                                includeKnowledgeBase = next
+                                if enabled { viewModel.syncNow() }
+                            }
+                        )
                     )
-                )
+                }
             }
 
             divider
@@ -188,6 +191,9 @@ struct CloudSyncSettingsView: View {
         .sheet(isPresented: $showingPassphraseSheet) {
             passphraseSheet
         }
+        .sheet(item: $viewModel.pendingConflict) { conflict in
+            conflictResolutionSheet(conflict)
+        }
         .confirmationDialog(L10n.tr("用 iCloud 备份恢复配置？当前对应配置将被替换。"), isPresented: $confirmRestore) {
             Button(L10n.tr("恢复配置")) {
                 if FolderAccessStore().hasRecord(.iCloud) {
@@ -264,5 +270,103 @@ struct CloudSyncSettingsView: View {
         }
         .padding(20)
         .frame(width: 400)
+    }
+
+    private func conflictResolutionSheet(_ conflict: PendingCloudSyncConflict) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                SettingsBadgeIcon(symbol: "icloud.and.arrow.down.fill", color: .cyan, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.tr("检测到 iCloud 备份与本机配置存在差异"))
+                        .font(.system(size: 15.5, weight: .semibold))
+                    Text(L10n.tr("请选择如何处理双端数据差异"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    viewModel.dismissConflict()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 12) {
+                conflictSideCard(
+                    title: L10n.tr("本机当前配置"),
+                    icon: "laptopcomputer",
+                    color: .blue,
+                    info: conflict.localInfo
+                )
+                conflictSideCard(
+                    title: L10n.tr("iCloud 云端备份"),
+                    icon: "icloud.fill",
+                    color: .cyan,
+                    info: conflict.remoteInfo
+                )
+            }
+
+            Text(L10n.tr("集合类数据（账号、待办、倒数日、网关、个人知识库）按条目合并并保留较新修改，单值设置按较新时间生效；操作前会自动保留一份云端快照。"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button(L10n.tr("以本机为准")) {
+                    Task { await viewModel.resolveConflict(.useLocal) }
+                }
+                .buttonStyle(SettingsActionStyle())
+                Button(L10n.tr("以云端为准")) {
+                    Task { await viewModel.resolveConflict(.useRemote) }
+                }
+                .buttonStyle(SettingsActionStyle())
+                Button(L10n.tr("智能合并（推荐）")) {
+                    Task { await viewModel.resolveConflict(.smartMerge) }
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+
+    private func conflictSideCard(
+        title: String,
+        icon: String,
+        color: Color,
+        info: ConfigurationConflictSideInfo
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+            }
+            Text(L10n.format("更新时间：%@", info.updatedAt.formatted(date: .numeric, time: .shortened)))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Divider().opacity(0.4)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(info.summaryLines, id: \.self) { line in
+                    Text("• \(line)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(SettingsPalette.border))
     }
 }

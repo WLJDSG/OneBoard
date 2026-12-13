@@ -63,7 +63,7 @@ info = plistlib.loads((extension / 'Info.plist').read_bytes())
 host = plistlib.loads((root / 'OneBoard.app/Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier'] == host['CFBundleIdentifier'] + '.folder-preview'
 assert (extension / 'MacOS' / info['CFBundleExecutable']).is_file()
-assert set(info['NSExtension']['NSExtensionAttributes']['QLSupportedContentTypes']) == {'public.folder', 'public.directory'}
+assert {'public.folder', 'public.directory', 'net.daringfireball.markdown', 'public.json'}.issubset(set(info['NSExtension']['NSExtensionAttributes']['QLSupportedContentTypes']))
 entitlements = plistlib.loads(subprocess.check_output(
     ['codesign', '-d', '--xml', '--entitlements', '-', str(extension.parent)], stderr=subprocess.DEVNULL))
 assert entitlements == {

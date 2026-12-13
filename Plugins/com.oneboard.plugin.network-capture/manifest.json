@@ -1,0 +1,30 @@
+{
+  "id": "com.oneboard.plugin.network-capture",
+  "name": "网络抓包",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "NetworkCapture.bundle",
+  "author": "OneBoard",
+  "summary": "HTTP/HTTPS 实时抓包、断点调试、本地 Mock 与 AI 工程交付工作台",
+  "category": "developer",
+  "icon": "waveform.path.ecg",
+  "permissions": [
+    "network"
+  ],
+  "systemPermissions": [],
+  "highlights": [
+    "全系统 HTTP/HTTPS 流量实时解密捕获与多维度过滤",
+    "支持请求断点拦截修改、本地 Mock 规则与任意两次请求 Diff",
+    "可一键生成结构化 API 排查上下文直接交付 AI 分析"
+  ],
+  "usageSteps": [
+    "点击菜单栏或按快捷键打开抓包工作台",
+    "启用代理并信任本地根证书后即可实时捕获 HTTPS 请求",
+    "切换「本地 Mock」或「请求 Diff」快速调试与对比响应差异"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

@@ -4,13 +4,12 @@ import XCTest
 
 final class BasicInteractionRuntimeTests: XCTestCase {
     func testConfigurationMessageIsAStandaloneLineAndPreservesSettings() throws {
-        var configuration = MouseScrollConfiguration()
-        configuration.enabled = true; configuration.reverse = true; configuration.duration = 0.7
-        let line = try XCTUnwrap(InteractionRuntimeMessage(command: "mouse", mouse: configuration).line())
+        let line = try XCTUnwrap(InteractionRuntimeMessage(command: "keys", screenshotKeys: ["A"], screenshotModifiers: 2048).line())
         XCTAssertEqual(line.last, 10)
         let message = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: line.dropLast())
-        XCTAssertEqual(message.mouse, configuration)
-        XCTAssertEqual(message.command, "mouse")
+        XCTAssertEqual(message.screenshotKeys, ["A"])
+        XCTAssertEqual(message.screenshotModifiers, 2048)
+        XCTAssertEqual(message.command, "keys")
     }
 
     @MainActor func testRuntimeRespondsWhileHostMainThreadIsBlockedAndExitsOnEOF() throws {
@@ -21,7 +20,7 @@ final class BasicInteractionRuntimeTests: XCTestCase {
             .appendingPathComponent(".build/debug/OneBoard")
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = executable
-        process.arguments = ["--interaction-runtime", "scroll"]
+        process.arguments = ["--interaction-runtime", "screenshot"]
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         let ready = DispatchSemaphore(value: 0), pong = DispatchSemaphore(value: 0), exited = DispatchSemaphore(value: 0)
         let probe = RuntimeProbe()

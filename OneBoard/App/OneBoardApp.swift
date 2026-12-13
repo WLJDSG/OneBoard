@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import EventKit
 import KeyboardShortcuts
 import OneBoardCore
 
@@ -232,16 +233,16 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         let resolvedTab: SettingsTab
         switch selectedTab {
         case .codexAccounts:
-            UserDefaults.standard.set(AIAccountPlatform.codex.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            UserDefaults.standard.set("codex", forKey: "settings.selectedAIAccountPlatform")
             resolvedTab = .aiAccounts
         case .claudeAccounts:
-            UserDefaults.standard.set(AIAccountPlatform.claude.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            UserDefaults.standard.set("claude", forKey: "settings.selectedAIAccountPlatform")
             resolvedTab = .aiAccounts
         case .geminiAccounts:
-            UserDefaults.standard.set(AIAccountPlatform.gemini.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            UserDefaults.standard.set("gemini", forKey: "settings.selectedAIAccountPlatform")
             resolvedTab = .aiAccounts
         case .deepseekAccounts:
-            UserDefaults.standard.set(AIAccountPlatform.deepseek.rawValue, forKey: AIAccountPlatform.selectedPlatformKey)
+            UserDefaults.standard.set("deepseek", forKey: "settings.selectedAIAccountPlatform")
             resolvedTab = .aiAccounts
         default:
             resolvedTab = selectedTab
@@ -288,7 +289,17 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         if let window { window.makeKeyAndOrderFront(nil) }
     }
 
+    public func bringToFrontIfVisible() {
+        guard NSApp != nil, let window, window.isVisible else { return }
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NotificationCenter.default.post(name: Notification.Name("OneBoardSettingsWindowDidHide"), object: nil)
         sender.orderOut(nil)
         scheduleDeferredRelease()
         return false
@@ -314,9 +325,10 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.history.rawValue
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @State private var pluginSectionTab: PluginsSectionTab = .installed
+    @StateObject private var pluginsToolbarBridge = PluginsToolbarBridge()
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
-    @StateObject private var gatewayViewModel = GatewayViewModel.shared
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
+    @ObservedObject private var pluginStore = InstalledPluginStore.shared
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -332,16 +344,17 @@ struct SettingsView: View {
                         navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts, .intelligence])
                         navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .plugins, .storage])
                     }
-                }.scrollIndicators(.hidden)
-                Spacer(minLength: 12)
+                }
+                .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
             }
             .padding(14)
-            .padding(.top, 14)
+            .padding(.top, 10)
             .frame(width: 214)
             .featureCardStyle()
             .padding(.leading, 18)
-            .padding(.top, 18)
-            .padding(.bottom, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 16)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
@@ -350,16 +363,87 @@ struct SettingsView: View {
                         .font(.system(size: 24, weight: .semibold))
                     Spacer()
                     if selectedSettingsTab == .plugins {
-                        SettingsSegmentedPicker(
-                            selection: $pluginSectionTab,
-                            options: PluginsSectionTab.allCases.map { SettingsPickerOption($0, $0.title) },
-                            compact: true
-                        )
+                        HStack(spacing: 8) {
+                            SettingsSegmentedPicker(
+                                selection: $pluginSectionTab,
+                                options: PluginsSectionTab.primaryTabs.map { SettingsPickerOption($0, $0.title) },
+                                compact: true
+                            )
+                            Menu {
+                                Button(L10n.tr("刷新当前源")) {
+                                    pluginsToolbarBridge.triggerRefresh()
+                                }
+                                Button(L10n.tr("管理市场源…")) {
+                                    pluginsToolbarBridge.showSourcesSheet = true
+                                }
+                                Button(L10n.tr("导入三方插件…")) {
+                                    pluginsToolbarBridge.showAddThirdPartySheet = true
+                                }
+                                Divider()
+                                Button(L10n.tr("开发者工具")) {
+                                    pluginsToolbarBridge.showDeveloperSheet = true
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color.primary.opacity(0.05), in: Circle())
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help(L10n.tr("更多选项与开发者工具"))
+                        }
                     }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 20)
                 .padding(.bottom, 16)
+
+                if pluginStore.starterSeedingActive || pluginStore.starterSeedingError != nil {
+                    HStack(spacing: 8) {
+                        if pluginStore.starterSeedingActive {
+                            ProgressView().controlSize(.small)
+                            Text(L10n.format(
+                                "正在安装基础插件（%@/%@）…",
+                                String(pluginStore.starterSeedingCompleted),
+                                String(pluginStore.starterSeedingTotal)
+                            ))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        } else {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.orange)
+                            Text(L10n.tr("部分基础插件安装失败，请检查网络后重试"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if !pluginStore.starterSeedingActive && pluginStore.starterSeedingError != nil {
+                            Button(L10n.tr("重试")) {
+                                pluginStore.seedDefaultStarterPluginsIfNeeded(forceRetry: true)
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                            .controlSize(.small)
+
+                            Button {
+                                pluginStore.dismissStarterSeedingError()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .featureCardStyle()
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+                }
 
                 selectedSettingsContent
                     .id(selectedSettingsTab)
@@ -373,11 +457,26 @@ struct SettingsView: View {
         .tint(SettingsPalette.accent)
         .onAppear {
             systemCapabilities.refresh()
-            gatewayViewModel.refreshHelperStatus()
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in systemCapabilities.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in systemCapabilities.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in systemCapabilities.refresh() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in systemCapabilities.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .permissionFlowCompleted)) { _ in systemCapabilities.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .systemCapabilityStatusDidChange)) { _ in systemCapabilities.refresh(); gatewayViewModel.refreshHelperStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: .systemCapabilityStatusDidChange)) { _ in
+            systemCapabilities.refresh()
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .oneBoardPluginsDidChange)) { _ in
+            systemCapabilities.refresh()
+        }
+        .onChange(of: selectedTabRawValue) { _, _ in
+            pluginsToolbarBridge.dismissAllSheets()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OneBoardSettingsWindowDidHide"))) { _ in
+            pluginsToolbarBridge.dismissAllSheets()
+        }
     }
 
     private var selectedSettingsTab: SettingsTab {
@@ -388,32 +487,32 @@ struct SettingsView: View {
     private func isTabVisible(_ tab: SettingsTab) -> Bool {
         switch tab {
         case .history, .general, .screenshotHistory:
-            return pluginRegistry.isEnabled(OneBoardPluginID.clipboard)
-                || pluginRegistry.isEnabled(OneBoardPluginID.screenshot)
-                || pluginRegistry.isEnabled(OneBoardPluginID.screenRecording)
+            return pluginRegistry.isActive(OneBoardPluginID.clipboard)
+                || pluginRegistry.isActive(OneBoardPluginID.screenshot)
+                || pluginRegistry.isActive(OneBoardPluginID.screenRecording)
         case .translation, .recognition:
-            return pluginRegistry.isEnabled(OneBoardPluginID.ocr)
-                || pluginRegistry.isEnabled(OneBoardPluginID.translation)
+            return pluginRegistry.isActive(OneBoardPluginID.ocr)
+                || pluginRegistry.isActive(OneBoardPluginID.translation)
         case .schedule, .todo, .calendar:
-            return pluginRegistry.isEnabled(OneBoardPluginID.todo)
-                || pluginRegistry.isEnabled(OneBoardPluginID.calendar)
+            return pluginRegistry.isActive(OneBoardPluginID.todo)
+                || pluginRegistry.isActive(OneBoardPluginID.calendar)
         case .files, .contextMenu:
-            return pluginRegistry.isEnabled(OneBoardPluginID.fileStaging)
-                || pluginRegistry.isEnabled(OneBoardPluginID.finderEnhancements)
-                || pluginRegistry.isEnabled(OneBoardPluginID.appUninstaller)
+            return pluginRegistry.isActive(OneBoardPluginID.fileStaging)
+                || pluginRegistry.isActive(OneBoardPluginID.finderEnhancements)
+                || pluginRegistry.isActive(OneBoardPluginID.appUninstaller)
         case .launcher, .mouseScrolling:
-            return pluginRegistry.isEnabled(OneBoardPluginID.launcher)
-                || pluginRegistry.isEnabled(OneBoardPluginID.mouseScrolling)
+            return pluginRegistry.isActive(OneBoardPluginID.launcher)
+                || pluginRegistry.isActive(OneBoardPluginID.mouseScrolling)
         case .macStatus:
-            return pluginRegistry.isEnabled(OneBoardPluginID.systemStatus)
+            return pluginRegistry.isActive(OneBoardPluginID.systemStatus)
         case .gateway:
-            return pluginRegistry.isEnabled(OneBoardPluginID.gateway)
+            return pluginRegistry.isActive(OneBoardPluginID.gateway)
         case .aiModels:
-            return pluginRegistry.isEnabled(OneBoardPluginID.aiModels)
+            return pluginRegistry.isActive(OneBoardPluginID.aiModels)
         case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
-            return pluginRegistry.isEnabled(OneBoardPluginID.aiAccounts)
+            return pluginRegistry.isActive(OneBoardPluginID.aiAccounts)
         case .intelligence:
-            return pluginRegistry.isEnabled(OneBoardPluginID.localIntelligence)
+            return pluginRegistry.isActive(OneBoardPluginID.localIntelligence)
         case .authorization:
             return !pluginRegistry.activeSystemPermissions().isEmpty
         case .appSettings, .hotkeys, .plugins, .storage, .iCloud, .about:
@@ -453,23 +552,37 @@ struct SettingsView: View {
         case .hotkeys:
             hotkeySettings
         case .gateway:
-            GatewaySettingsView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.gateway, slot: "settings.gateway", fillsViewport: true)
         case .aiModels:
-            AIModelSettingsView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.aiHub, slot: "settings.aiModels", fillsViewport: true)
         case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
-            AIAccountsHubView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.aiHub, slot: "settings.aiAccounts", fillsViewport: true)
         case .intelligence:
-            LocalIntelligenceSettingsView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.localIntelligence, slot: "settings.intelligence", fillsViewport: true)
         case .recognition, .translation:
-            TranslationSettingsView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.translation", fillsViewport: true)
         case .files, .contextMenu:
             FileSettingsView()
         case .macStatus:
-            MacStatusSettingsView()
+            PluginSlotHostView(pluginID: OneBoardPluginID.systemStatus, slot: "settings.macStatus", fillsViewport: true)
         case .launcher, .mouseScrolling:
-            LauncherSettingsView()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if pluginRegistry.isActive(OneBoardPluginID.launcher) {
+                        PluginSlotHostView(pluginID: OneBoardPluginID.launcher, slot: "settings.launcher")
+                    }
+                    if pluginRegistry.isActive(OneBoardPluginID.mouseScrolling) {
+                        PluginSlotHostView(pluginID: OneBoardPluginID.mouseScrolling, slot: "launcher.mouseScrolling")
+                    }
+                }
+                .padding(.horizontal, InterfaceMetrics.pageInset)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
         case .plugins:
-            BuiltinPluginsSettingsView(selectedSection: $pluginSectionTab)
+            BuiltinPluginsSettingsView(selectedSection: $pluginSectionTab, toolbarBridge: pluginsToolbarBridge)
         case .storage:
             StorageManagementSettingsView()
         case .iCloud:

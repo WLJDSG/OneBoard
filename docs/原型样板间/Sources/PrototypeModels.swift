@@ -37,6 +37,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
     case scheduleWidgetsRecording = "scheduleWidgetsRecording"
     case networkAndCapture = "networkAndCapture"
     case appUninstaller = "appUninstaller"
+    case quickLook = "quickLook"
 
     var id: String { rawValue }
 
@@ -52,6 +53,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
         case .scheduleWidgetsRecording: return "日程·组件·录屏"
         case .networkAndCapture: return "网络抓包"
         case .appUninstaller: return "卸载清理"
+        case .quickLook: return "快速预览"
         }
     }
 
@@ -67,6 +69,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
         case .scheduleWidgetsRecording: return "rectangle.3.group.fill"
         case .networkAndCapture: return "antenna.radiowaves.left.and.right"
         case .appUninstaller: return "trash.slash.fill"
+        case .quickLook: return "doc.richtext"
         }
     }
 }
@@ -291,13 +294,57 @@ struct ProtoKnowledgeFact {
     var source: String
 }
 
-enum ProtoPluginRuntime: String { case js = "JS 轻量", native = "原生进程" }
+enum ProtoPluginRuntime: String {
+    case builtin = "内置"
+    case native = "原生"
+    case js = "JS"
+}
 
 enum ProtoPluginSectionTab: String, CaseIterable, Identifiable {
     case installed = "已安装"
     case market = "插件市场"
     case developer = "开发者"
     var id: String { rawValue }
+    static var primaryTabs: [ProtoPluginSectionTab] { [.installed, .market] }
+}
+
+struct ProtoMarketplaceSource: Identifiable, Hashable {
+    let id: String
+    var name: String
+    var url: String
+    var isOfficial: Bool
+}
+
+enum ProtoIconTheme: String {
+    case azure, indigo, teal, coral, emerald, violet, rose, amber, slate
+
+    var topColor: Color {
+        switch self {
+        case .azure:   return Color(red: 0.22, green: 0.52, blue: 0.92)
+        case .indigo:  return Color(red: 0.31, green: 0.40, blue: 0.90)
+        case .teal:    return Color(red: 0.13, green: 0.63, blue: 0.71)
+        case .coral:   return Color(red: 0.88, green: 0.43, blue: 0.32)
+        case .emerald: return Color(red: 0.17, green: 0.62, blue: 0.44)
+        case .violet:  return Color(red: 0.49, green: 0.37, blue: 0.90)
+        case .rose:    return Color(red: 0.80, green: 0.33, blue: 0.48)
+        case .amber:   return Color(red: 0.84, green: 0.55, blue: 0.18)
+        case .slate:   return Color(red: 0.36, green: 0.41, blue: 0.49)
+        }
+    }
+
+    var bottomColor: Color {
+        switch self {
+        case .azure:   return Color(red: 0.14, green: 0.38, blue: 0.75)
+        case .indigo:  return Color(red: 0.21, green: 0.28, blue: 0.72)
+        case .teal:    return Color(red: 0.08, green: 0.46, blue: 0.55)
+        case .coral:   return Color(red: 0.74, green: 0.29, blue: 0.20)
+        case .emerald: return Color(red: 0.12, green: 0.47, blue: 0.33)
+        case .violet:  return Color(red: 0.35, green: 0.24, blue: 0.74)
+        case .rose:    return Color(red: 0.65, green: 0.22, blue: 0.37)
+        case .amber:   return Color(red: 0.69, green: 0.41, blue: 0.10)
+        case .slate:   return Color(red: 0.24, green: 0.28, blue: 0.35)
+        }
+    }
 }
 
 struct ProtoPluginItem: Identifiable {
@@ -306,15 +353,32 @@ struct ProtoPluginItem: Identifiable {
     var summary: String
     var icon: String
     var color: Color
+    var iconTheme: ProtoIconTheme = .azure
     var version: String
     var latestVersion: String?
     var runtime: ProtoPluginRuntime
     var category: String
+    var sourceID: String = "official"
     var isOfficial: Bool
     var sizeMB: Double
     var permissions: [String]
+    var highlights: [String] = []
+    var usageSteps: [String] = []
+    var previewCaptions: [String] = []
+    var hasPreviewVideo: Bool = false
+    var author: String = "OneBoard"
     var isInstalled: Bool
     var isEnabled: Bool
+
+    var formattedSize: String {
+        if runtime == .builtin || sizeMB <= 0 {
+            return "内置"
+        }
+        if sizeMB < 1.0 {
+            return "\(max(1, Int((sizeMB * 1000).rounded()))) KB"
+        }
+        return String(format: "%.1f MB", sizeMB)
+    }
 }
 
 struct ProtoDevPluginItem: Identifiable {
@@ -332,6 +396,7 @@ final class PrototypeState: ObservableObject {
     /// 默认关闭：所有已上线模块以干净的 1:1 正式版形态展示；仅当有进行中的迭代项时打开查看标注。
     @Published var highlightIteratingOnly = false
     @Published var surface: PrototypeSurface = .settings
+    @Published var showcaseOverlay: String = ""
     let appVersion: String
 
     @Published var selectedSettingsTab: ProtoSettingsTab = .hotkeys
@@ -389,6 +454,10 @@ final class PrototypeState: ObservableObject {
     @Published var contextMenuCustomExtension = ""
     @Published var contextMenuPreviewScene = "选中文件"
     @Published var stagedFileCount = 2
+    @Published var stagingNotchEnabled = true
+    @Published var stagingDragExpand = true
+    @Published var stagingAutoRemove = false
+    @Published var filesFocusBottom = false
     @Published var uninstallAutoDetect = true
     @Published var uninstallIncludeSystemDirs = true
     @Published var mouseScrollMasterEnabled = true
@@ -436,7 +505,7 @@ final class PrototypeState: ObservableObject {
             title: "OneBoard 本地开发快速构建通道",
             summary: "日常迭代用 script/dev_app.sh --install（约 17 秒），正式出包走 package_app.sh",
             detail: "日常改代码后优先运行 bash script/dev_app.sh --install，走 debug 增量编译并复用 app 骨架；交付与性能/内存验收统一使用 bash script/package_app.sh 生成 build/OneBoard.dmg。",
-            source: "docs/开发步骤/README.md"
+            source: "docs/开发与发布/开发流程.md"
         ),
         .init(
             category: "工作习惯",
@@ -565,23 +634,58 @@ final class PrototypeState: ObservableObject {
 
     // 插件与插件市场（迭代中）
     @Published var pluginSectionTab: ProtoPluginSectionTab = .installed
+    @Published var pluginInstalledFilter = "全部"
     @Published var pluginSearchQuery = ""
     @Published var pluginMarketCategory = "全部"
+    @Published var selectedMarketplaceSourceID = "official"
+    @Published var selectedMarketPluginID = "com.oneboard.plugin.launcher"
+    @Published var selectedInstalledPluginID = "com.oneboard.plugin.screenshot"
+    @Published var activeDetailPluginID: String? = nil
+    @Published var showDeveloperSheet = false
+    @Published var showCorePlugins = false
+    @Published var downloadingPluginIDs: Set<String> = []
     @Published var pluginPendingInstallID: String? = nil
     @Published var pluginPendingUninstallID: String? = nil
     @Published var pluginUninstallDeleteData = false
     @Published var pluginCustomURL = ""
     @Published var pluginToastMessage = ""
+
+    @Published var marketplaceSources: [ProtoMarketplaceSource] = [
+        .init(id: "official", name: "OneBoard 官方", url: "https://github.com/WLJDSG/OneBoard-Plugins", isOfficial: true),
+        .init(id: "community", name: "社区扩展源", url: "https://plugins.oneboard-community.dev/catalog.json", isOfficial: false),
+    ]
+
+    let corePluginSummaries: [(name: String, summary: String, icon: String)] = [
+        ("软件更新", "应用版本检查与自动更新服务", "arrow.down.circle.fill"),
+        ("数据与备份", "本机存储管理与 iCloud 端到端加密备份", "externaldrive.badge.icloud"),
+        ("AI 能力与语义模型装配", "统一 AI 路由与宿主能力协议装配", "cpu"),
+    ]
+
     @Published var pluginItems: [ProtoPluginItem] = [
-        .init(id: "com.oneboard.plugin.knowledge-base", name: "本地知识库 · 回想", summary: "屏幕记忆、文件索引与本地 MLX 问答", icon: "books.vertical.fill", color: .purple, version: "1.2.0", latestVersion: "1.2.1", runtime: .native, category: "AI 扩展", isOfficial: true, sizeMB: 186.0, permissions: ["屏幕录制", "本地文件读取", "AI 路由"], isInstalled: true, isEnabled: true),
-        .init(id: "com.oneboard.plugin.network-capture", name: "网络抓包工作台", summary: "HTTPS 抓包、Mock 服务与请求 Diff", icon: "antenna.radiowaves.left.and.right", color: .cyan, version: "1.1.0", latestVersion: nil, runtime: .native, category: "系统增强", isOfficial: true, sizeMB: 24.6, permissions: ["系统代理", "网络访问", "本地存储"], isInstalled: true, isEnabled: true),
-        .init(id: "com.oneboard.plugin.text-tools", name: "开发工具箱", summary: "JSON、JWT、正则、Diff 与脱敏洗表", icon: "wrench.and.screwdriver.fill", color: .indigo, version: "1.0.4", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: true, sizeMB: 1.2, permissions: ["剪贴板读写", "本地存储"], isInstalled: true, isEnabled: true),
-        .init(id: "com.oneboard.plugin.deepseek", name: "DeepSeek 账号", summary: "API Key 凭据、余额查询与模型接入", icon: "sparkles", color: .blue, version: "1.0.2", latestVersion: nil, runtime: .js, category: "AI 扩展", isOfficial: true, sizeMB: 0.4, permissions: ["网络白名单", "AI 供应商注册"], isInstalled: true, isEnabled: true),
-        .init(id: "com.oneboard.plugin.screenshot", name: "截图与标注", summary: "窗口选区、长截图、贴图与 OCR 翻译", icon: "viewfinder", color: .teal, version: "1.1.3", latestVersion: nil, runtime: .native, category: "效率工具", isOfficial: true, sizeMB: 18.4, permissions: ["屏幕录制", "剪贴板读写"], isInstalled: true, isEnabled: false),
-        .init(id: "com.oneboard.plugin.codex", name: "Codex 账号", summary: "OpenAI OAuth 授权与工作区额度切换", icon: "cpu.fill", color: .indigo, version: "1.0.5", latestVersion: nil, runtime: .js, category: "AI 扩展", isOfficial: true, sizeMB: 0.6, permissions: ["网络白名单", "AI 供应商注册"], isInstalled: false, isEnabled: false),
-        .init(id: "com.oneboard.plugin.mouse-scroll", name: "鼠标平滑滚动", summary: "滚轮平滑缓动、反转方向与手感预设", icon: "computermouse.fill", color: .blue, version: "1.0.1", latestVersion: nil, runtime: .native, category: "系统增强", isOfficial: true, sizeMB: 2.8, permissions: ["辅助功能"], isInstalled: false, isEnabled: false),
-        .init(id: "com.community.json-query", name: "JSONPath 速查", summary: "命令面板实时提取与过滤 JSON 字段", icon: "curlybraces", color: .orange, version: "0.9.3", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: false, sizeMB: 0.3, permissions: ["剪贴板读取"], isInstalled: false, isEnabled: false),
-        .init(id: "com.community.github-pr", name: "GitHub PR 速览", summary: "在命令面板查看待评审 PR 与 CI 状态", icon: "arrow.triangle.pull", color: .purple, version: "0.8.1", latestVersion: nil, runtime: .js, category: "效率工具", isOfficial: false, sizeMB: 0.5, permissions: ["网络白名单", "通知"], isInstalled: false, isEnabled: false),
+        // OneBoard 官方源（15 个：日常效率 6、系统增强 5、AI 中心 2、开发工具 2）
+        .init(id: "com.oneboard.plugin.clipboard", name: "剪贴板", summary: "剪贴板历史、图片 OCR、常用模板与顶部速览条", icon: "doc.on.clipboard.fill", color: .indigo, iconTheme: .indigo, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.603, permissions: ["辅助功能", "剪贴板"], highlights: ["自动记录文本、图片、文件与富文本剪贴板历史", "内置离线 OCR 识别图片文字并支持变量模板", "顶部速览条与快捷键极速粘贴回当前应用"], usageSteps: ["按 ⌥V 呼出顶部剪贴板浮窗，支持关键词与 OCR 文字秒搜", "选中条目按 Enter 直接粘贴到当前聚焦输入框", "在历史记录设置页可调整保留天数与最大条目容量"], previewCaptions: ["剪贴板历史与 OCR 搜索", "变量模板与快捷粘贴"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.screenshot", name: "截图、OCR、翻译与录屏", summary: "区域/窗口/长截图与标注、离线与 AI 识别、划词翻译与录屏", icon: "character.bubble.fill", color: .teal, iconTheme: .teal, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 1.3, permissions: ["屏幕录制", "辅助功能"], highlights: ["支持区域截图、窗口吸附、滚动长截图与桌面贴图", "集成离线 Vision OCR 与 AI 多语种划词翻译", "支持高亮按键录屏、时间轴裁剪与导出高清 GIF"], usageSteps: ["按 ⌥A 框选截图区域，内置马赛克、箭头与序号标注", "按 ⌥T 划词即时翻译，或框选区域后直接识别图片文字", "按 ⌥1 录制屏幕区域并支持时间轴裁剪导出 GIF"], previewCaptions: ["截图标注与贴图", "划词翻译与识图", "录屏时间轴裁剪"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.launcher", name: "全局搜索与启动台", summary: "全局命令面板（⌘Space）、全屏启动台、拼音模糊搜索与手势", icon: "square.grid.3x3.fill", color: .indigo, iconTheme: .indigo, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.93, permissions: ["辅助功能"], highlights: ["全局命令面板支持拼音首字母与应用模糊搜索", "内置计算器、汇率/单位换算与终端命令速查", "支持四指捏合呼出全屏启动台与快捷动作直达"], usageSteps: ["按 ⌥Space 或开启「替代系统聚焦搜索 (⌘Space)」呼出命令面板", "输入应用名、本机文件、sh 终端指令或数学表达式直达结果", "在触控板四指/五指捏合展开全屏启动台"], previewCaptions: ["全局命令面板与终端速查", "全屏启动台与密度设置", "快捷键触发配置"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.file-staging", name: "文件暂存", summary: "灵动岛文件暂存区、拖曳中转、批量文件处理与扫码局域网互传", icon: "tray.and.arrow.down.fill", color: .orange, iconTheme: .amber, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.748, permissions: ["辅助功能", "本地网络"], highlights: ["屏幕顶部灵动岛拖拽暂存多批文件跨应用投递", "内置批量压缩、格式转换、重命名与 PDF 工具", "局域网扫码极速互传文件，无需登录账号"], usageSteps: ["将文件拖曳至屏幕顶部边缘即可展开灵动岛暂存区", "点击「文件处理」可批量压缩媒体或导出 PDF", "打开「扫码互传」在手机浏览器扫码收发文件"], previewCaptions: ["顶部灵动岛暂存区", "批量文件处理窗口", "局域网扫码互传"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.calendar", name: "日历", summary: "菜单栏日历、农历与节假日、倒数日及系统日历同步", icon: "calendar.badge.clock", color: .red, iconTheme: .coral, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.855, permissions: ["日历"], highlights: ["菜单栏即点即看月历，完整支持农历与调休节假日", "内置重要事件倒数日与纪念日进度条卡片", "双向同步 macOS 系统日历并支持桌面小组件"], usageSteps: ["点击菜单栏日期图标展开月历与今日日程", "在设置页开启「同步系统日历」并完成一次授权即可双向同步", "可添加倒数日卡片并固定到桌面小组件"], previewCaptions: ["菜单栏月历与农历节假日", "倒数日与系统日程同步"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.todo", name: "待办", summary: "待办事项、到期提醒与 Apple 提醒事项同步", icon: "checklist", color: .green, iconTheme: .emerald, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.548, permissions: ["通知", "提醒事项"], highlights: ["选中任意应用文本通过系统服务一键收入待办", "支持自然语言解析到期时间与系统级提醒通知", "双向同步 Apple 提醒事项与交互式桌面小组件"], usageSteps: ["在菜单栏「日程」面板直接创建待办与设置优先级", "开启「同步系统提醒事项」后支持与 iPhone/iPad 自动同步", "在桌面添加 OneBoard 待办小组件随时勾选完成"], previewCaptions: ["日程待办面板", "交互式桌面小组件"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
+
+        .init(id: "com.oneboard.plugin.finder-enhancements", name: "访达增强", summary: "访达右键新建文件、打开终端、复制路径与文件夹预览", icon: "tray.full.fill", color: .orange, iconTheme: .amber, version: "1.0.0", latestVersion: nil, runtime: .builtin, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.0, permissions: ["访达扩展", "文件夹预览"], highlights: ["访达右键一键新建 Markdown、代码或自定义模板文件", "在当前目录快速打开 Terminal / iTerm / Warp / VS Code", "空格键 Quick Look 直接渲染格式化文档并统计文件夹体积"], usageSteps: ["在「授权」页开启「访达扩展」与「文件夹预览」系统扩展", "在访达空白处右键即可新建文件、打开终端或复制路径", "在访达选中文件夹或 Markdown/JSON 按空格直接预览效果"], previewCaptions: ["访达右键与新建类型", "QuickLook 文档渲染与文件夹大小"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.mouse-scrolling", name: "鼠标滚动", summary: "外接鼠标平滑滚动、方向反转与手感曲线", icon: "computermouse.fill", color: .blue, iconTheme: .azure, version: "1.0.0", latestVersion: nil, runtime: .native, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.198, permissions: ["辅助功能"], highlights: ["外接鼠标滚轮 120Hz 丝滑惯性插值，告别一格一顿", "独立反转外接鼠标滚轮方向，不影响触控板自然滚动", "提供柔和、标准与跟手三套手感阻尼曲线"], usageSteps: ["在「启动与交互」开启「启用鼠标滚动调整」并授予辅助功能权限", "按需打开「平滑滚动」或「反转滚轮方向」", "选择预设手感或在高级参数中微调步长与阻尼"], previewCaptions: ["鼠标平滑滚动参数面板"], hasPreviewVideo: false, isInstalled: true, isEnabled: false),
+        .init(id: "com.oneboard.plugin.system-status", name: "Mac 状态", summary: "菜单栏实时网速、CPU/内存、端口急救箱与多设备电量监控", icon: "cpu.fill", color: .purple, iconTheme: .violet, version: "1.0.0", latestVersion: nil, runtime: .native, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.471, permissions: ["通知"], highlights: ["菜单栏超紧凑实时监控上下行网速、CPU 与内存占用", "内置占用端口一键查杀急救箱与高耗能进程定位", "局域网同步 iPhone / iPad / AirPods 三端电量"], usageSteps: ["启用后菜单栏实时显示网速或硬件占用指标", "点击菜单栏图标查看 CPU、内存、磁盘与高耗能进程", "展开「端口急救箱」或查看 AirPods 三端电量明细"], previewCaptions: ["状态浮窗与 AirPods 电量", "端口占用查杀与网速监控"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.gateway", name: "网关", summary: "一键切换多套网络网关与 DNS 配置", icon: "network", color: .cyan, iconTheme: .teal, version: "1.0.0", latestVersion: nil, runtime: .native, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.321, permissions: ["网关助手"], highlights: ["多套公司 / 家庭 / 旁路由网关与 DNS 方案秒级切换", "托管系统特权 Helper，切换过程无需重复输入管理员密码", "菜单栏直观展示当前出口网关与延迟状态"], usageSteps: ["在「网关」设置页点击「新增网关」添加路由 IP 与 DNS", "首次切换时授权安装网关安全 Helper，后续切换免输密码", "可为「网关」绑定快捷键或从菜单栏快速切换"], previewCaptions: ["当前网络与网关配置列表"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.app-uninstaller", name: "应用卸载残留清理", summary: "监听移入废纸篓的应用并扫描清理关联残留文件与系统权限", icon: "trash.circle.fill", color: .red, iconTheme: .rose, version: "1.0.0", latestVersion: nil, runtime: .native, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.286, permissions: ["应用管理", "完全磁盘访问"], highlights: ["自动监听拖入废纸篓的应用并触发智能残留扫描", "精准识别 Preferences、Caches 与 LaunchAgents 关联文件", "支持查看并重置该应用曾申请的系统隐私权限"], usageSteps: ["将任意 .app 拖入废纸篓，自动弹出残留扫描窗口", "勾选需要清理的偏好设置、缓存与后台守护配置", "点击「清理所选残留」完成彻底卸载"], previewCaptions: ["废纸篓残留扫描弹窗", "文件与访达设置集成卡片"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+
+        .init(id: "com.oneboard.plugin.ai-hub", name: "AI 模型与账号中心", summary: "统一管理 AI 供应商、本地代理与 Codex / Gemini / Claude 账号", icon: "square.stack.3d.up.fill", color: .blue, iconTheme: .azure, version: "1.0.0", latestVersion: nil, runtime: .native, category: "AI 中心", sourceID: "official", isOfficial: true, sizeMB: 7.2, permissions: [], highlights: ["集中配置 OpenAI / Claude / Gemini / DeepSeek 等多供应商", "内置高性能 Rust ProxyRuntime 代理与多模型路由策略", "实时监测 Codex / Gemini / Claude 官方账号额度与用量"], usageSteps: ["在「供应商」页添加账号或点击「扫描本机账号」快速导入", "在「Agent 客户端」页为 ChatGPT / Claude Code / 内置工具分配模型", "总览面板实时查看各已接入账号 5 小时与 7 天剩余额度"], previewCaptions: ["供应商额度总览", "Agent 客户端模型路由"], hasPreviewVideo: false, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.local-intelligence", name: "本地知识库与屏幕记忆", summary: "回想画面检索、全盘文件索引、网页归档与 MLX 本地问答", icon: "books.vertical.fill", color: .purple, iconTheme: .violet, version: "1.0.0", latestVersion: nil, runtime: .native, category: "AI 中心", sourceID: "official", isOfficial: true, sizeMB: 16.8, permissions: ["屏幕录制", "完全磁盘访问", "自动化"], highlights: ["低功耗定时采集屏幕画面与文字，随时回想检索历史内容", "全盘与 NAS 文档离线向量索引，支持本机 MLX 小模型问答", "一键归档当前浏览器网页为清洁 Markdown 并入库"], usageSteps: ["在「本地知识库」设置页授权屏幕录制并开启回想", "按需下载推荐的本机嵌入与推理模型（MLX 原生）", "按快捷键或点击「打开回想」按自然语言检索画面与文档"], previewCaptions: ["回想时间轴与本机问答", "个人知识库条目详情", "NAS 与本机索引范围"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+
+        .init(id: "com.oneboard.plugin.text-tools", name: "文本与密码工具", summary: "JSON、时间戳、编解码、JWT、密码运算、本机 IP 与 AI 文本", icon: "wrench.and.screwdriver.fill", color: .gray, iconTheme: .slate, version: "1.0.0", latestVersion: nil, runtime: .native, category: "开发工具", sourceID: "official", isOfficial: true, sizeMB: 3.1, permissions: [], highlights: ["覆盖 JSON 格式化、JWT 解析、时间戳、正则与 Cron 测试", "内置哈希/AES/RSA 密码运算、文本 Diff 与二维码生成识别", "集成 AI 文本润色、摘要与报错排查，开箱即用"], usageSteps: ["从菜单栏、快捷搜索或快捷键打开开发工具箱", "左侧分类侧栏切换 AI 文本、开发工具或网络工具", "支持直接读取剪贴板或选中文本一键处理"], previewCaptions: ["3 分类手风琴开发工具箱", "文本 Diff 与正则实时测试"], hasPreviewVideo: false, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.network-capture", name: "网络抓包", summary: "HTTP/HTTPS 实时抓包、断点调试、本地 Mock 与工程工作台", icon: "waveform.path.ecg", color: .teal, iconTheme: .teal, version: "1.0.0", latestVersion: nil, runtime: .native, category: "开发工具", sourceID: "official", isOfficial: true, sizeMB: 53.0, permissions: ["网络访问"], highlights: ["全系统 HTTP/HTTPS 流量实时解密捕获与多维度过滤", "支持请求断点拦截修改、本地 Mock 规则与任意两次请求 Diff", "可一键生成结构化 API 排查上下文直接交付 AI 分析"], usageSteps: ["点击菜单栏或按快捷键打开抓包工作台", "启用代理并信任本地根证书后即可实时捕获 HTTPS 请求", "切换「本地 Mock」或「请求 Diff」快速调试与对比响应差异"], previewCaptions: ["实时抓包工作台", "本地 Mock 与请求 Diff"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+
+        // 社区扩展源（3 个：效率脚本 2、DevOps 1）
+        .init(id: "com.community.json-query", name: "JSONPath 速查", summary: "在命令面板实时提取与过滤剪贴板中的 JSON 字段", icon: "curlybraces", color: .orange, iconTheme: .amber, version: "0.9.3", latestVersion: nil, runtime: .js, category: "效率脚本", sourceID: "community", isOfficial: false, sizeMB: 0.042, permissions: ["剪贴板读取"], highlights: ["在命令面板输入 jp 即时执行 JSONPath 表达式提取字段", "自动识别剪贴板最新 JSON 并支持一键回写结果", "纯 JS 沙箱轻量运行，内存占用低于 2 MB"], author: "Community", isInstalled: false, isEnabled: false),
+        .init(id: "com.community.color-picker", name: "屏幕取色与色板", summary: "一键吸取屏幕像素并转换 HEX / RGB / SwiftUI Color", icon: "eyedropper.halffull", color: .pink, iconTheme: .rose, version: "1.1.0", latestVersion: nil, runtime: .js, category: "效率脚本", sourceID: "community", isOfficial: false, sizeMB: 0.068, permissions: ["剪贴板写入"], highlights: ["像素级取色并自动生成 HEX、RGB 与 SwiftUI Color 代码", "保留最近 20 个历史色值方便快速对比复用"], author: "Community", isInstalled: false, isEnabled: false),
+        .init(id: "com.community.github-pr", name: "GitHub PR 速览", summary: "快速查看待评审 Pull Request 与 CI 构建状态", icon: "arrow.triangle.pull", color: .purple, iconTheme: .violet, version: "0.8.1", latestVersion: nil, runtime: .js, category: "DevOps", sourceID: "community", isOfficial: false, sizeMB: 0.12, permissions: ["网络访问", "通知"], highlights: ["聚合查看指派给自己的 PR 列表与最新 Checks 状态", "CI 失败时自动推送系统通知并支持一键跳转"], author: "Community", isInstalled: false, isEnabled: false),
     ]
     @Published var devPlugins: [ProtoDevPluginItem] = [
         .init(id: "dev.local.json-query", name: "JSONPath 速查（开发版）", path: "~/Projects/oneboard-json-query", version: "0.9.4-dev", watching: true, lastReload: "00:18:42"),

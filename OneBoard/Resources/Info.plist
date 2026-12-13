@@ -92,5 +92,7 @@
 	</array>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
+	<key>OneBoardPluginMarketplacePublicKey</key>
+	<string>Qk/vNQuU1Wh16un7Md2XBoLvZkr5LzAMRNTfvvBsEAs=</string>
 </dict>
 </plist>

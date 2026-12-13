@@ -9,7 +9,8 @@ struct SettingsWindowPrototypeView: View {
         HStack(spacing: 0) {
             // 1:1 还原真实左侧分组侧栏（宽度 214pt）
             VStack(alignment: .leading, spacing: 0) {
-                WorkspaceSidebarBrand()
+                ProtoWorkspaceSidebarBrand()
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -21,7 +22,6 @@ struct SettingsWindowPrototypeView: View {
                 }
                 .scrollIndicators(.hidden)
                 .hideAppKitScrollIndicators()
-                Spacer(minLength: 8)
             }
             .padding(14)
             .padding(.top, 10)
@@ -46,11 +46,38 @@ struct SettingsWindowPrototypeView: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     } else if state.selectedSettingsTab == .plugins {
-                        SettingsSegmentedPicker(
-                            selection: $state.pluginSectionTab,
-                            options: ProtoPluginSectionTab.allCases.map { SettingsPickerOption($0, $0.rawValue) },
-                            compact: true
-                        )
+                        HStack(spacing: 8) {
+                            SettingsSegmentedPicker(
+                                selection: $state.pluginSectionTab,
+                                options: ProtoPluginSectionTab.primaryTabs.map { SettingsPickerOption($0, $0.rawValue) },
+                                compact: true
+                            )
+                            Menu {
+                                Button("刷新当前源") {
+                                    state.pluginToastMessage = "已刷新插件市场源"
+                                }
+                                Button("管理市场源…") {
+                                    state.showcaseOverlay = "pluginSources"
+                                }
+                                Button("导入三方插件…") {
+                                    state.pluginToastMessage = "选择本地插件目录或输入清单链接"
+                                }
+                                Divider()
+                                Button("开发者工具（本地调试与日志）") {
+                                    state.showDeveloperSheet = true
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color.primary.opacity(0.05), in: Circle())
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("更多选项与开发者工具")
+                        }
                     }
                 }
                 .padding(.horizontal, 28)
@@ -62,9 +89,14 @@ struct SettingsWindowPrototypeView: View {
             }
             .padding(.trailing, 10)
         }
+        .overlay {
+            showcaseOverlayView
+        }
         .sheet(isPresented: Binding(get: { state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
             if let key = state.editingKeycap {
-                keycapBindingSheet(for: key)
+                ProtoQuickLaunchBindingSheet(state: state, keyLabel: key, initialTab: "网页") {
+                    state.editingKeycap = nil
+                }
             }
         }
         .sheet(isPresented: Binding(get: { state.pluginPendingInstallID != nil }, set: { if !$0 { state.pluginPendingInstallID = nil } })) {
@@ -75,6 +107,145 @@ struct SettingsWindowPrototypeView: View {
         .sheet(isPresented: Binding(get: { state.pluginPendingUninstallID != nil }, set: { if !$0 { state.pluginPendingUninstallID = nil } })) {
             if let id = state.pluginPendingUninstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
                 pluginUninstallSheet(for: item)
+            }
+        }
+        .sheet(isPresented: $state.showDeveloperSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("开发者工具")
+                        .font(.system(size: 16, weight: .semibold))
+                    Spacer()
+                    Button("完成") { state.showDeveloperSheet = false }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                }
+                ScrollView {
+                    pluginsDeveloperView
+                }
+                .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
+            }
+            .padding(20)
+            .frame(width: 680, height: 520)
+        }
+        .sheet(isPresented: Binding(get: { state.activeDetailPluginID != nil }, set: { if !$0 { state.activeDetailPluginID = nil } })) {
+            if let id = state.activeDetailPluginID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                let sourceName = state.marketplaceSources.first(where: { $0.id == item.sourceID })?.name ?? "OneBoard 官方"
+                VStack(spacing: 0) {
+                    ProtoPluginDetailView(
+                        item: item,
+                        sourceName: sourceName,
+                        isDownloading: state.downloadingPluginIDs.contains(item.id),
+                        showRuntimeSwitch: item.isInstalled,
+                        onInstall: {
+                            if item.isOfficial {
+                                state.installPlugin(item.id)
+                            } else {
+                                state.activeDetailPluginID = nil
+                                state.pluginPendingInstallID = item.id
+                            }
+                        },
+                        onToggleEnabled: {
+                            state.togglePluginEnabled(item.id)
+                        },
+                        onUninstall: {
+                            state.activeDetailPluginID = nil
+                            state.pluginUninstallDeleteData = false
+                            state.pluginPendingUninstallID = item.id
+                        }
+                    )
+                    Divider().opacity(0.35)
+                    HStack {
+                        Spacer()
+                        Button("完成") { state.activeDetailPluginID = nil }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                }
+                .frame(width: 640, height: 580)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var showcaseOverlayView: some View {
+        if !state.showcaseOverlay.isEmpty {
+            ZStack {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .onTapGesture { state.showcaseOverlay = "" }
+
+                switch state.showcaseOverlay {
+                case "hotkeyBindingWeb":
+                    ProtoQuickLaunchBindingSheet(state: state, keyLabel: "W", initialTab: "网页") {
+                        state.showcaseOverlay = ""
+                    }
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.22), radius: 28, x: 0, y: 12)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                case "hotkeyBindingFile":
+                    ProtoQuickLaunchBindingSheet(state: state, keyLabel: "F", initialTab: "文件") {
+                        state.showcaseOverlay = ""
+                    }
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.22), radius: 28, x: 0, y: 12)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                case "pluginSources":
+                    ProtoMarketplaceSourcesSheet(state: state) {
+                        state.showcaseOverlay = ""
+                    }
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.22), radius: 28, x: 0, y: 12)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                case "pluginDetail":
+                    if let item = state.pluginItems.first(where: { $0.id == "com.oneboard.plugin.local-intelligence" }) ?? state.pluginItems.first {
+                        VStack(spacing: 0) {
+                            ProtoPluginDetailView(
+                                item: item,
+                                sourceName: "OneBoard 官方",
+                                isDownloading: false,
+                                showRuntimeSwitch: item.isInstalled,
+                                onInstall: { state.installPlugin(item.id) },
+                                onToggleEnabled: { state.togglePluginEnabled(item.id) },
+                                onUninstall: { state.showcaseOverlay = "" }
+                            )
+                            Divider().opacity(0.35)
+                            HStack {
+                                Spacer()
+                                Button("完成") { state.showcaseOverlay = "" }
+                                    .buttonStyle(SettingsActionStyle(prominent: true))
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                        }
+                        .frame(width: 640, height: 580)
+                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                        .shadow(color: Color.black.opacity(0.22), radius: 28, x: 0, y: 12)
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    }
+
+                case "icloud-conflict":
+                    ProtoICloudConflictSheet { choice in
+                        state.storageActionMessage = "已按「\(choice)」处理 iCloud 配置差异"
+                        state.showcaseOverlay = ""
+                    } onCancel: {
+                        state.showcaseOverlay = ""
+                    }
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.22), radius: 28, x: 0, y: 12)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                default:
+                    EmptyView()
+                }
             }
         }
     }
@@ -708,7 +879,9 @@ struct SettingsWindowPrototypeView: View {
                             backupRow {
                                 HStack(spacing: 10) {
                                     Button("立即备份") {}
-                                    Button("从备份恢复") {}
+                                    Button("从备份恢复") {
+                                        state.showcaseOverlay = "icloud-conflict"
+                                    }
                                     Spacer(minLength: 8)
                                     Text("上次备份 2026/12/4 04:09")
                                         .font(.system(size: 11))
@@ -1034,26 +1207,7 @@ struct SettingsWindowPrototypeView: View {
 
     private var pluginsPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !state.pluginToastMessage.isEmpty {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(SettingsPalette.teal)
-                        Text(state.pluginToastMessage)
-                            .font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        Button { state.pluginToastMessage = "" } label: {
-                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(SettingsPalette.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-
+            VStack(alignment: .leading, spacing: 16) {
                 switch state.pluginSectionTab {
                 case .installed:
                     pluginsInstalledView
@@ -1064,121 +1218,254 @@ struct SettingsWindowPrototypeView: View {
                 }
             }
             .padding(.horizontal, 28)
-            .padding(.bottom, 24)
+            .padding(.bottom, 56)
         }
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()
         .buttonStyle(SettingsActionStyle())
         .toggleStyle(SettingsToggleStyle())
+        .overlay(alignment: .bottom) {
+            if !state.pluginToastMessage.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsPalette.teal)
+                    Text(state.pluginToastMessage)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    Button {
+                        state.pluginToastMessage = ""
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 4)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(SettingsPalette.border, lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+                .padding(.bottom, 18)
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+            }
+        }
     }
 
     private var pluginsInstalledView: some View {
-        let installed = state.pluginItems.filter(\.isInstalled)
-        let enabledCount = installed.filter(\.isEnabled).count
-        let totalMB = installed.reduce(0.0) { $0 + $1.sizeMB }
-        let updatableCount = installed.filter { $0.latestVersion != nil }.count
+        let allInstalled = state.pluginItems.filter(\.isInstalled)
+        let enabledCount = allInstalled.filter(\.isEnabled).count
+        let totalMB = allInstalled.reduce(0.0) { $0 + $1.sizeMB }
+        let updatableCount = allInstalled.filter { $0.latestVersion != nil }.count
 
-        return VStack(alignment: .leading, spacing: 12) {
+        let filteredInstalled = allInstalled.filter { item in
+            switch state.pluginInstalledFilter {
+            case "官方": return item.isOfficial
+            case "三方": return !item.isOfficial
+            default: return true
+            }
+        }
+        let categoryOrder = ["日常效率", "系统增强", "AI 中心", "开发工具", "效率脚本", "DevOps"]
+
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Text("已安装 \(installed.count) 个 · 已启用 \(enabledCount) 个 · 占用 \(String(format: "%.1f MB", totalMB))")
-                    .font(.system(size: 12, design: .monospaced))
+                Text("已安装 \(allInstalled.count) 个 · 已启用 \(enabledCount) 个 · 占用 \(String(format: "%.1f MB", totalMB))")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Spacer()
+                HStack(spacing: 4) {
+                    ForEach(["全部", "官方", "三方"], id: \.self) { filter in
+                        let active = state.pluginInstalledFilter == filter
+                        Button(filter) { state.pluginInstalledFilter = filter }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(active ? Color.primary.opacity(0.08) : Color.clear, in: Capsule())
+                    }
+                }
                 if updatableCount > 0 {
                     Button("全部更新 (\(updatableCount))") {
-                        for p in installed where p.latestVersion != nil {
+                        for p in allInstalled where p.latestVersion != nil {
                             state.updatePlugin(p.id)
                         }
                     }
                     .buttonStyle(SettingsActionStyle(prominent: true))
                 } else {
-                    Button("检查更新") {
+                    Button {
                         state.pluginToastMessage = "所有已安装插件均为最新版本"
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11))
+                            Text("检查更新")
+                        }
                     }
                 }
             }
 
-            SettingsCard {
-                VStack(spacing: 0) {
-                    if installed.isEmpty {
-                        HStack {
-                            Text("暂未安装插件").font(.system(size: 13)).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("前往插件市场") { state.pluginSectionTab = .market }
-                                .buttonStyle(SettingsActionStyle(prominent: true))
-                        }
-                        .padding(16)
-                    } else {
-                        ForEach(Array(installed.enumerated()), id: \.element.id) { index, item in
-                            if index > 0 {
-                                Divider().opacity(0.45).padding(.horizontal, 16)
+            if filteredInstalled.isEmpty {
+                SettingsCard {
+                    HStack {
+                        Text("当前筛选下暂无已安装插件")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("前往插件市场") { state.pluginSectionTab = .market }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                    .padding(18)
+                }
+            } else {
+                ForEach(categoryOrder, id: \.self) { category in
+                    let group = filteredInstalled.filter { $0.category == category }
+                    if !group.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(category)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            SettingsCard {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(group.enumerated()), id: \.element.id) { index, item in
+                                        if index > 0 {
+                                            Divider().opacity(0.35).padding(.horizontal, 18)
+                                        }
+                                        installedSetappRow(item)
+                                    }
+                                }
                             }
-                            installedPluginRow(item)
                         }
                     }
                 }
             }
-            .prototypeStatus(.iterating("微内核插件管理"), highlightIterating: state.highlightIteratingOnly)
+
+            if state.pluginInstalledFilter != "三方" {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                state.showCorePlugins.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: state.showCorePlugins ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 12)
+                                Text("核心本体 · \(state.corePluginSummaries.count) 个（始终启用）")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if state.showCorePlugins {
+                            ForEach(Array(state.corePluginSummaries.enumerated()), id: \.offset) { _, core in
+                                Divider().opacity(0.35).padding(.horizontal, 16)
+                                HStack(spacing: 12) {
+                                    ProtoAppStoreIcon(symbol: core.icon, theme: .slate, size: 30)
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        Text(core.name)
+                                            .font(.system(size: 13, weight: .medium))
+                                        Text(core.summary)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("核心")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                            }
+                        }
+                    }
+                }
+            }
         }
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
     }
 
-    private func installedPluginRow(_ item: ProtoPluginItem) -> some View {
-        HStack(spacing: 12) {
-            SettingsBadgeIcon(symbol: item.icon, color: item.isEnabled ? item.color : .gray, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(item.name)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .opacity(item.isEnabled ? 1 : 0.6)
-                    Text("v\(item.version)")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    pluginRuntimeBadge(item.runtime)
-                    Text(String(format: "%.1f MB", item.sizeMB))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
+    private func installedSetappRow(_ item: ProtoPluginItem) -> some View {
+        HStack(spacing: 14) {
+            ProtoAppStoreIcon(symbol: item.icon, theme: item.iconTheme, size: 38)
+                .opacity(item.isEnabled ? 1.0 : 0.45)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .opacity(item.isEnabled ? 1.0 : 0.6)
                 Text(item.summary)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if let latest = item.latestVersion {
-                Button("更新 v\(latest)") { state.updatePlugin(item.id) }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-            }
+
+            Spacer(minLength: 10)
+
+            Text(item.runtime == .builtin ? "v\(item.version) · 官方内置" : "v\(item.version) · \(item.formattedSize)")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+
             Button {
-                state.pluginToastMessage = "打开「\(item.name)」插件配置"
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-            }
-            .help("插件设置")
-            Button("卸载") {
                 state.pluginUninstallDeleteData = false
                 state.pluginPendingUninstallID = item.id
+            } label: {
+                Text("卸载")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 11)
+                    .frame(height: 26)
+                    .background(Color.primary.opacity(0.055), in: Capsule())
             }
+            .buttonStyle(.plain)
+
             Toggle("", isOn: Binding(
                 get: { item.isEnabled },
                 set: { _ in state.togglePluginEnabled(item.id) }
             ))
             .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            state.activeDetailPluginID = item.id
+        }
     }
 
     private var pluginsMarketView: some View {
-        let categories = ["全部", "官方", "效率工具", "AI 扩展", "系统增强"]
+        let sourceItems = state.pluginItems.filter { $0.sourceID == state.selectedMarketplaceSourceID }
+        let selectedSource = state.marketplaceSources.first(where: { $0.id == state.selectedMarketplaceSourceID })
+            ?? state.marketplaceSources.first!
+
+        // 分类完全跟着当前选中的市场源动态走
+        var orderedCategories: [String] = []
+        for item in sourceItems where !orderedCategories.contains(item.category) {
+            orderedCategories.append(item.category)
+        }
+        let categoryTabs = ["全部"] + orderedCategories
+        let activeCategory = categoryTabs.contains(state.pluginMarketCategory) ? state.pluginMarketCategory : "全部"
+
         let query = state.pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = state.pluginItems.filter { item in
-            let matchCat: Bool = {
-                switch state.pluginMarketCategory {
-                case "全部": return true
-                case "官方": return item.isOfficial
-                default: return item.category == state.pluginMarketCategory
-                }
-            }()
+        let filtered = sourceItems.filter { item in
+            let matchCat = (activeCategory == "全部") || (item.category == activeCategory)
             let matchQuery = query.isEmpty
                 || item.name.lowercased().contains(query)
                 || item.summary.lowercased().contains(query)
@@ -1186,122 +1473,179 @@ struct SettingsWindowPrototypeView: View {
             return matchCat && matchQuery
         }
 
-        return VStack(alignment: .leading, spacing: 12) {
+        let spotlightItem: ProtoPluginItem? = {
+            guard activeCategory == "全部" && query.isEmpty else { return nil }
+            if selectedSource.isOfficial {
+                return sourceItems.first(where: { $0.id == "com.oneboard.plugin.local-intelligence" }) ?? sourceItems.first
+            }
+            return sourceItems.first
+        }()
+
+        return VStack(alignment: .leading, spacing: 18) {
+            // 唯一顶栏：左侧 [市场源切换 ▾] | 纯功能分类；右侧胶囊搜索框
             HStack(spacing: 10) {
+                Menu {
+                    ForEach(state.marketplaceSources) { source in
+                        Button {
+                            state.selectedMarketplaceSourceID = source.id
+                            state.pluginMarketCategory = "全部"
+                        } label: {
+                            HStack {
+                                Text(source.name)
+                                if source.id == state.selectedMarketplaceSourceID {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("管理市场源…") {
+                        state.showcaseOverlay = "pluginSources"
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: selectedSource.isOfficial ? "checkmark.seal.fill" : "globe")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsPalette.accent)
+                        Text(selectedSource.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 30)
+                    .background(SettingsPalette.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(SettingsPalette.border))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(width: 1, height: 16)
+
+                HStack(spacing: 3) {
+                    ForEach(categoryTabs, id: \.self) { cat in
+                        let active = activeCategory == cat
+                        Button(cat) {
+                            state.pluginMarketCategory = cat
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? .primary : .secondary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(active ? Color.primary.opacity(0.08) : Color.clear, in: Capsule())
+                    }
+                }
+
+                Spacer(minLength: 8)
+
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                    TextField("搜索插件名称或能力", text: $state.pluginSearchQuery)
+                    TextField("搜索插件…", text: $state.pluginSearchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                     if !state.pluginSearchQuery.isEmpty {
                         Button { state.pluginSearchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.tertiary)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.border))
-                .frame(width: 220)
-
-                HStack(spacing: 6) {
-                    ForEach(categories, id: \.self) { cat in
-                        let active = state.pluginMarketCategory == cat
-                        Button(cat) { state.pluginMarketCategory = cat }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .white : .secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(active ? SettingsPalette.accent : Color.primary.opacity(0.05), in: Capsule())
-                    }
-                }
-                Spacer()
+                .padding(.horizontal, 11)
+                .frame(width: 185, height: 30)
+                .background(Color.primary.opacity(0.05), in: Capsule())
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(filtered) { item in
-                    marketPluginCard(item)
-                }
-            }
-            .prototypeStatus(.iterating("零运维静态插件市场"), highlightIterating: state.highlightIteratingOnly)
-        }
-    }
-
-    private func marketPluginCard(_ item: ProtoPluginItem) -> some View {
-        SettingsCard {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    SettingsBadgeIcon(symbol: item.icon, color: item.color, size: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(item.name)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .lineLimit(1)
-                            if item.isOfficial {
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(SettingsPalette.accent)
-                            }
-                        }
-                        HStack(spacing: 6) {
-                            Text("v\(item.version)")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                            pluginRuntimeBadge(item.runtime)
-                            Text(String(format: "%.1f MB", item.sizeMB))
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                }
-
-                Text(item.summary)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Text(item.permissions.prefix(2).joined(separator: " · "))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if item.isInstalled {
-                        if let latest = item.latestVersion {
-                            Button("更新 v\(latest)") { state.updatePlugin(item.id) }
-                                .buttonStyle(SettingsActionStyle(prominent: true))
+            // 精选聚焦横幅（Mac App Store / Setapp Spotlight Hero）
+            if let hero = spotlightItem {
+                ProtoSetappSpotlightHero(
+                    item: hero,
+                    eyebrow: selectedSource.isOfficial ? "官方精选" : "社区推荐",
+                    isDownloading: state.downloadingPluginIDs.contains(hero.id),
+                    onPrimaryAction: {
+                        if hero.isInstalled {
+                            state.activeDetailPluginID = hero.id
+                        } else if hero.isOfficial {
+                            state.installPlugin(hero.id)
                         } else {
-                            Text("已安装")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(SettingsPalette.teal)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
+                            state.pluginPendingInstallID = hero.id
                         }
-                    } else {
-                        Button("安装") {
-                            state.pluginPendingInstallID = item.id
+                    },
+                    onOpenDetail: {
+                        state.activeDetailPluginID = hero.id
+                    }
+                )
+            }
+
+            if filtered.isEmpty {
+                SettingsCard {
+                    HStack {
+                        Text("未找到匹配的插件")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(18)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(activeCategory == "全部" ? "\(selectedSource.name) · 全部插件" : activeCategory)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .padding(.horizontal, 2)
+
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 265, maximum: 360), spacing: 14)],
+                        spacing: 14
+                    ) {
+                        ForEach(filtered) { item in
+                            ProtoSetappCard(
+                                item: item,
+                                isDownloading: state.downloadingPluginIDs.contains(item.id),
+                                onInstall: {
+                                    if item.isOfficial {
+                                        state.installPlugin(item.id)
+                                    } else {
+                                        state.pluginPendingInstallID = item.id
+                                    }
+                                },
+                                onEnable: {
+                                    state.togglePluginEnabled(item.id)
+                                    state.pluginToastMessage = "已启用「\(item.name)」"
+                                },
+                                onOpenDetail: {
+                                    state.activeDetailPluginID = item.id
+                                }
+                            )
                         }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
                     }
                 }
             }
-            .padding(12)
         }
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
     }
 
     private func pluginRuntimeBadge(_ runtime: ProtoPluginRuntime) -> some View {
-        let color: Color = runtime == .js ? .teal : .purple
+        let color: Color = {
+            switch runtime {
+            case .builtin: return .teal
+            case .native: return .blue
+            case .js: return .purple
+            }
+        }()
         return Text(runtime.rawValue)
-            .font(.system(size: 10, weight: .medium))
+            .font(.system(size: 9.5, weight: .semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 5.5)
             .padding(.vertical, 1.5)
             .background(color.opacity(0.12), in: Capsule())
     }
@@ -1468,5 +1812,1318 @@ struct SettingsWindowPrototypeView: View {
         }
         .padding(18)
         .frame(width: 320)
+    }
+}
+
+private struct ProtoSoftIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 36
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(color.opacity(colorScheme == .dark ? 0.20 : 0.11))
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .strokeBorder(color.opacity(colorScheme == .dark ? 0.34 : 0.20), lineWidth: 1)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ProtoAppStoreCapsuleButton: View {
+    let isInstalled: Bool
+    let isEnabled: Bool
+    let isDownloading: Bool
+    let onInstall: () -> Void
+    let onEnable: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        if isDownloading {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("下载中")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+        } else if isInstalled {
+            if isEnabled {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("已安装")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
+                .background(Color.primary.opacity(0.055), in: Capsule())
+            } else {
+                Button(action: onEnable) {
+                    Text("启用")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 13)
+                        .frame(height: 26)
+                        .background(Color.primary.opacity(isHovered ? 0.11 : 0.065), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHovered = $0 }
+            }
+        } else {
+            Button(action: onInstall) {
+                Text("获取")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isHovered ? SettingsPalette.onAccent : SettingsPalette.accent)
+                    .padding(.horizontal, 15)
+                    .frame(height: 26)
+                    .background(
+                        isHovered ? SettingsPalette.accent : SettingsPalette.accent.opacity(0.11),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+        }
+    }
+}
+
+private struct ProtoAppStoreIcon: View {
+    let symbol: String
+    let theme: ProtoIconTheme
+    var size: CGFloat = 44
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [theme.topColor, theme.bottomColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .shadow(color: theme.bottomColor.opacity(0.28), radius: size * 0.14, x: 0, y: size * 0.07)
+
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.42), Color.white.opacity(0.08), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: Color.black.opacity(0.15), radius: 1, x: 0, y: 1)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ProtoSetappSpotlightHero: View {
+    let item: ProtoPluginItem
+    let eyebrow: String
+    let isDownloading: Bool
+    let onPrimaryAction: () -> Void
+    let onOpenDetail: () -> Void
+
+    private var bannerGradient: LinearGradient {
+        if item.isOfficial {
+            return LinearGradient(
+                colors: [
+                    Color(red: 0.12, green: 0.16, blue: 0.28),
+                    Color(red: 0.18, green: 0.24, blue: 0.42),
+                    Color(red: 0.22, green: 0.30, blue: 0.48),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        return LinearGradient(
+            colors: [
+                Color(red: 0.18, green: 0.16, blue: 0.20),
+                Color(red: 0.27, green: 0.21, blue: 0.26),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(eyebrow)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+
+                Text(item.name)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(item.summary)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(2)
+                    .lineSpacing(2)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 10) {
+                    Button(action: onPrimaryAction) {
+                        HStack(spacing: 5) {
+                            if isDownloading {
+                                ProgressView().controlSize(.mini)
+                                Text("下载中…")
+                            } else if item.isInstalled {
+                                Text("查看详情")
+                            } else {
+                                Text("获取 · \(item.formattedSize)")
+                            }
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.28))
+                        .padding(.horizontal, 15)
+                        .frame(height: 30)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if !item.isInstalled {
+                        Button(action: onOpenDetail) {
+                            Text("了解详情")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 12)
+                                .frame(height: 30)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.leading, 26)
+            .padding(.vertical, 22)
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 16) {
+                if !item.highlights.isEmpty {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        ForEach(item.highlights.prefix(3), id: \.self) { bullet in
+                            Text(bullet)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+                    }
+                }
+                ProtoAppStoreIcon(symbol: item.icon, theme: item.iconTheme, size: 70)
+            }
+            .padding(.trailing, 26)
+        }
+        .frame(height: 158)
+        .frame(maxWidth: .infinity)
+        .background(bannerGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.12), radius: 14, x: 0, y: 6)
+    }
+}
+
+private struct ProtoSetappCard: View {
+    let item: ProtoPluginItem
+    let isDownloading: Bool
+    let onInstall: () -> Void
+    let onEnable: () -> Void
+    let onOpenDetail: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var footerText: String {
+        if item.runtime == .builtin {
+            return "\(item.category) · 官方内置"
+        }
+        return "\(item.category) · \(item.formattedSize)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                ProtoAppStoreIcon(symbol: item.icon, theme: item.iconTheme, size: 44)
+                Spacer()
+                ProtoAppStoreCapsuleButton(
+                    isInstalled: item.isInstalled,
+                    isEnabled: item.isEnabled,
+                    isDownloading: isDownloading,
+                    onInstall: onInstall,
+                    onEnable: onEnable
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(item.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    if !item.isOfficial {
+                        Text("三方")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.12), in: Capsule())
+                    }
+                }
+                Text(item.summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .lineSpacing(2.5)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+            }
+
+            Text(footerText)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            SettingsPalette.surface,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    isHovered ? SettingsPalette.accent.opacity(0.35) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065),
+                    lineWidth: isHovered ? 1 : 0.75
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.22 : (isHovered ? 0.08 : 0.04)),
+            radius: isHovered ? 12 : 8,
+            x: 0,
+            y: isHovered ? 4 : 2
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onHover { isHovered = $0 }
+        .onTapGesture { onOpenDetail() }
+    }
+}
+
+private struct ProtoHeroIcon: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 56
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [color.opacity(0.95), color.opacity(0.72)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(color: color.opacity(0.28), radius: 8, x: 0, y: 4)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ProtoPluginDetailView: View {
+    let item: ProtoPluginItem
+    let sourceName: String
+    let isDownloading: Bool
+    let showRuntimeSwitch: Bool
+    let onInstall: () -> Void
+    let onToggleEnabled: () -> Void
+    let onUninstall: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isPlayingDemoVideo = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // 顶部渐变氛围 Hero 区
+                HStack(alignment: .top, spacing: 16) {
+                    ProtoAppStoreIcon(symbol: item.icon, theme: item.iconTheme, size: 60)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 7) {
+                            Text(item.name)
+                                .font(.system(size: 18, weight: .bold))
+                                .lineLimit(1)
+                            if item.isOfficial {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.system(size: 10))
+                                    Text("官方认证")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                }
+                                .foregroundStyle(SettingsPalette.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(SettingsPalette.accent.opacity(0.11), in: Capsule())
+                            } else {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "globe")
+                                        .font(.system(size: 10))
+                                    Text(sourceName)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color.orange.opacity(0.12), in: Capsule())
+                            }
+                        }
+
+                        Text(item.summary)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    heroActionArea
+                }
+                .padding(22)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            item.color.opacity(colorScheme == .dark ? 0.20 : 0.10),
+                            item.color.opacity(0.02),
+                            .clear,
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+                Divider().opacity(0.35)
+
+                // App Store 风格 4 栏元数据条
+                HStack(spacing: 0) {
+                    metaColumn(title: "版本", value: "v\(item.version)")
+                    verticalSeparator
+                    metaColumn(title: "包体积", value: item.formattedSize)
+                    verticalSeparator
+                    metaColumn(title: "运行方式", value: runtimeDetailLabel)
+                    verticalSeparator
+                    metaColumn(title: "分类", value: item.category)
+                }
+                .padding(.vertical, 12)
+                .padding(.horizontal, 12)
+
+                Divider().opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    if showRuntimeSwitch {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("运行控制")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.isEnabled ? "插件已启用" : "插件已停用")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(item.isEnabled ? "正在后台提供能力与快捷入口" : "停用后将立即释放内存与权限占用")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { item.isEnabled },
+                                    set: { _ in onToggleEnabled() }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            }
+                            .padding(13)
+                            .background(SettingsPalette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+
+                    // 预览与演示（视频介绍 + 高保真界面插图横滑）
+                    if item.hasPreviewVideo || !item.previewCaptions.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("预览与演示")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if item.hasPreviewVideo {
+                                    Text("含视频介绍与界面预览")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    if item.hasPreviewVideo {
+                                        videoPreviewCard
+                                    }
+                                    ForEach(Array(item.previewCaptions.enumerated()), id: \.offset) { idx, caption in
+                                        screenshotPreviewCard(index: idx, caption: caption)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            .hideAppKitScrollIndicators()
+                        }
+                    }
+
+                    // 核心能力亮点
+                    if !item.highlights.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("核心能力")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 9) {
+                                ForEach(item.highlights, id: \.self) { bullet in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(item.color.opacity(0.85))
+                                            .padding(.top, 1.5)
+                                        Text(bullet)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(.primary.opacity(0.9))
+                                            .lineSpacing(2)
+                                    }
+                                }
+                            }
+                            .padding(13)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SettingsPalette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+
+                    // 快速上手步骤
+                    if !item.usageSteps.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("快速上手")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 9) {
+                                ForEach(Array(item.usageSteps.enumerated()), id: \.offset) { index, step in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text("\(index + 1)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 18, height: 18)
+                                            .background(item.color.opacity(0.85), in: Circle())
+                                            .padding(.top, 1)
+                                        Text(step)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(.primary.opacity(0.9))
+                                            .lineSpacing(2)
+                                    }
+                                }
+                            }
+                            .padding(13)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SettingsPalette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+
+                    // 权限与安全校验
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("权限与安全")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 7) {
+                                Image(systemName: item.isOfficial ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(item.isOfficial ? SettingsPalette.teal : .orange)
+                                Text(item.isOfficial
+                                     ? "官方 Ed25519 签名校验 · Apple Team ID 同源验证"
+                                     : "第三方来源（\(item.author)）· 安装前将确认权限")
+                                    .font(.system(size: 12, weight: .medium))
+                            }
+
+                            Divider().opacity(0.35)
+
+                            if item.permissions.isEmpty {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lock.open.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(SettingsPalette.teal)
+                                    Text("无需额外系统隐私权限")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                HStack(spacing: 6) {
+                                    ForEach(item.permissions, id: \.self) { perm in
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "key.fill")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.secondary)
+                                            Text(perm)
+                                                .font(.system(size: 11, weight: .medium))
+                                        }
+                                        .foregroundStyle(.primary.opacity(0.85))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(SettingsPalette.surface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(SettingsPalette.border))
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                        .padding(13)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SettingsPalette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                .padding(22)
+            }
+        }
+        .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
+    }
+
+    private var runtimeDetailLabel: String {
+        switch item.runtime {
+        case .builtin: return "官方内置"
+        case .native: return "原生插件"
+        case .js: return "JS 沙箱"
+        }
+    }
+
+    private func metaColumn(title: String, value: String) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var verticalSeparator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.10))
+            .frame(width: 1, height: 24)
+    }
+
+    @ViewBuilder
+    private var heroActionArea: some View {
+        if isDownloading {
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.small)
+                Text("下载中…")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+        } else if item.isInstalled {
+            HStack(spacing: 8) {
+                if !item.isEnabled && !showRuntimeSwitch {
+                    Button(action: onToggleEnabled) {
+                        Text("启用")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SettingsPalette.onAccent)
+                            .padding(.horizontal, 14)
+                            .frame(height: 30)
+                            .background(SettingsPalette.accent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if !showRuntimeSwitch {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("已安装")
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.teal)
+                    .padding(.horizontal, 11)
+                    .frame(height: 30)
+                    .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
+                }
+
+                Button(action: onUninstall) {
+                    Text("卸载")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            Button(action: onInstall) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12.5))
+                    Text("获取")
+                        .font(.system(size: 12.5, weight: .semibold))
+                }
+                .foregroundStyle(SettingsPalette.onAccent)
+                .padding(.horizontal, 16)
+                .frame(height: 32)
+                .background(SettingsPalette.accent, in: Capsule())
+                .shadow(color: SettingsPalette.accent.opacity(0.24), radius: 6, x: 0, y: 2)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var videoPreviewCard: some View {
+        Button {
+            isPlayingDemoVideo.toggle()
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [item.iconTheme.topColor.opacity(0.88), item.iconTheme.bottomColor],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 248, height: 146)
+
+                // 模拟界面缩略骨架
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.white.opacity(0.35)).frame(width: 6, height: 6)
+                        Circle().fill(Color.white.opacity(0.25)).frame(width: 6, height: 6)
+                        RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.22)).frame(width: 90, height: 8)
+                    }
+                    RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.16)).frame(width: 196, height: 42)
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.14)).frame(width: 94, height: 34)
+                        RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.14)).frame(width: 96, height: 34)
+                    }
+                }
+                .padding(14)
+                .frame(width: 248, height: 146, alignment: .topLeading)
+
+                // 居中播放按钮
+                Image(systemName: isPlayingDemoVideo ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 2)
+                    .frame(width: 248, height: 146)
+
+                HStack {
+                    Label(isPlayingDemoVideo ? "正在演示" : "功能视频演示", systemImage: "film")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("0:45")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.32))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.16)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func screenshotPreviewCard(index: Int, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(SettingsPalette.surface)
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        ProtoAppStoreIcon(symbol: item.icon, theme: item.iconTheme, size: 18)
+                        RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.12)).frame(width: 82, height: 9)
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 3).fill(item.color.opacity(0.24)).frame(width: 34, height: 12)
+                    }
+                    RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)).frame(height: 36)
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 5).fill(item.color.opacity(0.12)).frame(height: 28)
+                        RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.05)).frame(height: 28)
+                    }
+                }
+                .padding(11)
+            }
+            .frame(width: 214, height: 120)
+
+            Text(caption)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(width: 214, alignment: .leading)
+                .background(SettingsPalette.canvas.opacity(0.85))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsPalette.border))
+    }
+}
+
+// MARK: - 快捷键配置弹窗（优化网页与文件 Tab 留白）
+
+private struct ProtoQuickLaunchBindingSheet: View {
+    @ObservedObject var state: PrototypeState
+    let keyLabel: String
+    @State var selectedTab: String
+    let onClose: () -> Void
+
+    @State private var query = ""
+    @State private var webTitle = "GitHub"
+    @State private var webURL = "https://github.com"
+
+    private let tabs: [(id: String, icon: String)] = [
+        ("全部", "square.grid.2x2"),
+        ("工具", "wrench.and.screwdriver"),
+        ("应用", "app.badge"),
+        ("网页", "globe"),
+        ("快捷指令", "sparkles"),
+        ("文件", "folder"),
+    ]
+
+    private let webPresets: [(name: String, url: String, icon: String, color: Color)] = [
+        ("GitHub", "https://github.com", "chevron.left.forwardslash.chevron.right", .primary),
+        ("ChatGPT", "https://chatgpt.com", "sparkles", .teal),
+        ("Notion", "https://www.notion.so", "doc.text", .orange),
+        ("Gmail", "https://mail.google.com", "envelope.fill", .red),
+        ("Linear", "https://linear.app", "checklist", .indigo),
+        ("Localhost", "http://localhost:3000", "network", .blue),
+    ]
+
+    private let folderPresets: [(name: String, path: String, icon: String, color: Color)] = [
+        ("桌面", "~/Desktop", "menubar.dock.rectangle", .blue),
+        ("下载", "~/Downloads", "arrow.down.circle.fill", .teal),
+        ("文稿", "~/Documents", "doc.fill", .indigo),
+        ("开发工作区", "~/办公/workspace", "hammer.fill", .orange),
+    ]
+
+    init(state: PrototypeState, keyLabel: String, initialTab: String, onClose: @escaping () -> Void) {
+        self.state = state
+        self.keyLabel = keyLabel
+        self._selectedTab = State(initialValue: initialTab)
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 顶部标题栏
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
+                    Text(state.modifierPreset.rawValue)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(keyLabel)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.border))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("配置快捷键")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("选择一个动作，按下快捷键立即触发")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.05), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            // 搜索框
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("搜索工具、应用、快捷指令，或输入网址…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(SettingsPalette.border))
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            // 筛选标签栏
+            HStack(spacing: 6) {
+                ForEach(tabs, id: \.id) { tab in
+                    Button {
+                        selectedTab = tab.id
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tab.icon).font(.system(size: 11, weight: .medium))
+                            Text(tab.id)
+                        }
+                    }
+                    .buttonStyle(FeatureSelectionStyle(selected: selectedTab == tab.id, horizontalPadding: 9))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.5)
+
+            Group {
+                if selectedTab == "文件" {
+                    fileTabContent
+                } else {
+                    webTabContent
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 600, height: 470)
+    }
+
+    private var webTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    SettingsBadgeIcon(symbol: "globe", color: .blue, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(webTitle.isEmpty ? "打开指定网页" : webTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(webURL.isEmpty ? "https://example.com" : webURL)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("选择图标…") {}
+                        .buttonStyle(SettingsActionStyle())
+                }
+
+                Divider().opacity(0.45)
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("显示名称").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        TextField("例如：GitHub", text: $webTitle)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("网页地址").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        TextField("https://example.com", text: $webURL)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+            }
+            .padding(14)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsPalette.border))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("常用站点快速填入")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(webPresets, id: \.name) { preset in
+                        Button {
+                            webTitle = preset.name
+                            webURL = preset.url
+                        } label: {
+                            HStack(spacing: 8) {
+                                SettingsBadgeIcon(symbol: preset.icon, color: preset.color, size: 24)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(preset.name).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                                    Text(preset.url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(SettingsPalette.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(SettingsPalette.border))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+            HStack {
+                Text("绑定后按下 \(state.modifierPreset.rawValue)\(keyLabel) 将用默认浏览器直接打开")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("绑定网页") {
+                    state.keyBindings[keyLabel] = .init(title: webTitle, symbol: "globe", color: .blue)
+                    onClose()
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+    }
+
+    private var fileTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                fileActionCard(symbol: "doc.fill", color: .blue, title: "选择文件…", subtitle: "快速打开文档、脚本或任意文件")
+                fileActionCard(symbol: "folder.fill", color: .cyan, title: "选择文件夹…", subtitle: "在访达中快速直达常用工作目录")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("常用目录快捷绑定")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(folderPresets, id: \.name) { folder in
+                        Button {
+                            state.keyBindings[keyLabel] = .init(title: folder.name, symbol: folder.icon, color: folder.color)
+                            onClose()
+                        } label: {
+                            HStack(spacing: 10) {
+                                SettingsBadgeIcon(symbol: folder.icon, color: folder.color, size: 28)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(folder.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.primary)
+                                    Text(folder.path).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Text("绑定").font(.system(size: 11, weight: .medium)).foregroundStyle(SettingsPalette.accent)
+                            }
+                            .padding(10)
+                            .background(SettingsPalette.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(SettingsPalette.border))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func fileActionCard(symbol: String, color: Color, title: String, subtitle: String) -> some View {
+        Button {
+            onClose()
+        } label: {
+            HStack(spacing: 12) {
+                SettingsBadgeIcon(symbol: symbol, color: color, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsPalette.border))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 插件市场源弹窗（隐藏官方底层路径）
+
+private struct ProtoMarketplaceSourcesSheet: View {
+    @ObservedObject var state: PrototypeState
+    let onClose: () -> Void
+
+    @State private var newName = ""
+    @State private var newURL = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("插件市场源")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("管理官方发行源与第三方扩展索引")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    state.pluginToastMessage = "已刷新全部插件市场源"
+                } label: {
+                    Label("全部刷新", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SettingsActionStyle())
+            }
+
+            VStack(spacing: 10) {
+                ForEach(state.marketplaceSources) { source in
+                    HStack(spacing: 12) {
+                        SettingsBadgeIcon(
+                            symbol: source.isOfficial ? "checkmark.seal.fill" : "globe",
+                            color: source.isOfficial ? SettingsPalette.accent : .purple,
+                            size: 32
+                        )
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(source.isOfficial ? "OneBoard 官方市场" : source.name)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                if source.isOfficial {
+                                    Text("官方认证")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(SettingsPalette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(SettingsPalette.accent.opacity(0.11), in: Capsule())
+                                }
+                                Text(source.isOfficial ? "15 个插件" : "3 个插件")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(source.isOfficial
+                                 ? "GitHub 官方发行源 · Ed25519 签名校验"
+                                 : (URL(string: source.url)?.host ?? source.url))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if !source.isOfficial {
+                            Toggle("", isOn: .constant(true))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+                        Button {} label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                        if !source.isOfficial {
+                            Button {} label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(12)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(SettingsPalette.border))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("添加三方插件市场")
+                    .font(.system(size: 12.5, weight: .semibold))
+                HStack(spacing: 8) {
+                    TextField("市场名称（可选）", text: $newName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 135)
+                    TextField("https://example.com/catalog.json", text: $newURL)
+                        .textFieldStyle(.roundedBorder)
+                    Button("添加") {}
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(12)
+            .background(SettingsPalette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(SettingsPalette.border))
+
+            HStack {
+                Spacer()
+                Button("完成", action: onClose)
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+}
+
+private struct ProtoWorkspaceSidebarBrand: View {
+    private static let appIconImage: NSImage? = {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let candidates = [
+            cwd.appendingPathComponent("OneBoard/Resources/AppIcon.icns"),
+            URL(fileURLWithPath: "/Applications/OneBoard.app/Contents/Resources/AppIcon.icns"),
+        ]
+        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
+            if let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        return nil
+    }()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let icon = Self.appIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 42, height: 42)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 21)).foregroundStyle(SettingsPalette.onAccent)
+                    .frame(width: 42, height: 42)
+                    .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("OneBoard").font(.system(size: 18, weight: .bold))
+            }
+        }.padding(.horizontal, 12).padding(.bottom, 22)
+    }
+}
+
+private struct ProtoICloudConflictSheet: View {
+    let onSelect: (String) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                SettingsBadgeIcon(symbol: "icloud.and.arrow.down.fill", color: .cyan, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("检测到 iCloud 备份与本机配置存在差异")
+                        .font(.system(size: 15.5, weight: .semibold))
+                    Text("请选择如何处理双端数据差异")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 12) {
+                conflictSideCard(
+                    title: "本机当前配置",
+                    icon: "laptopcomputer",
+                    color: .blue,
+                    updatedAt: "2026/12/13 23:20",
+                    items: ["AI 账号 3 个 · 待办 8 条", "网关配置 2 个 · 倒数日 2 个", "个人知识库 42 条"]
+                )
+                conflictSideCard(
+                    title: "iCloud 云端备份",
+                    icon: "icloud.fill",
+                    color: .cyan,
+                    updatedAt: "2026/12/13 21:45",
+                    items: ["AI 账号 2 个 · 待办 6 条", "网关配置 1 个 · 倒数日 3 个", "个人知识库 38 条"]
+                )
+            }
+
+            Text("集合类数据（账号、待办、倒数日、网关、个人知识库）按条目合并并保留较新修改，单值设置按较新时间生效；操作前会自动保留一份云端快照。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("以本机为准") { onSelect("以本机为准") }
+                    .buttonStyle(SettingsActionStyle())
+                Button("以云端为准") { onSelect("以云端为准") }
+                    .buttonStyle(SettingsActionStyle())
+                Button("智能合并（推荐）") { onSelect("智能合并") }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+
+    private func conflictSideCard(
+        title: String,
+        icon: String,
+        color: Color,
+        updatedAt: String,
+        items: [String]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+            }
+            Text("更新时间：\(updatedAt)")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Divider().opacity(0.4)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(items, id: \.self) { line in
+                    Text("• \(line)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(SettingsPalette.border))
     }
 }

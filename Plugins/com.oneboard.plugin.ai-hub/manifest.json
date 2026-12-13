@@ -1,0 +1,31 @@
+{
+  "id": "com.oneboard.plugin.ai-hub",
+  "name": "AI 模型与账号中心",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "AIHub.bundle",
+  "author": "OneBoard",
+  "summary": "统一管理 AI 模型供应商、本地代理运行时与 Codex / Gemini / Claude / DeepSeek / WorkBuddy 官方账号",
+  "category": "aiHub",
+  "icon": "square.stack.3d.up.fill",
+  "permissions": [],
+  "providedCapabilities": [
+    "oneboard.capability.ai-completion"
+  ],
+  "systemPermissions": [],
+  "highlights": [
+    "集中配置 OpenAI / Claude / Gemini / DeepSeek 等多供应商",
+    "内置高性能 Rust ProxyRuntime 代理与多模型路由策略",
+    "实时监测 Codex / Gemini / Claude 官方账号额度与用量"
+  ],
+  "usageSteps": [
+    "在「供应商」页添加账号或点击「扫描本机账号」快速导入",
+    "在「Agent 客户端」页为客户端或内置工具分配模型",
+    "总览面板实时查看各已接入账号 5 小时与 7 天剩余额度"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

@@ -4,83 +4,25 @@ import SwiftUI
 /// 剪贴板与截图/录屏历史的保留策略设置页（按已启用插件动态显隐各区块）。
 struct HistorySettingsView: View {
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
-    @AppStorage(Constants.UserDefaultsKeys.maxClipboardItems) private var maxClipboardItems = Constants.defaultMaxClipboardItems
-    @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var clipboardRetentionDays = Constants.defaultRetentionDays
-    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryRetentionDays) private var screenshotHistoryRetentionDays = Constants.defaultScreenshotHistoryRetentionDays
-    @AppStorage(Constants.UserDefaultsKeys.screenshotHistoryMaxCount) private var screenshotHistoryMaxCount = Constants.defaultScreenshotHistoryMaxCount
 
     var body: some View {
-        SettingsForm {
-            if pluginRegistry.isEnabled(OneBoardPluginID.clipboard) {
-                Section {
-                    SettingsDropdownPicker(
-                        title: L10n.tr("历史记录容量"),
-                        selection: $maxClipboardItems,
-                        options: [
-                            SettingsPickerOption(100, L10n.tr("100 条")),
-                            SettingsPickerOption(200, L10n.tr("200 条（默认）")),
-                            SettingsPickerOption(500, L10n.tr("500 条")),
-                            SettingsPickerOption(1000, L10n.tr("1000 条")),
-                        ]
-                    )
-                    SettingsDropdownPicker(
-                        title: L10n.tr("保留时长"),
-                        selection: $clipboardRetentionDays,
-                        options: [
-                            SettingsPickerOption(7, L10n.tr("7 天")),
-                            SettingsPickerOption(14, L10n.tr("14 天")),
-                            SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                            SettingsPickerOption(90, L10n.tr("90 天")),
-                            SettingsPickerOption(-1, L10n.tr("永久")),
-                        ]
-                    )
-                } header: {
-                    Text(L10n.tr("剪贴板历史"))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if pluginRegistry.isActive(OneBoardPluginID.clipboard) {
+                    PluginSlotHostView(pluginID: OneBoardPluginID.clipboard, slot: "settings.history.clipboard")
+                }
+
+                if pluginRegistry.isActive(OneBoardPluginID.screenshot)
+                    || pluginRegistry.isActive(OneBoardPluginID.screenRecording) {
+                    PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.history.screenshot")
                 }
             }
-
-            if pluginRegistry.isEnabled(OneBoardPluginID.screenshot)
-                || pluginRegistry.isEnabled(OneBoardPluginID.screenRecording) {
-                Section {
-                    SettingsDropdownPicker(
-                        title: L10n.tr("保留时长"),
-                        selection: $screenshotHistoryRetentionDays,
-                        options: [
-                            SettingsPickerOption(7, L10n.tr("7 天")),
-                            SettingsPickerOption(30, L10n.tr("30 天（默认）")),
-                            SettingsPickerOption(90, L10n.tr("90 天")),
-                            SettingsPickerOption(-1, L10n.tr("永久保留")),
-                        ]
-                    )
-                    SettingsDropdownPicker(
-                        title: L10n.tr("最多保留条数"),
-                        selection: $screenshotHistoryMaxCount,
-                        options: [
-                            SettingsPickerOption(50, L10n.tr("50 条")),
-                            SettingsPickerOption(100, L10n.tr("100 条（默认）")),
-                            SettingsPickerOption(200, L10n.tr("200 条")),
-                            SettingsPickerOption(500, L10n.tr("500 条")),
-                        ]
-                    )
-                } header: {
-                    Text(L10n.tr("截图与录屏历史"))
-                }
-            }
+            .padding(.horizontal, InterfaceMetrics.pageInset)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .onChange(of: maxClipboardItems) { _, _ in applyClipboardRetention() }
-        .onChange(of: clipboardRetentionDays) { _, _ in applyClipboardRetention() }
-        .onChange(of: screenshotHistoryRetentionDays) { _, _ in
-            ScreenshotHistoryStore.shared.applyRetentionPolicy()
-        }
-        .onChange(of: screenshotHistoryMaxCount) { _, _ in
-            ScreenshotHistoryStore.shared.applyRetentionPolicy()
-        }
-    }
-
-    private func applyClipboardRetention() {
-        Task {
-            await ClipboardRepository().applyRetentionPolicy()
-        }
+        .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
     }
 }
 
@@ -186,9 +128,8 @@ enum StorageManagementService {
 }
 
 struct StorageManagementSettingsView: View {
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @AppStorage(Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase) private var includeKnowledgeBase = false
-    @AppStorage(ScreenMemoryCaptureScheduler.retentionDaysDefaultsKey) private var frameRetentionDays = 7
-    @AppStorage(ScreenMemoryCaptureScheduler.sessionRetentionDaysDefaultsKey) private var sessionRetentionDays = 180
     @State private var usage = StorageUsageSnapshot(
         databaseBytes: 0,
         screenshotBytes: 0,
@@ -197,12 +138,29 @@ struct StorageManagementSettingsView: View {
         localModelBytes: 0,
         cacheBytes: 0
     )
-    @State private var factCount = 0
     @State private var isLoading = true
     @State private var isCompacting = false
     @State private var isClearingFrames = false
     @State private var confirmClearFrames = false
     @State private var statusMessage: String?
+
+    private var showRecallStorage: Bool {
+        pluginRegistry.isActive(OneBoardPluginID.localIntelligence) || usage.screenMemoryFrameBytes > 0
+    }
+
+    private var showScreenshotStorage: Bool {
+        pluginRegistry.isActive(OneBoardPluginID.screenshot)
+            || pluginRegistry.isActive(OneBoardPluginID.screenRecording)
+            || usage.screenshotBytes > 0
+    }
+
+    private var showCaptureStorage: Bool {
+        pluginRegistry.isActive(OneBoardPluginID.networkCapture) || usage.captureBytes > 0
+    }
+
+    private var showLocalModelStorage: Bool {
+        pluginRegistry.isActive(OneBoardPluginID.localIntelligence) || usage.localModelBytes > 0
+    }
 
     private func formatBytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: max(0, value), countStyle: .file)
@@ -237,10 +195,18 @@ struct StorageManagementSettingsView: View {
                         spacing: 8
                     ) {
                         storageLegend(L10n.tr("主数据库"), usage.databaseBytes, .blue)
-                        storageLegend(L10n.tr("截图与录屏"), usage.screenshotBytes, .indigo)
-                        storageLegend(L10n.tr("抓包数据"), usage.captureBytes, .teal)
-                        storageLegend(L10n.tr("回想原图"), usage.screenMemoryFrameBytes, .orange)
-                        storageLegend(L10n.tr("本地模型"), usage.localModelBytes, .purple)
+                        if showScreenshotStorage {
+                            storageLegend(L10n.tr("截图与录屏"), usage.screenshotBytes, .indigo)
+                        }
+                        if showCaptureStorage {
+                            storageLegend(L10n.tr("抓包数据"), usage.captureBytes, .teal)
+                        }
+                        if showRecallStorage {
+                            storageLegend(L10n.tr("回想原图"), usage.screenMemoryFrameBytes, .orange)
+                        }
+                        if showLocalModelStorage {
+                            storageLegend(L10n.tr("本地模型"), usage.localModelBytes, .purple)
+                        }
                         storageLegend(L10n.tr("临时缓存"), usage.cacheBytes, .gray)
                     }
                 }
@@ -263,11 +229,13 @@ struct StorageManagementSettingsView: View {
                     .buttonStyle(SettingsActionStyle())
                     .disabled(isCompacting || isClearingFrames)
 
-                    Button(isClearingFrames ? L10n.tr("清理中…") : L10n.tr("清理回想原图")) {
-                        confirmClearFrames = true
+                    if showRecallStorage {
+                        Button(isClearingFrames ? L10n.tr("清理中…") : L10n.tr("清理回想原图")) {
+                            confirmClearFrames = true
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .disabled(isClearingFrames || usage.screenMemoryFrameBytes == 0)
                     }
-                    .buttonStyle(SettingsActionStyle())
-                    .disabled(isClearingFrames || usage.screenMemoryFrameBytes == 0)
 
                     Spacer(minLength: 8)
 
@@ -279,53 +247,6 @@ struct StorageManagementSettingsView: View {
                 }
             } header: {
                 Text(L10n.tr("本机数据"))
-            }
-
-            // MARK: - 回想保留
-            Section {
-                SettingsDropdownPicker(
-                    title: L10n.tr("原图保留"),
-                    selection: $frameRetentionDays,
-                    options: [
-                        SettingsPickerOption(3, L10n.tr("3 天")),
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(14, L10n.tr("14 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天")),
-                    ],
-                    width: 108
-                )
-
-                SettingsDropdownPicker(
-                    title: L10n.tr("摘要保留"),
-                    selection: $sessionRetentionDays,
-                    options: [
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(180, L10n.tr("180 天")),
-                        SettingsPickerOption(365, L10n.tr("365 天")),
-                    ],
-                    width: 108
-                )
-
-                Button {
-                    ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("个人知识库"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(L10n.format("%@ 条", String(factCount)))
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } header: {
-                Text(L10n.tr("回想保留"))
             }
 
             // MARK: - iCloud 备份
@@ -348,7 +269,7 @@ struct StorageManagementSettingsView: View {
             Text(L10n.tr("删除已保存的回想原图以释放空间。"))
         }
         .task { await reloadUsage() }
-        .onReceive(NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OneBoardScreenMemoryStoreDidChange"))) { _ in
             Task { await reloadUsage() }
         }
     }
@@ -400,20 +321,15 @@ struct StorageManagementSettingsView: View {
 
     private func reloadUsage() async {
         isLoading = true
-        async let snapshotTask = Task.detached(priority: .utility) {
+        let snapshot = await Task.detached(priority: .utility) {
             StorageManagementService.measureUsage()
         }.value
-        async let progressTask = ScreenMemoryStore.shared.indexProgressAsync()
-        let (snapshot, progress) = await (snapshotTask, progressTask)
         usage = snapshot
-        factCount = progress.factCount
         isLoading = false
     }
 
     private func clearCaches() {
-        let activePaths = Set(FileStagingViewModel.shared.stagedFiles.map {
-            URL(fileURLWithPath: $0.fileURL).standardizedFileURL.path
-        })
+        let activePaths: Set<String> = []
         Task {
             let freed = await Task.detached(priority: .utility) {
                 StorageManagementService.clearTemporaryCaches(excluding: activePaths)
@@ -428,14 +344,32 @@ struct StorageManagementSettingsView: View {
     private func clearScreenMemoryFrames() {
         isClearingFrames = true
         Task {
-            do {
-                let result = try await ScreenMemoryStore.shared.clearL1FramesOnlyAsync()
-                ScreenMemoryCaptureScheduler.refreshDirectoryBytes()
-                statusMessage = result.deletedFiles > 0
-                    ? L10n.format("已清理 %@ 张回想原图，释放 %@（知识库与文件索引不受影响）", String(result.deletedFiles), formatBytes(result.freedBytes))
+            if let json = InstalledPluginStore.shared.performAction(
+                forPluginID: OneBoardPluginID.localIntelligence,
+                action: "clearFrames"
+            ),
+               let data = json.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let deleted = dict["deletedFiles"] as? Int ?? 0
+                let freed = dict["freedBytes"] as? Int64 ?? 0
+                statusMessage = deleted > 0
+                    ? L10n.format("已清理 %@ 张回想原图，释放 %@（知识库与文件索引不受影响）", String(deleted), formatBytes(freed))
                     : L10n.tr("暂无可清理的回想原图")
-            } catch {
-                statusMessage = L10n.format("清理回想原图失败：%@", error.localizedDescription)
+            } else {
+                let dir = AppStoragePaths.screenMemoryFramesDir
+                let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+                var deleted = 0
+                var freed: Int64 = 0
+                for file in files {
+                    let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    if (try? FileManager.default.removeItem(at: file)) != nil {
+                        deleted += 1
+                        freed += size
+                    }
+                }
+                statusMessage = deleted > 0
+                    ? L10n.format("已清理 %@ 张回想原图，释放 %@（知识库与文件索引不受影响）", String(deleted), formatBytes(freed))
+                    : L10n.tr("暂无可清理的回想原图")
             }
             isClearingFrames = false
             await reloadUsage()

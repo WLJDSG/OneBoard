@@ -1,5 +1,20 @@
 import Foundation
 
+struct ScreenMemoryFactRecord: Codable, Equatable, Sendable {
+    let id: String
+    var category: String
+    var subject: String
+    var fact: String
+    var confidence: Double
+    var evidenceCount: Int
+    var sourceType: String
+    var sourceRefs: String
+    var pinned: Int
+    var status: String
+    let createdAt: TimeInterval
+    var lastConfirmedAt: TimeInterval
+}
+
 struct ConfigurationSnapshot: Codable, Equatable, Sendable {
     static let schemaVersion = 1
 
@@ -48,18 +63,19 @@ enum ConfigurationSnapshotCodec {
         Constants.UserDefaultsKeys.todoRetentionDays,
         Constants.UserDefaultsKeys.todoAutoRetractDelay,
         Constants.UserDefaultsKeys.todoShowNotifications,
-        ConfiguredAITranslationService.selectionKey,
+        "translation_ai_provider_id",
         Constants.UserDefaultsKeys.calendarWeekStart,
         Constants.UserDefaultsKeys.calendarShowInMenuBar,
         Constants.UserDefaultsKeys.macStatusShowInMenuBar,
         Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase,
-        LauncherDefaultsKeys.commandPaletteEnabled,
-        LauncherDefaultsKeys.launchpadEnabled,
-        LauncherDefaultsKeys.columns,
-        LauncherDefaultsKeys.rows,
-        LauncherDefaultsKeys.pinchEnabled,
-        LauncherDefaultsKeys.replaceSpotlight,
-        LauncherDefaultsKeys.searchEngine,
+        "launcher.commandPaletteEnabled",
+        "launcher.launchpadEnabled",
+        "launcher.columns",
+        "launcher.rows",
+        "launcher.pinchEnabled",
+        "launcher.replaceSpotlight",
+        "launcher.searchEngine",
+        "gateway_profiles",
     ]
 
     static let sharedKeys = [Constants.UserDefaultsKeys.enabledFileTypes]
@@ -88,6 +104,25 @@ enum ConfigurationSnapshotCodec {
             else { defaults.removeObject(forKey: key) }
         }
     }
+}
+
+enum ConfigurationConflictChoice: Sendable {
+    case smartMerge
+    case useRemote
+    case useLocal
+}
+
+struct ConfigurationConflictSideInfo: Equatable, Sendable {
+    let updatedAt: Date
+    let summaryLines: [String]
+}
+
+struct PendingCloudSyncConflict: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let local: ConfigurationSnapshot
+    let remote: ConfigurationSnapshot
+    let localInfo: ConfigurationConflictSideInfo
+    let remoteInfo: ConfigurationConflictSideInfo
 }
 
 enum ConfigurationSyncError: LocalizedError, Equatable {

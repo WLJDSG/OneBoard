@@ -1,0 +1,86 @@
+#!/bin/bash
+set -euo pipefail
+
+# 编译并签名 com.oneboard.plugin.local-intelligence 原生 .bundle 插件（含 MLX 与 mlx.metallib）
+# 用法：
+#   bash Plugins/com.oneboard.plugin.local-intelligence/build.sh [OUTPUT_DIR]
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+PLUGIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$PLUGIN_DIR/../.." && pwd)"
+SDK_DIR="$PLUGIN_DIR/Sources/LocalIntelligence/_SDK"
+OUT_ROOT="${1:-$PLUGIN_DIR}"
+BUNDLE_DIR="$OUT_ROOT/LocalIntelligence.bundle"
+MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
+RESOURCES_DIR="$BUNDLE_DIR/Contents/Resources"
+BUILD_ARCH="$(uname -m)"
+SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
+BUILD_DIR="$REPO_DIR/.build-work/local-intelligence-swiftpm"
+
+mkdir -p "$SDK_DIR"
+cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSDK.swift" "$SDK_DIR/OneBoardPluginSDK.swift"
+cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSQLite.swift" "$SDK_DIR/OneBoardPluginSQLite.swift"
+
+# 复用主工程已解析的 SwiftPM checkouts 避免离线/重复拉取
+if [ ! -d "$BUILD_DIR/checkouts" ] && [ -d "$REPO_DIR/OneBoard/.build/checkouts" ]; then
+    mkdir -p "$BUILD_DIR"
+    ln -sfn "$REPO_DIR/OneBoard/.build/checkouts" "$BUILD_DIR/checkouts" || true
+fi
+
+echo "Building LocalIntelligence.bundle (${BUILD_ARCH})..."
+nice -n 10 swift build -c release -j 4 \
+    --package-path "$PLUGIN_DIR" \
+    --scratch-path "$BUILD_DIR"
+
+BIN_DIR="$(swift build -c release --package-path "$PLUGIN_DIR" --scratch-path "$BUILD_DIR" --show-bin-path)"
+DYLIB_PATH="$BIN_DIR/libLocalIntelligence.dylib"
+if [ ! -f "$DYLIB_PATH" ]; then
+    echo "Error: missing built dylib at $DYLIB_PATH" >&2
+    exit 1
+fi
+
+rm -rf "$BUNDLE_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+cp "$DYLIB_PATH" "$MACOS_DIR/LocalIntelligence"
+chmod +x "$MACOS_DIR/LocalIntelligence"
+install_name_tool -id "@rpath/LocalIntelligence" "$MACOS_DIR/LocalIntelligence" || true
+
+# 复制 MLX Metal Shader 资源包与默认 metallib
+MLX_BUNDLE=""
+for candidate in \
+    "$BIN_DIR/mlx-swift_Cmlx.bundle" \
+    "$REPO_DIR/OneBoard/.build/out/Products/Release/mlx-swift_Cmlx.bundle" \
+    "$REPO_DIR/OneBoard/.build/out/Products/Debug/mlx-swift_Cmlx.bundle"; do
+    if [ -d "$candidate" ]; then
+        MLX_BUNDLE="$candidate"
+        break
+    fi
+done
+
+if [ -n "$MLX_BUNDLE" ]; then
+    ditto "$MLX_BUNDLE" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
+    if [ -f "$MLX_BUNDLE/Contents/Resources/default.metallib" ]; then
+        cp "$MLX_BUNDLE/Contents/Resources/default.metallib" "$RESOURCES_DIR/default.metallib"
+        cp "$MLX_BUNDLE/Contents/Resources/default.metallib" "$RESOURCES_DIR/mlx.metallib"
+    fi
+fi
+
+cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
+
+if [ "$SIGN_IDENTITY" != "-" ]; then
+    if [ -d "$RESOURCES_DIR/mlx-swift_Cmlx.bundle" ]; then
+        /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
+    fi
+    /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \
+        -r="designated => identifier \"com.oneboard.plugin.local-intelligence\" and anchor apple generic" \
+        "$BUNDLE_DIR"
+else
+    if [ -d "$RESOURCES_DIR/mlx-swift_Cmlx.bundle" ]; then
+        /usr/bin/codesign --force --sign - "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
+    fi
+    /usr/bin/codesign --force --sign - "$BUNDLE_DIR"
+fi
+
+echo "Built & signed: $BUNDLE_DIR"

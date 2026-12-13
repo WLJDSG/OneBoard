@@ -10,7 +10,10 @@ final class CloudSyncViewModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var backupFolderDisplayPath: String?
+    @Published var pendingConflict: PendingCloudSyncConflict?
     private var pollingTask: Task<Void, Never>?
+
+    private static let lastSyncedRemoteModifiedAtKey = "icloud_last_synced_remote_modified_at"
 
     private let service: ConfigurationSyncService?
     private var observers: [NSObjectProtocol] = []
@@ -169,10 +172,35 @@ final class CloudSyncViewModel: ObservableObject {
         do {
             let syncService = try configuredService()
             let restoring = needsRestore
+            let baselineRemote = UserDefaults.standard.object(forKey: Self.lastSyncedRemoteModifiedAtKey) as? Date
+            let lastLocalChange = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange) as? Date
+
+            if let conflict = try await syncService.inspectConflict(
+                lastSyncedRemoteModifiedAt: baselineRemote,
+                lastLocalChangeAt: lastLocalChange,
+                preferRemote: restoring
+            ) {
+                needsRestore = false
+                pendingConflict = PendingCloudSyncConflict(
+                    local: conflict.local,
+                    remote: conflict.remote,
+                    localInfo: ConfigurationSyncService.makeConflictInfo(for: conflict.local),
+                    remoteInfo: ConfigurationSyncService.makeConflictInfo(for: conflict.remote)
+                )
+                statusMessage = "检测到云端与本机配置存在差异，等待确认"
+                return
+            }
+
             let date = try await syncService.backup(restore: restoring)
             if service == nil, let access = try? FolderAccessStore().resolve(.iCloud) {
                 let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
-                let localAntigravity = AntigravityCLIService.accountsRootDirectory()
+                let localAntigravity = {
+                    let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+                    let dir = appSupport.appendingPathComponent("OneBoard/antigravity-accounts", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    return dir
+                }()
                 await Task.detached(priority: .utility) {
                     withExtendedLifetime(access) {
                         if restoring {
@@ -186,6 +214,8 @@ final class CloudSyncViewModel: ObservableObject {
             needsRestore = false
             errorMessage = nil
             defaultsFingerprint = Self.makeDefaultsFingerprint()
+            let snapshot = try? await syncService.makeLocalSnapshot()
+            UserDefaults.standard.set(snapshot?.modifiedAt ?? date, forKey: Self.lastSyncedRemoteModifiedAtKey)
             if lastSync != date {
                 lastSync = date
                 UserDefaults.standard.set(date, forKey: Constants.UserDefaultsKeys.iCloudLastSync)
@@ -196,6 +226,70 @@ final class CloudSyncViewModel: ObservableObject {
             errorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
         }
+    }
+
+    func resolveConflict(_ choice: ConfigurationConflictChoice) async {
+        guard let conflict = pendingConflict, !synchronizationInProgress else { return }
+        synchronizationInProgress = true
+        isSyncing = true
+        isApplyingRemote = true
+        defer {
+            isApplyingRemote = false
+            synchronizationInProgress = false
+            isSyncing = false
+        }
+        do {
+            let syncService = try configuredService()
+            let resultSnapshot: ConfigurationSnapshot
+            switch choice {
+            case .smartMerge:
+                let merged = ConfigurationSyncService.merge(local: conflict.local, remote: conflict.remote)
+                try await syncService.apply(merged)
+                try await syncService.saveMerged(merged)
+                resultSnapshot = merged
+            case .useRemote:
+                try await syncService.apply(conflict.remote)
+                resultSnapshot = conflict.remote
+            case .useLocal:
+                try await syncService.saveMerged(conflict.local)
+                resultSnapshot = conflict.local
+            }
+
+            if service == nil, let access = try? FolderAccessStore().resolve(.iCloud) {
+                let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
+                let localAntigravity = AppStoragePaths.antigravityAccountsDir
+                try? FileManager.default.createDirectory(at: localAntigravity, withIntermediateDirectories: true)
+                await Task.detached(priority: .utility) {
+                    withExtendedLifetime(access) {
+                        switch choice {
+                        case .smartMerge:
+                            ICloudBackupStore.restoreAntigravityAccounts(from: backupDir, to: localAntigravity)
+                            ICloudBackupStore.mirrorAntigravityAccounts(from: localAntigravity, to: backupDir)
+                        case .useRemote:
+                            ICloudBackupStore.restoreAntigravityAccounts(from: backupDir, to: localAntigravity)
+                        case .useLocal:
+                            ICloudBackupStore.mirrorAntigravityAccounts(from: localAntigravity, to: backupDir)
+                        }
+                    }
+                }.value
+            }
+
+            pendingConflict = nil
+            errorMessage = nil
+            defaultsFingerprint = Self.makeDefaultsFingerprint()
+            let now = Date()
+            lastSync = now
+            UserDefaults.standard.set(now, forKey: Constants.UserDefaultsKeys.iCloudLastSync)
+            UserDefaults.standard.set(resultSnapshot.modifiedAt, forKey: Self.lastSyncedRemoteModifiedAtKey)
+            statusMessage = "已按所选策略完成同步"
+        } catch {
+            errorMessage = error.localizedDescription
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    func dismissConflict() {
+        pendingConflict = nil
     }
 
     private static func makeDefaultsFingerprint() -> Data {

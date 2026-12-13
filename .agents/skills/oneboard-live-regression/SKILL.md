@@ -9,7 +9,7 @@ description: OneBoard 卡顿、滚动、抓包或窗口交互缺陷的复现与�
 
 ## 项目规范
 
-本文件位于仓库的 `.agents/skills/oneboard-live-regression/`。从当前仓库根目录读取 `AGENTS.md`；按影响范围读取 `docs/开发步骤/README.md` 和专题约束；交付安装包时读取 `docs/打包与修复流程/README.md`。沿用这些规范，不在此维护重复的构建、签名或发布命令。
+本文件位于仓库的 `.agents/skills/oneboard-live-regression/`。从当前仓库根目录读取 `AGENTS.md`；按影响范围读取 `docs/开发与发布/开发流程.md` 和专题约束；交付安装包时读取 `docs/开发与发布/打包与发布流程.md`。沿用这些规范，不在此维护重复的构建、签名或发布命令。
 
 ## 场景与版本
 

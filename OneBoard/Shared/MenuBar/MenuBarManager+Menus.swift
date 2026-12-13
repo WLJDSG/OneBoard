@@ -4,31 +4,44 @@ import LaunchAtLogin
 
 
 extension MenuBarManager {
+    private func fetchAIHubSubmenuJSON() -> [String: Any] {
+        guard let json = MainActor.assumeIsolated({
+            InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.aiHub, action: "listSubmenuData")
+        }),
+              let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return dict
+    }
+
     func makeCodexAccountMenu() -> NSMenu {
         let submenu = NSMenu(title: L10n.tr("Codex 账号"))
-        let store = CodexAccountStore.shared
-        let profiles = store.profiles
-        let activeID = store.activeAccountID
-        let pendingID = store.pendingAccountID
+        let accounts = (fetchAIHubSubmenuJSON()["codexAccounts"] as? [[String: Any]]) ?? []
 
-        if profiles.isEmpty {
+        if accounts.isEmpty {
             let emptyItem = NSMenuItem(title: L10n.tr("暂无已保存账号"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
         } else {
-            for profile in profiles {
+            let hasPending = accounts.contains { ($0["isPending"] as? Bool) == true }
+            for account in accounts {
+                let id = account["id"] as? String ?? ""
+                let title = account["title"] as? String ?? ""
+                let isActive = (account["isActive"] as? Bool) ?? false
+                let isPending = (account["isPending"] as? Bool) ?? false
                 let item = NSMenuItem(
-                    title: profile.displayTitle,
+                    title: title,
                     action: #selector(selectCodexAccount(_:)),
                     keyEquivalent: ""
                 )
                 item.target = self
-                item.representedObject = profile.id.uuidString
-                item.state = (activeID == profile.id) ? NSControl.StateValue.on : NSControl.StateValue.off
-                if pendingID == profile.id {
+                item.representedObject = id
+                item.state = isActive ? NSControl.StateValue.on : NSControl.StateValue.off
+                if isPending {
                     item.image = NSImage(systemSymbolName: "hourglass", accessibilityDescription: L10n.tr("Codex 账号正在切换"))
                 }
-                item.isEnabled = pendingID == nil && activeID != profile.id
+                item.isEnabled = !hasPending && !isActive
                 submenu.addItem(item)
             }
         }
@@ -47,25 +60,26 @@ extension MenuBarManager {
 
     func makeGeminiAccountMenu() -> NSMenu {
         let submenu = NSMenu(title: L10n.tr("Gemini 账号"))
-        let store = GeminiAccountStore.shared
-        let profiles = store.profiles
-        let activeID = store.activeAccountID
+        let accounts = (fetchAIHubSubmenuJSON()["geminiAccounts"] as? [[String: Any]]) ?? []
 
-        if profiles.isEmpty {
+        if accounts.isEmpty {
             let emptyItem = NSMenuItem(title: L10n.tr("暂无已保存账号"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
         } else {
-            for profile in profiles {
+            for account in accounts {
+                let id = account["id"] as? String ?? ""
+                let title = account["title"] as? String ?? ""
+                let isActive = (account["isActive"] as? Bool) ?? false
                 let item = NSMenuItem(
-                    title: profile.menuBarSummaryTitle,
+                    title: title,
                     action: #selector(selectGeminiAccount(_:)),
                     keyEquivalent: ""
                 )
                 item.target = self
-                item.representedObject = profile.id.uuidString
-                item.state = (activeID == profile.id) ? NSControl.StateValue.on : NSControl.StateValue.off
-                item.isEnabled = activeID != profile.id
+                item.representedObject = id
+                item.state = isActive ? NSControl.StateValue.on : NSControl.StateValue.off
+                item.isEnabled = !isActive
                 submenu.addItem(item)
             }
         }
@@ -84,29 +98,32 @@ extension MenuBarManager {
 
     func makeAIModelMenu() -> NSMenu {
         let root = NSMenu(title: L10n.tr("AI 模型"))
-        let store = AIProviderStore.shared
-        let profiles = store.profiles
+        let clients = (fetchAIHubSubmenuJSON()["clients"] as? [[String: Any]]) ?? []
 
-        for client in AIClient.allCases {
-            let clientItem = NSMenuItem(title: client.title, action: nil, keyEquivalent: "")
-            let clientMenu = NSMenu(title: client.title)
-            let clientProfiles = profiles.filter { $0.client == client }
-            let activeID = store.activeID(for: client)
-            if clientProfiles.isEmpty {
+        for client in clients {
+            let clientTitle = client["title"] as? String ?? ""
+            let clientItem = NSMenuItem(title: clientTitle, action: nil, keyEquivalent: "")
+            let clientMenu = NSMenu(title: clientTitle)
+            let profiles = (client["profiles"] as? [[String: Any]]) ?? []
+            if profiles.isEmpty {
                 let empty = NSMenuItem(title: L10n.tr("暂无配置"), action: nil, keyEquivalent: "")
                 empty.isEnabled = false
                 clientMenu.addItem(empty)
             } else {
-                for profile in clientProfiles {
+                for profile in profiles {
+                    let id = profile["id"] as? String ?? ""
+                    let title = profile["title"] as? String ?? ""
+                    let model = profile["model"] as? String ?? ""
+                    let isActive = (profile["isActive"] as? Bool) ?? false
                     let item = NSMenuItem(
-                        title: "\(profile.title) · \(profile.model)",
+                        title: "\(title) · \(model)",
                         action: #selector(selectAIModel(_:)),
                         keyEquivalent: ""
                     )
                     item.target = self
-                    item.representedObject = profile.id.uuidString
-                    item.state = (activeID == profile.id) ? NSControl.StateValue.on : NSControl.StateValue.off
-                    item.isEnabled = activeID != profile.id
+                    item.representedObject = id
+                    item.state = isActive ? NSControl.StateValue.on : NSControl.StateValue.off
+                    item.isEnabled = !isActive
                     clientMenu.addItem(item)
                 }
             }
@@ -124,7 +141,11 @@ extension MenuBarManager {
 
     @objc func openTodoPanel() {
         Task { @MainActor in
-            CalendarPanelWindowManager.shared.show()
+            if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.calendar) {
+                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.calendar, action: "show")
+            } else if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) {
+                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "show")
+            }
         }
     }
 

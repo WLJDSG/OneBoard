@@ -7,89 +7,97 @@ struct ScheduleWidgetRecordingPrototypeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                // 第一行：日程与待办面板 + Mac 状态面板（现有核心浮窗）
+                // 第一行：日程与待办面板 + Mac 状态面板（统一采用 SettingsPalette.canvas 浮窗外壳 + SettingsPalette.surface 卡片）
                 HStack(alignment: .top, spacing: 18) {
-                    SettingsCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                SettingsBadgeIcon(symbol: "calendar.badge.clock", color: .red, size: 22)
-                                Text("日程与待办面板（960×590 结构）").font(.system(size: 13.5, weight: .semibold))
-                                Spacer()
-                                Text("2026年12月 · 农历冬月十三").font(.system(size: 11)).foregroundStyle(.secondary)
-                            }
-                            HStack(alignment: .top, spacing: 14) {
-                                // 左侧紧凑月历与倒数日
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("一  二  三  四  五  六  日")
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                    Text("    1   2  [3]  4   5   6\n 7  8   9  10  11  12  13\n14 15  16  17  18  19  20")
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .lineSpacing(4)
-                                    Divider().opacity(0.45)
-                                    HStack {
-                                        Text("发版倒数").font(.system(size: 11)).foregroundStyle(.secondary)
-                                        Spacer()
-                                        Text("5 天").font(.system(size: 12.5, weight: .bold)).foregroundStyle(SettingsPalette.accent)
-                                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            SettingsBadgeIcon(symbol: "calendar.badge.clock", color: .red, size: 22)
+                            Text("日程与待办面板（960×590 结构）").font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Text("2026年12月 · 农历冬月十三").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        HStack(alignment: .top, spacing: 14) {
+                            // 左侧紧凑月历与倒数日
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("一  二  三  四  五  六  日")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text("    1   2  [3]  4   5   6\n 7  8   9  10  11  12  13\n14 15  16  17  18  19  20")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .lineSpacing(4)
+                                Divider().opacity(0.45)
+                                HStack {
+                                    Text("发版倒数").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("5 天").font(.system(size: 12.5, weight: .bold)).foregroundStyle(SettingsPalette.accent)
                                 }
-                                .padding(10)
-                                .frame(width: 190)
-                                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .padding(10)
+                            .frame(width: 190)
+                            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsPalette.border))
 
-                                // 右侧可勾选待办
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("今日待办（与桌面小组件双向同步）").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-                                    ForEach($state.todos) { $todo in
-                                        Button {
-                                            todo.isDone.toggle()
-                                        } label: {
-                                            HStack(spacing: 8) {
-                                                Image(systemName: todo.isDone ? "checkmark.circle.fill" : "circle")
-                                                    .foregroundStyle(todo.isDone ? SettingsPalette.accent : .secondary)
-                                                Text(todo.title)
-                                                    .font(.system(size: 12))
-                                                    .strikethrough(todo.isDone)
-                                                    .foregroundStyle(todo.isDone ? .secondary : .primary)
-                                                    .lineLimit(1)
-                                                Spacer()
-                                                Text(todo.dueLabel).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                                            }
-                                            .padding(.vertical, 2)
+                            // 右侧可勾选待办
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("今日待办（与桌面小组件双向同步）").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                                ForEach($state.todos) { $todo in
+                                    Button {
+                                        todo.isDone.toggle()
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: todo.isDone ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(todo.isDone ? SettingsPalette.accent : .secondary)
+                                            Text(todo.title)
+                                                .font(.system(size: 12))
+                                                .strikethrough(todo.isDone)
+                                                .foregroundStyle(todo.isDone ? .secondary : .primary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(todo.dueLabel).font(.system(size: 10.5)).foregroundStyle(.secondary)
                                         }
-                                        .buttonStyle(.plain)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsPalette.border))
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
-                        .padding(14)
                     }
+                    .padding(14)
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
                     .frame(maxWidth: .infinity)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
-                    SettingsCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                SettingsBadgeIcon(symbol: "cpu.fill", color: .purple, size: 22)
-                                Text("Mac 状态与多设备电量").font(.system(size: 13.5, weight: .semibold))
-                                Spacer()
-                                Text("↓ 4.2 MB/s ↑ 380 KB/s").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                            }
-                            HStack(spacing: 8) {
-                                metricBox("CPU", "18%", .blue)
-                                metricBox("内存", "14.2 / 24G", .purple)
-                                metricBox("磁盘可用", "218 GB", .teal)
-                            }
-                            HStack(spacing: 6) {
-                                batteryChip("MacBook", "82%", .blue)
-                                batteryChip("iPhone", "94%", .green)
-                                batteryChip("AirPods 左", "92%", .green)
-                                batteryChip("AirPods 右", "88%", .green)
-                                batteryChip("耳机仓", "76%", .teal)
-                            }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            SettingsBadgeIcon(symbol: "cpu.fill", color: .purple, size: 22)
+                            Text("Mac 状态与多设备电量").font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Text("↓ 4.2 MB/s ↑ 380 KB/s").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                         }
-                        .padding(14)
+                        HStack(spacing: 8) {
+                            metricBox("CPU", "18%", .blue)
+                            metricBox("内存", "14.2 / 24G", .purple)
+                            metricBox("磁盘可用", "218 GB", .teal)
+                        }
+                        HStack(spacing: 6) {
+                            batteryChip("MacBook", "82%", .blue)
+                            batteryChip("iPhone", "94%", .green)
+                            batteryChip("AirPods 左", "92%", .green)
+                            batteryChip("AirPods 右", "88%", .green)
+                            batteryChip("耳机仓", "76%", .teal)
+                        }
                     }
+                    .padding(14)
+                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
                     .frame(width: 380)
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                 }
 
                 // 第二行：交互式桌面小组件 + 录屏首尾裁剪、GIF 导出与按键回显

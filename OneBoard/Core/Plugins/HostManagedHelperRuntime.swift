@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// 已安装或开发者挂载的外部插件记录。
@@ -114,13 +115,67 @@ public final class HostManagedHelperRuntime {
     }
 }
 
-/// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。
-@objc public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
-    @MainActor func activate()
-    @MainActor func deactivate()
+/// 宿主向外部原生 `.bundle` 插件暴露的零 Swift ABI 耦合桥接协议（纯 `@objc` 运行时派发）。
+@objc(OneBoardPluginHostContext)
+public protocol OneBoardPluginHostContext: NSObjectProtocol {
+    func localize(_ key: String) -> String
+    func hasFullDiskAccess() -> Bool
+    @MainActor func openFullDiskAccessSettings()
+    func hasAccessibilityPermission() -> Bool
+    @MainActor func promptAccessibilityPermission()
+    func hasScreenRecordingPermission() -> Bool
+    @MainActor func openScreenRecordingSettings()
+    @MainActor func readClipboardString() -> String
+    @MainActor func writeClipboardString(_ text: String)
+    @MainActor @objc optional func openSettings(tab: String)
+    @objc optional func completeAI(
+        selection: String,
+        prompt: String,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    )
+    func log(level: String, message: String)
+    func pluginDataDirectory(for pluginID: String) -> String
+    @MainActor @objc optional func isPluginEnabled(_ pluginID: String) -> Bool
+    @MainActor @objc optional func performPluginAction(pluginID: String, action: String, payloadJSON: String?) -> String?
+    @MainActor @objc optional func publishEvent(topic: String, payloadJSON: String?)
+    @MainActor @objc optional func reloadWidgets()
+    @objc optional func readSelectedText(completion: @escaping @Sendable (String?) -> Void)
+    @objc optional func completeAIWithAttachments(
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String?,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    )
+    @objc optional func hasCalendarPermission() -> Bool
+    @objc optional func hasRemindersPermission() -> Bool
+    @objc optional func requestCalendarAccess(completion: @escaping @Sendable (Bool) -> Void)
+    @objc optional func requestRemindersAccess(completion: @escaping @Sendable (Bool) -> Void)
+    @objc optional func hasNotificationPermission(completion: @escaping @Sendable (Bool) -> Void)
+    @objc optional func hasAutomationPermission() -> Bool
+    @MainActor @objc optional func openPermissionSettings(_ kind: String)
 }
 
-/// 官方原生 `.bundle` 插件运行时：校验代码签名 → 动态加载 Bundle → 激活/停用入口对象。
+/// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。
+@objc(OneBoardNativePluginEntryPoint)
+public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
+    @MainActor @objc optional func configure(host: OneBoardPluginHostContext)
+    @MainActor func activate()
+    @MainActor func deactivate()
+    @MainActor @objc optional func makeSettingsViewController(forSlot slot: String) -> NSViewController?
+    @MainActor @objc optional func performAction(_ action: String, payloadJSON: String?) -> String?
+    @MainActor @objc optional func receiveEvent(topic: String, payloadJSON: String?)
+    @MainActor @objc optional func completeAIAsync(
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String?,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    )
+}
+
+/// 官方原生 `.bundle` 插件运行时：校验代码签名 → 动态加载 Bundle → 注入宿主上下文 → 激活/停用入口对象。
 @MainActor
 public final class NativeBundlePluginRuntime {
     public let manifest: OneBoardPluginManifest
@@ -128,6 +183,7 @@ public final class NativeBundlePluginRuntime {
     public private(set) var isLoaded = false
     public private(set) var isActive = false
 
+    private let hostContext: OneBoardPluginHostContext?
     private let onLog: @MainActor @Sendable (OneBoardPluginLogEntry) -> Void
     private var loadedBundle: Bundle?
     private var entryInstance: OneBoardNativePluginEntryPoint?
@@ -135,10 +191,12 @@ public final class NativeBundlePluginRuntime {
     public init(
         manifest: OneBoardPluginManifest,
         bundleURL: URL,
+        hostContext: OneBoardPluginHostContext? = nil,
         onLog: @escaping @MainActor @Sendable (OneBoardPluginLogEntry) -> Void = { _ in }
     ) {
         self.manifest = manifest
         self.bundleURL = bundleURL
+        self.hostContext = hostContext
         self.onLog = onLog
     }
 
@@ -159,10 +217,21 @@ public final class NativeBundlePluginRuntime {
             } catch {
                 throw OneBoardPluginValidationError.nativeBundleLoadFailed(error.localizedDescription)
             }
-            guard let principalType = bundle.principalClass as? NSObject.Type,
-                  let instance = principalType.init() as? OneBoardNativePluginEntryPoint
-            else {
+            guard let principalType = bundle.principalClass as? NSObject.Type else {
+                throw OneBoardPluginValidationError.nativeBundleLoadFailed("Principal class is not an NSObject subclass")
+            }
+            let rawInstance = principalType.init()
+            let instance: OneBoardNativePluginEntryPoint
+            if let direct = rawInstance as? OneBoardNativePluginEntryPoint {
+                instance = direct
+            } else if rawInstance.responds(to: Selector(("activate"))),
+                      rawInstance.responds(to: Selector(("deactivate"))) {
+                instance = ObjCDynamicPluginEntryProxy(target: rawInstance)
+            } else {
                 throw OneBoardPluginValidationError.nativeBundleLoadFailed("Principal class does not conform to OneBoardNativePluginEntryPoint")
+            }
+            if let hostContext {
+                instance.configure?(host: hostContext)
             }
             loadedBundle = bundle
             entryInstance = instance
@@ -171,6 +240,34 @@ public final class NativeBundlePluginRuntime {
         entryInstance?.activate()
         isActive = true
         onLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Activated native bundle \(manifest.name)"))
+    }
+
+    public func makeSettingsViewController(forSlot slot: String) -> NSViewController? {
+        guard isActive else { return nil }
+        return entryInstance?.makeSettingsViewController?(forSlot: slot)
+    }
+
+    @discardableResult
+    public func performAction(_ action: String, payloadJSON: String? = nil) -> String? {
+        guard isActive else { return nil }
+        return entryInstance?.performAction?(action, payloadJSON: payloadJSON)
+    }
+
+    public func receiveEvent(topic: String, payloadJSON: String? = nil) {
+        guard isActive else { return }
+        entryInstance?.receiveEvent?(topic: topic, payloadJSON: payloadJSON)
+    }
+
+    public func completeAIAsync(
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String?,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    ) -> Bool {
+        guard isActive, let fn = entryInstance?.completeAIAsync else { return false }
+        fn(selection, prompt, attachmentsJSON, bypassProxy, completion)
+        return true
     }
 
     public func deactivate() {
@@ -186,5 +283,93 @@ public final class NativeBundlePluginRuntime {
         loadedBundle?.unload()
         loadedBundle = nil
         isLoaded = false
+    }
+}
+
+/// 兼容旧版 `.bundle` 插件的动态 ObjC 选择子代理：当 Swift 模块命名修饰导致 `as? OneBoardNativePluginEntryPoint` 失败时，按统一 ObjC 选择子安全转发。
+@MainActor
+final class ObjCDynamicPluginEntryProxy: NSObject, OneBoardNativePluginEntryPoint {
+    private let target: NSObject
+
+    init(target: NSObject) {
+        self.target = target
+        super.init()
+    }
+
+    func configure(host: OneBoardPluginHostContext) {
+        let sel = Selector(("configureWithHost:"))
+        guard target.responds(to: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        let imp = target.method(for: sel)
+        unsafeBitCast(imp, to: Fn.self)(target, sel, host)
+    }
+
+    func activate() {
+        let sel = Selector(("activate"))
+        guard target.responds(to: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector) -> Void
+        let imp = target.method(for: sel)
+        unsafeBitCast(imp, to: Fn.self)(target, sel)
+    }
+
+    func deactivate() {
+        let sel = Selector(("deactivate"))
+        guard target.responds(to: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector) -> Void
+        let imp = target.method(for: sel)
+        unsafeBitCast(imp, to: Fn.self)(target, sel)
+    }
+
+    func makeSettingsViewController(forSlot slot: String) -> NSViewController? {
+        let sel = Selector(("makeSettingsViewControllerForSlot:"))
+        guard target.responds(to: sel) else { return nil }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> NSViewController?
+        let imp = target.method(for: sel)
+        return unsafeBitCast(imp, to: Fn.self)(target, sel, slot as NSString)
+    }
+
+    func performAction(_ action: String, payloadJSON: String?) -> String? {
+        let sel = Selector(("performAction:payloadJSON:"))
+        guard target.responds(to: sel) else { return nil }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString, NSString?) -> NSString?
+        let imp = target.method(for: sel)
+        return unsafeBitCast(imp, to: Fn.self)(target, sel, action as NSString, payloadJSON as NSString?) as String?
+    }
+
+    func receiveEvent(topic: String, payloadJSON: String?) {
+        let sel = Selector(("receiveEventWithTopic:payloadJSON:"))
+        guard target.responds(to: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString, NSString?) -> Void
+        let imp = target.method(for: sel)
+        unsafeBitCast(imp, to: Fn.self)(target, sel, topic as NSString, payloadJSON as NSString?)
+    }
+
+    func completeAIAsync(
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String?,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    ) {
+        let sel = Selector(("completeAIAsyncWithSelection:prompt:attachmentsJSON:bypassProxy:completion:"))
+        guard target.responds(to: sel) else {
+            completion(nil, "Unsupported plugin entry")
+            return
+        }
+        typealias BlockType = @convention(block) (NSString?, NSString?) -> Void
+        let block: BlockType = { result, error in
+            completion(result as String?, error as String?)
+        }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString, NSString, NSString?, ObjCBool, AnyObject) -> Void
+        let imp = target.method(for: sel)
+        unsafeBitCast(imp, to: Fn.self)(
+            target,
+            sel,
+            selection as NSString,
+            prompt as NSString,
+            attachmentsJSON as NSString?,
+            ObjCBool(bypassProxy),
+            unsafeBitCast(block, to: AnyObject.self)
+        )
     }
 }

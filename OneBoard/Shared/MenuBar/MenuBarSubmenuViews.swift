@@ -14,7 +14,7 @@ enum MenuBarSubmenuKind: Equatable {
 }
 
 enum MenuBarLevel3Kind: Equatable {
-    case aiClient(AIClient)
+    case aiClient(String)
     case codexAccounts
     case geminiAccounts
 }
@@ -202,13 +202,19 @@ private struct MenuBarLevel2SubmenuView: View {
                 }
 
             case .aiModels:
-                ForEach(AIClient.allCases, id: \.self) { client in
+                let clients: [(id: String, title: String, brand: AIVendorBrand)] = [
+                    ("codex", "Codex", .codex),
+                    ("claude", "Claude Code", .claude),
+                    ("antigravity", "Antigravity", .antigravity),
+                    ("workbuddy", "WorkBuddy", .workbuddy),
+                ]
+                ForEach(clients, id: \.id) { client in
                     SubmenuVendorBranchRow(
                         title: client.title,
-                        brand: AIVendorBrand.from(client: client),
-                        isActive: coordinator.activeLevel3 == .aiClient(client)
+                        brand: client.brand,
+                        isActive: coordinator.activeLevel3 == .aiClient(client.id)
                     ) { anchor in
-                        coordinator.openLevel3(.aiClient(client), anchor: anchor)
+                        coordinator.openLevel3(.aiClient(client.id), anchor: anchor)
                     }
                 }
                 Divider().opacity(0.45).padding(.vertical, 3)
@@ -264,47 +270,117 @@ private struct MenuBarLevel2SubmenuView: View {
 private struct MenuBarLevel3SubmenuView: View {
     let kind: MenuBarLevel3Kind
     @ObservedObject private var coordinator = MenuBarSubmenuCoordinator.shared
-    private let aiStore = AIProviderStore.shared
-    private let codexStore = CodexAccountStore.shared
-    @ObservedObject private var geminiViewModel = GeminiAccountViewModel.shared
+
+    private struct SubmenuAIProfile: Identifiable {
+        let id: UUID
+        let title: String
+        let model: String
+        let isActive: Bool
+        let brand: AIVendorBrand
+    }
+
+    private struct SubmenuAccount: Identifiable {
+        let id: UUID
+        let title: String
+        let isActive: Bool
+        let isPending: Bool
+    }
+
+    private func fetchSubmenuDict() -> [String: Any] {
+        guard let json = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.aiHub, action: "listSubmenuData"),
+              let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return dict
+    }
+
+    private func aiProfiles(for clientID: String) -> [SubmenuAIProfile] {
+        let brand: AIVendorBrand = switch clientID {
+        case "codex": .codex
+        case "claude": .claude
+        case "antigravity": .antigravity
+        case "workbuddy": .workbuddy
+        default: .generic
+        }
+        let clients = (fetchSubmenuDict()["clients"] as? [[String: Any]]) ?? []
+        guard let match = clients.first(where: { ($0["client"] as? String) == clientID }),
+              let rawProfiles = match["profiles"] as? [[String: Any]] else {
+            return []
+        }
+        return rawProfiles.compactMap { dict in
+            guard let idStr = dict["id"] as? String, let id = UUID(uuidString: idStr) else { return nil }
+            return SubmenuAIProfile(
+                id: id,
+                title: dict["title"] as? String ?? "",
+                model: dict["model"] as? String ?? "",
+                isActive: dict["isActive"] as? Bool ?? false,
+                brand: brand
+            )
+        }
+    }
+
+    private func codexAccounts() -> [SubmenuAccount] {
+        let raw = (fetchSubmenuDict()["codexAccounts"] as? [[String: Any]]) ?? []
+        return raw.compactMap { dict in
+            guard let idStr = dict["id"] as? String, let id = UUID(uuidString: idStr) else { return nil }
+            return SubmenuAccount(
+                id: id,
+                title: dict["title"] as? String ?? "",
+                isActive: dict["isActive"] as? Bool ?? false,
+                isPending: dict["isPending"] as? Bool ?? false
+            )
+        }
+    }
+
+    private func geminiAccounts() -> [SubmenuAccount] {
+        let raw = (fetchSubmenuDict()["geminiAccounts"] as? [[String: Any]]) ?? []
+        return raw.compactMap { dict in
+            guard let idStr = dict["id"] as? String, let id = UUID(uuidString: idStr) else { return nil }
+            return SubmenuAccount(
+                id: id,
+                title: dict["title"] as? String ?? "",
+                isActive: dict["isActive"] as? Bool ?? false,
+                isPending: false
+            )
+        }
+    }
 
     var body: some View {
         VStack(spacing: 4) {
             switch kind {
-            case .aiClient(let client):
-                let profiles = aiStore.profiles.filter { $0.client == client }
-                let activeID = aiStore.activeID(for: client)
+            case .aiClient(let clientID):
+                let profiles = aiProfiles(for: clientID)
                 if profiles.isEmpty {
                     emptyRow(L10n.tr("暂无配置"))
                 } else {
                     ForEach(profiles) { profile in
-                        let isActive = activeID == profile.id
                         SubmenuVendorActionRow(
                             title: "\(profile.title) · \(profile.model)",
-                            brand: AIVendorBrand.from(profile: profile),
-                            isSelected: isActive
+                            brand: profile.brand,
+                            isSelected: profile.isActive
                         ) {
                             MenuBarManager.shared.switchAIModelFromPopover(profileID: profile.id)
                         }
-                        .disabled(isActive)
+                        .disabled(profile.isActive)
                     }
                 }
 
             case .codexAccounts:
-                if codexStore.profiles.isEmpty {
+                let accounts = codexAccounts()
+                let hasPending = accounts.contains(where: \.isPending)
+                if accounts.isEmpty {
                     emptyRow(L10n.tr("暂无已保存账号"))
                 } else {
-                    ForEach(codexStore.profiles) { profile in
-                        let isActive = codexStore.activeAccountID == profile.id
-                        let isPending = codexStore.pendingAccountID == profile.id
+                    ForEach(accounts) { account in
                         SubmenuActionRow(
-                            title: profile.displayTitle,
-                            icon: isPending ? "hourglass" : (isActive ? "checkmark" : nil),
-                            isSelected: isActive
+                            title: account.title,
+                            icon: account.isPending ? "hourglass" : (account.isActive ? "checkmark" : nil),
+                            isSelected: account.isActive
                         ) {
-                            MenuBarManager.shared.switchCodexAccountFromPopover(id: profile.id)
+                            MenuBarManager.shared.switchCodexAccountFromPopover(id: account.id)
                         }
-                        .disabled(codexStore.pendingAccountID != nil || isActive)
+                        .disabled(hasPending || account.isActive)
                     }
                 }
                 Divider().opacity(0.45).padding(.vertical, 2)
@@ -313,15 +389,17 @@ private struct MenuBarLevel3SubmenuView: View {
                 }
 
             case .geminiAccounts:
-                if geminiViewModel.profiles.isEmpty {
+                let accounts = geminiAccounts()
+                if accounts.isEmpty {
                     emptyRow(L10n.tr("暂无已保存账号"))
                 } else {
-                    ForEach(geminiViewModel.profiles) { profile in
-                        GeminiDualQuotaAccountCard(
-                            profile: profile,
-                            isActive: geminiViewModel.activeAccountID == profile.id
+                    ForEach(accounts) { account in
+                        SubmenuVendorActionRow(
+                            title: account.title,
+                            brand: .gemini,
+                            isSelected: account.isActive
                         ) {
-                            MenuBarManager.shared.switchGeminiAccountFromPopover(id: profile.id)
+                            MenuBarManager.shared.switchGeminiAccountFromPopover(id: account.id)
                         }
                     }
                 }
@@ -336,7 +414,7 @@ private struct MenuBarLevel3SubmenuView: View {
         .featurePanelStyle()
         .task(id: kind) {
             if case .geminiAccounts = kind {
-                await geminiViewModel.syncExternalAntigravityAccount()
+                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.aiHub, action: "syncAntigravity")
             }
         }
         .onHover { hovering in
@@ -355,115 +433,6 @@ private struct MenuBarLevel3SubmenuView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-    }
-}
-
-private struct GeminiDualQuotaAccountCard: View {
-    let profile: GeminiAccountProfile
-    let isActive: Bool
-    let onSelect: () -> Void
-
-    @State private var hovered = false
-
-    var body: some View {
-        Button {
-            if !isActive { onSelect() }
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    AIVendorBrandIcon(brand: .gemini, size: 14)
-                    Text(profile.displayTitle)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(FeaturePalette.text)
-                        .lineLimit(1)
-                    Spacer()
-                    if isActive {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(FeaturePalette.accent)
-                        Text(L10n.tr("当前使用"))
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(FeaturePalette.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(FeaturePalette.accent.opacity(0.14), in: Capsule())
-                    }
-                }
-
-                let groups = profile.quotaGroupsSummary
-                if groups.isEmpty {
-                    if let lowest = profile.status?.lowestRemainingPercent {
-                        Text(L10n.format("剩余 %@%", String(lowest)))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(L10n.tr("暂未获取额度"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(groups, id: \.groupTitle) { group in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(group.groupTitle)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(FeaturePalette.text)
-                                    Spacer()
-                                }
-                                HStack(spacing: 8) {
-                                    quotaBar(label: L10n.tr("5 小时"), percent: group.fiveHour)
-                                    quotaBar(label: L10n.tr("每周"), percent: group.weekly)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(9)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isActive ? FeaturePalette.accent.opacity(0.08) : (hovered ? FeaturePalette.hover : FeaturePalette.surface))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(isActive ? FeaturePalette.accent.opacity(0.45) : FeaturePalette.border, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-    }
-
-    private func quotaBar(label: String, percent: Int?) -> some View {
-        let value = max(0, min(100, percent ?? 0))
-        let barColor: Color = {
-            guard let percent else { return .secondary.opacity(0.3) }
-            if percent <= 10 { return .red }
-            if percent <= 30 { return .orange }
-            return .green
-        }()
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(percent.map { "\($0)%" } ?? "-")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(percent == 0 ? .red : .secondary)
-            }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.1))
-                    Capsule()
-                        .fill(barColor)
-                        .frame(width: max(percent == nil ? 0 : 3, geo.size.width * CGFloat(value) / 100))
-                }
-            }
-            .frame(height: 5)
-        }
     }
 }
 

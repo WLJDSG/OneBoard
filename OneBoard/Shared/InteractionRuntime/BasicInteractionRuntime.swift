@@ -1,11 +1,10 @@
 import AppKit
-import Combine
 import OneBoardCore
 
 /// Each role runs the signed executable with its own main run loop, without AppDelegate
 /// or any clipboard, capture-workbench, account, or menu-bar business services.
 public enum BasicInteractionRuntime {
-    enum Role: String, Codable { case scroll, screenshot }
+    enum Role: String, Codable { case screenshot }
     static var role: Role? {
         guard let index = CommandLine.arguments.firstIndex(of: "--interaction-runtime"),
               CommandLine.arguments.indices.contains(index + 1) else { return nil }
@@ -30,7 +29,6 @@ public enum BasicInteractionRuntime {
 
 struct InteractionRuntimeMessage: Codable {
     var command: String
-    var mouse: MouseScrollConfiguration?
     var screenshotKeys: [String]?
     var screenshotModifiers: UInt32?
     var status: String?
@@ -56,7 +54,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     static func read(_ handle: FileHandle, prefix: String = "",
                      receive: @escaping @MainActor @Sendable (InteractionRuntimeMessage) -> Void,
                      ended: @escaping @MainActor @Sendable () -> Void) {
-        DispatchQueue(label: "com.oneboard.interaction.pipe.read").async {
+        DispatchQueue.global(qos: .userInitiated).async {
             var buffer = Data()
             defer { Task { @MainActor in ended() } }
             while true {
@@ -80,40 +78,35 @@ final class InteractionRuntimePipe: @unchecked Sendable {
 
 @MainActor private final class InteractionRuntimeSession: NSObject {
     let role: BasicInteractionRuntime.Role
-    private var statusSubscription: AnyCancellable?
     init(role: BasicInteractionRuntime.Role) { self.role = role; super.init() }
 
     func start() {
-        if role == .screenshot {
-            AppAppearance.applySaved()
-            installScreenshotMenu()
-            // Screenshot translation uses the existing repository, without starting account scans.
-            try? DatabaseManager.shared.initializeOneBoard()
-        } else {
-            statusSubscription = MouseScrollService.shared.$status.sink { value in
-                Self.reply(.init(command: "status", status: value))
-            }
-        }
+        AppAppearance.applySaved()
+        installScreenshotMenu()
+        // Screenshot translation uses the existing repository, without starting account scans.
+        try? DatabaseManager.shared.initializeOneBoard()
+        InstalledPluginStore.shared.nativeHostContext = ScreenshotRuntimeHostContext.shared
+        InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.screenshot])
         InteractionRuntimePipe.read(.standardInput, receive: { [weak self] in self?.receive($0) }, ended: { [weak self] in
             self?.shutdown()
         })
         Self.reply(.init(command: "ready"))
+        if CGPreflightScreenCaptureAccess() {
+            Self.reply(.init(command: "screenRecordingGranted"))
+        }
     }
 
     private func receive(_ message: InteractionRuntimeMessage) {
         switch message.command {
-        case "mouse" where role == .scroll:
-            if let value = message.mouse { MouseScrollService.shared.applyRuntimeConfiguration(value) }
-        case "refresh" where role == .scroll: MouseScrollService.shared.refresh()
-        case "keys" where role == .screenshot:
+        case "keys":
             QuickLaunchBindings.registerScreenshotRuntime(
                 keys: message.screenshotKeys ?? [],
                 modifiers: message.screenshotModifiers ?? QuickLaunchModifierPreset.current().carbonModifiers
             ) { [weak self] in self?.capture() }
             Self.reply(.init(command: "keysReady"))
-        case "capture" where role == .screenshot:
+        case "capture":
             capture()
-        case "appearance" where role == .screenshot:
+        case "appearance":
             NSApp.appearance = (AppAppearance(rawValue: message.appearance ?? "") ?? .system).appearance
         case "ping": Self.reply(.init(command: "pong"))
         case "shutdown": shutdown()
@@ -124,7 +117,13 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     private func capture() {
         // Dismiss the host's Option-hold hint without waiting for its UI thread.
         Self.reply(.init(command: "captureStarted"))
-        Task { await ScreenshotViewModel.shared.startCapture() }
+        if CGPreflightScreenCaptureAccess() {
+            Self.reply(.init(command: "screenRecordingGranted"))
+        }
+        if !InstalledPluginStore.shared.isInstalled(OneBoardPluginID.screenshot) {
+            InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.screenshot])
+        }
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "startAreaCapture")
     }
 
     private func installScreenshotMenu() {
@@ -152,8 +151,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     @objc private func quitHost() { Self.reply(.init(command: "quit")) }
 
     private func shutdown() {
-        if role == .scroll { MouseScrollService.shared.stop() }
-        else { QuickLaunchBindings.registerScreenshotRuntime(keys: []) }
+        QuickLaunchBindings.registerScreenshotRuntime(keys: [])
         NSApp.terminate(nil)
     }
 
@@ -178,7 +176,6 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         var ready = false
         var keys: [String]?
         var screenshotModifiers: UInt32?
-        var mouse: MouseScrollConfiguration?
         var appearance: String?
         init(process: Process, input: Pipe, output: Pipe) {
             self.process = process; self.input = input; self.output = output
@@ -186,7 +183,6 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     }
     private var children: [BasicInteractionRuntime.Role: Child] = [:]
     private let pipe = InteractionRuntimePipe()
-    private var mouse = MouseScrollConfiguration.load()
     private var screenshotKeys: [String] = []
     private var capturePending = false
     private var stopped = false
@@ -227,22 +223,12 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         send(.init(command: "appearance", appearance: value), to: .screenshot)
     }
 
-    func configureMouse(_ configuration: MouseScrollConfiguration) {
-        mouse = configuration.validated
-        if !mouse.enabled { stop(.scroll); return }
-        start(.scroll)
-        if let child = children[.scroll], child.ready {
-            if child.mouse == mouse { send(.init(command: "refresh"), to: .scroll) }
-            else { child.mouse = mouse; send(.init(command: "mouse", mouse: mouse), to: .scroll) }
-        }
-    }
-
     func configureScreenshotKeys(
         _ keys: [String],
         modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
         force: Bool = false
     ) {
-        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot), !keys.isEmpty else {
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot), !keys.isEmpty else {
             screenshotKeys = []
             stop(.screenshot)
             return
@@ -259,7 +245,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     }
 
     func capture() {
-        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) else { return }
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) else { return }
         if screenshotReady { send(.init(command: "capture"), to: .screenshot) }
         else {
             capturePending = true; start(.screenshot)
@@ -275,7 +261,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
 
     func stop(_ role: BasicInteractionRuntime.Role) {
         guard let child = children.removeValue(forKey: role) else { return }
-        // EOF closes the session, including all screenshot windows and wheel animation.
+        // EOF closes the session, including all screenshot windows.
         try? child.input.fileHandleForWriting.close()
         let process = child.process
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
@@ -289,7 +275,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         appearanceObserver = nil
         permissionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         permissionObservers.removeAll()
-        stop(.scroll); stop(.screenshot)
+        stop(.screenshot)
     }
 
     private func start(_ role: BasicInteractionRuntime.Role) {
@@ -299,7 +285,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
               executable.lastPathComponent == "OneBoard" else { return }
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = executable
-        process.qualityOfService = role == .scroll ? .userInteractive : .userInitiated
+        process.qualityOfService = .userInitiated
         process.arguments = ["--interaction-runtime", role.rawValue]
         process.standardInput = input; process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -308,7 +294,6 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         do { try process.run() }
         catch {
             children[role] = nil
-            if role == .scroll { MouseScrollService.shared.reportRuntimeStatus("滚轮进程启动失败") }
             return
         }
         InteractionRuntimePipe.read(output.fileHandleForReading, prefix: InteractionRuntimePipe.outputPrefix,
@@ -316,26 +301,22 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                 guard let self, let child, self.children[role] === child else { return }
                 if message.command == "ready" {
                     child.ready = true
-                    if role == .scroll {
-                        child.mouse = self.mouse
-                        self.send(.init(command: "mouse", mouse: self.mouse), to: role)
-                    }
-                    else {
-                        // Parent releases its shortcut before the screenshot process registers it.
-                        QuickLaunchBindings.register()
-                        if self.capturePending { self.capturePending = false; self.capture() }
-                    }
-                } else if message.command == "status", role == .scroll, let status = message.status {
-                    MouseScrollService.shared.reportRuntimeStatus(status)
-                } else if message.command == "keysReady", role == .screenshot {
+                    // Parent releases its shortcut before the screenshot process registers it.
+                    QuickLaunchBindings.register()
+                    if self.capturePending { self.capturePending = false; self.capture() }
+                } else if message.command == "keysReady" {
                     QuickLaunchBindings.finishScreenshotHandoff()
-                } else if message.command == "captureStarted", role == .screenshot {
+                } else if message.command == "captureStarted" {
                     OptionHoldBindingsPanel.shared.shortcutTriggered()
-                } else if message.command == "settings", role == .screenshot {
+                } else if message.command == "settings" {
                     SettingsWindowManager.shared.show()
-                } else if message.command == "requestScreenRecording", role == .screenshot {
+                } else if message.command == "requestScreenRecording" {
                     PermissionManager.shared.promptScreenRecordingPermission()
-                } else if message.command == "quit", role == .screenshot {
+                } else if message.command == "screenRecordingGranted" {
+                    PermissionManager.shared.markScreenRecordingGrantedInSession()
+                    SystemCapabilityViewModel.shared.refresh()
+                    NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+                } else if message.command == "quit" {
                     AppDelegate.shared?.requestTermination()
                 }
             }, ended: { [weak self, weak child] in
@@ -344,21 +325,140 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                 guard !self.stopped else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 self.failures[role] = (self.failures[role] ?? []).filter { now - $0 < 60 } + [now]
-                if role == .screenshot { QuickLaunchBindings.register() }
-                let shouldRestart: Bool = {
-                    if role == .screenshot {
-                        return FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) && !self.screenshotKeys.isEmpty
-                    }
-                    return FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.mouseScrolling)
-                }()
+                QuickLaunchBindings.register()
+                let shouldRestart = FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) && !self.screenshotKeys.isEmpty
                 if shouldRestart, self.failures[role, default: []].count <= 3 {
                     Task { try? await Task.sleep(for: .seconds(1)); self.start(role) }
-                } else if role == .scroll { MouseScrollService.shared.reportRuntimeStatus("滚轮进程异常，请重新启用") }
+                }
             })
     }
 
     private func send(_ message: InteractionRuntimeMessage, to role: BasicInteractionRuntime.Role) {
         guard let child = children[role], child.ready else { return }
         pipe.send(message, to: child.input.fileHandleForWriting)
+    }
+}
+
+private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostContext, @unchecked Sendable {
+    static let shared = ScreenshotRuntimeHostContext()
+
+    func localize(_ key: String) -> String {
+        L10n.tr(key)
+    }
+
+    func hasFullDiskAccess() -> Bool {
+        PermissionManager.shared.hasFullDiskAccessPermission
+    }
+
+    @MainActor
+    func openFullDiskAccessSettings() {
+        PermissionManager.shared.openFullDiskAccessSettings()
+    }
+
+    func hasAccessibilityPermission() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    @MainActor
+    func promptAccessibilityPermission() {
+        PermissionManager.shared.promptAccessibilityPermission()
+    }
+
+    func hasScreenRecordingPermission() -> Bool {
+        PermissionManager.shared.hasScreenRecordingPermission
+    }
+
+    @MainActor
+    func openScreenRecordingSettings() {
+        BasicInteractionRuntime.requestScreenRecordingFromHost()
+    }
+
+    @MainActor
+    func readClipboardString() -> String {
+        NSPasteboard.general.string(forType: .string) ?? ""
+    }
+
+    @MainActor
+    func writeClipboardString(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @MainActor
+    func openSettings(tab: String) {
+        InteractionRuntimeSession.sendToHost(.init(command: "settings"))
+    }
+
+    func log(level: String, message: String) {
+        AppLogger.screenshot.info("[ScreenshotRuntime/\(level)] \(message)")
+    }
+
+    func pluginDataDirectory(for pluginID: String) -> String {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = appSupport.appendingPathComponent("OneBoard/PluginData/\(pluginID)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.path
+    }
+
+    @MainActor
+    func isPluginEnabled(_ pluginID: String) -> Bool {
+        if pluginID == OneBoardPluginID.aiHub {
+            if !InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub) {
+                InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.aiHub])
+            }
+            return InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub)
+                && FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.aiHub)
+        }
+        return FeaturePluginRegistry.shared.isActive(pluginID)
+    }
+
+    @MainActor
+    func performPluginAction(pluginID: String, action: String, payloadJSON: String?) -> String? {
+        if !InstalledPluginStore.shared.isInstalled(pluginID) {
+            InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [pluginID])
+        }
+        return InstalledPluginStore.shared.performAction(forPluginID: pluginID, action: action, payloadJSON: payloadJSON)
+    }
+
+    func readSelectedText(completion: @escaping @Sendable (String?) -> Void) {
+        Task {
+            let text = await SelectedTextReader.readSelectedText()
+            completion(text)
+        }
+    }
+
+    func completeAIWithAttachments(
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String?,
+        bypassProxy: Bool,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    ) {
+        Task { @MainActor in
+            if !InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub) {
+                InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.aiHub])
+            }
+            let handled = InstalledPluginStore.shared.completeAIAsync(
+                forPluginID: OneBoardPluginID.aiHub,
+                selection: selection,
+                prompt: prompt,
+                attachmentsJSON: attachmentsJSON,
+                bypassProxy: bypassProxy,
+                completion: completion
+            )
+            if !handled {
+                completion(nil, L10n.tr("请先在插件市场安装并启用「AI 模型与账号中心」插件"))
+            }
+        }
+    }
+
+    @MainActor
+    func openPermissionSettings(_ kind: String) {
+        if kind == "screenRecording" {
+            BasicInteractionRuntime.requestScreenRecordingFromHost()
+        } else if kind == "accessibility" {
+            PermissionManager.shared.openPrivacySetting(for: .accessibility)
+        }
     }
 }

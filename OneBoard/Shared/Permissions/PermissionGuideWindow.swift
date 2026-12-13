@@ -7,7 +7,12 @@ import SwiftUI
 private enum PermissionGuideWindowAnchor {
     /// 优先返回贴靠「系统设置」窗口右下角内部（14pt 内边距）的坐标；若窗口尚未出现返回 nil。
     static func settingsWindowOrigin(for panelSize: CGSize) -> NSPoint? {
-        guard let settingsFrame = systemSettingsWindowFrame() else { return nil }
+        settingsWindowAnchor(for: panelSize)?.origin
+    }
+
+    static func settingsWindowAnchor(for panelSize: CGSize) -> (origin: NSPoint, windowNumber: Int)? {
+        guard let target = systemSettingsWindowFrame() else { return nil }
+        let settingsFrame = target.frame
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsFrame) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
@@ -16,7 +21,11 @@ private enum PermissionGuideWindowAnchor {
         let desiredY = settingsFrame.minY + 14
         let clampedX = min(max(desiredX, visible.minX + 12), visible.maxX - panelSize.width - 12)
         let clampedY = min(max(desiredY, visible.minY + 12), visible.maxY - panelSize.height - 12)
-        return NSPoint(x: clampedX, y: clampedY)
+        return (NSPoint(x: clampedX, y: clampedY), target.windowNumber)
+    }
+
+    static func isSystemSettingsRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty
     }
 
     static func fallbackScreenOrigin(for panelSize: CGSize) -> NSPoint {
@@ -32,11 +41,12 @@ private enum PermissionGuideWindowAnchor {
         settingsWindowOrigin(for: panelSize) ?? fallbackScreenOrigin(for: panelSize)
     }
 
-    private static func systemSettingsWindowFrame() -> NSRect? {
-        let targetPIDs = Set(
-            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
-                .map(\.processIdentifier)
-        )
+    private static func systemSettingsWindowFrame() -> (frame: NSRect, windowNumber: Int)? {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
+        if !running.isEmpty, running.allSatisfy(\.isHidden) {
+            return nil
+        }
+        let targetPIDs = Set(running.map(\.processIdentifier))
         guard let windowList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
@@ -50,6 +60,7 @@ private enum PermissionGuideWindowAnchor {
             ?? 900
 
         var bestFrame: NSRect?
+        var bestWindowNumber: Int = 0
         var bestArea: CGFloat = 0
 
         for info in windowList {
@@ -70,9 +81,11 @@ private enum PermissionGuideWindowAnchor {
                 bestArea = area
                 let appKitY = primaryHeight - cgRect.origin.y - cgRect.height
                 bestFrame = NSRect(x: cgRect.origin.x, y: appKitY, width: cgRect.width, height: cgRect.height)
+                bestWindowNumber = (info[kCGWindowNumber as String] as? NSNumber)?.intValue ?? 0
             }
         }
-        return bestFrame
+        guard let bestFrame else { return nil }
+        return (bestFrame, bestWindowNumber)
     }
 }
 
@@ -92,8 +105,7 @@ final class PermissionGuideWindowManager {
 
     var hasActiveFlow: Bool { currentKind != nil }
     var shouldRelaunchIfTerminated: Bool {
-        guard !isRevoke else { return false }
-        return currentKind == .screenRecording
+        currentKind != nil
     }
 
     private init() {}
@@ -106,19 +118,7 @@ final class PermissionGuideWindowManager {
         isRevoke = revokeMode
         flowStartTime = Date()  // 重置保护期
 
-        // 非撤销模式下统一先触发当前签名二进制的 TCC 注册，确保系统列表中显示最新签名条目。
-        if !revokeMode {
-            switch kind {
-            case .accessibility:
-                PermissionManager.shared.requestAccessibilityAccess()
-            case .screenRecording:
-                PermissionManager.shared.requestScreenRecordingAccess()
-            case .notifications, .calendar, .reminders:
-                break
-            }
-        }
-
-        // 打开系统设置
+        // 打开系统设置（不再额外触发系统模态弹窗，避免授予辅助功能等权限时弹出无关录屏提示）
         PermissionManager.shared.openPrivacySetting(for: kind)
 
         // revoke 模式：只开系统设置 + 轮询，不显示引导窗
@@ -160,27 +160,39 @@ final class PermissionGuideWindowManager {
         self.panel = panel
 
         let showStart = Date()
-        if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
-            panel.setFrameOrigin(anchored)
-            panel.orderFrontRegardless()
+        if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
+            panel.setFrameOrigin(anchored.origin)
+            if anchored.windowNumber > 0 {
+                panel.order(.above, relativeTo: anchored.windowNumber)
+            } else {
+                panel.orderFrontRegardless()
+            }
         }
 
-        // 持续追踪「系统设置」窗口位置：冷启动出现后立即贴靠其右下角，拖动/缩放时同步跟随。
+        // 持续追踪「系统设置」窗口位置：仅在系统设置窗口实际可见时贴靠其右下角，最小化或隐藏时立即一同隐藏。
         anchorTimer?.invalidate()
         let expectedGeneration = generation
         let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
             Task { @MainActor in
                 guard let self, let panel, self.generation == expectedGeneration, self.panel === panel else { return }
-                if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
-                    if panel.frame.origin != anchored {
-                        panel.setFrameOrigin(anchored)
+                if !PermissionGuideWindowAnchor.isSystemSettingsRunning(),
+                   Date().timeIntervalSince(showStart) >= 2.0 {
+                    self.hide()
+                    return
+                }
+                if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
+                    if panel.frame.origin != anchored.origin {
+                        panel.setFrameOrigin(anchored.origin)
                     }
                     if !panel.isVisible {
-                        panel.orderFrontRegardless()
+                        if anchored.windowNumber > 0 {
+                            panel.order(.above, relativeTo: anchored.windowNumber)
+                        } else {
+                            panel.orderFrontRegardless()
+                        }
                     }
-                } else if !panel.isVisible, Date().timeIntervalSince(showStart) >= 1.5 {
-                    panel.setFrameOrigin(PermissionGuideWindowAnchor.fallbackScreenOrigin(for: size))
-                    panel.orderFrontRegardless()
+                } else if panel.isVisible {
+                    panel.orderOut(nil)
                 }
             }
         }
@@ -293,25 +305,37 @@ final class AppDragHelperPanel {
         self.panel = panel
 
         let showStart = Date()
-        if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
-            panel.setFrameOrigin(anchored)
-            panel.orderFrontRegardless()
+        if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
+            panel.setFrameOrigin(anchored.origin)
+            if anchored.windowNumber > 0 {
+                panel.order(.above, relativeTo: anchored.windowNumber)
+            } else {
+                panel.orderFrontRegardless()
+            }
         }
 
-        // 持续追踪「系统设置」窗口右下角，兼容系统设置冷启动延迟以及拖动/缩放窗口。
+        // 持续追踪「系统设置」窗口右下角；最小化、隐藏或切走时同步隐藏，关闭系统设置时自动关闭。
         let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
             Task { @MainActor in
                 guard let self, let panel, self.generation == currentGeneration, self.panel === panel else { return }
-                if let anchored = PermissionGuideWindowAnchor.settingsWindowOrigin(for: size) {
-                    if panel.frame.origin != anchored {
-                        panel.setFrameOrigin(anchored)
+                if !PermissionGuideWindowAnchor.isSystemSettingsRunning(),
+                   Date().timeIntervalSince(showStart) >= 2.0 {
+                    self.hide()
+                    return
+                }
+                if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
+                    if panel.frame.origin != anchored.origin {
+                        panel.setFrameOrigin(anchored.origin)
                     }
                     if !panel.isVisible {
-                        panel.orderFrontRegardless()
+                        if anchored.windowNumber > 0 {
+                            panel.order(.above, relativeTo: anchored.windowNumber)
+                        } else {
+                            panel.orderFrontRegardless()
+                        }
                     }
-                } else if !panel.isVisible, Date().timeIntervalSince(showStart) >= 1.5 {
-                    panel.setFrameOrigin(PermissionGuideWindowAnchor.fallbackScreenOrigin(for: size))
-                    panel.orderFrontRegardless()
+                } else if panel.isVisible {
+                    panel.orderOut(nil)
                 }
             }
         }

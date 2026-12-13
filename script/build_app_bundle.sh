@@ -52,24 +52,6 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 LOGIN_ITEMS_DIR="$CONTENTS_DIR/Library/LoginItems"
 HELPERS_DIR="$CONTENTS_DIR/Helpers"
-PROXY_MANIFEST="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.toml"
-PROXY_BINARY="$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/target/release/oneboard-ai-proxy"
-
-bash "$ROOT_DIR/script/build_crypto_library.sh"
-if [ "$SLIM_BUNDLE" != "1" ]; then
-    ONEBOARD_SKIP_CAPTURE_VERIFY="$([ "$DEV_FAST" = "1" ] && echo 1 || echo 0)" \
-        bash "$ROOT_DIR/script/build_capture_runtime.sh"
-fi
-
-echo "Building embedded AI proxy..."
-if [ ! -x "$PROXY_BINARY" ] \
-    || [ "$PROXY_MANIFEST" -nt "$PROXY_BINARY" ] \
-    || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/Cargo.lock" -nt "$PROXY_BINARY" ] \
-    || [ "$ROOT_DIR/OneBoard/Modules/AIModels/ProxyRuntime/src/main.rs" -nt "$PROXY_BINARY" ]; then
-    nice -n "$BUILD_NICE" env -u ONEBOARD_CODESIGN_IDENTITY cargo build -j "$BUILD_JOBS" --release --locked --manifest-path "$PROXY_MANIFEST"
-else
-    echo "Using current embedded AI proxy binary."
-fi
 
 cd "$PROJECT_DIR"
 # 缓存放在项目内：/private/tmp 会被系统按未访问时间清理，清理后要重建 600M+ 的预编译模块。
@@ -233,63 +215,7 @@ cp "Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 chmod +x "$MACOS_DIR/OneBoard"
 # debug 二进制保留符号便于定位问题；release 交付前仍 strip。
 [ "$DEV_FAST" = "1" ] || strip -x "$MACOS_DIR/OneBoard"
-cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
-chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
-[ "$DEV_FAST" = "1" ] || strip -x "$HELPERS_DIR/oneboard-ai-proxy"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
-# Preserve the complete upstream signed runtime and its embedded dependency licenses.
-CAPTURE_RUNTIME_APP="$ROOT_DIR/.build-work/capture-runtime/runtime-$(uname -m)/mitmproxy.app"
-if [ "$SLIM_BUNDLE" = "1" ]; then
-    CAPTURE_PLUGIN_OUT="$BUILD_DIR/plugins/com.oneboard.plugin.network-capture"
-    mkdir -p "$CAPTURE_PLUGIN_OUT"
-    cp "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py" "$CAPTURE_PLUGIN_OUT/oneboard_capture.py"
-    if [ -d "$CAPTURE_RUNTIME_APP" ]; then
-        ditto "$CAPTURE_RUNTIME_APP" "$CAPTURE_PLUGIN_OUT/mitmproxy.app"
-    fi
-    cat > "$CAPTURE_PLUGIN_OUT/manifest.json" <<'MANIFEST'
-{
-  "id": "com.oneboard.plugin.network-capture",
-  "name": "网络抓包引擎",
-  "version": "1.0.0",
-  "kind": "helper",
-  "entry": "oneboard_capture.py",
-  "category": "developer",
-  "permissions": ["network"]
-}
-MANIFEST
-    CAPTURE_PLUGIN_ZIP="$BUILD_DIR/plugins/com.oneboard.plugin.network-capture.zip"
-    rm -f "$CAPTURE_PLUGIN_ZIP"
-    ditto -c -k --sequesterRsrc --keepParent "$CAPTURE_PLUGIN_OUT" "$CAPTURE_PLUGIN_ZIP"
-    CAPTURE_SHA256="$(/usr/bin/shasum -a 256 "$CAPTURE_PLUGIN_ZIP" | /usr/bin/awk '{ print $1 }')"
-    CAPTURE_SIZE="$(du -sh "$CAPTURE_PLUGIN_ZIP" | /usr/bin/awk '{ print $1 }')"
-    cat > "$BUILD_DIR/plugins/index.fragment.json" <<EOF
-{
-  "id": "com.oneboard.plugin.network-capture",
-  "name": "网络抓包引擎",
-  "version": "1.0.0",
-  "kind": "helper",
-  "category": "developer",
-  "sizeLabel": "${CAPTURE_SIZE}",
-  "sha256": "${CAPTURE_SHA256}"
-}
-EOF
-    echo "Offloaded NetworkCapture runtime to $CAPTURE_PLUGIN_OUT (zip=${CAPTURE_SIZE}, sha256=${CAPTURE_SHA256})."
-else
-    if [ "$DEV_FAST" = "1" ] && [ -d "$HELPERS_DIR/mitmproxy.app" ]; then
-        echo "Reusing embedded mitmproxy runtime (development fast build)."
-    else
-        ditto "$CAPTURE_RUNTIME_APP" "$HELPERS_DIR/mitmproxy.app"
-    fi
-    mkdir -p "$RESOURCES_DIR/Capture"
-    cp "$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py" "$RESOURCES_DIR/Capture/oneboard_capture.py"
-    GUARDIAN_SOURCES=("$ROOT_DIR/OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift")
-    if needs_rebuild "$HELPERS_DIR/oneboard-capture-guardian" "${GUARDIAN_SOURCES[@]}"; then
-        xcrun swiftc -O -parse-as-library "${GUARDIAN_SOURCES[0]}" -o "$HELPERS_DIR/oneboard-capture-guardian"
-    else
-        echo "Capture guardian binary is up to date; skipping compile."
-    fi
-    [ "$DEV_FAST" = "1" ] || strip -x "$HELPERS_DIR/oneboard-capture-guardian"
-fi
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
@@ -442,10 +368,6 @@ if [ -d "$WIDGETS_EXTENSION_DIR" ]; then
     codesign_with_stable_dr "$WIDGETS_EXTENSION_DIR" "$WIDGETS_BUNDLE_ID" "Widgets/OneBoardWidgets.entitlements"
 fi
 codesign_with_stable_dr "$HELPER_APP" "${APP_BUNDLE_ID}-LaunchAtLoginHelper"
-/usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-ai-proxy"
-if [ -f "$HELPERS_DIR/oneboard-capture-guardian" ]; then
-    /usr/bin/codesign --force --sign "$ONEBOARD_CODESIGN_IDENTITY" "$HELPERS_DIR/oneboard-capture-guardian"
-fi
 # 嵌套扩展已经按各自 entitlement 签名；这里不能使用 --deep 重签，
 # 否则会剥掉 Finder 扩展的 app-sandbox entitlement，导致 PlugInKit 拒绝加载。
 codesign_with_stable_dr "$APP_DIR" "$APP_BUNDLE_ID" "$APP_ENTITLEMENTS"

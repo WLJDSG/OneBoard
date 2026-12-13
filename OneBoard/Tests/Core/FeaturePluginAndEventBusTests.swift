@@ -1,4 +1,6 @@
+import AppKit
 import CryptoKit
+import SwiftUI
 import XCTest
 @testable import OneBoardCore
 @testable import OneBoardKit
@@ -237,8 +239,23 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         let out2 = try store.invokeCommand(pluginID: linked.id, commandID: "greet", input: "Swift")
         XCTAssertEqual(out2, "Hello, Swift (#2)")
 
-        // 2. 安装市场内置插件并运行 + 彻底卸载
-        let marketItem = try XCTUnwrap(store.marketplaceCatalog.plugins.first { $0.id == "com.oneboard.market.case-converter" })
+        // 2. 默认官方市场不再硬编码示例插件，通过官方目录条目安装并运行 + 彻底卸载
+        XCTAssertTrue(store.marketplaceCatalog.plugins.isEmpty)
+        let marketItem = OneBoardMarketplaceItem(
+            id: "com.oneboard.market.case-converter",
+            name: "命名风格互转",
+            version: "1.0.0",
+            author: "OneBoard Official",
+            summary: "Case converter",
+            category: .developer,
+            kind: .js,
+            permissions: [.launcherCommands],
+            bundledScript: """
+            oneboard.registerCommand("to_snake", "转为 snake_case", function(input) {
+                return (input || "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[-\\s]+/g, "_").toLowerCase();
+            });
+            """
+        )
         let installed = try store.installMarketplaceItem(marketItem)
         XCTAssertTrue(store.isInstalled(installed.id))
         let snake = try store.invokeCommand(pluginID: installed.id, commandID: "to_snake", input: "helloOneBoard")
@@ -264,10 +281,20 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         let store = InstalledPluginStore(pluginsRootURL: tempRoot, registry: registry, userDefaults: defaults, devLinksStorageKey: "dev")
 
         // 安装市场插件后应用含 revoked 列表的目录，应自动停用
-        let item = try XCTUnwrap(store.marketplaceCatalog.plugins.first)
+        let item = OneBoardMarketplaceItem(
+            id: "com.oneboard.market.revokable",
+            name: "Revokable",
+            version: "1.0.0",
+            author: "OneBoard Official",
+            summary: "Revocation test",
+            category: .developer,
+            kind: .js,
+            permissions: [.launcherCommands],
+            bundledScript: "oneboard.registerCommand('ping', 'Ping', () => 'ok');"
+        )
         _ = try store.installMarketplaceItem(item)
         XCTAssertTrue(registry.isEnabled(item.id))
-        store.applyMarketplaceCatalog(OneBoardMarketplaceCatalog(schemaVersion: 1, revoked: [item.id], plugins: []), saveCache: false)
+        store.applyMarketplaceCatalog(OneBoardMarketplaceCatalog(schemaVersion: 2, revoked: [item.id], plugins: []), saveCache: false)
         XCTAssertFalse(registry.isEnabled(item.id))
 
         // 安全模式启动跳过外部插件加载
@@ -319,30 +346,6 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
 
         try store.uninstallPlugin(id: linkedHelper.id)
         XCTAssertFalse(store.isHelperRunning(linkedHelper.id))
-    }
-
-    func testScreenshotSelectionStateMachineTransitions() {
-        var phase: ScreenshotOverlayFlowPhase = .idle
-
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .beginDrag(at: CGPoint(x: 10, y: 10)))
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .updateDrag(to: CGPoint(x: 15, y: 15)))
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .endDrag(minSide: 24))
-        XCTAssertEqual(phase, .idle)
-
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .beginDrag(at: CGPoint(x: 10, y: 10)))
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .updateDrag(to: CGPoint(x: 110, y: 90)))
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .endDrag(minSide: 24))
-        XCTAssertEqual(phase, .selected(rect: CGRect(x: 10, y: 10, width: 100, height: 80)))
-
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .enterAnnotation)
-        XCTAssertEqual(phase, .annotating(rect: CGRect(x: 10, y: 10, width: 100, height: 80)))
-
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .complete(action: .copy))
-        XCTAssertEqual(phase, .finished(rect: CGRect(x: 10, y: 10, width: 100, height: 80), action: .copy))
-
-        // 终态不再响应取消
-        phase = ScreenshotSelectionStateMachine.reduce(phase, event: .cancel)
-        XCTAssertEqual(phase, .finished(rect: CGRect(x: 10, y: 10, width: 100, height: 80), action: .copy))
     }
 
     @MainActor
@@ -780,5 +783,226 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         XCTAssertFalse(store.isInstalled(installed.id))
         XCTAssertFalse(fm.fileExists(atPath: pluginsDir.appendingPathComponent("com.oneboard.archive.demo").path))
         XCTAssertFalse(fm.fileExists(atPath: pluginDataDir.path))
+    }
+
+    @MainActor
+    func testOfficialMarketplaceRemoteRefreshAndDefaultURL() async throws {
+        let suite = "FeaturePluginOfficialMarket-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("OneBoardOfficialMarket-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let registry = FeaturePluginRegistry(eventBus: DomainEventBus(), userDefaults: defaults, storageKey: "disabled")
+        let store = InstalledPluginStore(
+            pluginsRootURL: tempRoot.appendingPathComponent("Plugins", isDirectory: true),
+            registry: registry,
+            userDefaults: defaults,
+            devLinksStorageKey: "dev_links"
+        )
+
+        // 默认指向 WLJDSG/OneBoard-Plugins 仓库，且不含硬编码示例插件
+        XCTAssertEqual(store.marketplaceIndexURLString, InstalledPluginStore.defaultOfficialMarketplaceURLString)
+        XCTAssertEqual(store.marketplaceSources.first?.urlString, InstalledPluginStore.defaultOfficialMarketplaceURLString)
+        XCTAssertTrue(store.marketplaceCatalog.plugins.isEmpty)
+
+        // 指向本地 file:// 官方索引后，refreshAllMarketplaceSources() 应同步刷新官方源并落盘缓存
+        let remoteCatalogURL = tempRoot.appendingPathComponent("catalog.json")
+        let remoteCatalog = OneBoardMarketplaceCatalog(
+            schemaVersion: 2,
+            revoked: [],
+            plugins: [
+                OneBoardMarketplaceItem(
+                    id: "com.oneboard.official.hello",
+                    name: "Official Hello",
+                    version: "1.0.0",
+                    author: "OneBoard Official",
+                    summary: "Remote official plugin",
+                    category: .developer,
+                    kind: .js,
+                    permissions: [.launcherCommands],
+                    bundledScript: "oneboard.registerCommand('hi', 'Hi', () => 'hello-official');"
+                )
+            ]
+        )
+        try JSONEncoder().encode(remoteCatalog).write(to: remoteCatalogURL)
+        store.marketplaceIndexURLString = remoteCatalogURL.absoluteString
+
+        await store.refreshAllMarketplaceSources()
+        XCTAssertNil(store.lastMarketplaceError)
+        XCTAssertEqual(store.marketplaceCatalog.plugins.map(\.id), ["com.oneboard.official.hello"])
+        XCTAssertEqual(store.marketplaceSources.first?.pluginCount, 1)
+        XCTAssertNotNil(store.marketplaceSources.first?.lastUpdatedAt)
+        XCTAssertEqual(store.items(forSourceID: OneBoardMarketplaceSource.officialID).map(\.id), ["com.oneboard.official.hello"])
+    }
+
+    func testV2CatalogDecodingWithNativePermissionsCapabilitiesAndLossyFallback() throws {
+        let json = """
+        {
+          "schemaVersion": 2,
+          "revoked": [],
+          "plugins": [
+            {
+              "id": "com.oneboard.plugin.screenshot",
+              "name": "截图、OCR、翻译与录屏",
+              "version": "1.0.0",
+              "pluginApiVersion": 2,
+              "author": "OneBoard",
+              "summary": "Screenshot & OCR",
+              "category": "dailyTools",
+              "kind": "nativeBundle",
+              "icon": "camera.viewfinder",
+              "sizeLabel": "1.3 MB",
+              "verified": true,
+              "permissions": ["screenRecording", "accessibility", "pasteboard", "fullDiskAccess", "automation", "localNetwork", "futureUnknownPerm"],
+              "providedCapabilities": [
+                "oneboard.capability.screenshot",
+                "oneboard.capability.ocr",
+                "oneboard.capability.translation",
+                "oneboard.capability.screen-recording",
+                "oneboard.capability.clipboard-history",
+                "oneboard.capability.clipboard-templates",
+                "oneboard.capability.file-staging",
+                "oneboard.capability.lan-drop",
+                "oneboard.capability.launcher",
+                "oneboard.capability.command-palette",
+                "oneboard.capability.local-intelligence",
+                "oneboard.capability.future-unknown"
+              ]
+            },
+            {
+              "id": "com.community.plugin.scripts",
+              "name": "效率脚本",
+              "version": "1.0.0",
+              "author": "Community",
+              "summary": "Custom category plugin",
+              "category": "效率脚本",
+              "kind": "js",
+              "permissions": ["clipboard.read"]
+            }
+          ]
+        }
+        """
+
+        let catalog = try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: Data(json.utf8))
+        XCTAssertEqual(catalog.plugins.count, 2)
+
+        let official = catalog.plugins[0]
+        XCTAssertEqual(official.permissions, [.screenRecording, .accessibility, .pasteboard, .fullDiskAccess, .automation, .localNetwork])
+        XCTAssertEqual(official.providedCapabilities?.count, 11)
+        XCTAssertNil(official.categoryName)
+
+        let community = catalog.plugins[1]
+        XCTAssertEqual(community.category, .developer)
+        XCTAssertEqual(community.categoryName, "效率脚本")
+    }
+
+    @MainActor
+    func testObjCDynamicPluginEntryProxyDispatch() {
+        final class LegacyBundleEntry: NSObject {
+            var activated = false
+            var deactivated = false
+            @objc func activate() { activated = true }
+            @objc func deactivate() { deactivated = true }
+            @objc func makeSettingsViewControllerForSlot(_ slot: String) -> NSViewController? {
+                slot == "settings.test" ? NSViewController() : nil
+            }
+            @objc func performAction(_ action: String, payloadJSON: String?) -> String? {
+                "\(action):\(payloadJSON ?? "nil")"
+            }
+        }
+
+        let target = LegacyBundleEntry()
+        let proxy = ObjCDynamicPluginEntryProxy(target: target)
+        proxy.activate()
+        XCTAssertTrue(target.activated)
+        XCTAssertNotNil(proxy.makeSettingsViewController(forSlot: "settings.test"))
+        XCTAssertNil(proxy.makeSettingsViewController(forSlot: "other"))
+        XCTAssertEqual(proxy.performAction("ping", payloadJSON: "{}"), "ping:{}")
+        proxy.deactivate()
+        XCTAssertTrue(target.deactivated)
+    }
+
+    @MainActor
+    func testQuickLaunchIsToolEnabledRequiresInstalledPlugin() {
+        let registry = FeaturePluginRegistry.shared
+        XCTAssertFalse(registry.isInstalled(OneBoardPluginID.clipboard))
+        XCTAssertFalse(QuickLaunchBindings.isToolEnabled("clipboard"))
+    }
+
+    @MainActor
+    func testPluginSlotHostViewInsideScrollViewLayoutDoesNotCrash() {
+        final class HeightBox {
+            var height: CGFloat?
+        }
+        struct TestRepresentable: NSViewControllerRepresentable {
+            let box: HeightBox
+            @Binding var measuredHeight: CGFloat?
+
+            func makeNSViewController(context: Context) -> PluginSlotContainerController {
+                PluginSlotContainerController(
+                    makeChild: {
+                        NSHostingController(
+                            rootView: VStack(alignment: .leading, spacing: 8) {
+                                ForEach(0..<8, id: \.self) { index in
+                                    Text("Plugin Row \(index)")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(16)
+                        )
+                    },
+                    onHeightMeasured: { height in
+                        box.height = height
+                        if measuredHeight == nil || abs((measuredHeight ?? 0) - height) > 1 {
+                            measuredHeight = height
+                        }
+                    }
+                )
+            }
+
+            func updateNSViewController(_ nsViewController: PluginSlotContainerController, context: Context) {}
+
+            func sizeThatFits(
+                _ proposal: ProposedViewSize,
+                nsViewController: PluginSlotContainerController,
+                context: Context
+            ) -> CGSize? {
+                if let h = proposal.height, h.isFinite, h > 0 {
+                    nsViewController.setUnconstrainedHeight(false)
+                    return CGSize(width: proposal.width ?? 600, height: h)
+                }
+                nsViewController.setUnconstrainedHeight(true)
+                return CGSize(width: proposal.width ?? 600, height: max(44, measuredHeight ?? 240))
+            }
+        }
+
+        struct ContainerView: View {
+            let box: HeightBox
+            @State private var measuredHeight: CGFloat?
+
+            var body: some View {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        PluginSlotHostView(pluginID: "com.test.nonexistent", slot: "test")
+                        TestRepresentable(box: box, measuredHeight: $measuredHeight)
+                    }
+                    .padding(20)
+                }
+            }
+        }
+
+        let box = HeightBox()
+        let hostingView = NSHostingView(rootView: ContainerView(box: box))
+        hostingView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        hostingView.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        hostingView.layoutSubtreeIfNeeded()
+
+        XCTAssertGreaterThan(hostingView.frame.width, 0)
+        XCTAssertGreaterThan(box.height ?? 0, 100)
     }
 }

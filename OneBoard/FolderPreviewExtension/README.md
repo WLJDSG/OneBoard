@@ -2,9 +2,10 @@
 
 独立沙盒 Quick Look 扩展。Finder 和桌面负责空格打开、关闭预览；扩展只提供目录内容和右侧普通文件预览，不依赖主应用运行。
 
-- `FolderContents.swift`：直接子项读取、排序、偏好、访问作用域与可取消导航会话。
-- `PreviewViewController.swift`：AppKit 列表、图标、路径导航和局部事件路由。
-- `PreviewSupport.swift`：系统文件预览、最多 4 个请求的缩略图队列、64 MB 像素数据 LRU 缓存和扩展文案。
+- `FolderContents.swift`：直接子项读取、排序、偏好、访问作用域、异步目录占用大小统计与可取消导航会话。
+- `FormattedDocumentPreview.swift`：离线沙盒 `WKWebView` 格式化文档渲染器与「预览 / 源码」视图（支持 Markdown/JSON/YAML/TOML/XML/CSV/TSV/HTML/常见代码）。
+- `PreviewViewController.swift`：AppKit 文件夹双栏视图与单文件格式化文档视图分流、路径导航和局部事件路由。
+- `PreviewSupport.swift`：系统文件与格式化文档预览、缩略图队列、64 MB 缓存和扩展文案。
 
 通过 `script/build_folder_preview.sh` 独立构建、嵌入并签名，不进入 OneBoardKit。扩展 ID 从宿主 ID 派生为 `.folder-preview`；偏好仅存扩展自己的 UserDefaults，文案随系统语言，不跨进程同步。
 

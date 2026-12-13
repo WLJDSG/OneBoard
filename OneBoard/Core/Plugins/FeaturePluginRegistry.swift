@@ -31,6 +31,7 @@ public enum OneBoardPluginID {
     public static let appUninstaller = "com.oneboard.plugin.app-uninstaller"
     public static let aiModels = "com.oneboard.plugin.ai-models"
     public static let aiAccounts = "com.oneboard.plugin.ai-accounts"
+    public static let aiHub = "com.oneboard.plugin.ai-hub"
     public static let networkCapture = "com.oneboard.plugin.network-capture"
     public static let screenshot = "com.oneboard.plugin.screenshot"
     public static let screenRecording = "com.oneboard.plugin.screen-recording"
@@ -86,6 +87,15 @@ public enum OneBoardPluginCapabilityID: String, CaseIterable, Hashable, Sendable
     case aiCompletion = "oneboard.capability.ai-completion"
     case todoQuery = "oneboard.capability.todo-query"
     case launcherCommands = "oneboard.capability.launcher-commands"
+    case clipboardHistory = "oneboard.capability.clipboard-history"
+    case clipboardTemplates = "oneboard.capability.clipboard-templates"
+    case fileStaging = "oneboard.capability.file-staging"
+    case lanDrop = "oneboard.capability.lan-drop"
+    case launcher = "oneboard.capability.launcher"
+    case commandPalette = "oneboard.capability.command-palette"
+    case localIntelligence = "oneboard.capability.local-intelligence"
+    case screenshot = "oneboard.capability.screenshot"
+    case screenRecording = "oneboard.capability.screen-recording"
 }
 
 /// 动态聚合后的单条系统权限展示项（由当前已安装且已启用插件求并集生成）。
@@ -111,6 +121,8 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
     public let id: String
     public let displayName: String
     public let summary: String
+    public let highlights: [String]
+    public let usageSteps: [String]
     public let category: OneBoardPluginCategory
     public let systemImage: String
     public let isCore: Bool
@@ -124,6 +136,8 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
         id: String,
         displayName: String,
         summary: String = "",
+        highlights: [String] = [],
+        usageSteps: [String] = [],
         category: OneBoardPluginCategory = .dailyTools,
         systemImage: String = "puzzlepiece.extension.fill",
         isCore: Bool = false,
@@ -136,6 +150,8 @@ public struct OneBoardPluginDescriptor: Identifiable, Hashable, Sendable {
         self.id = id
         self.displayName = displayName
         self.summary = summary
+        self.highlights = highlights
+        self.usageSteps = usageSteps
         self.category = category
         self.systemImage = systemImage
         self.isCore = isCore
@@ -222,25 +238,47 @@ public final class FeaturePluginRegistry: ObservableObject {
         self.uninstalledPluginIDs = Set(savedUninstalled)
     }
 
+    private func canonicalID(_ pluginID: String) -> String {
+        if descriptorByID[pluginID] != nil {
+            return pluginID
+        }
+        switch pluginID {
+        case OneBoardPluginID.ocr, OneBoardPluginID.translation, OneBoardPluginID.screenRecording:
+            return OneBoardPluginID.screenshot
+        case OneBoardPluginID.aiModels, OneBoardPluginID.aiAccounts:
+            return OneBoardPluginID.aiHub
+        case OneBoardPluginID.screenMemoryClipboard:
+            return OneBoardPluginID.localIntelligence
+        default:
+            return pluginID
+        }
+    }
+
     public func isInstalled(_ pluginID: String) -> Bool {
-        if descriptorByID[pluginID]?.isCore == true {
+        let id = canonicalID(pluginID)
+        if descriptorByID[id]?.isCore == true {
             return true
         }
-        return registeredPluginIDs.contains(pluginID) && !uninstalledPluginIDs.contains(pluginID)
+        return registeredPluginIDs.contains(id) && !uninstalledPluginIDs.contains(id)
     }
 
     public func isEnabled(_ pluginID: String) -> Bool {
-        if descriptorByID[pluginID]?.isCore == true {
+        let id = canonicalID(pluginID)
+        if descriptorByID[id]?.isCore == true {
             return true
         }
-        if uninstalledPluginIDs.contains(pluginID) {
+        if uninstalledPluginIDs.contains(id) {
             return false
         }
-        return !disabledPluginIDs.contains(pluginID)
+        return !disabledPluginIDs.contains(id)
+    }
+
+    public func isActive(_ pluginID: String) -> Bool {
+        isInstalled(pluginID) && isEnabled(pluginID)
     }
 
     public func descriptor(for pluginID: String) -> OneBoardPluginDescriptor? {
-        descriptorByID[pluginID]
+        descriptorByID[canonicalID(pluginID)]
     }
 
     public func register(_ plugins: [any OneBoardFeaturePlugin.Type]) {

@@ -1,0 +1,291 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import GRDB
+import SwiftUI
+
+typealias SettingsActionStyle = PluginActionStyle
+typealias SettingsBackdrop = PluginBackdrop
+typealias SettingsPickerOption = PluginPickerOption
+
+typealias SettingsForm = PluginSettingsForm
+
+enum SettingsPalette {
+    static let accent = PluginPalette.accent
+    static let teal = Color(nsColor: .systemTeal)
+    static let ink = Color.primary
+    static let muted = Color.secondary
+    static let canvas = PluginPalette.canvas
+    static let surface = PluginPalette.surface
+    static let border = PluginPalette.border
+    static let hover = PluginPalette.hover
+    static let onAccent = PluginPalette.onAccent
+}
+
+enum InterfaceMetrics {
+    static let panelRadius: CGFloat = 16
+    static let cardRadius: CGFloat = 12
+    static let controlRadius: CGFloat = 8
+    static let controlHeight: CGFloat = 30
+    static let panelInset: CGFloat = 16
+    static let pageInset: CGFloat = 28
+}
+
+enum FeaturePalette {
+    static let accent = SettingsPalette.accent
+    static let text = Color.primary
+    static let secondary = Color.secondary
+    static let surface = SettingsPalette.surface
+    static let border = SettingsPalette.border
+    static let hover = SettingsPalette.hover
+}
+
+enum L10n {
+    static var language: String { UserDefaults.standard.string(forKey: "app_language") ?? "zh-Hans" }
+    static func tr(_ key: String) -> String { PluginHostBridge.localize(key) }
+    static func format(_ key: String, _ args: CVarArg...) -> String {
+        String(format: PluginHostBridge.localize(key), arguments: args)
+    }
+}
+
+enum AppLogger {
+    struct CategoryLogger {
+        let name: String
+        func info(_ msg: String) { PluginHostBridge.log(level: "info", "[\(name)] \(msg)") }
+        func notice(_ msg: String) { PluginHostBridge.log(level: "info", "[\(name)] \(msg)") }
+        func warning(_ msg: String) { PluginHostBridge.log(level: "warn", "[\(name)] \(msg)") }
+        func error(_ msg: String) { PluginHostBridge.log(level: "error", "[\(name)] \(msg)") }
+        func debug(_ msg: String) {}
+    }
+
+    static let app = CategoryLogger(name: "LocalIntelligence")
+    static let shared = CategoryLogger(name: "LocalIntelligence")
+}
+
+enum Constants {
+    struct UserDefaultsKeys {
+        static let webArchiveDirectoryPath = "webArchiveDirectoryPath"
+    }
+}
+
+enum AppStoragePaths {
+    static func appSupportDirectory() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("OneBoard", isDirectory: true)
+    }
+
+    static var applicationSupportRoot: URL { appSupportDirectory() }
+
+    static var screenMemoryFramesDir: URL {
+        appSupportDirectory().appendingPathComponent("ScreenMemory", isDirectory: true)
+    }
+
+    static var localModelsDir: URL {
+        appSupportDirectory().appendingPathComponent("Models", isDirectory: true)
+    }
+
+    static var localIntelligenceRuntimeDir: URL {
+        appSupportDirectory().appendingPathComponent("LocalIntelligence", isDirectory: true)
+    }
+
+    static func oneBoardDatabaseURL() -> URL {
+        appSupportDirectory().appendingPathComponent("oneboard.sqlite")
+    }
+}
+
+enum OneBoardPluginID {
+    static let clipboard = "com.oneboard.plugin.clipboard"
+}
+
+@MainActor
+final class FeaturePluginRegistry: ObservableObject {
+    static let shared = FeaturePluginRegistry()
+    func isEnabled(_ pluginID: String) -> Bool {
+        PluginHostBridge.isPluginEnabled(pluginID)
+    }
+}
+
+enum PermissionManager {
+    enum SystemCapabilityKind: String {
+        case fullDiskAccess
+        case accessibility
+        case screenRecording
+    }
+
+    struct SharedProxy {
+        var hasScreenRecordingPermission: Bool { PluginHostBridge.hasScreenRecordingPermission() }
+        var hasAccessibilityPermission: Bool { PluginHostBridge.hasAccessibilityPermission() }
+        var hasFullDiskAccessPermission: Bool { PluginHostBridge.hasFullDiskAccess() }
+        @MainActor
+        func openSystemCapability(_ kind: SystemCapabilityKind) {
+            switch kind {
+            case .fullDiskAccess: PluginHostBridge.openFullDiskAccessSettings()
+            case .accessibility: PluginHostBridge.promptAccessibilityPermission()
+            case .screenRecording: PluginHostBridge.openScreenRecordingSettings()
+            }
+        }
+    }
+
+    static let shared = SharedProxy()
+}
+
+enum SecureInputMonitor {
+    struct SystemState {
+        let isLocked: Bool
+    }
+
+    static func inspectSystemState() -> SystemState {
+        SystemState(isLocked: IsSecureEventInputEnabled())
+    }
+}
+
+struct ProcessRunResult: Sendable {
+    let exitCode: Int32
+    let stdoutData: Data
+    let stderrData: Data
+    let timedOut: Bool
+    var stdout: String { String(data: stdoutData, encoding: .utf8) ?? "" }
+    var stdoutString: String { stdout }
+    var stderr: String { String(data: stderrData, encoding: .utf8) ?? "" }
+    var stderrString: String { stderr }
+    var succeeded: Bool { exitCode == 0 && !timedOut }
+}
+
+enum ProcessRunner {
+    @discardableResult
+    static func run(
+        executablePath: String,
+        arguments: [String] = [],
+        environment: [String: String]? = nil,
+        currentDirectoryURL: URL? = nil,
+        timeout: TimeInterval = 30
+    ) -> ProcessRunResult {
+        if environment == nil, currentDirectoryURL == nil {
+            let res = PluginProcessRunner.run(executablePath: executablePath, arguments: arguments, timeout: timeout)
+            return ProcessRunResult(exitCode: res.exitCode, stdoutData: res.stdoutData, stderrData: res.stderrData, timedOut: false)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = arguments
+        if let environment { process.environment = environment }
+        if let currentDirectoryURL { process.currentDirectoryURL = currentDirectoryURL }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        do {
+            try process.run()
+        } catch {
+            return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(error.localizedDescription.utf8), timedOut: false)
+        }
+
+        final class Box: @unchecked Sendable { var data = Data() }
+        let outBox = Box()
+        let errBox = Box()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if process.isRunning {
+            process.terminate()
+            Thread.sleep(forTimeInterval: 0.1)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            return ProcessRunResult(exitCode: -1, stdoutData: outBox.data, stderrData: errBox.data, timedOut: true)
+        }
+        _ = group.wait(timeout: .now() + 2.0)
+        return ProcessRunResult(exitCode: process.terminationStatus, stdoutData: outBox.data, stderrData: errBox.data, timedOut: false)
+    }
+}
+
+extension Notification.Name {
+    static let oneBoardWillActivateAuxiliaryWindow = Notification.Name("OneBoardWillActivateAuxiliaryWindow")
+}
+
+enum OneBoardModuleHooks {
+    static var onSemanticEmbeddingModelChanged: @Sendable () async -> Void = {
+        await ScreenMemorySemanticEmbedder.shared.reloadForActiveModelChange()
+    }
+
+    static var migrateLegacySemanticEmbeddingModel: @Sendable () -> Void = {
+        ScreenMemorySemanticEmbedder.migrateLegacyModelIfNeeded()
+    }
+
+    static func isScreenRecordingPermissionGranted() -> Bool {
+        PluginHostBridge.hasScreenRecordingPermission()
+    }
+
+    static func isAccessibilityPermissionGranted() -> Bool {
+        PluginHostBridge.hasAccessibilityPermission()
+    }
+
+    @MainActor
+    static func openPermissionSettings(_ kind: String) {
+        PluginHostBridge.openPermissionSettings(kind)
+    }
+
+    @MainActor
+    static func openSettings(tab: String) {
+        PluginHostBridge.openSettings(tab: tab)
+    }
+}
+
+final class DatabaseManager: @unchecked Sendable {
+    static let shared = DatabaseManager()
+    private let lock = NSLock()
+    private var cachedPool: DatabasePool?
+
+    var queue: any DatabaseWriter {
+        get throws {
+            try resolvedPool()
+        }
+    }
+
+    private func resolvedPool() throws -> DatabasePool {
+        try lock.withLock {
+            if let cachedPool { return cachedPool }
+            let url = AppStoragePaths.oneBoardDatabaseURL()
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var config = Configuration()
+            config.busyMode = .timeout(5.0)
+            let pool = try DatabasePool(path: url.path, configuration: config)
+            var migrator = DatabaseMigrator()
+            migrator.registerMigration("v15_screen_memory") { db in
+                try ScreenMemoryStore.migrate(db)
+            }
+            migrator.registerMigration("v17_screen_memory_input_index") { db in
+                try ScreenMemoryStore.migrateV17(db)
+            }
+            migrator.registerMigration("v18_screen_memory_display") { db in
+                try ScreenMemoryStore.migrateV18(db)
+            }
+            migrator.registerMigration("v19_screen_memory_semantic_vectors") { db in
+                try ScreenMemoryStore.migrateV19(db)
+            }
+            migrator.registerMigration("v20_screen_memory_multi_source") { db in
+                try ScreenMemoryStore.migrateV20(db)
+            }
+            migrator.registerMigration("v21_screen_memory_knowledge_base") { db in
+                try ScreenMemoryStore.migrateV21(db)
+            }
+            migrator.registerMigration("v22_screen_memory_file_index") { db in
+                try ScreenMemoryStore.migrateV22(db)
+            }
+            try migrator.migrate(pool)
+            cachedPool = pool
+            return pool
+        }
+    }
+}

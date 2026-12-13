@@ -373,12 +373,24 @@ struct ICloudBackupStore: CloudConfigurationStoring, @unchecked Sendable {
                 }
 
                 if ensureKeychainsSymlink {
-                    AntigravityCLIService.ensureKeychainsSymlinkIfNeeded(in: targetAccountDir, fileManager: fileManager)
+                    Self.ensureAntigravityKeychainsSymlinkIfNeeded(in: targetAccountDir, fileManager: fileManager)
                 }
             } catch {
                 AppLogger.shared.error("[ICloudBackupStore] 增量同步 Antigravity 账号凭据失败 \(directory.lastPathComponent): \(error)")
             }
         }
+    }
+
+    private static func ensureAntigravityKeychainsSymlinkIfNeeded(in homeDirectory: URL, fileManager: FileManager = .default) {
+        let realHome = fileManager.homeDirectoryForCurrentUser.standardizedFileURL
+        guard homeDirectory.standardizedFileURL != realHome else { return }
+        let libraryDir = homeDirectory.appendingPathComponent("Library", isDirectory: true)
+        let isolatedKeychains = libraryDir.appendingPathComponent("Keychains", isDirectory: true)
+        let realKeychains = realHome.appendingPathComponent("Library/Keychains", isDirectory: true)
+        guard fileManager.fileExists(atPath: realKeychains.path) else { return }
+        if (try? fileManager.attributesOfItem(atPath: isolatedKeychains.path)) != nil { return }
+        try? fileManager.createDirectory(at: libraryDir, withIntermediateDirectories: true)
+        try? fileManager.createSymbolicLink(at: isolatedKeychains, withDestinationURL: realKeychains)
     }
 
     /// 清理早期整包同步遗留在备份目录中的日志、缓存与 Keychains 符号链接，避免继续占用 iCloud 同步队列。

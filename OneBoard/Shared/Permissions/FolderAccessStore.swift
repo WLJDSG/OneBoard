@@ -68,7 +68,7 @@ enum FolderAuthorization {
             guard response == .OK, let url = panel.url else { completion(.success(false)); return }
             do {
                 if kind == .desktop && !FolderAccessStore.matchesDirectory(url, expected: kind.expectedURL) {
-                    throw TextToolError(message: "请选择" + kind.title)
+                    throw NSError(domain: "FolderAccessStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "请选择" + kind.title])
                 }
                 try FolderAccessStore().save(url, for: kind)
                 NotificationCenter.default.post(name: .folderAuthorizationChanged, object: nil)

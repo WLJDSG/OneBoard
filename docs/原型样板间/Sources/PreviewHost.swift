@@ -33,6 +33,15 @@ struct OneBoardPrototypeApp {
         if args.contains("--highlight-iterating") {
             state.highlightIteratingOnly = true
         }
+        if args.contains("--files-focus-bottom") {
+            state.filesFocusBottom = true
+        }
+        if let idx = args.firstIndex(of: "--overlay"), args.count > idx + 1 {
+            state.showcaseOverlay = args[idx + 1]
+        }
+        if let idx = args.firstIndex(of: "--toast"), args.count > idx + 1 {
+            state.pluginToastMessage = args[idx + 1]
+        }
         if let idx = args.firstIndex(of: "--surface"), args.count > idx + 1,
            let parsed = PrototypeSurface(rawValue: args[idx + 1]) {
             state.surface = parsed
@@ -47,6 +56,12 @@ struct OneBoardPrototypeApp {
             ]
             if let parsed = map[args[idx + 1]] ?? ProtoPluginSectionTab(rawValue: args[idx + 1]) {
                 state.pluginSectionTab = parsed
+            }
+        }
+        if let idx = args.firstIndex(of: "--market-source"), args.count > idx + 1 {
+            state.selectedMarketplaceSourceID = args[idx + 1]
+            if args[idx + 1] == "community" {
+                state.selectedMarketPluginID = "com.community.json-query"
             }
         }
         if let idx = args.firstIndex(of: "--kb-tab"), args.count > idx + 1 {

@@ -21,4 +21,21 @@ final class SingleInstanceLockTests: XCTestCase {
         XCTAssertNotNil(third)
         third?.release()
     }
+
+    func testAcquireRetriesUntilLockReleased() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OneBoardLockRetryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let lockURL = tempDir.appendingPathComponent("instance.lock")
+        let first = try XCTUnwrap(SingleInstanceLock.acquire(lockURL: lockURL))
+
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.2) {
+            first.release()
+        }
+
+        let retried = SingleInstanceLock.acquire(lockURL: lockURL, retryTimeout: 1.5)
+        XCTAssertNotNil(retried)
+        retried?.release()
+    }
 }

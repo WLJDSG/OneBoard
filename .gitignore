@@ -55,3 +55,6 @@ OneBoard/Modules/AIModels/ProxyRuntime/target/
 
 # 宣传片工程与素材（录屏原片、配音与成片，体积大且为二进制，仅保留本地）
 promo/
+
+# Compiled native plugin bundles (built during release_plugins.sh / local dev)
+Plugins/*/*.bundle/

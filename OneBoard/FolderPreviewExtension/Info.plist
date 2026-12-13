@@ -14,7 +14,24 @@
         <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
         <key>NSExtensionPrincipalClass</key><string>FolderPreviewViewController</string>
         <key>NSExtensionAttributes</key><dict>
-            <key>QLSupportedContentTypes</key><array><string>public.folder</string><string>public.directory</string></array>
+            <key>QLSupportedContentTypes</key><array>
+                <string>public.folder</string>
+                <string>public.directory</string>
+                <string>net.daringfireball.markdown</string>
+                <string>public.json</string>
+                <string>public.yaml</string>
+                <string>public.toml</string>
+                <string>public.xml</string>
+                <string>public.comma-separated-values-text</string>
+                <string>public.tab-separated-values-text</string>
+                <string>public.html</string>
+                <string>public.source-code</string>
+                <string>public.swift-source</string>
+                <string>public.python-script</string>
+                <string>com.netscape.javascript-source</string>
+                <string>public.shell-script</string>
+                <string>public.css</string>
+            </array>
             <key>QLSupportsSearchableItems</key><false/>
             <key>QLIsDataLessPreview</key><false/>
         </dict>

@@ -1,0 +1,34 @@
+{
+  "id": "com.oneboard.plugin.launcher",
+  "name": "全局搜索与启动台",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "Launcher.bundle",
+  "author": "OneBoard",
+  "summary": "全局命令面板（⌥Space）、全屏应用启动台、拼音模糊搜索、内联工具与四指捏合",
+  "category": "dailyTools",
+  "icon": "square.grid.3x3.fill",
+  "permissions": [
+    "accessibility"
+  ],
+  "providedCapabilities": [
+    "oneboard.capability.launcher",
+    "oneboard.capability.command-palette"
+  ],
+  "systemPermissions": [],
+  "highlights": [
+    "全局命令面板支持拼音首字母与应用模糊搜索",
+    "内置计算器、汇率/单位换算与终端命令速查",
+    "支持四指捏合呼出全屏启动台与快捷动作直达"
+  ],
+  "usageSteps": [
+    "按 ⌥Space 或开启「替代系统聚焦搜索 (⌘Space)」呼出命令面板",
+    "输入应用名、本机文件、sh 终端指令或表达式直达结果",
+    "在触控板四指/五指捏合展开全屏启动台"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

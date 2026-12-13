@@ -20,6 +20,12 @@ public enum OneBoardPluginPermission: String, Codable, CaseIterable, Hashable, S
     case shell = "shell"
     case notifications = "notifications"
     case launcherCommands = "launcher.commands"
+    case accessibility = "accessibility"
+    case pasteboard = "pasteboard"
+    case screenRecording = "screenRecording"
+    case fullDiskAccess = "fullDiskAccess"
+    case automation = "automation"
+    case localNetwork = "localNetwork"
 
     public enum RiskLevel: String, Sendable {
         case low
@@ -31,9 +37,9 @@ public enum OneBoardPluginPermission: String, Codable, CaseIterable, Hashable, S
         switch self {
         case .notifications, .launcherCommands:
             return .low
-        case .clipboardRead, .clipboardWrite, .network, .filesystemSelected:
+        case .clipboardRead, .clipboardWrite, .pasteboard, .network, .filesystemSelected, .automation, .localNetwork:
             return .medium
-        case .shell:
+        case .shell, .accessibility, .screenRecording, .fullDiskAccess:
             return .high
         }
     }
@@ -42,12 +48,38 @@ public enum OneBoardPluginPermission: String, Codable, CaseIterable, Hashable, S
         switch self {
         case .clipboardRead: return L10n.tr("读取剪贴板")
         case .clipboardWrite: return L10n.tr("写入剪贴板")
+        case .pasteboard: return L10n.tr("访问剪贴板")
         case .network: return L10n.tr("访问网络")
         case .filesystemSelected: return L10n.tr("读写已选文件")
         case .shell: return L10n.tr("执行本机命令")
         case .notifications: return L10n.tr("发送系统通知")
         case .launcherCommands: return L10n.tr("注册启动器命令")
+        case .accessibility: return L10n.tr("辅助功能")
+        case .screenRecording: return L10n.tr("屏幕录制")
+        case .fullDiskAccess: return L10n.tr("完全磁盘访问")
+        case .automation: return L10n.tr("自动化控制")
+        case .localNetwork: return L10n.tr("本地网络")
         }
+    }
+}
+
+/// 前向兼容数组解码器：跳过未知的权限、能力或分类枚举项，避免新版本字段导致整份清单或市场索引解码失败。
+struct OneBoardLossyCodableArray<Element: Decodable>: Decodable {
+    private struct AnyDecodable: Decodable {}
+
+    let elements: [Element]
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var decoded: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                decoded.append(element)
+            } else {
+                _ = try? container.decode(AnyDecodable.self)
+            }
+        }
+        self.elements = decoded
     }
 }
 
@@ -78,6 +110,10 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
     public let helperEntry: String?
     public let author: String?
     public let summary: String?
+    public let highlights: [String]?
+    public let usageSteps: [String]?
+    public let previewImages: [String]?
+    public let previewVideoURL: String?
     public let category: OneBoardPluginCategory?
     public let icon: String?
     public let permissions: [OneBoardPluginPermission]
@@ -102,6 +138,10 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         helperEntry: String? = nil,
         author: String? = nil,
         summary: String? = nil,
+        highlights: [String]? = nil,
+        usageSteps: [String]? = nil,
+        previewImages: [String]? = nil,
+        previewVideoURL: String? = nil,
         category: OneBoardPluginCategory? = .developer,
         icon: String? = nil,
         permissions: [OneBoardPluginPermission] = [],
@@ -125,6 +165,10 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.helperEntry = helperEntry
         self.author = author
         self.summary = summary
+        self.highlights = highlights
+        self.usageSteps = usageSteps
+        self.previewImages = previewImages
+        self.previewVideoURL = previewVideoURL
         self.category = category
         self.icon = icon
         self.permissions = permissions
@@ -137,6 +181,47 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.expectedTeamID = expectedTeamID
         self.sha256 = sha256
         self.signature = signature
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, version, pluginApiVersion, minHostVersion, kind, entry, helperEntry
+        case author, summary, highlights, usageSteps, previewImages, previewVideoURL, category, icon, permissions, requiredPluginIDs
+        case systemPermissions, providedCapabilities, optionalCapabilities, commands
+        case dataSubdirectories, expectedTeamID, sha256, signature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.version = try c.decode(String.self, forKey: .version)
+        self.pluginApiVersion = try c.decodeIfPresent(Int.self, forKey: .pluginApiVersion)
+        self.minHostVersion = try c.decodeIfPresent(String.self, forKey: .minHostVersion)
+        self.kind = try c.decodeIfPresent(OneBoardPluginKind.self, forKey: .kind) ?? .js
+        self.entry = try c.decode(String.self, forKey: .entry)
+        self.helperEntry = try c.decodeIfPresent(String.self, forKey: .helperEntry)
+        self.author = try c.decodeIfPresent(String.self, forKey: .author)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        self.highlights = try c.decodeIfPresent([String].self, forKey: .highlights)
+        self.usageSteps = try c.decodeIfPresent([String].self, forKey: .usageSteps)
+        self.previewImages = try c.decodeIfPresent([String].self, forKey: .previewImages)
+        self.previewVideoURL = try c.decodeIfPresent(String.self, forKey: .previewVideoURL)
+        if let rawCategory = try c.decodeIfPresent(String.self, forKey: .category) {
+            self.category = OneBoardPluginCategory(rawValue: rawCategory) ?? .developer
+        } else {
+            self.category = nil
+        }
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        self.permissions = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginPermission>.self, forKey: .permissions))?.elements ?? []
+        self.requiredPluginIDs = try c.decodeIfPresent([String].self, forKey: .requiredPluginIDs)
+        self.systemPermissions = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginSystemPermissionRequirement>.self, forKey: .systemPermissions))?.elements
+        self.providedCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .providedCapabilities))?.elements
+        self.optionalCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .optionalCapabilities))?.elements
+        self.commands = try c.decodeIfPresent([OneBoardPluginCommandManifest].self, forKey: .commands)
+        self.dataSubdirectories = try c.decodeIfPresent([String].self, forKey: .dataSubdirectories)
+        self.expectedTeamID = try c.decodeIfPresent(String.self, forKey: .expectedTeamID)
+        self.sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
+        self.signature = try c.decodeIfPresent(String.self, forKey: .signature)
     }
 }
 

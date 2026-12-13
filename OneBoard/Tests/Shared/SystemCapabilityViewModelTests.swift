@@ -19,6 +19,13 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         XCTAssertFalse(delegate.shouldRelaunchAfterTermination)
     }
 
+    func testNonUserTerminationInPermissionGuideSchedulesRelaunchForAllPermissions() {
+        let delegate = AppDelegate()
+        PermissionGuideWindowManager.shared.show(for: .reminders, revokeMode: true)
+        defer { PermissionGuideWindowManager.shared.hide() }
+        XCTAssertTrue(delegate.shouldRelaunchAfterTermination)
+    }
+
     func testRefreshReadsAllCapabilityStates() async {
         let permissions = StubPermissionProvider(accessibility: true, screenRecording: false, calendar: true, reminders: true)
         let helper = StubGatewayHelperProvider(installed: true)
@@ -122,7 +129,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         )
     }
 
-    func testEnablingGatewayHelperRequiresAuthentication() async {
+    func testEnablingGatewayHelperDoesNotRequirePreAuthorization() async {
         let helper = StubGatewayHelperProvider(installed: false)
         let authorizer = StubSensitiveOperationAuthorizer()
         let viewModel = SystemCapabilityViewModel(
@@ -136,13 +143,17 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         viewModel.setGatewayHelperEnabled(true)
         await waitUntil { helper.installed }
 
-        XCTAssertEqual(authorizer.reasons, ["确认安装 OneBoard 网关 Helper"])
+        XCTAssertTrue(authorizer.reasons.isEmpty)
         XCTAssertTrue(helper.installed)
     }
 
-    func testFailedInstallAuthenticationKeepsGatewayHelperUninstalled() async {
+    func testFailedInstallKeepsGatewayHelperUninstalled() async {
+        struct InstallError: LocalizedError {
+            var errorDescription: String? { "用户取消" }
+        }
         let helper = StubGatewayHelperProvider(installed: false)
-        let authorizer = StubSensitiveOperationAuthorizer(error: SensitiveOperationAuthorizationError.failed("用户取消"))
+        helper.installError = InstallError()
+        let authorizer = StubSensitiveOperationAuthorizer()
         let viewModel = SystemCapabilityViewModel(
             permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
             gatewayHelper: helper,
@@ -155,7 +166,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         await waitUntil { viewModel.errorMessage != nil }
 
         XCTAssertFalse(helper.installed)
-        XCTAssertEqual(viewModel.errorMessage, "身份验证未通过：用户取消")
+        XCTAssertEqual(viewModel.errorMessage, "用户取消")
     }
 
     func testDisablingGatewayHelperRequiresAuthentication() async {
@@ -321,13 +332,17 @@ private final class StubPermissionProvider: SystemPermissionProviding, @unchecke
 
 private final class StubGatewayHelperProvider: GatewayHelperStatusProviding, @unchecked Sendable {
     var installed: Bool
+    var installError: Error?
 
     init(installed: Bool) {
         self.installed = installed
     }
 
     func isHelperInstalled() -> Bool { installed }
-    func installHelper() throws { installed = true }
+    func installHelper() throws {
+        if let installError { throw installError }
+        installed = true
+    }
     func uninstallHelper() throws { installed = false }
 }
 

@@ -64,7 +64,7 @@
 - **改法**：不改脚本。日常直接 `cd OneBoard && nice -n 10 swift build -j 8 --disable-sandbox`（debug 不走 WMO，按文件增量）；需要安装包时才跑 `script/package_app.sh`。
 - **实测（2026-12-04）**：debug 无改动 0.4 s；改一个 OneBoardKit 文件 6.7~10.2 s，为 release 的 **1/10 ~ 1/15**。
 - **风险**：debug 二进制带断言、性能不同，不能替代 release 验收；涉及性能、内存、并发时序的验证仍须走 release。
-- **配套**：已写入 [docs/开发步骤](../../docs/开发步骤/README.md)"验证代码"一节。
+- **配套**：已写入 [docs/开发与发布/开发流程](../../docs/开发与发布/开发流程.md)"验证代码"一节。
 
 #### B2 临时提高并行度（不建议改默认值）
 

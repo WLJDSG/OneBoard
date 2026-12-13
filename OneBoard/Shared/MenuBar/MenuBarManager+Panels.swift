@@ -8,124 +8,27 @@ extension MenuBarManager {
 
     @MainActor
     func toggleGatewaySwitcherPanel() {
-        if let gatewayPanel, gatewayPanel.isVisible {
-            closeGatewaySwitcherPanel()
-        } else {
-            showGatewaySwitcherPanel()
-        }
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "toggle")
     }
 
     @MainActor
     func showGatewaySwitcherPanel() {
-        if let gatewayPanel, gatewayPanel.isVisible {
-            gatewayPanel.makeKeyAndOrderFront(nil)
-            return
-        }
-
-        let size = GatewaySwitcherPanelLayout.size(for: GatewayViewModel.shared.profiles.count)
-        let hostingView = NSHostingView(rootView: GatewaySwitcherPanelView())
-        hostingView.wantsLayer = true
-        hostingView.layer?.cornerRadius = 20
-        hostingView.layer?.masksToBounds = true
-
-        let panel = ClipboardPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.contentView = hostingView
-
-        FloatingWindowManager.positionAtTopRight(panel)
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        gatewayPanel = panel
-
-        gatewayAppDeactivateObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard !GatewayViewModel.shared.isSwitching else { return }
-                self?.closeGatewaySwitcherPanel()
-            }
-        }
-
-        gatewayGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            guard let self, let panel = self.gatewayPanel, panel.isVisible else { return }
-            guard !GatewayViewModel.shared.isSwitching else { return }
-            if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
-                self.closeGatewaySwitcherPanel()
-            }
-        }
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "show")
     }
 
+    @MainActor
     func closeGatewaySwitcherPanel() {
-        gatewayPanel?.close()
-        gatewayPanel = nil
-        if let monitor = gatewayGlobalMouseMonitor {
-            NSEvent.removeMonitor(monitor)
-            gatewayGlobalMouseMonitor = nil
-        }
-        if let observer = gatewayAppDeactivateObserver {
-            NotificationCenter.default.removeObserver(observer)
-            gatewayAppDeactivateObserver = nil
-        }
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "close")
     }
 
     // MARK: - 浮动剪贴板窗口
 
     @MainActor
     func showClipboardAsFloatingWindow() {
-        if TopAcrylicClipboardWindowManager.shared.isVisible {
-            closeClipboardFloatingWindow()
-            return
-        }
-        let frontmostApplication = NSWorkspace.shared.frontmostApplication
-        let isOwnApplication = frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-        clipboardLocalPasteTarget = isOwnApplication ? ClipboardLocalPasteTarget(window: NSApp.keyWindow) : nil
-        clipboardTargetApplication = isOwnApplication ? nil : frontmostApplication
-
-        TopAcrylicClipboardWindowManager.shared.show { [weak self] in
-            self?.closeClipboardFloatingWindow()
-        }
-
-        clipboardAppDeactivateObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.closeClipboardFloatingWindow()
-        }
-
-        clipboardGlobalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            guard let self, TopAcrylicClipboardWindowManager.shared.isVisible else { return }
-            let clickLocation = NSEvent.mouseLocation
-            if !TopAcrylicClipboardWindowManager.shared.panelContains(clickLocation) {
-                self.closeClipboardFloatingWindow()
-            }
-        }
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.clipboard, action: "toggleTopClipboard")
     }
 
     func closeClipboardFloatingWindow() {
-        clipboardLocalPasteTarget = nil
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                TopAcrylicClipboardWindowManager.shared.close(notify: false)
-            }
-        } else {
-            Task { @MainActor in
-                TopAcrylicClipboardWindowManager.shared.close(notify: false)
-            }
-        }
         clipboardFloatingWindow?.close()
         clipboardFloatingWindow = nil
         if let monitor = clipboardGlobalMouseMonitor {
@@ -140,8 +43,7 @@ extension MenuBarManager {
 
     @MainActor
     func localActionForClipboardPaste() -> (() -> Void)? {
-        guard let target = clipboardLocalPasteTarget else { return nil }
-        return { target.paste() }
+        nil
     }
 
     func targetApplicationForClipboardPaste() -> NSRunningApplication? {
@@ -160,7 +62,7 @@ extension MenuBarManager {
         clearPrivacyAuthorizations()
     }
 
-    @objc func clearPrivacyAuthorizations() {
+    @MainActor @objc func clearPrivacyAuthorizations() {
         let confirm = NSAlert()
         confirm.messageText = L10n.tr("清除 OneBoard 授权？")
         confirm.informativeText = L10n.tr("可以仅清除辅助功能和屏幕录制，也可以同时卸载网关免密 Helper 并关闭开机自启。普通配置和网关 Profile 不会被删除。")
@@ -181,10 +83,12 @@ extension MenuBarManager {
         }
 
         if choice == .alertSecondButtonReturn {
-            do {
-                try OneBoardGatewayHelper().uninstall()
-            } catch {
-                failures.append(L10n.format("网关 Helper 卸载失败：%@", String(describing: error.localizedDescription)))
+            if let result = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "uninstallHelper"),
+               let data = result.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ok = obj["ok"] as? Bool, !ok,
+               let message = obj["error"] as? String {
+                failures.append(L10n.format("网关 Helper 卸载失败：%@", message))
             }
             LaunchAtLogin.isEnabled = false
             UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.launchAtLogin)
@@ -193,7 +97,7 @@ extension MenuBarManager {
         PermissionManager.shared.syncStoredPermissionStates()
         Task { @MainActor in
             SystemCapabilityViewModel.shared.refresh()
-            GatewayViewModel.shared.refreshHelperStatus()
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
             NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
         }
 

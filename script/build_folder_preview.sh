@@ -28,7 +28,7 @@ if [ "$needs_rebuild" -eq 1 ]; then
     CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc -O -parse-as-library -application-extension \
         -target "$(uname -m)-apple-macosx15.0" \
         "$SOURCE_DIR"/*.swift \
-        -framework Cocoa -framework QuickLookUI -framework QuickLookThumbnailing \
+        -framework Cocoa -framework QuickLookUI -framework QuickLookThumbnailing -framework WebKit \
         -Xlinker -e -Xlinker _NSExtensionMain \
         -o "$PRODUCT"
 else

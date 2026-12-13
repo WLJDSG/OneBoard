@@ -8,21 +8,30 @@ enum MainMenuPopoverLayout {
 
 /// 菜单栏主图标点击弹出的精致浮窗菜单。
 struct MainMenuPopoverView: View {
-    @ObservedObject private var todos = TodoListViewModel.shared
-    @ObservedObject private var gateway = GatewayViewModel.shared
-    @ObservedObject private var history = ScreenshotHistoryStore.shared
-    @ObservedObject private var recording = ScreenRecordingEngine.shared
     @ObservedObject private var submenu = MenuBarSubmenuCoordinator.shared
     @ObservedObject private var secureInput = SecureInputMonitor.shared
     @ObservedObject private var plugins = FeaturePluginRegistry.shared
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
+
+    private var activeGatewayTitle: String? {
+        guard let raw = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "activeProfileTitle"),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let title = obj["title"] as? String, !title.isEmpty else { return nil }
+        return title
+    }
 
     private var modifierSymbol: String {
         (QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option).symbol
     }
 
     private var pendingTodoSubtitle: String {
-        let count = todos.calendarItems.filter { !$0.isCompleted }.count
+        guard let raw = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "summary"),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let count = obj["activeCount"] as? Int else {
+            return L10n.tr("快速查看")
+        }
         return count > 0 ? L10n.format("%@ 项待办", String(count)) : L10n.tr("快速查看")
     }
 
@@ -67,68 +76,90 @@ struct MainMenuPopoverView: View {
                 Divider().opacity(0.45).padding(.horizontal, 12)
             }
 
-            VStack(spacing: 2) {
-                if plugins.isEnabled(OneBoardPluginID.finderEnhancements) {
-                    SubmenuTriggerRow(
-                        title: L10n.tr("在桌面新建文件"),
-                        icon: "doc.badge.plus",
-                        detail: nil,
-                        isActive: submenu.activeLevel2 == .desktopNewFile
-                    ) { anchor in
-                        MenuBarManager.shared.popupDesktopNewFileMenu(from: anchor)
+            if hasVisibleActionRow {
+                VStack(spacing: 2) {
+                    if plugins.isActive(OneBoardPluginID.finderEnhancements) {
+                        SubmenuTriggerRow(
+                            title: L10n.tr("在桌面新建文件"),
+                            icon: "doc.badge.plus",
+                            detail: nil,
+                            isActive: submenu.activeLevel2 == .desktopNewFile
+                        ) { anchor in
+                            MenuBarManager.shared.popupDesktopNewFileMenu(from: anchor)
+                        }
                     }
-                }
 
-                if plugins.isEnabled(OneBoardPluginID.screenshot) || plugins.isEnabled(OneBoardPluginID.screenRecording) {
-                    PopoverActionRow(
-                        title: L10n.tr("截图历史"),
-                        icon: "clock.arrow.circlepath",
-                        detail: history.records.isEmpty ? nil : L10n.format("%@ 条", String(history.records.count)),
-                        shortcut: QuickLaunchBindings.shortcutLabel(forTool: "screenshotHistory") ?? "\(modifierSymbol)H"
-                    ) {
-                        MenuBarManager.shared.openScreenshotHistoryFromPopover()
+                    if plugins.isActive(OneBoardPluginID.screenshot) || plugins.isActive(OneBoardPluginID.screenRecording) {
+                        PopoverActionRow(
+                            title: L10n.tr("截图历史"),
+                            icon: "clock.arrow.circlepath",
+                            detail: nil,
+                            shortcut: QuickLaunchBindings.shortcutLabel(forTool: "screenshotHistory") ?? "\(modifierSymbol)H"
+                        ) {
+                            MenuBarManager.shared.openScreenshotHistoryFromPopover()
+                        }
+                        .onHover { if $0 { submenu.closeAll() } }
                     }
-                    .onHover { if $0 { submenu.closeAll() } }
-                }
 
-                if plugins.isEnabled(OneBoardPluginID.launcher), LauncherCoordinator.shared.isCommandPaletteEnabled {
-                    PopoverActionRow(
-                        title: L10n.tr("快捷搜索"),
-                        icon: "magnifyingglass",
-                        detail: nil,
-                        shortcut: UserDefaults.standard.bool(forKey: LauncherDefaultsKeys.replaceSpotlight) ? "⌘Space" : (QuickLaunchBindings.shortcutLabel(forTool: "commandPalette") ?? "\(modifierSymbol)Space")
-                    ) {
-                        MenuBarManager.shared.openCommandPaletteFromPopover()
+                    if plugins.isActive(OneBoardPluginID.launcher),
+                       (UserDefaults.standard.object(forKey: "launcher.commandPaletteEnabled") as? Bool ?? true) {
+                        PopoverActionRow(
+                            title: L10n.tr("快捷搜索"),
+                            icon: "magnifyingglass",
+                            detail: nil,
+                            shortcut: UserDefaults.standard.bool(forKey: "launcher.replaceSpotlight") ? "⌘Space" : (QuickLaunchBindings.shortcutLabel(forTool: "commandPalette") ?? "\(modifierSymbol)Space")
+                        ) {
+                            MenuBarManager.shared.openCommandPaletteFromPopover()
+                        }
+                        .onHover { if $0 { submenu.closeAll() } }
                     }
-                    .onHover { if $0 { submenu.closeAll() } }
-                }
 
-                if plugins.isEnabled(OneBoardPluginID.launcher), LauncherCoordinator.shared.isLaunchpadEnabled {
-                    PopoverActionRow(
-                        title: L10n.tr("启动台"),
-                        icon: "square.grid.3x3.fill",
-                        detail: nil,
-                        shortcut: QuickLaunchBindings.shortcutLabel(forTool: "launchpad") ?? "\(modifierSymbol)L"
-                    ) {
-                        MenuBarManager.shared.openLaunchpadFromPopover()
+                    if plugins.isActive(OneBoardPluginID.launcher),
+                       (UserDefaults.standard.object(forKey: "launcher.launchpadEnabled") as? Bool ?? true) {
+                        PopoverActionRow(
+                            title: L10n.tr("启动台"),
+                            icon: "square.grid.3x3.fill",
+                            detail: nil,
+                            shortcut: QuickLaunchBindings.shortcutLabel(forTool: "launchpad") ?? "\(modifierSymbol)L"
+                        ) {
+                            MenuBarManager.shared.openLaunchpadFromPopover()
+                        }
+                        .onHover { if $0 { submenu.closeAll() } }
                     }
-                    .onHover { if $0 { submenu.closeAll() } }
-                }
 
-                if plugins.isEnabled(OneBoardPluginID.gateway) {
-                    PopoverActionRow(
-                        title: L10n.tr("网关切换"),
-                        icon: "network",
-                        detail: gateway.activeProfile?.title,
-                        shortcut: QuickLaunchBindings.shortcutLabel(forTool: "gateway") ?? "\(modifierSymbol)G"
-                    ) {
-                        MenuBarManager.shared.openGatewayFromPopover()
+                    if plugins.isActive(OneBoardPluginID.gateway) {
+                        PopoverActionRow(
+                            title: L10n.tr("网关切换"),
+                            icon: "network",
+                            detail: activeGatewayTitle,
+                            shortcut: QuickLaunchBindings.shortcutLabel(forTool: "gateway") ?? "\(modifierSymbol)G"
+                        ) {
+                            MenuBarManager.shared.openGatewayFromPopover()
+                        }
+                        .onHover { if $0 { submenu.closeAll() } }
                     }
-                    .onHover { if $0 { submenu.closeAll() } }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+            } else if !hasVisibleQuickTile {
+                VStack(spacing: 10) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 22))
+                        .foregroundStyle(FeaturePalette.accent)
+                    Text(L10n.tr("尚未安装功能插件，请前往插件市场按需启用"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button(L10n.tr("前往插件市场")) {
+                        MenuBarManager.shared.closeMainMenuPanel()
+                        SettingsWindowManager.shared.show(selectedTab: .plugins)
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 18)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
 
             HStack(spacing: 6) {
                 PopoverFooterButton(title: L10n.tr("设置…"), icon: "gearshape", shortcut: "⌘,") {
@@ -166,17 +197,26 @@ struct MainMenuPopoverView: View {
         }
     }
 
+    private var hasVisibleActionRow: Bool {
+        plugins.isActive(OneBoardPluginID.finderEnhancements)
+            || plugins.isActive(OneBoardPluginID.screenshot)
+            || plugins.isActive(OneBoardPluginID.screenRecording)
+            || (plugins.isActive(OneBoardPluginID.launcher) && (UserDefaults.standard.object(forKey: "launcher.commandPaletteEnabled") as? Bool ?? true))
+            || (plugins.isActive(OneBoardPluginID.launcher) && (UserDefaults.standard.object(forKey: "launcher.launchpadEnabled") as? Bool ?? true))
+            || plugins.isActive(OneBoardPluginID.gateway)
+    }
+
     private var hasVisibleQuickTile: Bool {
-        plugins.isEnabled(OneBoardPluginID.clipboard)
-            || plugins.isEnabled(OneBoardPluginID.todo)
-            || plugins.isEnabled(OneBoardPluginID.textTools)
-            || plugins.isEnabled(OneBoardPluginID.networkCapture)
+        plugins.isActive(OneBoardPluginID.clipboard)
+            || plugins.isActive(OneBoardPluginID.todo)
+            || plugins.isActive(OneBoardPluginID.textTools)
+            || plugins.isActive(OneBoardPluginID.networkCapture)
     }
 
     private var quickGrid: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         return LazyVGrid(columns: columns, spacing: 8) {
-            if plugins.isEnabled(OneBoardPluginID.clipboard) {
+            if plugins.isActive(OneBoardPluginID.clipboard) {
                 PopoverQuickTile(
                     title: L10n.tr("剪贴板"),
                     subtitle: L10n.tr("历史与收藏"),
@@ -187,7 +227,7 @@ struct MainMenuPopoverView: View {
                 }
             }
 
-            if plugins.isEnabled(OneBoardPluginID.todo) {
+            if plugins.isActive(OneBoardPluginID.todo) {
                 PopoverQuickTile(
                     title: L10n.tr("待办列表"),
                     subtitle: pendingTodoSubtitle,
@@ -198,7 +238,7 @@ struct MainMenuPopoverView: View {
                 }
             }
 
-            if plugins.isEnabled(OneBoardPluginID.textTools) {
+            if plugins.isActive(OneBoardPluginID.textTools) {
                 PopoverQuickTile(
                     title: L10n.tr("工具箱"),
                     subtitle: L10n.tr("文本与加密"),
@@ -209,7 +249,7 @@ struct MainMenuPopoverView: View {
                 }
             }
 
-            if plugins.isEnabled(OneBoardPluginID.networkCapture) {
+            if plugins.isActive(OneBoardPluginID.networkCapture) {
                 PopoverQuickTile(
                     title: L10n.tr("网络抓包"),
                     subtitle: L10n.tr("工作台"),

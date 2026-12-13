@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 import KeyboardShortcuts
+import OneBoardCore
 
 
 enum QuickLaunchTargetTab: String, CaseIterable, Identifiable {
@@ -48,6 +49,7 @@ struct QuickLaunchBindingSheet: View {
 
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
     @State private var selectedTab: QuickLaunchTargetTab
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @State private var query = ""
     @State private var webDraft = QuickLaunchBinding(kind: "web")
     @State private var shortcutNames: [String] = []
@@ -98,8 +100,12 @@ struct QuickLaunchBindingSheet: View {
     }
 
     private var filteredTools: [(String, String, String)] {
-        QuickLaunchBindings.tools.filter {
-            trimmedQuery.isEmpty
+        let _ = pluginRegistry.registeredPluginIDs
+        let _ = pluginRegistry.disabledPluginIDs
+        let _ = pluginRegistry.uninstalledPluginIDs
+        return QuickLaunchBindings.tools.filter {
+            guard QuickLaunchBindings.isToolEnabled($0.0) else { return false }
+            return trimmedQuery.isEmpty
                 || Self.matchesSearchQuery($0.1, query: trimmedQuery)
                 || Self.matchesSearchQuery(Self.toolSubtitle(for: $0.0), query: trimmedQuery)
         }
@@ -373,7 +379,15 @@ struct QuickLaunchBindingSheet: View {
                     }
                 }
                 if visibleTools.isEmpty {
-                    emptySearchView
+                    if trimmedQuery.isEmpty {
+                        Text(L10n.tr("暂无可用工具，请先在「插件市场」安装对应插件"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                    } else {
+                        emptySearchView
+                    }
                 }
             }
             .padding(.vertical, 2)
@@ -464,11 +478,30 @@ struct QuickLaunchBindingSheet: View {
         .scrollIndicators(.hidden)
     }
 
+    private static let webPresets: [(name: String, url: String, icon: String, color: Color)] = [
+        ("GitHub", "https://github.com", "chevron.left.forwardslash.chevron.right", .primary),
+        ("ChatGPT", "https://chatgpt.com", "sparkles", .teal),
+        ("Notion", "https://www.notion.so", "doc.text", .orange),
+        ("Gmail", "https://mail.google.com", "envelope.fill", .red),
+        ("Linear", "https://linear.app", "checklist", .indigo),
+        ("Localhost", "http://localhost:3000", "network", .blue),
+    ]
+
+    private var quickFolderPresets: [(name: String, path: String, icon: String, color: Color)] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [
+            (L10n.tr("桌面"), home + "/Desktop", "menubar.dock.rectangle", .blue),
+            (L10n.tr("下载"), home + "/Downloads", "arrow.down.circle.fill", .teal),
+            (L10n.tr("文稿"), home + "/Documents", "doc.fill", .indigo),
+            (L10n.tr("主目录"), home, "house.fill", .orange),
+        ]
+    }
+
     private var webForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    QuickLaunchWebThumbnail(binding: webDraft, size: 42)
+                    QuickLaunchWebThumbnail(binding: webDraft, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(webDraft.displayTitle.isEmpty ? L10n.tr("打开指定网页") : webDraft.displayTitle)
                             .font(.system(size: 14, weight: .semibold))
@@ -489,20 +522,56 @@ struct QuickLaunchBindingSheet: View {
                     }
                 }
                 Divider().opacity(0.5)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr("显示名称")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    TextField(L10n.tr("例如：GitHub"), text: $webDraft.title)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr("网页地址")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    TextField("https://example.com", text: $webDraft.target)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.tr("显示名称")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        TextField(L10n.tr("例如：GitHub"), text: $webDraft.title)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.tr("网页地址")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        TextField("https://example.com", text: $webDraft.target)
+                    }
                 }
             }
-            .padding(16)
+            .padding(14)
             .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(FeaturePalette.border))
 
-            Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L10n.tr("常用站点快速填入"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(Self.webPresets, id: \.name) { preset in
+                        Button {
+                            webDraft.title = preset.name
+                            webDraft.target = preset.url
+                        } label: {
+                            HStack(spacing: 8) {
+                                QuickLaunchToolIcon(symbol: preset.icon, color: preset.color, size: 24)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(preset.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(preset.url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(FeaturePalette.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(FeaturePalette.border))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
             HStack {
                 Spacer()
                 Button(L10n.tr("绑定")) { onBind(webDraft) }
@@ -514,7 +583,7 @@ struct QuickLaunchBindingSheet: View {
     }
 
     private var filePickerSection: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 QuickLaunchOptionRowCard(
                     title: L10n.tr("选择文件…"),
@@ -531,7 +600,27 @@ struct QuickLaunchBindingSheet: View {
                     action: { chooseFile(kind: "folder") }
                 )
             }
-            Spacer()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L10n.tr("常用目录快捷绑定"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(quickFolderPresets, id: \.path) { folder in
+                        QuickLaunchOptionRowCard(
+                            title: folder.name,
+                            subtitle: folder.path,
+                            isSelected: existing?.kind == "folder" && existing?.target == folder.path,
+                            icon: { QuickLaunchToolIcon(symbol: folder.icon, color: folder.color, size: 28) },
+                            action: {
+                                onBind(QuickLaunchBinding(kind: "folder", target: folder.path, title: folder.name))
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
         }
     }
 
@@ -724,7 +813,7 @@ struct QuickLaunchKeycapButton: View {
     let compact: Bool
     let action: () -> Void
 
-    @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
+    @AppStorage("launcher.replaceSpotlight") private var replaceSpotlight = false
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

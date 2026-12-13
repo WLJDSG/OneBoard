@@ -37,6 +37,15 @@ struct QuickLaunchSettingsView: View {
     @State private var editingKey: String?
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
     @ObservedObject private var secureInput = SecureInputMonitor.shared
+    @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
+
+    private func visibleBinding(for key: String) -> QuickLaunchBinding? {
+        guard let binding = bindings[key] else { return nil }
+        if binding.kind == "tool", !QuickLaunchBindings.isToolEnabled(binding.target) {
+            return nil
+        }
+        return binding
+    }
 
     private var modifierPreset: QuickLaunchModifierPreset {
         QuickLaunchModifierPreset(rawValue: modifierPresetRaw) ?? .option
@@ -149,7 +158,7 @@ struct QuickLaunchSettingsView: View {
             if let key = editingKey {
                 QuickLaunchBindingSheet(
                     keyLabel: key,
-                    existing: bindings[key],
+                    existing: visibleBinding(for: key),
                     isHoldOverlay: isHoldOverlay,
                     onBind: { newBinding in
                         bindings = QuickLaunchBindings.assign(newBinding, to: key, in: QuickLaunchBindings.load())
@@ -168,9 +177,12 @@ struct QuickLaunchSettingsView: View {
     }
 
     private func keycapButton(for key: String, compact: Bool) -> some View {
-        QuickLaunchKeycapButton(
+        let _ = pluginRegistry.registeredPluginIDs
+        let _ = pluginRegistry.disabledPluginIDs
+        let _ = pluginRegistry.uninstalledPluginIDs
+        return QuickLaunchKeycapButton(
             key: key,
-            binding: bindings[key],
+            binding: visibleBinding(for: key),
             compact: compact,
             action: { editingKey = key }
         )

@@ -1,3 +1,4 @@
+import AppKit
 import OneBoardCore
 import SwiftUI
 
@@ -270,12 +271,40 @@ public struct SettingsFieldStyle: LabeledContentStyle {
 /// 设置页和工具箱共用品牌区，避免分别维护两种窗口语言。
 public struct WorkspaceSidebarBrand: View {
     public init() {}
+
+    private static var appIconImage: NSImage? {
+        if let appIcon = NSApp?.applicationIconImage,
+           Bundle.main.bundleURL.pathExtension == "app" {
+            return appIcon
+        }
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: icnsURL) {
+            return img
+        }
+        let cwdIcon = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("OneBoard/Resources/AppIcon.icns")
+        if FileManager.default.fileExists(atPath: cwdIcon.path),
+           let img = NSImage(contentsOf: cwdIcon) {
+            return img
+        }
+        return nil
+    }
+
     public var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 21)).foregroundStyle(SettingsPalette.onAccent)
-                .frame(width: 42, height: 42)
-                .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
+            if let icon = Self.appIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 42, height: 42)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 21)).foregroundStyle(SettingsPalette.onAccent)
+                    .frame(width: 42, height: 42)
+                    .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("OneBoard").font(.system(size: 18, weight: .bold))
             }

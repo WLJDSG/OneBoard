@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -13,9 +14,11 @@ public final class InstalledPluginStore: ObservableObject {
     @Published public private(set) var thirdPartyCatalogItems: [OneBoardMarketplaceItem] = []
     @Published public private(set) var isSafeMode = false
     @Published public private(set) var isRefreshingMarketplace = false
+    @Published public private(set) var hasAttemptedOfficialRefresh = false
     @Published public private(set) var lastMarketplaceError: String?
 
     public var hostBridge = OneBoardPluginHostBridge()
+    public var nativeHostContext: OneBoardPluginHostContext?
     public var officialPublicKeyBase64: String?
     public let pluginsRootURL: URL
 
@@ -24,7 +27,22 @@ public final class InstalledPluginStore: ObservableObject {
     private let devLinksStorageKey: String
     private let marketplaceURLStorageKey = "oneboard.plugins.marketplace_url"
     private let marketplaceSourcesStorageKey = "oneboard.plugins.marketplace_sources"
+    private let defaultStarterSeededKey = "oneboard.plugins.default_starter_seeded_v1"
+    private var isSeedingDefaultStarterPlugins = false
     @Published public private(set) var downloadingPluginIDs: Set<String> = []
+    @Published public private(set) var starterSeedingActive = false
+    @Published public private(set) var starterSeedingTotal = 0
+    @Published public private(set) var starterSeedingCompleted = 0
+    @Published public private(set) var starterSeedingError: String? = nil
+
+    /// 首次安装默认预装的基础效率外部插件（不含始终内置的访达增强）。
+    public static let defaultStarterPluginIDs: [String] = [
+        OneBoardPluginID.screenshot,
+        OneBoardPluginID.clipboard,
+        OneBoardPluginID.fileStaging,
+        OneBoardPluginID.launcher,
+        OneBoardPluginID.appUninstaller,
+    ]
 
     private var runtimes: [String: JSPluginRuntime] = [:]
     private var helperRuntimes: [String: HostManagedHelperRuntime] = [:]
@@ -32,9 +50,32 @@ public final class InstalledPluginStore: ObservableObject {
     private var revokedPluginIDs: Set<String>
     private var cachedThirdPartyItemsBySource: [String: [OneBoardMarketplaceItem]] = [:]
 
+    public static let officialMarketplaceRepo = "WLJDSG/OneBoard-Plugins"
+
+    public static var defaultOfficialMarketplaceURLString: String {
+        if let configured = Bundle.main.infoDictionary?["OneBoardPluginMarketplaceURL"] as? String,
+           !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return configured.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "github.com"
+        components.path = "/\(officialMarketplaceRepo)/releases/latest/download/catalog.json"
+        return components.string ?? ""
+    }
+
     public var marketplaceIndexURLString: String {
-        get { userDefaults.string(forKey: marketplaceURLStorageKey) ?? "" }
-        set { userDefaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: marketplaceURLStorageKey) }
+        get {
+            let saved = userDefaults.string(forKey: marketplaceURLStorageKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return saved.isEmpty ? Self.defaultOfficialMarketplaceURLString : saved
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            userDefaults.set(trimmed, forKey: marketplaceURLStorageKey)
+            if let idx = marketplaceSources.firstIndex(where: { $0.isOfficial }) {
+                marketplaceSources[idx].urlString = trimmed.isEmpty ? Self.defaultOfficialMarketplaceURLString : trimmed
+            }
+        }
     }
 
     public init(
@@ -58,17 +99,19 @@ public final class InstalledPluginStore: ObservableObject {
         let cacheURL = self.pluginsRootURL.appendingPathComponent("marketplace-cache.json")
         let catalog: OneBoardMarketplaceCatalog
         if let cachedData = try? Data(contentsOf: cacheURL),
-           let cached = try? JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: cachedData),
-           !cached.plugins.isEmpty {
+           let cached = try? JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: cachedData) {
             catalog = cached
         } else {
             catalog = Self.defaultMarketplaceCatalog()
         }
         self.marketplaceCatalog = catalog
         self.revokedPluginIDs = Set(catalog.revoked)
+        let savedOfficialURL = userDefaults.string(forKey: marketplaceURLStorageKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let officialURLString = savedOfficialURL.isEmpty ? Self.defaultOfficialMarketplaceURLString : savedOfficialURL
         self.marketplaceSources = Self.loadMarketplaceSources(
             from: userDefaults,
             key: marketplaceSourcesStorageKey,
+            officialURLString: officialURLString,
             officialCount: catalog.plugins.count
         )
         self.loadCachedThirdPartySources()
@@ -93,7 +136,7 @@ public final class InstalledPluginStore: ObservableObject {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: dirURL.path, isDirectory: &isDir), isDir.boolValue else { continue }
                 guard dirURL.lastPathComponent != "sources" else { continue }
-                _ = try? loadPlugin(from: dirURL, isDeveloperLink: false)
+                _ = try? loadPlugin(from: dirURL, isDeveloperLink: false, notifyChange: false)
             }
         }
 
@@ -101,7 +144,107 @@ public final class InstalledPluginStore: ObservableObject {
         for path in devPaths {
             let dirURL = URL(fileURLWithPath: path, isDirectory: true)
             guard FileManager.default.fileExists(atPath: dirURL.path) else { continue }
-            _ = try? loadPlugin(from: dirURL, isDeveloperLink: true)
+            _ = try? loadPlugin(from: dirURL, isDeveloperLink: true, notifyChange: false)
+        }
+    }
+
+    /// 首次启动按需从官方市场自动下载安装基础效率插件（用户卸载后不会重复强制安装）。
+    public func seedDefaultStarterPluginsIfNeeded(forceRetry: Bool = false) {
+        guard !isSafeMode, !isSeedingDefaultStarterPlugins else { return }
+        if !forceRetry {
+            guard !userDefaults.bool(forKey: defaultStarterSeededKey) else { return }
+        }
+        let missing = Self.defaultStarterPluginIDs.filter { pluginID in
+            !registry.uninstalledPluginIDs.contains(pluginID)
+                && !installedPlugins.contains(where: { $0.id == pluginID })
+        }
+        if missing.isEmpty {
+            userDefaults.set(true, forKey: defaultStarterSeededKey)
+            starterSeedingActive = false
+            starterSeedingError = nil
+            return
+        }
+
+        isSeedingDefaultStarterPlugins = true
+        starterSeedingActive = true
+        starterSeedingTotal = missing.count
+        starterSeedingCompleted = 0
+        starterSeedingError = nil
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isSeedingDefaultStarterPlugins = false
+                self.starterSeedingActive = false
+            }
+            await self.refreshOfficialMarketplace()
+            var installedAll = true
+            var lastError: String?
+            for pluginID in missing {
+                guard !self.registry.uninstalledPluginIDs.contains(pluginID),
+                      !self.installedPlugins.contains(where: { $0.id == pluginID }) else {
+                    self.starterSeedingCompleted += 1
+                    continue
+                }
+                guard let item = self.marketplaceCatalog.plugins.first(where: { $0.id == pluginID }) else {
+                    installedAll = false
+                    lastError = lastError ?? self.lastMarketplaceError ?? "未在官方市场找到基础插件"
+                    continue
+                }
+                do {
+                    _ = try await self.installMarketplaceItemAsync(item)
+                    self.starterSeedingCompleted += 1
+                } catch {
+                    installedAll = false
+                    lastError = lastError ?? error.localizedDescription
+                }
+            }
+            if installedAll {
+                self.userDefaults.set(true, forKey: self.defaultStarterSeededKey)
+                self.starterSeedingError = nil
+            } else {
+                self.starterSeedingError = lastError ?? "部分基础插件安装失败"
+            }
+        }
+    }
+
+    public func dismissStarterSeedingError() {
+        starterSeedingError = nil
+    }
+
+    /// 轻量引导：仅加载指定插件 ID（用于独立截图子进程等低内存运行时按需挂载原生插件）。
+    public func bootstrapOnly(pluginIDs: Set<String>) {
+        guard !pluginIDs.isEmpty else { return }
+        try? FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
+
+        func loadIfTargeted(from dirURL: URL, isDeveloperLink: Bool) {
+            let manifestURL = dirURL.appendingPathComponent("manifest.json")
+            guard let data = try? Data(contentsOf: manifestURL),
+                  let manifest = try? JSONDecoder().decode(OneBoardPluginManifest.self, from: data),
+                  pluginIDs.contains(manifest.id) else {
+                return
+            }
+            _ = try? loadPlugin(from: dirURL, isDeveloperLink: isDeveloperLink, notifyChange: false)
+        }
+
+        if let contents = try? FileManager.default.contentsOfDirectory(
+            at: pluginsRootURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for dirURL in contents {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: dirURL.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                guard dirURL.lastPathComponent != "sources" else { continue }
+                loadIfTargeted(from: dirURL, isDeveloperLink: false)
+            }
+        }
+
+        let devPaths = userDefaults.stringArray(forKey: devLinksStorageKey) ?? []
+        for path in devPaths {
+            let dirURL = URL(fileURLWithPath: path, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: dirURL.path) else { continue }
+            loadIfTargeted(from: dirURL, isDeveloperLink: true)
         }
     }
 
@@ -132,17 +275,34 @@ public final class InstalledPluginStore: ObservableObject {
 
     public func refreshMarketplace(from url: URL) async {
         isRefreshingMarketplace = true
+        hasAttemptedOfficialRefresh = true
         lastMarketplaceError = nil
         defer { isRefreshingMarketplace = false }
         do {
             let data = try await fetchData(from: url)
             let catalog = try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: data)
             applyMarketplaceCatalog(catalog, saveCache: true)
-            appendLog(OneBoardPluginLogEntry(pluginID: "marketplace", level: "info", message: "Refreshed catalog (\(catalog.plugins.count) plugins)"))
+            rebuildThirdPartyCatalogItems()
+            appendLog(OneBoardPluginLogEntry(pluginID: "marketplace", level: "info", message: "Refreshed official catalog (\(catalog.plugins.count) plugins)"))
         } catch {
+            if let idx = marketplaceSources.firstIndex(where: { $0.isOfficial }) {
+                marketplaceSources[idx].lastError = error.localizedDescription
+            }
             lastMarketplaceError = error.localizedDescription
             appendLog(OneBoardPluginLogEntry(pluginID: "marketplace", level: "error", message: "Refresh failed: \(error.localizedDescription)"))
         }
+    }
+
+    public func refreshOfficialMarketplace() async {
+        guard let url = URL(string: marketplaceIndexURLString) else {
+            let err = OneBoardPluginValidationError.emptyField("marketplace_url").localizedDescription
+            if let idx = marketplaceSources.firstIndex(where: { $0.isOfficial }) {
+                marketplaceSources[idx].lastError = err
+            }
+            lastMarketplaceError = err
+            return
+        }
+        await refreshMarketplace(from: url)
     }
 
     /// 添加自定义三方插件市场源并立即拉取索引。
@@ -193,7 +353,11 @@ public final class InstalledPluginStore: ObservableObject {
     public func refreshMarketplaceSource(id: String) async {
         guard let idx = marketplaceSources.firstIndex(where: { $0.id == id }) else { return }
         let source = marketplaceSources[idx]
-        guard !source.isOfficial, let url = URL(string: source.urlString) else { return }
+        if source.isOfficial {
+            await refreshOfficialMarketplace()
+            return
+        }
+        guard let url = URL(string: source.urlString) else { return }
         isRefreshingMarketplace = true
         defer { isRefreshingMarketplace = false }
         do {
@@ -204,18 +368,29 @@ public final class InstalledPluginStore: ObservableObject {
                     id: item.id,
                     name: item.name,
                     version: item.version,
+                    pluginApiVersion: item.pluginApiVersion,
                     author: item.author,
                     summary: item.summary,
                     category: item.category,
+                    categoryName: item.categoryName,
                     kind: item.kind,
                     icon: item.icon,
                     sizeLabel: item.sizeLabel,
                     verified: false,
                     permissions: item.permissions,
+                    requiredPluginIDs: item.requiredPluginIDs,
+                    systemPermissions: item.systemPermissions,
+                    providedCapabilities: item.providedCapabilities,
+                    optionalCapabilities: item.optionalCapabilities,
                     bundledScript: item.bundledScript,
                     downloadURL: item.downloadURL,
+                    arm64DownloadURL: item.arm64DownloadURL,
+                    x86_64DownloadURL: item.x86_64DownloadURL,
                     sha256: item.sha256,
+                    arm64Sha256: item.arm64Sha256,
+                    x86_64Sha256: item.x86_64Sha256,
                     signature: item.signature,
+                    expectedTeamID: item.expectedTeamID,
                     sourceID: source.id,
                     sourceName: source.name
                 )
@@ -241,9 +416,25 @@ public final class InstalledPluginStore: ObservableObject {
     }
 
     public func refreshAllMarketplaceSources() async {
-        for source in marketplaceSources where !source.isOfficial && source.isEnabled {
+        for source in marketplaceSources where source.isEnabled {
             await refreshMarketplaceSource(id: source.id)
         }
+    }
+
+    /// 首次进入插件市场或本地索引为空时自动拉取启用的市场源，避免重复请求。
+    public func refreshOfficialMarketplaceIfNeeded() async {
+        guard !isRefreshingMarketplace else { return }
+        guard !hasAttemptedOfficialRefresh || marketplaceCatalog.plugins.isEmpty else { return }
+        hasAttemptedOfficialRefresh = true
+        await refreshAllMarketplaceSources()
+    }
+
+    /// 按市场源 ID 返回对应的插件列表，供界面按源独立展示与动态提取分类。
+    public func items(forSourceID sourceID: String) -> [OneBoardMarketplaceItem] {
+        if sourceID == OneBoardMarketplaceSource.officialID {
+            return marketplaceCatalog.plugins
+        }
+        return cachedThirdPartyItemsBySource[sourceID] ?? []
     }
 
     /// 解析单个三方插件的远端 manifest.json 或 .js 脚本地址，返回待确认安装的市场条目。
@@ -303,12 +494,19 @@ public final class InstalledPluginStore: ObservableObject {
         )
     }
 
-    /// 统一拉取索引/插件资源：网络地址走 URLSession，本地 file:// 索引直接读盘（便于离线镜像与调试）。
+    /// 统一拉取索引/插件资源：网络地址走 URLSession 并校验 HTTP 状态码，本地 file:// 索引直接读盘。
     private func fetchData(from url: URL) async throws -> Data {
         if url.isFileURL {
             return try Data(contentsOf: url)
         }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await URLSession.shared.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw NSError(
+                domain: "OneBoardMarketplace",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
+            )
+        }
         return data
     }
 
@@ -359,12 +557,13 @@ public final class InstalledPluginStore: ObservableObject {
     private static func loadMarketplaceSources(
         from defaults: UserDefaults,
         key: String,
+        officialURLString: String,
         officialCount: Int
     ) -> [OneBoardMarketplaceSource] {
         let official = OneBoardMarketplaceSource(
             id: OneBoardMarketplaceSource.officialID,
             name: "OneBoard 官方市场",
-            urlString: "builtin://official",
+            urlString: officialURLString,
             isOfficial: true,
             isEnabled: true,
             pluginCount: officialCount
@@ -385,7 +584,10 @@ public final class InstalledPluginStore: ObservableObject {
             let data = try await fetchData(from: url)
             let lowerPath = url.path.lowercased()
             if lowerPath.hasSuffix(".zip") || lowerPath.hasSuffix(".obplugin") || item.kind == .nativeBundle || item.kind == .helper {
-                return try installPluginArchive(data: data, item: item)
+                try verifyArchivePackage(data: data, item: item)
+                let (stagingRoot, packageRoot) = try await Self.extractArchiveOffMainActor(data: data)
+                defer { try? FileManager.default.removeItem(at: stagingRoot) }
+                return try finalizeExtractedArchive(packageRoot: packageRoot, item: item)
             }
             let script = String(data: data, encoding: .utf8) ?? ""
             let resolved = OneBoardMarketplaceItem(
@@ -418,9 +620,7 @@ public final class InstalledPluginStore: ObservableObject {
         return try installMarketplaceItem(item)
     }
 
-    /// 校验并解压 `.obplugin.zip` / `.zip` 官方或三方插件归档包到插件目录并加载。
-    @discardableResult
-    public func installPluginArchive(data: Data, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+    private func verifyArchivePackage(data: Data, item: OneBoardMarketplaceItem) throws {
         let requiredPublicKey: String?
         if let configuredKey = officialPublicKeyBase64, !configuredKey.isEmpty {
             requiredPublicKey = (item.signature != nil || item.verified) ? configuredKey : nil
@@ -435,29 +635,44 @@ public final class InstalledPluginStore: ObservableObject {
             publicKeyBase64: requiredPublicKey,
             revokedPluginIDs: revokedPluginIDs
         )
+    }
 
+    private nonisolated static func extractArchiveOffMainActor(data: Data) async throws -> (stagingRoot: URL, packageRoot: URL) {
+        try await Task.detached(priority: .userInitiated) {
+            try Self.extractArchiveSync(data: data)
+        }.value
+    }
+
+    private nonisolated static func extractArchiveSync(data: Data) throws -> (stagingRoot: URL, packageRoot: URL) {
         let fm = FileManager.default
         let stagingRoot = fm.temporaryDirectory.appendingPathComponent("oneboard-plugin-stage-\(UUID().uuidString)", isDirectory: true)
         let archiveFile = stagingRoot.appendingPathComponent("package.zip")
         let extractDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
-        defer { try? fm.removeItem(at: stagingRoot) }
+        do {
+            try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+            try data.write(to: archiveFile, options: .atomic)
 
-        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        try data.write(to: archiveFile, options: .atomic)
-
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-xk", archiveFile.path, extractDir.path]
-        let errPipe = Pipe()
-        ditto.standardError = errPipe
-        try ditto.run()
-        ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0 else {
-            let errMsg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "ditto exit \(ditto.terminationStatus)"
-            throw OneBoardPluginValidationError.archiveExtractionFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+            let ditto = Process()
+            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            ditto.arguments = ["-xk", archiveFile.path, extractDir.path]
+            let errPipe = Pipe()
+            ditto.standardError = errPipe
+            try ditto.run()
+            ditto.waitUntilExit()
+            guard ditto.terminationStatus == 0 else {
+                let errMsg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "ditto exit \(ditto.terminationStatus)"
+                throw OneBoardPluginValidationError.archiveExtractionFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            let packageRoot = try locateManifestDirectoryStatic(in: extractDir)
+            return (stagingRoot, packageRoot)
+        } catch {
+            try? fm.removeItem(at: stagingRoot)
+            throw error
         }
+    }
 
-        let packageRoot = try locateManifestDirectory(in: extractDir)
+    private func finalizeExtractedArchive(packageRoot: URL, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+        let fm = FileManager.default
         let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: packageRoot)
         if revokedPluginIDs.contains(manifest.id) {
             throw OneBoardPluginValidationError.revokedPlugin(manifest.id)
@@ -482,7 +697,16 @@ public final class InstalledPluginStore: ObservableObject {
         return record
     }
 
-    private func locateManifestDirectory(in extractDir: URL) throws -> URL {
+    /// 校验并解压 `.obplugin.zip` / `.zip` 官方或三方插件归档包到插件目录并加载。
+    @discardableResult
+    public func installPluginArchive(data: Data, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+        try verifyArchivePackage(data: data, item: item)
+        let (stagingRoot, packageRoot) = try Self.extractArchiveSync(data: data)
+        defer { try? FileManager.default.removeItem(at: stagingRoot) }
+        return try finalizeExtractedArchive(packageRoot: packageRoot, item: item)
+    }
+
+    private nonisolated static func locateManifestDirectoryStatic(in extractDir: URL) throws -> URL {
         let fm = FileManager.default
         if fm.fileExists(atPath: extractDir.appendingPathComponent("manifest.json").path) {
             return extractDir
@@ -718,7 +942,7 @@ public final class InstalledPluginStore: ObservableObject {
         logs.removeAll()
     }
 
-    private func loadPlugin(from directoryURL: URL, isDeveloperLink: Bool) throws -> InstalledPluginRecord {
+    private func loadPlugin(from directoryURL: URL, isDeveloperLink: Bool, notifyChange: Bool = true) throws -> InstalledPluginRecord {
         let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: directoryURL)
         if revokedPluginIDs.contains(manifest.id) {
             registry.disable(manifest.id)
@@ -795,6 +1019,10 @@ public final class InstalledPluginStore: ObservableObject {
         )
         installedPlugins.removeAll { $0.id == manifest.id }
         installedPlugins.append(record)
+        if notifyChange {
+            registry.syncEnabledPluginIDsToAppGroup()
+            NotificationCenter.default.post(name: .oneBoardPluginsDidChange, object: manifest.id)
+        }
         return record
     }
 
@@ -843,12 +1071,48 @@ public final class InstalledPluginStore: ObservableObject {
         }
     }
 
+    public func makeSettingsViewController(forPluginID pluginID: String, slot: String) -> NSViewController? {
+        nativeRuntimes[pluginID]?.makeSettingsViewController(forSlot: slot)
+    }
+
+    @discardableResult
+    public func performAction(forPluginID pluginID: String, action: String, payloadJSON: String? = nil) -> String? {
+        nativeRuntimes[pluginID]?.performAction(action, payloadJSON: payloadJSON)
+    }
+
+    @MainActor
+    public func broadcastEvent(topic: String, payloadJSON: String? = nil) {
+        for runtime in nativeRuntimes.values where runtime.isActive {
+            runtime.receiveEvent(topic: topic, payloadJSON: payloadJSON)
+        }
+    }
+
+    @MainActor
+    public func completeAIAsync(
+        forPluginID pluginID: String,
+        selection: String,
+        prompt: String,
+        attachmentsJSON: String? = nil,
+        bypassProxy: Bool = false,
+        completion: @escaping @Sendable (String?, String?) -> Void
+    ) -> Bool {
+        guard let runtime = nativeRuntimes[pluginID] else { return false }
+        return runtime.completeAIAsync(
+            selection: selection,
+            prompt: prompt,
+            attachmentsJSON: attachmentsJSON,
+            bypassProxy: bypassProxy,
+            completion: completion
+        )
+    }
+
     @discardableResult
     private func startNativeBundleIfNeeded(manifest: OneBoardPluginManifest, bundleURL: URL) -> String? {
         guard manifest.kind == .nativeBundle else { return nil }
         let runtime = nativeRuntimes[manifest.id] ?? NativeBundlePluginRuntime(
             manifest: manifest,
             bundleURL: bundleURL,
+            hostContext: nativeHostContext,
             onLog: { [weak self] entry in
                 self?.appendLog(entry)
             }
@@ -880,83 +1144,6 @@ public final class InstalledPluginStore: ObservableObject {
     }
 
     private static func defaultMarketplaceCatalog() -> OneBoardMarketplaceCatalog {
-        OneBoardMarketplaceCatalog(
-            schemaVersion: 1,
-            revoked: [],
-            plugins: [
-                OneBoardMarketplaceItem(
-                    id: "com.oneboard.market.case-converter",
-                    name: "命名风格互转",
-                    version: "1.0.0",
-                    author: "OneBoard Official",
-                    summary: "在 camelCase、snake_case 与 kebab-case 之间快速转换文本。",
-                    category: .developer,
-                    kind: .js,
-                    icon: "textformat.abc",
-                    sizeLabel: "4 KB",
-                    verified: true,
-                    permissions: [.launcherCommands, .clipboardRead, .clipboardWrite],
-                    bundledScript: """
-                    oneboard.registerCommand("to_snake", "转为 snake_case", function(input) {
-                        const src = input || oneboard.clipboard.read() || "helloWorld";
-                        const out = src.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[-\\s]+/g, "_").toLowerCase();
-                        oneboard.log("info", "Converted to snake_case: " + out);
-                        return out;
-                    });
-                    """
-                ),
-                OneBoardMarketplaceItem(
-                    id: "com.oneboard.market.timestamp-helper",
-                    name: "时间戳速算",
-                    version: "1.0.0",
-                    author: "OneBoard Official",
-                    summary: "返回当前秒/毫秒 Unix 时间戳或将输入时间戳格式化为 ISO 时间。",
-                    category: .developer,
-                    kind: .js,
-                    icon: "clock.badge.checkmark",
-                    sizeLabel: "3 KB",
-                    verified: true,
-                    permissions: [.launcherCommands],
-                    bundledScript: """
-                    oneboard.registerCommand("now", "当前时间戳", function(input) {
-                        const trimmed = (input || "").trim();
-                        if (/^\\d{10,13}$/.test(trimmed)) {
-                            const ms = trimmed.length === 10 ? Number(trimmed) * 1000 : Number(trimmed);
-                            const iso = new Date(ms).toISOString();
-                            oneboard.log("info", "Parsed timestamp: " + iso);
-                            return iso;
-                        }
-                        const sec = Math.floor(Date.now() / 1000);
-                        oneboard.log("info", "Current unix seconds: " + sec);
-                        return String(sec);
-                    });
-                    """
-                ),
-                OneBoardMarketplaceItem(
-                    id: "com.oneboard.market.text-redact",
-                    name: "快捷文本脱敏",
-                    version: "1.0.0",
-                    author: "OneBoard Official",
-                    summary: "一键遮蔽文本中的手机号、邮箱和常见 API Key 前缀。",
-                    category: .dailyTools,
-                    kind: .js,
-                    icon: "eye.slash.fill",
-                    sizeLabel: "4 KB",
-                    verified: true,
-                    permissions: [.launcherCommands, .clipboardRead, .clipboardWrite],
-                    bundledScript: """
-                    oneboard.registerCommand("redact", "脱敏敏感文本", function(input) {
-                        const src = input || oneboard.clipboard.read() || "";
-                        const out = src
-                            .replace(/\\b1[3-9]\\d{9}\\b/g, "1**********")
-                            .replace(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/g, "***@***")
-                            .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-********");
-                        oneboard.log("info", "Redacted text length=" + out.length);
-                        return out;
-                    });
-                    """
-                ),
-            ]
-        )
+        OneBoardMarketplaceCatalog(schemaVersion: 2, revoked: [], plugins: [])
     }
 }

@@ -12,5 +12,6 @@
 | [ClipboardAndShelfPage.swift](ClipboardAndShelfPage.swift) | 1:1 还原顶部剪贴板（含图片 OCR 联动）、刘海暂存区与独立文件处理窗口 |
 | [ScheduleWidgetRecordingPage.swift](ScheduleWidgetRecordingPage.swift) | 1:1 还原日程待办、Mac 状态（含 AirPods 三端电量）、待办小组件、录屏胶片裁剪与网络抓包工作台 |
 | [AppUninstallerPage.swift](AppUninstallerPage.swift) | 迭代中：废纸篓卸载残留检测弹窗（残留文件 + TCC 权限一键清理）与设置页配置 |
+| [QuickLookPreviewPage.swift](QuickLookPreviewPage.swift) | 1:1 还原 QuickLook 格式化文档离线渲染（预览/源码切换）与文件夹占用大小双视窗预览 |
 
 [返回源码目录](../README.md)

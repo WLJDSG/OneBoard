@@ -1,0 +1,30 @@
+{
+  "id": "com.oneboard.plugin.system-status",
+  "name": "Mac 状态",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "SystemStatus.bundle",
+  "author": "OneBoard",
+  "summary": "菜单栏实时网速、CPU/内存、端口急救箱与多设备电量监控",
+  "category": "systemEnhancement",
+  "icon": "cpu.fill",
+  "permissions": [
+    "notifications"
+  ],
+  "systemPermissions": [],
+  "highlights": [
+    "菜单栏超紧凑实时监控上下行网速、CPU 与内存占用",
+    "内置占用端口一键查杀急救箱与高耗能进程定位",
+    "局域网同步 iPhone / iPad / AirPods 三端电量"
+  ],
+  "usageSteps": [
+    "启用后菜单栏实时显示网速或硬件占用指标",
+    "点击菜单栏图标查看 CPU、内存、磁盘与高耗能进程",
+    "展开「端口急救箱」或查看 AirPods 三端电量明细"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

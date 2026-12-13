@@ -1,6 +1,7 @@
 import AppKit
 import LaunchAtLogin
 import OneBoardCore
+import WidgetKit
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -47,74 +48,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         plugins.startEnabledPlugins()
 
         HotkeyManager.registerAll()
-        if plugins.isEnabled(OneBoardPluginID.launcher) {
-            LauncherCoordinator.shared.startIfNeeded()
-        }
-        if plugins.isEnabled(OneBoardPluginID.clipboard) {
+        if plugins.isActive(OneBoardPluginID.clipboard) {
             setupPasteboardObserver()
         }
         // 菜单栏应用在后台会被 App Nap 节流，持有活动令牌保证设备电量与小组件定时任务不被推迟。
-        if plugins.isEnabled(OneBoardPluginID.systemStatus) {
+        if plugins.isActive(OneBoardPluginID.systemStatus) {
             updateBackgroundActivityAssertion(enabled: true)
         }
         setupWidgetRefreshObservers()
         setupDefaultSettings()
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                if plugins.isEnabled(OneBoardPluginID.aiModels) {
-                    AIModelSwitcherViewModel.shared.reload()
-                }
-                if plugins.isEnabled(OneBoardPluginID.aiAccounts) {
-                    CodexAccountViewModel.shared.refreshState()
-                    GeminiAccountViewModel.shared.refreshState()
-                }
-                MenuBarManager.shared.updateCalendarStatusItemVisibility()
-                MenuBarManager.shared.updateMacStatusItemVisibility()
+                InstalledPluginStore.shared.broadcastEvent(topic: "config.synced")
                 QuickLaunchBindings.register(forceScreenshotSync: true)
-                LauncherCoordinator.shared.reloadFromSync()
-                if plugins.isEnabled(OneBoardPluginID.todo) {
-                    TodoReminderService.shared.cancelDisabledTodoReminders()
-                    await TodoListViewModel.shared.rescheduleActiveReminders()
-                }
             }
         }
         notificationCapabilityObserver = NotificationCenter.default.addObserver(forName: .systemCapabilityStatusDidChange, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                if plugins.isEnabled(OneBoardPluginID.todo) {
-                    TodoReminderService.shared.cancelDisabledTodoReminders()
-                    await TodoListViewModel.shared.rescheduleActiveReminders()
-                }
+                InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
             }
         }
         Task { @MainActor in CloudSyncViewModel.shared.startIfEnabled() }
 
         // Cmd+Q 修复：设置隐藏主菜单
         setupHiddenMainMenu()
-
-        Task { @MainActor in
-            if plugins.isEnabled(OneBoardPluginID.screenshot) || plugins.isEnabled(OneBoardPluginID.screenRecording) {
-                ScreenshotHistoryStore.shared.prewarmThumbnails()
-            }
-        }
-
-        Task {
-            let clipboardEnabled = await MainActor.run { FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.clipboard) }
-            let todoEnabled = await MainActor.run { FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) }
-            if clipboardEnabled {
-                await ClipboardRepository().applyRetentionPolicy()
-            }
-            if todoEnabled {
-                await TodoRepository().applyRetentionPolicy()
-
-                // 检查过期待办
-                let overdue = try? await TodoRepository().fetchOverdue()
-                if let overdue, !overdue.isEmpty {
-                    await MainActor.run {
-                        TodoReminderService.shared.notifyOverdue(items: overdue)
-                    }
-                }
-            }
-        }
 
         // 文件与偏好服务检查不占用主线程；仅验证修复成功后刷新当前用户控制中心。
         Task { @MainActor in
@@ -128,10 +85,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startReinstallWatchdog()
         AppUpdateCoordinator.shared.startBackgroundScheduler()
 
+        Task { @MainActor in
+            InstalledPluginStore.shared.seedDefaultStarterPluginsIfNeeded()
+        }
+        terminateStaleWidgetExtensions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+
         AppLogger.app.notice("[AppDelegate] OneBoard 启动完成")
     }
 
     // MARK: - 小组件后台刷新
+
+    /// 覆盖更新应用后，旧版 WidgetKit 扩展进程可能仍驻留内存并指向已失效的磁盘 inode，
+    /// 导致桌面小组件持续空白；在启动时清理早于磁盘二进制修改时间的旧扩展进程。
+    private func terminateStaleWidgetExtensions() {
+        let widgetBin = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/PlugIns/OneBoardWidgets.appex/Contents/MacOS/OneBoardWidgets")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: widgetBin.path),
+              let binaryMtime = attrs[.modificationDate] as? Date else { return }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.oneboard.mac.widgets") {
+            if let launchDate = app.launchDate, launchDate < binaryMtime {
+                _ = app.terminate()
+            }
+        }
+    }
 
     /// 睡眠唤醒和应用激活时补一次小组件重载。WidgetKit 的前台重载通常不计入后台预算，
     /// 可立即反映休眠期间积压的最后一次快照变化。
@@ -142,9 +121,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                await DeviceBatteryMonitor.shared.refreshNow()
-                WidgetSnapshotPublisher.shared.publishQuotas()
-                WidgetSnapshotPublisher.shared.publishSchedule(from: TodoListViewModel.shared.calendarItems, immediate: false)
+                InstalledPluginStore.shared.broadcastEvent(topic: "system.didWake")
                 WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
             }
         }
@@ -226,26 +203,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let plugins = FeaturePluginRegistry.shared
         for url in urls {
             if let request = FinderTerminalRequest(commandURL: url) {
-                guard plugins.isEnabled(OneBoardPluginID.finderEnhancements) else { continue }
+                guard plugins.isActive(OneBoardPluginID.finderEnhancements) else { continue }
                 FinderTerminalOpener.open(directoryURL: request.directoryURL, terminal: request.terminal)
                 continue
             }
             if let request = FinderOCRRequest(commandURL: url) {
                 let requiredPlugin = request.mode == .translate ? OneBoardPluginID.translation : OneBoardPluginID.ocr
-                guard plugins.isEnabled(requiredPlugin) else { continue }
-                ScreenshotViewModel.shared.openImageFileFromFinder(
-                    request.fileURL,
-                    translate: request.mode == .translate
-                )
+                guard plugins.isActive(requiredPlugin) else { continue }
+                if let data = try? JSONSerialization.data(withJSONObject: [
+                    "path": request.fileURL.path,
+                    "translate": request.mode == .translate
+                ] as [String: Any]),
+                   let json = String(data: data, encoding: .utf8) {
+                    _ = InstalledPluginStore.shared.performAction(
+                        forPluginID: OneBoardPluginID.screenshot,
+                        action: "openImageFile",
+                        payloadJSON: json
+                    )
+                }
                 continue
             }
             if let request = FinderKnowledgeBaseRequest(commandURL: url) {
-                guard plugins.isEnabled(OneBoardPluginID.localIntelligence) else { continue }
-                ScreenMemoryFileIndexer.addFromFinder(urls: request.urls, autoIndex: request.autoIndex)
+                guard plugins.isActive(OneBoardPluginID.localIntelligence) else { continue }
+                let payload: [String: Any] = [
+                    "paths": request.urls.map(\.path),
+                    "autoIndex": request.autoIndex,
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: payload),
+                   let json = String(data: data, encoding: .utf8) {
+                    _ = InstalledPluginStore.shared.performAction(
+                        forPluginID: OneBoardPluginID.localIntelligence,
+                        action: "addFileIndexFromFinder",
+                        payloadJSON: json
+                    )
+                }
                 AppLogger.app.info("[AppDelegate] 已将 \(request.urls.count) 个项目加入本地知识库")
                 continue
             }
-            guard plugins.isEnabled(OneBoardPluginID.finderEnhancements),
+            guard plugins.isActive(OneBoardPluginID.finderEnhancements),
                   let request = FinderFileCreationRequest(commandURL: url) else { continue }
             do {
                 let fileURL = try FinderFileCreator.create(kind: request.kind, in: request.directoryURL)
@@ -263,19 +258,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        AntigravityGeminiProxyServer.shared.stop()
         stopInputAndMenuBarHooks()
-        CodexTextBridge.cancel()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }
         if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
         if let workspaceWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceWakeObserver) }
         updateBackgroundActivityAssertion(enabled: false)
-        AppTrashSentinel.shared.stop()
-        PasteboardMonitor.shared.stop()
-        ScreenMemoryCaptureScheduler.shared.stop()
-        IdleIntelligenceScheduler.shared.stop()
-        StepGuideRecorder.shared.stopRecording()
         InstalledPluginStore.shared.shutdownAllHelpers()
         AppUpdateCoordinator.shared.stopBackgroundScheduler()
         AppLogger.app.notice("[AppDelegate] OneBoard 已退出")
@@ -304,19 +292,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stopInputAndMenuBarHooks() {
-        LauncherCoordinator.shared.stop()
-        MouseScrollService.shared.stop()
         BasicInteractionHost.shared.stopAll()
-        DragDetector.shared.stop()
     }
 
     func prepareForUserTermination() {
         userRequestedTermination = true
         PermissionGuideWindowManager.shared.hide()
+        PermissionManager.shared.clearSystemSettingsPermissionFlow()
     }
 
     var shouldRelaunchAfterTermination: Bool {
-        !userRequestedTermination && PermissionGuideWindowManager.shared.shouldRelaunchIfTerminated
+        !userRequestedTermination && (
+            PermissionGuideWindowManager.shared.shouldRelaunchIfTerminated
+                || PermissionManager.shared.isRecentlyInSystemSettingsPermissionFlow
+        )
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -325,7 +314,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         stopInputAndMenuBarHooks()
 
         let relaunch = shouldRelaunchAfterTermination
-        if CaptureWindowManager.shared.model == nil && !AIProxyCoordinator.shared.isRunning {
+        let captureActive: Bool = {
+            guard let raw = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "isActive"),
+                  let data = raw.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let active = obj["active"] as? Bool else { return false }
+            return active
+        }()
+        if !captureActive {
+            SingleInstanceLock.releaseProcessLock()
             if relaunch { scheduleRelaunch() }
             return .terminateNow
         }
@@ -333,6 +330,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = TerminationReplyCoordinator {
             RunLoop.main.perform(inModes: [.common]) {
                 MainActor.assumeIsolated {
+                    SingleInstanceLock.releaseProcessLock()
                     if relaunch { self.scheduleRelaunch() }
                     sender.reply(toApplicationShouldTerminate: true)
                 }
@@ -345,8 +343,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 代理的请求排空和尾部计数不能阻塞主线程；完成后交还系统退出流程。
         Task { @MainActor in
-            await CaptureWindowManager.shared.shutdown()
-            await Task.detached(priority: .userInitiated) { AIProxyCoordinator.shared.stop() }.value
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "shutdown")
             coordinator.finishOnce()
         }
         return .terminateLater
@@ -416,12 +413,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         try? task.run()
     }
 
-    private func setupPasteboardObserver() {
-        NotificationCenter.default.addObserver(
-            forName: PasteboardMonitor.didDetectNewContent,
-            object: nil, queue: .main
-        ) { _ in AppLogger.app.debug("[AppDelegate] 剪贴板内容已更新") }
-    }
+    private func setupPasteboardObserver() {}
 
     private func setupDefaultSettings() {
         let defaults = UserDefaults.standard
@@ -441,7 +433,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if defaults.object(forKey: keys.todoRetentionDays) == nil { defaults.set(-1, forKey: keys.todoRetentionDays) }
         if defaults.object(forKey: keys.todoAutoRetractDelay) == nil { defaults.set(1.0, forKey: keys.todoAutoRetractDelay) }
         if defaults.object(forKey: keys.todoShowNotifications) == nil { defaults.set(true, forKey: keys.todoShowNotifications) }
-        if defaults.object(forKey: keys.calendarWeekStart) == nil { defaults.set(CalendarWeekStart.monday.rawValue, forKey: keys.calendarWeekStart) }
+        if defaults.object(forKey: keys.calendarWeekStart) == nil { defaults.set("monday", forKey: keys.calendarWeekStart) }
         if defaults.object(forKey: keys.calendarShowInMenuBar) == nil { defaults.set(true, forKey: keys.calendarShowInMenuBar) }
     }
 }

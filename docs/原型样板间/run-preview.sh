@@ -36,6 +36,7 @@ PROTO_FILES=(
   "$page_dir/Sources/Pages/ClipboardAndShelfPage.swift"
   "$page_dir/Sources/Pages/ScheduleWidgetRecordingPage.swift"
   "$page_dir/Sources/Pages/AppUninstallerPage.swift"
+  "$page_dir/Sources/Pages/QuickLookPreviewPage.swift"
   "$page_dir/Sources/PreviewHost.swift"
 )
 

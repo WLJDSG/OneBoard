@@ -14,15 +14,21 @@ enum FPText {
     static func tr(_ text: String) -> String {
         let lang = Locale.preferredLanguages.first ?? "zh"
         if lang.hasPrefix("en") {
-            return ["返回": "Back", "显示隐藏文件": "Show hidden files", "刷新": "Refresh", "列表": "List", "图标": "Icons", "显示方式": "View", "名称": "Name", "大小": "Size", "修改时间": "Modified", "文件夹内容": "Folder contents", "读取中…": "Loading…", "此文件夹为空": "This folder is empty", "%d 个项目": "%d items", "文件夹": "Folder", "无法读取此文件夹": "Cannot read this folder", "没有访问权限": "Permission denied", "文件已不存在或磁盘已断开": "The item or volume is no longer available", "此项目无法预览": "Preview unavailable", "尚未下载": "Not downloaded", "链接": "Link"][text] ?? text
+            return ["返回": "Back", "显示隐藏文件": "Show hidden files", "刷新": "Refresh", "列表": "List", "图标": "Icons", "显示方式": "View", "名称": "Name", "大小": "Size", "修改时间": "Modified", "文件夹内容": "Folder contents", "读取中…": "Loading…", "此文件夹为空": "This folder is empty", "%d 个项目": "%d items", "文件夹": "Folder", "无法读取此文件夹": "Cannot read this folder", "没有访问权限": "Permission denied", "文件已不存在或磁盘已断开": "The item or volume is no longer available", "此项目无法预览": "Preview unavailable", "尚未下载": "Not downloaded", "链接": "Link", "预览": "Preview", "源码": "Source", "计算中…": "Calculating…", "继续计算": "Continue", "总计 %@": "Total %@", "行": "lines", "列": "cols", "空表格": "Empty table", "文件较大，已截取前 512 KB 预览": "Large file truncated to first 512 KB"][text] ?? text
         }
         if lang.hasPrefix("zh-Hant") || lang.contains("TW") || lang.contains("HK") {
-            return ["返回": "返回", "显示隐藏文件": "顯示隱藏檔案", "刷新": "重新整理", "列表": "列表", "图标": "圖示", "显示方式": "顯示方式", "名称": "名稱", "大小": "大小", "修改时间": "修改時間", "文件夹内容": "資料夾內容", "读取中…": "讀取中…", "此文件夹为空": "此資料夾為空", "%d 个项目": "%d 個項目", "文件夹": "資料夾", "无法读取此文件夹": "無法讀取此資料夾", "没有访问权限": "沒有存取權限", "文件已不存在或磁盘已断开": "檔案已不存在或磁碟已中斷連線", "此项目无法预览": "此項目無法預覽", "尚未下载": "尚未下載", "链接": "連結"][text] ?? text
+            return ["返回": "返回", "显示隐藏文件": "顯示隱藏檔案", "刷新": "重新整理", "列表": "列表", "图标": "圖示", "显示方式": "顯示方式", "名称": "名稱", "大小": "大小", "修改时间": "修改時間", "文件夹内容": "資料夾內容", "读取中…": "讀取中…", "此文件夹为空": "此資料夾為空", "%d 个项目": "%d 個項目", "文件夹": "資料夾", "无法读取此文件夹": "無法讀取此資料夾", "没有访问权限": "沒有存取權限", "文件已不存在或磁盘已断开": "檔案已不存在或磁碟已中斷連線", "此项目无法預覽": "此項目無法預覽", "尚未下载": "尚未下載", "链接": "連結", "预览": "預覽", "源码": "原始碼", "计算中…": "計算中…", "继续计算": "繼續計算", "总计 %@": "總計 %@", "行": "行", "列": "欄", "空表格": "空表格", "文件较大，已截取前 512 KB 预览": "檔案較大，已截取前 512 KB 預覽"][text] ?? text
         }
         return text
     }
-    static func size(_ entry: FolderEntry) -> String {
-        guard !entry.isDirectory, let size = entry.size else { return "—" }
+    static func size(_ entry: FolderEntry, directorySize: FolderSizeResult? = nil) -> String {
+        if entry.isDirectory {
+            guard entry.canEnter, let directorySize else { return "—" }
+            if directorySize.isComputing { return "…" }
+            let formatted = ByteCountFormatter.string(fromByteCount: max(0, directorySize.bytes), countStyle: .file)
+            return directorySize.isPartial ? "> \(formatted)" : formatted
+        }
+        guard let size = entry.size else { return "—" }
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
     static func error(_ error: Error) -> String {
@@ -70,6 +76,7 @@ enum FolderScrollPosition {
 final class FilePreviewController {
     let view = NSView()
     private let preview = QLPreviewView(frame: .zero, style: .normal)!
+    private let formattedPreview = FormattedDocumentPreviewView()
     private let summary = NSTextField(labelWithString: "")
     private let symbol = NSImageView()
     private var selected: URL?
@@ -81,9 +88,10 @@ final class FilePreviewController {
         summary.lineBreakMode = .byTruncatingMiddle
         symbol.image = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
         symbol.contentTintColor = .tertiaryLabelColor
-        for child in [preview, summary, symbol] { view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false }
+        for child in [preview, formattedPreview, summary, symbol] { view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
             preview.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), preview.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8), preview.topAnchor.constraint(equalTo: view.topAnchor, constant: 8), preview.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
+            formattedPreview.leadingAnchor.constraint(equalTo: view.leadingAnchor), formattedPreview.trailingAnchor.constraint(equalTo: view.trailingAnchor), formattedPreview.topAnchor.constraint(equalTo: view.topAnchor), formattedPreview.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             symbol.centerXAnchor.constraint(equalTo: view.centerXAnchor), symbol.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30), symbol.widthAnchor.constraint(equalToConstant: 42), symbol.heightAnchor.constraint(equalToConstant: 42),
             summary.topAnchor.constraint(equalTo: symbol.bottomAnchor, constant: 14), summary.centerXAnchor.constraint(equalTo: view.centerXAnchor), summary.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32)
         ])
@@ -92,19 +100,42 @@ final class FilePreviewController {
     func refresh() {
         if preview.previewItem != nil { preview.refreshPreviewItem() }
     }
-    func show(_ entry: FolderEntry?) {
-        if selected == entry?.url, entry != nil { return }
+    func show(_ entry: FolderEntry?, directorySize: FolderSizeResult? = nil) {
+        if selected == entry?.url, entry != nil, entry?.isDirectory != true { return }
         selected = entry?.url
         preview.previewItem = nil
-        preview.isHidden = entry?.canPreview != true
-        summary.isHidden = !preview.isHidden
-        symbol.isHidden = !preview.isHidden
-        guard let entry else { summary.stringValue = ""; return }
+        guard let entry else {
+            preview.isHidden = true
+            formattedPreview.isHidden = true
+            formattedPreview.clear()
+            summary.isHidden = false
+            symbol.isHidden = false
+            summary.stringValue = ""
+            return
+        }
         if entry.canPreview {
-            preview.previewItem = entry.url as NSURL
+            if let kind = FormattedDocumentKind.detect(url: entry.url) {
+                preview.isHidden = true
+                formattedPreview.isHidden = false
+                summary.isHidden = true
+                symbol.isHidden = true
+                formattedPreview.load(url: entry.url, kind: kind)
+            } else {
+                formattedPreview.isHidden = true
+                formattedPreview.clear()
+                preview.isHidden = false
+                summary.isHidden = true
+                symbol.isHidden = true
+                preview.previewItem = entry.url as NSURL
+            }
         } else {
+            preview.isHidden = true
+            formattedPreview.isHidden = true
+            formattedPreview.clear()
+            summary.isHidden = false
+            symbol.isHidden = false
             symbol.image = FolderThumbnailProvider.icon(entry)
-            summary.stringValue = [entry.name, FPText.tr(entry.isLink ? "链接" : entry.isDirectory ? "文件夹" : "此项目无法预览"), FPText.size(entry)].joined(separator: "\n")
+            summary.stringValue = [entry.name, FPText.tr(entry.isLink ? "链接" : entry.isDirectory ? "文件夹" : "此项目无法预览"), FPText.size(entry, directorySize: directorySize)].joined(separator: "\n")
         }
     }
 }

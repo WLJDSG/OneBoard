@@ -12,6 +12,10 @@ private final class FolderPreviewSurface: NSView {
     override func keyDown(with event: NSEvent) {
         if onNavigationKey?(event) != true { super.keyDown(with: event) }
     }
+    override func selectAll(_ sender: Any?) {
+        // 拦截 ⌘A，避免未处理时回传给 QLUIServiceBaseViewController 触发无限递归栈溢出。
+        nextResponder?.tryToPerform(#selector(FolderPreviewViewController.handleFolderSelectAll), with: sender)
+    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -35,6 +39,10 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     private let mode = NSSegmentedControl()
     private let hiddenButton = NSButton()
     private let status = NSTextField(labelWithString: "")
+    private let continueSizeButton = NSButton()
+    private let folderContainer = NSView()
+    private let singleDocumentPreview = FormattedDocumentPreviewView()
+    private var singleDocumentScopedURL: URL?
     private let emptyLabel = NSTextField(labelWithString: "")
     private let filePreview = FilePreviewController()
     private let thumbnails = FolderThumbnailProvider()
@@ -146,18 +154,40 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         browser.widthAnchor.constraint(greaterThanOrEqualToConstant: 330).isActive = true
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
-        for child in [toolbar, split, status] {
-            container.addSubview(child)
+        continueSizeButton.title = FPText.tr("继续计算")
+        continueSizeButton.bezelStyle = .inline
+        continueSizeButton.font = .systemFont(ofSize: 11, weight: .medium)
+        continueSizeButton.target = self
+        continueSizeButton.action = #selector(continueSizeCalculation)
+        continueSizeButton.isHidden = true
+
+        for child in [toolbar, split, status, continueSizeButton] {
+            folderContainer.addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12), toolbar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12), toolbar.topAnchor.constraint(equalTo: container.topAnchor, constant: 10), toolbar.heightAnchor.constraint(equalToConstant: 30),
-            split.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 10), split.leadingAnchor.constraint(equalTo: container.leadingAnchor), split.trailingAnchor.constraint(equalTo: container.trailingAnchor), split.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -8),
-            status.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14), status.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14), status.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8), status.heightAnchor.constraint(equalToConstant: 16)
+            toolbar.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor, constant: 12), toolbar.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor, constant: -12), toolbar.topAnchor.constraint(equalTo: folderContainer.topAnchor, constant: 10), toolbar.heightAnchor.constraint(equalToConstant: 30),
+            split.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 10), split.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor), split.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor), split.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -8),
+            status.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor, constant: 14), status.trailingAnchor.constraint(lessThanOrEqualTo: continueSizeButton.leadingAnchor, constant: -8), status.bottomAnchor.constraint(equalTo: folderContainer.bottomAnchor, constant: -8), status.heightAnchor.constraint(equalToConstant: 16),
+            continueSizeButton.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor, constant: -14), continueSizeButton.centerYAnchor.constraint(equalTo: status.centerYAnchor)
         ])
+
+        singleDocumentPreview.isHidden = true
+        for sub in [folderContainer, singleDocumentPreview] {
+            container.addSubview(sub)
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                sub.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                sub.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                sub.topAnchor.constraint(equalTo: container.topAnchor),
+                sub.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        }
+
         view = container
         preferredContentSize = NSSize(width: 900, height: 560)
         session.onChange = { [weak self] in self?.render() }
+        session.onSizeUpdate = { [weak self] in self?.renderSizeUpdates() }
         installLocalEvents()
     }
 
@@ -165,7 +195,24 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         _ = view
         thumbnails.cancelAll()
         filePreview.show(nil)
-        session.prepare(url)
+        singleDocumentScopedURL?.stopAccessingSecurityScopedResource()
+        singleDocumentScopedURL = nil
+
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        let isFolder = (values?.isDirectory == true) && (values?.isPackage != true)
+        if isFolder {
+            singleDocumentPreview.isHidden = true
+            singleDocumentPreview.clear()
+            folderContainer.isHidden = false
+            session.prepare(url)
+        } else {
+            session.close()
+            folderContainer.isHidden = true
+            singleDocumentPreview.isHidden = false
+            singleDocumentScopedURL = url.startAccessingSecurityScopedResource() ? url : nil
+            let kind = FormattedDocumentKind.detect(url: url) ?? .code
+            singleDocumentPreview.load(url: url, kind: kind)
+        }
     }
 
     override func viewDidAppear() {
@@ -183,6 +230,9 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         if let localEvents { NSEvent.removeMonitor(localEvents); self.localEvents = nil }
         thumbnails.cancelAll()
         filePreview.show(nil)
+        singleDocumentPreview.clear()
+        singleDocumentScopedURL?.stopAccessingSecurityScopedResource()
+        singleDocumentScopedURL = nil
         session.close()
     }
 
@@ -266,6 +316,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     @objc private func goBack() { remember(); session.back() }
     @objc private func jump(_ sender: NSButton) { remember(); session.back(to: sender.tag) }
     @objc private func reload() { remember(); thumbnails.cancelAll(); filePreview.refresh(); session.reload() }
+    @objc private func continueSizeCalculation() { session.continueSizeCalculation() }
     @objc private func enterSelected() {
         remember()
         if session.enterCurrentSelection() { thumbnails.cancelAll() }
@@ -315,7 +366,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         if session.loading { emptyLabel.stringValue = FPText.tr("读取中…") }
         else if let error = session.error { emptyLabel.stringValue = FPText.error(error) }
         else { emptyLabel.stringValue = FPText.tr("此文件夹为空") }
-        status.stringValue = session.loading || session.error != nil ? "" : String(format: FPText.tr("%d 个项目"), items.count)
+        updateStatusLabel()
         if session.preferences.mode == .list { table.reloadData() }
         else { collection.reloadData() }
         if let url = session.current?.selected, let index = items.firstIndex(where: { $0.url == url }) {
@@ -329,8 +380,66 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
             column.title = FPText.tr(title) + (key == session.preferences.sort.rawValue ? (session.preferences.ascending ? " ↑" : " ↓") : "")
         }
         FolderScrollPosition.restore(session.current?.scrollY ?? 0, in: activeScroll)
-        filePreview.show(selectedEntry)
+        let selected = selectedEntry
+        filePreview.show(selected, directorySize: selected.flatMap { session.directorySizes[$0.url] })
         if !session.loading { view.window?.makeFirstResponder(view) }
+    }
+
+    @objc func handleFolderSelectAll() {
+        selectAll(nil)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        if !singleDocumentPreview.isHidden {
+            func findTextView(in root: NSView) -> NSTextView? {
+                if let tv = root as? NSTextView { return tv }
+                for child in root.subviews {
+                    if let tv = findTextView(in: child) { return tv }
+                }
+                return nil
+            }
+            if let tv = findTextView(in: singleDocumentPreview) {
+                tv.selectAll(nil)
+            }
+            return
+        }
+        if session.preferences.mode == .list {
+            table.selectAll(nil)
+        } else {
+            collection.selectAll(nil)
+        }
+    }
+
+    private func renderSizeUpdates() {
+        updateStatusLabel()
+        if session.preferences.mode == .list {
+            table.reloadData()
+            if let url = session.current?.selected, let index = session.entries.firstIndex(where: { $0.url == url }) {
+                table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            }
+        }
+        if let selected = selectedEntry, selected.isDirectory {
+            filePreview.show(selected, directorySize: session.directorySizes[selected.url])
+        }
+    }
+
+    private func updateStatusLabel() {
+        guard !session.loading, session.error == nil else {
+            status.stringValue = ""
+            continueSizeButton.isHidden = true
+            return
+        }
+        let itemsText = String(format: FPText.tr("%d 个项目"), session.entries.count)
+        let total = session.currentTotalSize
+        if total.isComputing {
+            status.stringValue = "\(itemsText) · \(FPText.tr("计算中…"))"
+            continueSizeButton.isHidden = true
+        } else {
+            let formatted = ByteCountFormatter.string(fromByteCount: max(0, total.bytes), countStyle: .file)
+            let sizeText = total.isPartial ? "> \(formatted)" : formatted
+            status.stringValue = "\(itemsText) · \(String(format: FPText.tr("总计 %@"), sizeText))"
+            continueSizeButton.isHidden = !total.isPartial
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { session.entries.count }
@@ -366,7 +475,9 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         let label = cell.textField!
         label.font = .systemFont(ofSize: 11)
         label.textColor = .secondaryLabelColor
-        label.stringValue = id.rawValue == "size" ? FPText.size(entry) : entry.modified.map { FPText.date.string(from: $0) } ?? "—"
+        label.stringValue = id.rawValue == "size"
+            ? FPText.size(entry, directorySize: session.directorySizes[entry.url])
+            : entry.modified.map { FPText.date.string(from: $0) } ?? "—"
         return cell
     }
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -376,7 +487,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     private func selectionChanged(_ entry: FolderEntry?) {
         view.window?.makeFirstResponder(view)
         session.remember(selected: entry?.url, scrollY: FolderScrollPosition.capture(in: activeScroll))
-        filePreview.show(entry)
+        filePreview.show(entry, directorySize: entry.flatMap { session.directorySizes[$0.url] })
     }
     func tableView(_ tableView: NSTableView, didClick column: NSTableColumn) {
         guard let sort = FolderSort(rawValue: column.identifier.rawValue) else { return }

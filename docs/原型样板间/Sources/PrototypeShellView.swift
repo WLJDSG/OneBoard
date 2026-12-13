@@ -77,6 +77,8 @@ struct PrototypeShellView: View {
                     NetworkCaptureMockDiffPrototypeView(state: state)
                 case .appUninstaller:
                     AppUninstallerPrototypeView(state: state)
+                case .quickLook:
+                    QuickLookShowcasePrototypeView(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

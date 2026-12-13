@@ -1,0 +1,34 @@
+{
+  "id": "com.oneboard.plugin.mouse-scrolling",
+  "name": "鼠标滚动",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "MouseScrolling.bundle",
+  "author": "OneBoard",
+  "summary": "外接鼠标平滑滚动、方向反转与手感曲线",
+  "category": "systemEnhancement",
+  "icon": "computermouse.fill",
+  "permissions": [],
+  "systemPermissions": [
+    {
+      "kind": "accessibility",
+      "isRequired": true,
+      "reason": "平滑接管外接鼠标滚轮事件"
+    }
+  ],
+  "highlights": [
+    "外接鼠标滚轮 120Hz 丝滑惯性插值，告别一格一顿",
+    "独立反转外接鼠标滚轮方向，不影响触控板自然滚动",
+    "提供柔和、标准与跟手三套手感阻尼曲线"
+  ],
+  "usageSteps": [
+    "在「启动与交互」开启「启用鼠标滚动调整」并授予辅助功能权限",
+    "按需打开「平滑滚动」或「反转滚轮方向」",
+    "选择预设手感或在高级参数中微调步长与阻尼"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

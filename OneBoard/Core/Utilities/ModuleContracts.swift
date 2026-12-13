@@ -7,6 +7,7 @@ public struct AIImagePayload: Identifiable, Equatable, Sendable {
     public let name: String
     public let data: Data
     public let mimeType: String
+    public var dataURL: String { "data:\(mimeType);base64,\(data.base64EncodedString())" }
 
     public init(id: UUID, name: String, data: Data, mimeType: String) {
         self.id = id
@@ -15,6 +16,8 @@ public struct AIImagePayload: Identifiable, Equatable, Sendable {
         self.mimeType = mimeType
     }
 }
+
+public typealias AIImageAttachment = AIImagePayload
 
 /// 跨模块轻量能力钩子：由宿主 `OneBoardKit` 在启动时注入具体实现，
 /// 使独立业务 Target（如 `OneBoardTextTools`、`OneBoardNetworkCapture`、`OneBoardLocalIntelligence`）无需反向依赖 `AIModels` 或 `ScreenMemory`。

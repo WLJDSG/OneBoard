@@ -47,7 +47,49 @@ extension PermissionManager: SystemPermissionProviding {
     }
 }
 
-extension GatewayService: GatewayHelperStatusProviding {}
+struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
+    func isHelperInstalled() -> Bool {
+        let fm = FileManager.default
+        return fm.isExecutableFile(atPath: "/usr/local/bin/oneboard-gateway-helper")
+            && fm.fileExists(atPath: "/etc/sudoers.d/oneboard-gateway")
+    }
+
+    func installHelper() throws {
+        var errorMessage: String?
+        let sem = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            if let raw = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "installHelper"),
+               let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ok = obj["ok"] as? Bool, !ok {
+                errorMessage = obj["error"] as? String ?? "安装网关 Helper 失败"
+            }
+            sem.signal()
+        }
+        sem.wait()
+        if let errorMessage {
+            throw NSError(domain: "com.oneboard.gateway", code: 1, userInfo: [NSLocalizedDescriptionKey: errorMessage])
+        }
+    }
+
+    func uninstallHelper() throws {
+        var errorMessage: String?
+        let sem = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            if let raw = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "uninstallHelper"),
+               let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ok = obj["ok"] as? Bool, !ok {
+                errorMessage = obj["error"] as? String ?? "卸载网关 Helper 失败"
+            }
+            sem.signal()
+        }
+        sem.wait()
+        if let errorMessage {
+            throw NSError(domain: "com.oneboard.gateway", code: 2, userInfo: [NSLocalizedDescriptionKey: errorMessage])
+        }
+    }
+}
 
 final class DefaultLaunchAtLoginProvider: LaunchAtLoginProviding {
     var isEnabled: Bool {
@@ -88,7 +130,7 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     init(
         permissions: SystemPermissionProviding = PermissionManager.shared,
-        gatewayHelper: GatewayHelperStatusProviding = GatewayService(),
+        gatewayHelper: GatewayHelperStatusProviding = PluginGatewayHelperStatusProvider(),
         launchAtLogin: LaunchAtLoginProviding = DefaultLaunchAtLoginProvider(),
         authorizer: SensitiveOperationAuthorizing = SensitiveOperationAuthorizer(),
         confirmsDisablePermission: @escaping @MainActor (OneBoardPermissionKind) -> Bool = SystemCapabilityViewModel.confirmDisablePermission
@@ -126,7 +168,28 @@ final class SystemCapabilityViewModel: ObservableObject {
             }.value
             let (installed, appMgmt, folderPreview, automation) = await (installedTask, appManagementTask, folderPreviewTask, automationTask)
             let granted = await permissions.hasNotificationPermission()
+            let tccScreenRecording: Bool? = await Task.detached(priority: .utility) {
+                PermissionManager.shared.checkScreenRecordingFromTCCIfReadable()
+            }.value
+            let tccCalendar: Bool? = await Task.detached(priority: .utility) {
+                PermissionManager.shared.checkCalendarFromTCCIfReadable()
+            }.value
+            let tccReminders: Bool? = await Task.detached(priority: .utility) {
+                PermissionManager.shared.checkRemindersFromTCCIfReadable()
+            }.value
             await MainActor.run {
+                if tccScreenRecording == true {
+                    PermissionManager.shared.markScreenRecordingGrantedInSession()
+                    self.screenRecordingGranted = true
+                }
+                if tccCalendar == true {
+                    PermissionManager.shared.markCalendarGrantedInSession()
+                    self.calendarGranted = true
+                }
+                if tccReminders == true {
+                    PermissionManager.shared.markRemindersGrantedInSession()
+                    self.remindersGranted = true
+                }
                 self.gatewayHelperInstalled = installed
                 self.appManagementGranted = appMgmt
                 self.folderPreviewEnabled = folderPreview
@@ -134,6 +197,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                 self.browserAutomationHasDenied = automation.hasDenied
                 self.notificationGranted = granted
                 UserDefaults.standard.set(granted, forKey: Constants.UserDefaultsKeys.notificationPermissionEnabled)
+                PermissionManager.shared.syncStoredPermissionStates()
             }
         }
     }
@@ -150,7 +214,7 @@ final class SystemCapabilityViewModel: ObservableObject {
         if enabled {
             activePermissionOperation = .notifications
             Task { @MainActor in
-                let granted = await TodoReminderService.shared.requestPermission()
+                let granted = await permissions.hasNotificationPermission()
                 if granted {
                     SettingsWindowManager.shared.bringToFront()
                 } else {
@@ -169,20 +233,17 @@ final class SystemCapabilityViewModel: ObservableObject {
         if enabled {
             activePermissionOperation = .calendar
             permissionRequestingKind = .calendar
-            let wasNotDetermined = PermissionManager.shared.isCalendarAuthorizationNotDetermined
             Task { @MainActor in
                 let granted = await PermissionManager.shared.requestCalendarAccess()
                 if granted {
+                    calendarGranted = true
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
-                    AppleCalendarSyncService.shared.reloadCurrentMonth()
+                    InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
+                    NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
                     SettingsWindowManager.shared.bringToFront()
                 } else {
                     UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
-                    if wasNotDetermined {
-                        SettingsWindowManager.shared.bringToFront()
-                    } else {
-                        permissions.showPermissionGuide(for: .calendar)
-                    }
+                    permissions.showPermissionGuide(for: .calendar)
                 }
                 refresh()
                 schedulePermissionRefresh()
@@ -197,20 +258,17 @@ final class SystemCapabilityViewModel: ObservableObject {
         if enabled {
             activePermissionOperation = .reminders
             permissionRequestingKind = .reminders
-            let wasNotDetermined = PermissionManager.shared.isRemindersAuthorizationNotDetermined
             Task { @MainActor in
                 let granted = await PermissionManager.shared.requestRemindersAccess()
                 if granted {
+                    remindersGranted = true
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
-                    await TodoListViewModel.shared.syncWithAppleReminders()
+                    InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
+                    NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
                     SettingsWindowManager.shared.bringToFront()
                 } else {
                     UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
-                    if wasNotDetermined {
-                        SettingsWindowManager.shared.bringToFront()
-                    } else {
-                        permissions.showPermissionGuide(for: .reminders)
-                    }
+                    permissions.showPermissionGuide(for: .reminders)
                 }
                 refresh()
                 schedulePermissionRefresh()
@@ -238,9 +296,7 @@ final class SystemCapabilityViewModel: ObservableObject {
         Task { [gatewayHelper, authorizer] in
             do {
                 if enabled {
-                    // 安装与卸载一致：先用 Touch ID（登录密码回退）验证本机身份，
-                    // 再由 Helper 安装通道按需提权；已有可用 Helper 时全程免密。
-                    try await authorizer.authorize(reason: "确认安装 OneBoard 网关 Helper")
+                    // 安装需写入系统受保护目录，osascript 已会触发系统管理员授权弹窗，不再重复前置 Touch ID。
                     try await Task.detached(priority: .userInitiated) {
                         try gatewayHelper.installHelper()
                     }.value

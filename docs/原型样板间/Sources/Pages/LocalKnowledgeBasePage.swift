@@ -144,7 +144,7 @@ struct LocalKnowledgeBasePrototypeView: View {
                         "使用 Sendable 与 @MainActor 隔离共享可变状态，避免数据竞争…",
                         "swift.org · 3 图已离线 · 今天 01:55"
                     )
-                    evidenceRow("doc.text.fill", .blue, "docs/开发步骤/README.md", "日常编译验证走默认 debug（按文件增量，改一个 OneBoardKit 文件约 10 秒）…", "本机文件 · 今天 10:12")
+                    evidenceRow("doc.text.fill", .blue, "docs/开发与发布/开发流程.md", "日常编译验证走默认 debug（按文件增量，改一个 OneBoardKit 文件约 10 秒）…", "本机文件 · 今天 10:12")
                     evidenceRow("doc.on.clipboard.fill", .indigo, "bash script/dev_app.sh --install", "已复制终端命令 · 自动去重归属", "剪贴板 · 今天 10:24")
                     evidenceRow("macwindow", .teal, "OneBoard · Terminal", "Fast build finished in 17s (config=debug)", "画面记忆 · 昨天 21:15")
                 }

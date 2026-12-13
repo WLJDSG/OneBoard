@@ -5,25 +5,6 @@ import XCTest
 @testable import OneBoardPersistence
 
 final class CloudSyncAndCalendarTests: XCTestCase {
-    func testCalendarGridStartsOnConfiguredMonday() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let month = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 15)))
-        let days = CalendarGrid(calendar: calendar, weekStart: .monday).days(containing: month, today: month)
-
-        XCTAssertEqual(days.count % 7, 0)
-        XCTAssertEqual(calendar.component(.weekday, from: try XCTUnwrap(days.first?.date)), 2)
-        XCTAssertEqual(days.filter(\.isToday).map(\.day), [15])
-    }
-
-    func testCalendarGridCanStartOnSunday() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let month = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 1)))
-        let days = CalendarGrid(calendar: calendar, weekStart: .sunday).days(containing: month)
-        XCTAssertEqual(calendar.component(.weekday, from: try XCTUnwrap(days.first?.date)), 1)
-    }
-
     func testConfigurationDefaultsRoundTripOnlyWhitelistedKeys() throws {
         let suite = "OneBoard.CloudSyncTests.\(UUID().uuidString)"
         let source = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -65,23 +46,6 @@ final class CloudSyncAndCalendarTests: XCTestCase {
 
         XCTAssertNil(target.string(forKey: "KeyboardShortcuts_quickLaunch.A"))
         XCTAssertEqual(target.string(forKey: "KeyboardShortcuts_basicScreenshot.A"), "local-runtime-value")
-    }
-
-    func testLongScreenshotRouteReturnsToCaptureService() {
-        XCTAssertEqual(ScreenshotLockedRoute.route(for: .longCapture), .longCapture)
-    }
-
-    func testLongScreenshotStitcherAddsOnlyNonOverlappingArea() throws {
-        let first = NSImage(size: CGSize(width: 40, height: 100))
-        let second = NSImage(size: CGSize(width: 40, height: 100))
-        let stitched = try XCTUnwrap(LongScreenshotStitcher.stitch([first, second], overlapRatio: 0.2))
-        XCTAssertEqual(stitched.size, CGSize(width: 40, height: 180))
-    }
-
-    func testTranslationPresetsProvideExpectedOpenAICompatibleDefaults() {
-        XCTAssertEqual(TranslationProviderPreset.deepSeek.baseURL, "https://api.deepseek.com/v1")
-        XCTAssertEqual(TranslationProviderPreset.deepSeek.model, "deepseek-flash")
-        XCTAssertEqual(TranslationServiceType.deepSeek.displayName, "AI 翻译")
     }
 
     func testApplyingCloudConfigurationPropagatesDeletesButKeepsQuotaCache() throws {
@@ -154,5 +118,100 @@ extension CloudSyncAndCalendarTests {
         let custom = driveRoot.appendingPathComponent("Backups/MyOneBoard", isDirectory: true)
         XCTAssertEqual(ICloudBackupStore.resolvedBackupDirectory(from: custom), custom)
         XCTAssertEqual(ICloudBackupStore.displayPath(for: custom), "iCloud Drive / Backups / MyOneBoard")
+    }
+
+    func testSmartMergeUnionsCollectionsAndKeepsNewerValues() throws {
+        let now = Date()
+        let older = now.addingTimeInterval(-300)
+        let newer = now.addingTimeInterval(-30)
+
+        let localSuite = "OneBoard.MergeLocal.\(UUID())"
+        let remoteSuite = "OneBoard.MergeRemote.\(UUID())"
+        let localDefaults = try XCTUnwrap(UserDefaults(suiteName: localSuite))
+        let remoteDefaults = try XCTUnwrap(UserDefaults(suiteName: remoteSuite))
+        defer {
+            localDefaults.removePersistentDomain(forName: localSuite)
+            remoteDefaults.removePersistentDomain(forName: remoteSuite)
+        }
+
+        localDefaults.set(500, forKey: Constants.UserDefaultsKeys.maxClipboardItems)
+        remoteDefaults.set(200, forKey: Constants.UserDefaultsKeys.maxClipboardItems)
+        let localGateways = try JSONSerialization.data(withJSONObject: [["id": "g1", "title": "LocalGW"]])
+        let remoteGateways = try JSONSerialization.data(withJSONObject: [["id": "g2", "title": "RemoteGW"]])
+        localDefaults.set(localGateways, forKey: "gateway_profiles")
+        remoteDefaults.set(remoteGateways, forKey: "gateway_profiles")
+
+        let localSnapshot = ConfigurationSnapshot(
+            schema: ConfigurationSnapshot.schemaVersion,
+            modifiedAt: newer,
+            standardDefaults: try ConfigurationSnapshotCodec.encodeDefaults(localDefaults, keys: ConfigurationSnapshotCodec.standardKeys),
+            sharedDefaults: Data(),
+            privateRecords: [
+                PrivateConfigurationRecord(namespace: "acc", recordID: "only-local", payload: Data("L".utf8), updatedAt: older),
+                PrivateConfigurationRecord(namespace: "acc", recordID: "shared", payload: Data("old-local".utf8), updatedAt: older),
+            ],
+            applicationState: [
+                ApplicationConfigurationRecord(key: "k1", value: Data("new-local".utf8), updatedAt: newer),
+            ]
+        )
+
+        let remoteSnapshot = ConfigurationSnapshot(
+            schema: ConfigurationSnapshot.schemaVersion,
+            modifiedAt: older,
+            standardDefaults: try ConfigurationSnapshotCodec.encodeDefaults(remoteDefaults, keys: ConfigurationSnapshotCodec.standardKeys),
+            sharedDefaults: Data(),
+            privateRecords: [
+                PrivateConfigurationRecord(namespace: "acc", recordID: "only-remote", payload: Data("R".utf8), updatedAt: older),
+                PrivateConfigurationRecord(namespace: "acc", recordID: "shared", payload: Data("new-remote".utf8), updatedAt: newer),
+            ],
+            applicationState: [
+                ApplicationConfigurationRecord(key: "k1", value: Data("old-remote".utf8), updatedAt: older),
+            ]
+        )
+
+        let merged = ConfigurationSyncService.merge(local: localSnapshot, remote: remoteSnapshot)
+
+        XCTAssertEqual(merged.privateRecords.count, 3)
+        XCTAssertEqual(merged.privateRecords.first(where: { $0.recordID == "shared" })?.payload, Data("new-remote".utf8))
+        XCTAssertEqual(merged.applicationState.first(where: { $0.key == "k1" })?.value, Data("new-local".utf8))
+
+        let mergedDefaultsSuite = "OneBoard.MergeOut.\(UUID())"
+        let mergedDefaults = try XCTUnwrap(UserDefaults(suiteName: mergedDefaultsSuite))
+        defer { mergedDefaults.removePersistentDomain(forName: mergedDefaultsSuite) }
+        try ConfigurationSnapshotCodec.applyDefaults(merged.standardDefaults, to: mergedDefaults, keys: ConfigurationSnapshotCodec.standardKeys)
+
+        XCTAssertEqual(mergedDefaults.integer(forKey: Constants.UserDefaultsKeys.maxClipboardItems), 500)
+        let gwData = try XCTUnwrap(mergedDefaults.data(forKey: "gateway_profiles"))
+        let gwArray = try XCTUnwrap(try JSONSerialization.jsonObject(with: gwData) as? [[String: Any]])
+        XCTAssertEqual(Set(gwArray.compactMap { $0["id"] as? String }), Set(["g1", "g2"]))
+    }
+
+    func testMakeLocalSnapshotWithKnowledgeBaseOnBackgroundThreadDoesNotCrash() async throws {
+        let queue = try DatabaseQueue()
+        try await queue.write { db in
+            try db.create(table: "private_records") { table in
+                table.column("namespace", .text); table.column("record_id", .text)
+                table.column("payload", .blob); table.column("updated_at", .datetime)
+            }
+            try db.create(table: "application_state") { table in
+                table.column("key", .text); table.column("value", .blob); table.column("updated_at", .datetime)
+            }
+        }
+        let suite = "OneBoard.CloudSyncBg.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase)
+        let service = ConfigurationSyncService(
+            cloud: ExperienceBackupStore(),
+            repository: PrivateDataRepository(queue: queue),
+            defaults: defaults,
+            sharedDefaults: defaults
+        )
+
+        let snapshot = try await Task.detached(priority: .utility) {
+            try await service.makeLocalSnapshot()
+        }.value
+
+        XCTAssertEqual(snapshot.schema, ConfigurationSnapshot.schemaVersion)
     }
 }

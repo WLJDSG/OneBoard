@@ -12,7 +12,7 @@
 - 可逆且已授权的常规选择自行推进；无法确定的业务语义、数据安全或外部影响只暂停相关步骤。禁止把卸载或清空配置作为常规验证前置。
 - **高可用原型先行与上线收口**：修改本项目 UI 或页面布局前，优先直接在现有高可用原型样板间（`docs/原型样板间/`，运行 `bash docs/原型样板间/run-preview.sh` 交互预览或 `--render-all` 导出高清图）中增量更新并直接呈现给用户确认，不再另起一次性临时预览；用户不确定方向时可在原型中给出对比方案供选择，确认后再改 `OneBoard/` 源码。迭代期间仅对本次改动项标注 `.iterating` / `.planned` 状态；**修复或新功能开发完成并上线后，必须把样板间对应模块同步更新并收口为「已上线」（`.launched`）基线**，移除临时高亮与过时方案开关，避免状态持续堆叠。
 - **紧凑界面与全局隐藏滚动条**：界面布局保持紧凑、减少无意义留白；所有可滚动视图统一隐藏系统滚动条（`.hideAppKitScrollIndicators()`）。
-- **UI 图标与组件优先查库复用**：遇到图标或 UI 组件设计需求时，先从下表开源图标库与组件库中检索设计规范、动效或 SVG 资源（检索清单见 [UI 组件库与图标库参考](docs/技术规范/UI图标与组件库.md)），仅在无合适方案时再自行绘制或实现（引入外部 SwiftPM 依赖仍需先确认）：
+- **UI 图标与组件优先查库复用**：遇到图标或 UI 组件设计需求时，先从下表开源图标库与组件库中检索设计规范、动效或 SVG 资源（检索清单见 [UI 组件库与图标库参考](docs/架构与技术/UI图标与组件库.md)），仅在无合适方案时再自行绘制或实现（引入外部 SwiftPM 依赖仍需先确认）：
   - **AI 品牌图标**：`Lobe Icons`（`github.com/lobehub/lobe-icons`，OpenAI/Claude/Gemini/DeepSeek 等矢量 SVG）
   - **通用矢量图标**：`Hugeicons`（`hugeicons.com/icons`）、`Phosphor Icons`（`phosphoricons.com`）、`Lucide`（`lucide.dev`）、`Remix Icon`（`remixicon.com`）、`Tabler Icons`（`tabler.io/icons`）
   - **SwiftUI / macOS 组件与动效**：`Pow`（`github.com/EmergeTools/Pow`，微交互/转场动效）、`SwiftUIX`（`github.com/SwiftUIX/SwiftUIX`，macOS 扩展组件）
@@ -46,7 +46,8 @@
 
 ## Git 远程与推送授权
 
-- `origin` 为 `https://github.com/WLJDSG/OneBoard.git`，已确认归用户所有，是本项目源码、测试和文档的可信推送目的地；2026-09-11 已核验仓库 `WLJDSG/OneBoard`（PRIVATE、ADMIN）。远程地址变化时重新核对。
+- `OneBoard/` 是主程序 SwiftPM 工程目录；独立官方外部插件源码统一放在仓库根目录 `Plugins/`，与主程序物理隔离。发本体（`script/release_github.sh` → `WLJDSG/OneBoard-Releases`）不编译外部插件；发插件（`script/release_plugins.sh` → `WLJDSG/OneBoard-Plugins`）支持按目录增量打包与 Ed25519 签名（公钥配置在 `OneBoard/Resources/Info.plist` 的 `OneBoardPluginMarketplacePublicKey`），未改动插件自动沿用线上 `catalog.json` 历史链接。
+- `origin` 为 `https://github.com/WLJDSG/OneBoard.git`，已确认归用户所有，是本项目源码、测试和文档的可信推送目的地；2026-09-11 已核验仓库 `WLJDSG/OneBoard`（PRIVATE、ADMIN）。公开纯发布仓库为 `WLJDSG/OneBoard-Releases`（主程序 DMG）与 `WLJDSG/OneBoard-Plugins`（官方插件目录与安装包）。远程地址变化时重新核对。
 - 用户要求 `commit+push` 或推送时，即授权提交并推送到该远程当前分支，无需重复确认归属；不包含强制推送、改写历史或更改远程地址。未要求提交或推送时只保留本地改动。
 
 ## 按需阅读
@@ -71,7 +72,7 @@
 - 按实际任务选最窄技能，不因关键词加载通用流程或引入新依赖。
 - 调整目录、README 或文档链接后运行 `python3 script/check_docs.py`，校验目录 README 覆盖、Markdown 相对链接和开发日志月份索引。
 - 新增或修改界面文案后运行 `python3 script/check_l10n.py`，校验 `English.swift` 翻译覆盖与 `%@` 占位符一致性。
-- 代码修改按 [开发流程](docs/开发步骤/README.md#验证代码) 根据影响范围验证，不默认全量测试；发布按 [打包流程](docs/打包与修复流程/README.md)。真实鼠标、窗口、权限及拖放不能只靠构建或单测验收。
+- 代码修改按 [开发流程](docs/开发与发布/开发流程.md#验证代码) 根据影响范围验证，不默认全量测试；发布按 [打包流程](docs/开发与发布/打包与发布流程.md)。真实鼠标、窗口、权限及拖放不能只靠构建或单测验收。
 - `swift build` / `swift test` 默认使用降优先级并限核执行（`nice -n 10 ... -j 4`），避免打满 CPU；禁止在多个会话中同时对同一仓库并发执行构建、测试或打包。
 - 代码修改完成并通过验证后，默认直接按打包流程生成并校验 `build/OneBoard.dmg`，交付安装包，无需再次询问是否打包；除非用户明确要求不打包或仅做分析、文档修改。打包失败须说明阻塞原因，不得把旧安装包当作本次产物。校验通过后默认直接退出运行中的 OneBoard、用新镜像覆盖替换 `/Applications/OneBoard.app`（不执行卸载或重置权限）、校验深度签名并重新启动；除非用户明确要求不替换。
 - **安装与二进制生效验证**：安装/更新一律直接覆盖 `/Applications/OneBoard.app`，不把旧 app 移入废纸篓，也不用 Pearcleaner 等卸载流程。挂载 DMG 前先查 `hdiutil info` 清理历史挂载，且不得静默吞掉 `hdiutil attach` 失败。替换后必须同时完成两项校验：（1）对 `/Applications/OneBoard.app/Contents/MacOS/OneBoard` grep 本次改动 ≥16 字节（约 5 个以上汉字，避开 Swift small string 编码）的特有文案确认二进制已更新；（2）重启后用 `lsof -a -p <PID> -d txt` 确认运行进程指向 `/Applications` 且文件大小与磁盘二进制一致；若因清理工具残留指向 `.Trash` 等非 `/Applications` 路径，须按 PID `kill -9` 全部实例后重新 `open` 并复核。

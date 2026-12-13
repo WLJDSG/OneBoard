@@ -108,7 +108,12 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
     public let pluginApiVersion: Int?
     public let author: String
     public let summary: String
+    public let highlights: [String]?
+    public let usageSteps: [String]?
+    public let previewImages: [String]?
+    public let previewVideoURL: String?
     public let category: OneBoardPluginCategory
+    public let categoryName: String?
     public let kind: OneBoardPluginKind
     public let icon: String
     public let sizeLabel: String
@@ -159,7 +164,12 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         pluginApiVersion: Int? = nil,
         author: String,
         summary: String,
+        highlights: [String]? = nil,
+        usageSteps: [String]? = nil,
+        previewImages: [String]? = nil,
+        previewVideoURL: String? = nil,
         category: OneBoardPluginCategory,
+        categoryName: String? = nil,
         kind: OneBoardPluginKind = .js,
         icon: String = "puzzlepiece.extension.fill",
         sizeLabel: String = "12 KB",
@@ -187,7 +197,12 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         self.pluginApiVersion = pluginApiVersion
         self.author = author
         self.summary = summary
+        self.highlights = highlights
+        self.usageSteps = usageSteps
+        self.previewImages = previewImages
+        self.previewVideoURL = previewVideoURL
         self.category = category
+        self.categoryName = categoryName
         self.kind = kind
         self.icon = icon
         self.sizeLabel = sizeLabel
@@ -208,6 +223,61 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         self.expectedTeamID = expectedTeamID
         self.sourceID = sourceID
         self.sourceName = sourceName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, version, pluginApiVersion, author, summary, highlights, usageSteps, previewImages, previewVideoURL, category, categoryName
+        case kind, icon, sizeLabel, verified, permissions, requiredPluginIDs
+        case systemPermissions, providedCapabilities, optionalCapabilities, bundledScript
+        case downloadURL, arm64DownloadURL, x86_64DownloadURL
+        case sha256, arm64Sha256, x86_64Sha256, signature, expectedTeamID, sourceID, sourceName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.version = try c.decode(String.self, forKey: .version)
+        self.pluginApiVersion = try c.decodeIfPresent(Int.self, forKey: .pluginApiVersion)
+        self.author = try c.decode(String.self, forKey: .author)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.highlights = try c.decodeIfPresent([String].self, forKey: .highlights)
+        self.usageSteps = try c.decodeIfPresent([String].self, forKey: .usageSteps)
+        self.previewImages = try c.decodeIfPresent([String].self, forKey: .previewImages)
+        self.previewVideoURL = try c.decodeIfPresent(String.self, forKey: .previewVideoURL)
+        let explicitCategoryName = try c.decodeIfPresent(String.self, forKey: .categoryName)
+        if let rawCategory = try c.decodeIfPresent(String.self, forKey: .category) {
+            if let known = OneBoardPluginCategory(rawValue: rawCategory) {
+                self.category = known
+                self.categoryName = explicitCategoryName
+            } else {
+                self.category = .developer
+                self.categoryName = explicitCategoryName ?? rawCategory
+            }
+        } else {
+            self.category = .developer
+            self.categoryName = explicitCategoryName
+        }
+        self.kind = try c.decodeIfPresent(OneBoardPluginKind.self, forKey: .kind) ?? .js
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "puzzlepiece.extension.fill"
+        self.sizeLabel = try c.decodeIfPresent(String.self, forKey: .sizeLabel) ?? "12 KB"
+        self.verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        self.permissions = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginPermission>.self, forKey: .permissions))?.elements ?? []
+        self.requiredPluginIDs = try c.decodeIfPresent([String].self, forKey: .requiredPluginIDs)
+        self.systemPermissions = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginSystemPermissionRequirement>.self, forKey: .systemPermissions))?.elements
+        self.providedCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .providedCapabilities))?.elements
+        self.optionalCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .optionalCapabilities))?.elements
+        self.bundledScript = try c.decodeIfPresent(String.self, forKey: .bundledScript)
+        self.downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
+        self.arm64DownloadURL = try c.decodeIfPresent(String.self, forKey: .arm64DownloadURL)
+        self.x86_64DownloadURL = try c.decodeIfPresent(String.self, forKey: .x86_64DownloadURL)
+        self.sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
+        self.arm64Sha256 = try c.decodeIfPresent(String.self, forKey: .arm64Sha256)
+        self.x86_64Sha256 = try c.decodeIfPresent(String.self, forKey: .x86_64Sha256)
+        self.signature = try c.decodeIfPresent(String.self, forKey: .signature)
+        self.expectedTeamID = try c.decodeIfPresent(String.self, forKey: .expectedTeamID)
+        self.sourceID = try c.decodeIfPresent(String.self, forKey: .sourceID)
+        self.sourceName = try c.decodeIfPresent(String.self, forKey: .sourceName)
     }
 }
 

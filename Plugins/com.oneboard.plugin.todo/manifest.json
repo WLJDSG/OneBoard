@@ -1,0 +1,44 @@
+{
+  "id": "com.oneboard.plugin.todo",
+  "name": "待办",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "Todo.bundle",
+  "author": "OneBoard",
+  "summary": "待办事项、到期提醒与 Apple 提醒事项同步",
+  "category": "dailyTools",
+  "icon": "checklist",
+  "permissions": [
+    "notifications"
+  ],
+  "providedCapabilities": [
+    "oneboard.capability.todo-query"
+  ],
+  "systemPermissions": [
+    {
+      "kind": "notifications",
+      "isRequired": false,
+      "reason": "待办到期提醒通知"
+    },
+    {
+      "kind": "reminders",
+      "isRequired": false,
+      "reason": "同步系统提醒事项"
+    }
+  ],
+  "highlights": [
+    "选中任意应用文本通过系统服务一键收入待办",
+    "支持自然语言解析到期时间与系统级提醒通知",
+    "双向同步 Apple 提醒事项与交互式桌面小组件"
+  ],
+  "usageSteps": [
+    "在菜单栏「日程」面板直接创建待办与设置优先级",
+    "开启「同步系统提醒事项」后支持与 iPhone/iPad 自动同步",
+    "在桌面添加 OneBoard 待办小组件随时勾选完成"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

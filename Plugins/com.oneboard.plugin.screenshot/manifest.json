@@ -1,0 +1,48 @@
+{
+  "id": "com.oneboard.plugin.screenshot",
+  "name": "截图、OCR、翻译与录屏",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "Screenshot.bundle",
+  "author": "OneBoard",
+  "summary": "区域/窗口/长截图与标注、离线与 AI 文字识别、划词翻译、屏幕录制与操作指南导出",
+  "category": "dailyTools",
+  "icon": "character.bubble.fill",
+  "permissions": [
+    "screenRecording",
+    "accessibility"
+  ],
+  "providedCapabilities": [
+    "oneboard.capability.screenshot",
+    "oneboard.capability.ocr",
+    "oneboard.capability.translation",
+    "oneboard.capability.screen-recording"
+  ],
+  "systemPermissions": [
+    {
+      "kind": "screenRecording",
+      "isRequired": true,
+      "reason": "截取屏幕区域、长截图、OCR 识别与屏幕录制"
+    },
+    {
+      "kind": "accessibility",
+      "isRequired": false,
+      "reason": "划词翻译时读取当前应用选中的文本"
+    }
+  ],
+  "highlights": [
+    "支持区域截图、窗口吸附、滚动长截图与桌面贴图",
+    "集成离线 Vision OCR 与 AI 多语种划词翻译",
+    "支持高亮按键录屏、时间轴裁剪与导出高清 GIF"
+  ],
+  "usageSteps": [
+    "按 ⌥A 框选截图区域，内置马赛克、箭头与序号标注",
+    "按 ⌥T 划词即时翻译，或框选区域后直接识别图片文字",
+    "按 ⌥R 录制屏幕区域并支持时间轴裁剪导出 GIF"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}

@@ -24,15 +24,15 @@
 
 桌面小组件在 macOS 小组件库中添加 OneBoard，可查看设备电量与 AI 额度；小组件只读主应用写入的共享快照，主应用未运行时显示最近一次数据或空状态。
 
-网络抓包从菜单栏菜单进入：直接点击开始，首次按提示完成证书授权，随后操作网页或 App，停止后将选中请求交给 AI。首次 HTTPS 接入需要在目标设备信任本机证书；详细步骤和模式限制见[抓包工作台说明](OneBoard/Modules/NetworkCapture/README.md)。
+网络抓包从菜单栏菜单进入：直接点击开始，首次按提示完成证书授权，随后操作网页或 App，停止后将选中请求交给 AI。首次 HTTPS 接入需要在目标设备信任本机证书；详细步骤和模式限制见[抓包工作台说明](Plugins/com.oneboard.plugin.network-capture/README.md)。
 
-详细操作与权限见[使用指南](docs/使用指南/README.md)。iCloud 配置备份包含明文凭据；授权、备份和卸载前请确认相关数据范围。
+详细操作与权限见[使用指南](docs/产品文档/使用指南.md)。iCloud 配置备份包含明文凭据；授权、备份和卸载前请确认相关数据范围。
 
 ## 开发
 
-- [工程结构与模块职责](OneBoard/README.md)
-- [开发约定](AGENTS.md) · [开发流程](docs/开发步骤/README.md)
-- [打包与验证](docs/打包与修复流程/README.md) · [脚本说明](script/README.md)
+- [工程结构与模块职责](OneBoard/README.md) · [官方外部插件](Plugins/README.md)
+- [开发约定](AGENTS.md) · [开发流程](docs/开发与发布/开发流程.md)
+- [打包与验证](docs/开发与发布/打包与发布流程.md) · [脚本说明](script/README.md)
 - [文档导航](docs/README.md) · [开发日志](docs/开发日志/README.md)
 
 从仓库根目录运行 `bash script/package_app.sh`。最终 `build/` 仅保留 `OneBoard.dmg`；编译缓存保留以加快后续构建。文档与多语言校验可分别运行 `python3 script/check_docs.py` 与 `python3 script/check_l10n.py`。真实桌面交互需单独验收。

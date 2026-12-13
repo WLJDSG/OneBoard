@@ -1,0 +1,37 @@
+{
+  "id": "com.oneboard.plugin.calendar",
+  "name": "日历",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "Calendar.bundle",
+  "author": "OneBoard",
+  "summary": "菜单栏日历、农历与节假日、倒数日及系统日历同步",
+  "category": "dailyTools",
+  "icon": "calendar.badge.clock",
+  "permissions": [],
+  "optionalCapabilities": [
+    "oneboard.capability.todo-query"
+  ],
+  "systemPermissions": [
+    {
+      "kind": "calendar",
+      "isRequired": false,
+      "reason": "同步系统日历事件"
+    }
+  ],
+  "highlights": [
+    "菜单栏即点即看月历，完整支持农历与调休节假日",
+    "内置重要事件倒数日与纪念日进度条卡片",
+    "双向同步 macOS 系统日历并支持桌面小组件"
+  ],
+  "usageSteps": [
+    "点击菜单栏日期图标展开月历与今日日程",
+    "在设置页开启「同步系统日历」并完成一次授权即可同步",
+    "可添加倒数日卡片并固定到桌面小组件"
+  ],
+  "previewImages": [
+    "previews/01.png"
+  ]
+}
