@@ -105,7 +105,7 @@ public sealed class HostBootstrap : IAsyncDisposable
                   "pluginApiVersion": 2,
                   "kind": "builtin",
                   "tier": "hot",
-                  "resourceBudget": { "maxMemoryMB": 32, "idleTimeoutSec": 0, "maxConcurrentTasks": 2 },
+                  "resourceBudget": { "maxMemoryMB": 32, "idleTimeoutSec": 60, "maxConcurrentTasks": 2 },
                   "platforms": { "windows": { "entry": "OneBoard.App.Modules.Clipboard" } },
                   "permissions": ["clipboard.read", "clipboard.write"]
                 }
@@ -121,7 +121,7 @@ public sealed class HostBootstrap : IAsyncDisposable
                   "pluginApiVersion": 2,
                   "kind": "builtin",
                   "tier": "hot",
-                  "resourceBudget": { "maxMemoryMB": 32, "idleTimeoutSec": 0, "maxConcurrentTasks": 2 },
+                  "resourceBudget": { "maxMemoryMB": 32, "idleTimeoutSec": 60, "maxConcurrentTasks": 2 },
                   "platforms": { "windows": { "entry": "OneBoard.App.Modules.Launcher" } },
                   "permissions": ["launcher.commands"]
                 }
@@ -137,7 +137,7 @@ public sealed class HostBootstrap : IAsyncDisposable
                   "pluginApiVersion": 2,
                   "kind": "builtin",
                   "tier": "hot",
-                  "resourceBudget": { "maxMemoryMB": 48, "idleTimeoutSec": 0, "maxConcurrentTasks": 2 },
+                  "resourceBudget": { "maxMemoryMB": 48, "idleTimeoutSec": 60, "maxConcurrentTasks": 2 },
                   "platforms": { "windows": { "entry": "OneBoard.App.Modules.Screenshot" } },
                   "permissions": ["screenRecording", "clipboard.write"]
                 }
