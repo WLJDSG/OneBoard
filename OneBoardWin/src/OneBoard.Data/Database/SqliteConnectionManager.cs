@@ -50,15 +50,22 @@ public sealed class SqliteConnectionManager : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        await ExecuteWriteAsync(async (conn, _, ct) =>
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _writeGate.WaitAsync(cancellationToken);
+        try
         {
+            var conn = await EnsureWriteConnectionAsync(cancellationToken);
             foreach (var pragma in MandatoryPragmas)
             {
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = pragma;
-                await cmd.ExecuteNonQueryAsync(ct);
+                await cmd.ExecuteNonQueryAsync(cancellationToken);
             }
-        }, cancellationToken);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
     }
 
     /// <summary>通过宿主持有的单写串行队列执行事务写入，彻底杜绝多线程 SQLITE_BUSY 锁冲突。</summary>
