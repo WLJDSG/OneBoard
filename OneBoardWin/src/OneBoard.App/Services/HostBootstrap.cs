@@ -295,7 +295,7 @@ public sealed class HostBootstrap : IAsyncDisposable
             var result = PluginRuntime.RegisterFromManifestJson(json, grants, isTrustedOfficial: true);
             if (!result.IsValid)
             {
-                throw new InvalidOperationException($"Builtin manifest registration failed: {result.Error}");
+                throw new InvalidOperationException($"Builtin manifest registration failed: {result.ErrorMessage}");
             }
         }
     }
