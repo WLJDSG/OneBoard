@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import LaunchAtLogin
 import OneBoardCore
+import OneBoardDesignSystem
 
 
 final class ClipboardPanel: NSPanel {
@@ -25,6 +26,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     var mainMenuPanel: NSPanel?
     var mainMenuGlobalMouseMonitor: Any?
     var mainMenuAppDeactivateObserver: NSObjectProtocol?
+    private var themeObserver: NSObjectProtocol?
 
     override init() { super.init() }
 
@@ -44,6 +46,17 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         button.action = #selector(handleClick)
         button.sendAction(on: [.leftMouseUp])
         statusItem.isVisible = true
+        if themeObserver == nil {
+            themeObserver = NotificationCenter.default.addObserver(
+                forName: .oneBoardThemeDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.statusItem?.button?.image = self?.createMenuBarIcon()
+                }
+            }
+        }
         configureAuxiliaryStatusItems(calendar: calendarItem, macStatus: macItem)
     }
 

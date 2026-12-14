@@ -213,6 +213,16 @@ public final class JSPluginRuntime {
             Self.emitLogAsync(pluginID: pluginID, level: "error", message: message, onLog: logHandler)
         }
 
+        let kvConfigPrefix = Self.configPrefix(for: pluginID)
+
+        let configGetBlock: @convention(block) (String) -> String? = { key in
+            kvDefaults.value.string(forKey: kvConfigPrefix + key)
+        }
+
+        let configSetBlock: @convention(block) (String, String) -> Void = { key, value in
+            kvDefaults.value.set(value, forKey: kvConfigPrefix + key)
+        }
+
         let kvPrefix = Self.kvPrefix(for: pluginID)
 
         let logBlock: @convention(block) (String, String) -> Void = { level, message in
@@ -274,6 +284,8 @@ public final class JSPluginRuntime {
         ctx.setObject(kvGetBlock, forKeyedSubscript: "__obKVGet" as NSString)
         ctx.setObject(kvSetBlock, forKeyedSubscript: "__obKVSet" as NSString)
         ctx.setObject(kvRemoveBlock, forKeyedSubscript: "__obKVRemove" as NSString)
+        ctx.setObject(configGetBlock, forKeyedSubscript: "__obConfigGet" as NSString)
+        ctx.setObject(configSetBlock, forKeyedSubscript: "__obConfigSet" as NSString)
         ctx.setObject(clipboardReadBlock, forKeyedSubscript: "__obClipboardRead" as NSString)
         ctx.setObject(clipboardWriteBlock, forKeyedSubscript: "__obClipboardWrite" as NSString)
         ctx.setObject(notifyBlock, forKeyedSubscript: "__obNotify" as NSString)
@@ -288,6 +300,10 @@ public final class JSPluginRuntime {
                 get: (k) => __obKVGet(String(k)),
                 set: (k, v) => __obKVSet(String(k), String(v ?? "")),
                 remove: (k) => __obKVRemove(String(k))
+            }),
+            config: Object.freeze({
+                get: (k) => __obConfigGet(String(k)),
+                set: (k, v) => __obConfigSet(String(k), String(v ?? ""))
             }),
             clipboard: Object.freeze({
                 read: () => __obClipboardRead(),
@@ -423,6 +439,75 @@ public final class JSPluginRuntime {
         }
     }
 
+    /// 当宿主声明式设置页修改字段值时，通知 JS 全局钩子 `onConfigChanged(key, value)`（若存在）。
+    public func notifyConfigChanged(key: String, value: String) {
+        guard !isFaulted, let ctx = context,
+              let fn = ctx.objectForKeyedSubscript("onConfigChanged"),
+              fn.isObject, !fn.isUndefined, !fn.isNull else {
+            return
+        }
+        let ctxBox = UncheckedJSBox(value: ctx)
+        let fnBox = UncheckedJSBox(value: fn)
+        let pluginID = manifest.id
+        let logHandler = onLog
+        workerQueue.async {
+            let previousHandler = ctxBox.value.exceptionHandler
+            ctxBox.value.exceptionHandler = { _, exception in
+                let message = exception?.toString() ?? "Unknown JS onConfigChanged error"
+                Self.emitLogAsync(pluginID: pluginID, level: "error", message: message, onLog: logHandler)
+            }
+            defer { ctxBox.value.exceptionHandler = previousHandler }
+            _ = fnBox.value.call(withArguments: [key, value])
+        }
+    }
+
+    /// 触发设置页中的按钮动作：优先匹配已注册命令，其次调用全局 `onAction(actionID)`。
+    public func invokeAction(_ actionID: String) async throws -> String {
+        if commandHandlers[actionID] != nil {
+            return try await invokeCommandAsync(actionID, input: "")
+        }
+        guard !isFaulted, let ctx = context,
+              let fn = ctx.objectForKeyedSubscript("onAction"),
+              fn.isObject, !fn.isUndefined, !fn.isNull else {
+            throw OneBoardPluginValidationError.commandNotFound(actionID)
+        }
+        let ctxBox = UncheckedJSBox(value: ctx)
+        let fnBox = UncheckedJSBox(value: fn)
+        let timeout = max(0.05, executionTimeout)
+        let pluginID = manifest.id
+        let logHandler = onLog
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = OnceContinuationBox<String>(continuation)
+            workerQueue.async {
+                var capturedError: String?
+                let previousHandler = ctxBox.value.exceptionHandler
+                ctxBox.value.exceptionHandler = { _, exception in
+                    let message = exception?.toString() ?? "Unknown JS onAction error"
+                    capturedError = message
+                    Self.emitLogAsync(pluginID: pluginID, level: "error", message: message, onLog: logHandler)
+                }
+                defer { ctxBox.value.exceptionHandler = previousHandler }
+
+                let group = JSContextGetGroup(ctxBox.value.jsGlobalContextRef)
+                let probe = JSExecutionTerminationProbe()
+                let guarded = JSExecutionTimeLimit.begin(group: group, seconds: timeout, probe: probe)
+                let result = fnBox.value.call(withArguments: [actionID])
+                if guarded {
+                    JSExecutionTimeLimit.end(group: group)
+                }
+                if probe.didTerminate {
+                    _ = once.resume(throwing: OneBoardPluginValidationError.executionTimedOut(timeout))
+                } else if let err = capturedError {
+                    _ = once.resume(throwing: OneBoardPluginValidationError.scriptError(err))
+                } else if let result, !result.isUndefined, !result.isNull {
+                    _ = once.resume(returning: result.toString() ?? "")
+                } else {
+                    _ = once.resume(returning: "")
+                }
+            }
+        }
+    }
+
     public func dispose() {
         commandHandlers.removeAll()
         registeredCommands.removeAll()
@@ -433,9 +518,14 @@ public final class JSPluginRuntime {
         "oneboard.plugin.kv.\(pluginID)."
     }
 
+    public static func configPrefix(for pluginID: String) -> String {
+        "oneboard.plugin.\(pluginID).config."
+    }
+
     public static func clearKVStorage(for pluginID: String, userDefaults: UserDefaults = .standard) {
         let prefix = kvPrefix(for: pluginID)
-        for key in userDefaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+        let cfgPrefix = configPrefix(for: pluginID)
+        for key in userDefaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) || key.hasPrefix(cfgPrefix) {
             userDefaults.removeObject(forKey: key)
         }
     }

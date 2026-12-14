@@ -1,0 +1,35 @@
+{
+  "id": "com.oneboard.plugin.theme-studio",
+  "name": "外观与主题工坊",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.22",
+  "kind": "nativeBundle",
+  "entry": "ThemeStudio.bundle",
+  "author": "OneBoard",
+  "summary": "可视化 Figma 实时画布、CSS 双向样式覆写、全要素图标/壁纸自定义与 .obtheme.zip 一键分享",
+  "category": "productivity",
+  "icon": "paintbrush.fill",
+  "permissions": [],
+  "highlights": [
+    "在真实设置窗口上直接拖拽侧栏宽度与位置，点击任意组件所见即所得调整",
+    "右侧停靠实时属性检查器与 CSS 样式编辑器，双向同步不遮挡画布",
+    "支持一键导出 .obtheme.zip 完整主题包与拖入窗口一键导入应用"
+  ],
+  "usageSteps": [
+    "安装并启用后，侧边栏「应用」分组自动出现「外观与主题」页",
+    "点击「开启 Figma 实时画布」即可在右侧面板自由调色、换壁纸、换图标或写 CSS",
+    "点击「导出分享包」生成 .obtheme.zip，发给他人拖入窗口即可一键应用"
+  ],
+  "settingsPages": [
+    {
+      "id": "appearance",
+      "title": "外观与主题",
+      "subtitle": "主题预设、Figma 实时画布、CSS 覆写与一键分享",
+      "icon": "paintbrush.fill",
+      "iconColor": "pink",
+      "group": "app",
+      "slot": "settings.themeStudio"
+    }
+  ]
+}

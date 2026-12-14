@@ -41,7 +41,9 @@
 
 ## 版本与更新日志
 
-- 每次修复 Bug、新增功能或面向用户的优化，都需同步记录到 `CHANGELOG.md`，并在发布新版本时带入 Release Notes。
+- 每次修复 Bug、新增功能或面向用户的优化，都需区分改动归属并分别记录，发版时各自带入对应仓库的 Release Notes：
+  - **OneBoard 本体更新**（宿主内核、应用窗口、系统扩展等）：写入仓库根目录 `CHANGELOG.md`，由 `script/release_github.sh` 自动提取同步至 `WLJDSG/OneBoard-Releases`。
+  - **官方插件更新**（`Plugins/` 下插件新增、功能优化或 Bug 修复）：写入 `Plugins/CHANGELOG.md`（写明所属插件名称与版本号），由 `script/release_plugins.sh` 自动提取同步至 `WLJDSG/OneBoard-Plugins`。
 - 针对同一问题的多次修复或调整，只合并总结为一句话，不逐条重复罗列。
 
 ## Git 远程与推送授权

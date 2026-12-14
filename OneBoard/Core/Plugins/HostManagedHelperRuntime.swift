@@ -155,6 +155,15 @@ public protocol OneBoardPluginHostContext: NSObjectProtocol {
     @objc optional func hasNotificationPermission(completion: @escaping @Sendable (Bool) -> Void)
     @objc optional func hasAutomationPermission() -> Bool
     @MainActor @objc optional func openPermissionSettings(_ kind: String)
+    @MainActor @objc optional func currentThemeJSON() -> String?
+    @MainActor @objc optional func listThemesJSON() -> String?
+    @MainActor @objc optional func selectTheme(id: String) -> Bool
+    @MainActor @objc optional func importThemeAtPath(_ path: String) -> String?
+    @MainActor @objc optional func exportTheme(id: String?, toPath: String) -> String?
+    @MainActor @objc optional func deleteCustomTheme(id: String) -> Bool
+    @MainActor @objc optional func openThemesDirectory()
+    @MainActor @objc optional func reloadCustomThemes()
+    @MainActor @objc optional func setLiveThemeCanvasEnabled(_ enabled: Bool)
 }
 
 /// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。

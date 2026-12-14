@@ -155,19 +155,30 @@ if [ "$DRY_RUN" -eq 1 ]; then
     exit 0
 fi
 
+PLUGIN_NOTES_FILE="$WORK_DIR/plugin-release-notes-${VERSION}.md"
+if python3 "$ROOT_DIR/script/extract_changelog.py" \
+    --changelog "$PLUGINS_DIR/CHANGELOG.md" \
+    --version "$VERSION" \
+    --output "$PLUGIN_NOTES_FILE" >/dev/null 2>&1; then
+    echo "Extracted plugin release notes for $VERSION from Plugins/CHANGELOG.md"
+else
+    printf 'Official OneBoard plugin marketplace release (%s).\n' "$TAG" > "$PLUGIN_NOTES_FILE"
+fi
+
 ASSETS=()
 for file in "$WORK_DIR"/dist/*; do
     [ -e "$file" ] && ASSETS+=("$file")
 done
 
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    echo "Release $TAG already exists on $REPO; uploading assets..."
+    echo "Release $TAG already exists on $REPO; uploading assets and updating notes..."
+    gh release edit "$TAG" --repo "$REPO" --title "OneBoard Official Plugins $TAG" --notes-file "$PLUGIN_NOTES_FILE"
     gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
 else
     gh release create "$TAG" "${ASSETS[@]}" \
         --repo "$REPO" \
         --title "OneBoard Official Plugins $TAG" \
-        --notes "Official OneBoard plugin marketplace release ($TAG)."
+        --notes-file "$PLUGIN_NOTES_FILE"
 fi
 
 echo "Released official plugins $TAG to https://github.com/$REPO/releases/tag/$TAG"

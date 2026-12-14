@@ -165,7 +165,7 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
             TopAcrylicClipboardWindowManager.shared.show(onClose: {})
             return "{\"ok\":true}"
         case "toggleTopClipboard":
-            if TopAcrylicClipboardWindowManager.shared.panelContains(NSEvent.mouseLocation) {
+            if TopAcrylicClipboardWindowManager.shared.isVisible {
                 TopAcrylicClipboardWindowManager.shared.close()
             } else {
                 TopAcrylicClipboardWindowManager.shared.show(onClose: {})

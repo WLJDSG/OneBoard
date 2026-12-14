@@ -7,14 +7,30 @@ import SwiftUI
 
 public struct OneBoardPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle.buttonStyle
+        let radius: CGFloat = style == .pill ? 999 : InterfaceMetrics.controlRadius
+        let fg: Color = (style == .soft || style == .outlined) ? OneBoardColors.accent : SettingsPalette.onAccent
+        let bg: Color = {
+            switch style {
+            case .filled, .pill: return OneBoardColors.accent
+            case .soft: return OneBoardColors.accent.opacity(0.14)
+            case .outlined: return .clear
+            }
+        }()
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12)
             .frame(minHeight: InterfaceMetrics.controlHeight)
-            .background(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius).fill(OneBoardColors.accent).opacity(configuration.isPressed ? 0.8 : (isEnabled ? 1.0 : 0.5)))
-            .foregroundColor(SettingsPalette.onAccent)
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(bg).opacity(configuration.isPressed ? 0.8 : (isEnabled ? 1.0 : 0.5)))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(style == .outlined ? OneBoardColors.accent.opacity(0.7) : .clear, lineWidth: 1.2)
+            )
+            .foregroundColor(fg)
     }
 }
 

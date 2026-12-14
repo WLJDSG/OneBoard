@@ -44,6 +44,15 @@ public protocol OneBoardPluginHostContext: NSObjectProtocol {
     @objc optional func hasNotificationPermission(completion: @escaping @Sendable (Bool) -> Void)
     @objc optional func hasAutomationPermission() -> Bool
     @MainActor @objc optional func openPermissionSettings(_ kind: String)
+    @MainActor @objc optional func currentThemeJSON() -> String?
+    @MainActor @objc optional func listThemesJSON() -> String?
+    @MainActor @objc optional func selectTheme(id: String) -> Bool
+    @MainActor @objc optional func importThemeAtPath(_ path: String) -> String?
+    @MainActor @objc optional func exportTheme(id: String?, toPath: String) -> String?
+    @MainActor @objc optional func deleteCustomTheme(id: String) -> Bool
+    @MainActor @objc optional func openThemesDirectory()
+    @MainActor @objc optional func reloadCustomThemes()
+    @MainActor @objc optional func setLiveThemeCanvasEnabled(_ enabled: Bool)
 }
 
 /// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。
@@ -74,7 +83,12 @@ public enum PluginHostBridge {
 
     public static var context: OneBoardPluginHostContext? {
         get { box.lock.withLock { box.context } }
-        set { box.lock.withLock { box.context = newValue } }
+        set {
+            box.lock.withLock { box.context = newValue }
+            Task { @MainActor in
+                PluginThemeBridge.shared.refreshFromHost()
+            }
+        }
     }
 
     public static func localize(_ key: String) -> String {
@@ -376,42 +390,210 @@ public final class PluginFloatingPanel: NSPanel {
     }
 }
 
-// MARK: - OneBoard 视觉样式对齐组件（零宿主符号依赖）
+// MARK: - OneBoard 视觉样式对齐组件（零宿主符号依赖，支持宿主主题动态桥接）
+
+private struct PluginThemeSnapshot: Sendable {
+    struct Palette: Codable, Sendable {
+        let accent: String
+        let onAccent: String
+        let canvas: String
+        let surface: String
+        let border: String
+        let hover: String
+    }
+
+    struct Style: Codable, Sendable {
+        let density: String?
+        let cornerStyle: String?
+        let cardStyle: String?
+        let buttonStyle: String?
+    }
+
+    struct Payload: Codable, Sendable {
+        let light: Palette
+        let dark: Palette
+        let style: Style?
+    }
+
+    let lightAccent: NSColor
+    let darkAccent: NSColor
+    let lightOnAccent: NSColor
+    let darkOnAccent: NSColor
+    let lightCanvas: NSColor
+    let darkCanvas: NSColor
+    let lightSurface: NSColor
+    let darkSurface: NSColor
+    let lightBorder: NSColor
+    let darkBorder: NSColor
+    let lightHover: NSColor
+    let darkHover: NSColor
+    let pageInset: CGFloat
+    let panelInset: CGFloat
+    let cardRadius: CGFloat
+    let controlRadius: CGFloat
+    let controlHeight: CGFloat
+    let cardStyle: String
+    let buttonStyle: String
+
+    static let `default` = PluginThemeSnapshot(
+        lightAccent: NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1),
+        darkAccent: NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1),
+        lightOnAccent: .white,
+        darkOnAccent: .black,
+        lightCanvas: NSColor(white: 0.96, alpha: 1),
+        darkCanvas: NSColor(white: 0.14, alpha: 1),
+        lightSurface: .white,
+        darkSurface: NSColor(white: 0.18, alpha: 1),
+        lightBorder: NSColor.black.withAlphaComponent(0.09),
+        darkBorder: NSColor.white.withAlphaComponent(0.09),
+        lightHover: NSColor.black.withAlphaComponent(0.055),
+        darkHover: NSColor.white.withAlphaComponent(0.055),
+        pageInset: 28,
+        panelInset: 16,
+        cardRadius: 12,
+        controlRadius: 8,
+        controlHeight: 30,
+        cardStyle: "bordered",
+        buttonStyle: "filled"
+    )
+
+    static func parse(json: String) -> PluginThemeSnapshot? {
+        guard let data = json.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
+            return nil
+        }
+        let d = PluginThemeSnapshot.default
+        let density = payload.style?.density ?? "standard"
+        let corner = payload.style?.cornerStyle ?? "standard"
+
+        let pageInset: CGFloat = density == "compact" ? 22 : (density == "comfortable" ? 32 : 28)
+        let panelInset: CGFloat = density == "compact" ? 12 : (density == "comfortable" ? 20 : 16)
+        let controlHeight: CGFloat = density == "compact" ? 27 : (density == "comfortable" ? 34 : 30)
+        let cardRadius: CGFloat = corner == "sharp" ? 8 : (corner == "rounded" ? 16 : 12)
+        let controlRadius: CGFloat = corner == "sharp" ? 5 : (corner == "rounded" ? 11 : 8)
+
+        return PluginThemeSnapshot(
+            lightAccent: parseHex(payload.light.accent, fallback: d.lightAccent),
+            darkAccent: parseHex(payload.dark.accent, fallback: d.darkAccent),
+            lightOnAccent: parseHex(payload.light.onAccent, fallback: d.lightOnAccent),
+            darkOnAccent: parseHex(payload.dark.onAccent, fallback: d.darkOnAccent),
+            lightCanvas: parseHex(payload.light.canvas, fallback: d.lightCanvas),
+            darkCanvas: parseHex(payload.dark.canvas, fallback: d.darkCanvas),
+            lightSurface: parseHex(payload.light.surface, fallback: d.lightSurface),
+            darkSurface: parseHex(payload.dark.surface, fallback: d.darkSurface),
+            lightBorder: parseHex(payload.light.border, fallback: d.lightBorder),
+            darkBorder: parseHex(payload.dark.border, fallback: d.darkBorder),
+            lightHover: parseHex(payload.light.hover, fallback: d.lightHover),
+            darkHover: parseHex(payload.dark.hover, fallback: d.darkHover),
+            pageInset: pageInset,
+            panelInset: panelInset,
+            cardRadius: cardRadius,
+            controlRadius: controlRadius,
+            controlHeight: controlHeight,
+            cardStyle: payload.style?.cardStyle ?? "bordered",
+            buttonStyle: payload.style?.buttonStyle ?? "filled"
+        )
+    }
+
+    private static func parseHex(_ hex: String, fallback: NSColor) -> NSColor {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        var raw: UInt64 = 0
+        guard !cleaned.isEmpty, Scanner(string: cleaned).scanHexInt64(&raw) else { return fallback }
+        switch cleaned.count {
+        case 6:
+            return NSColor(
+                srgbRed: CGFloat((raw & 0xFF0000) >> 16) / 255.0,
+                green: CGFloat((raw & 0x00FF00) >> 8) / 255.0,
+                blue: CGFloat(raw & 0x0000FF) / 255.0,
+                alpha: 1
+            )
+        case 8:
+            return NSColor(
+                srgbRed: CGFloat((raw & 0xFF000000) >> 24) / 255.0,
+                green: CGFloat((raw & 0x00FF0000) >> 16) / 255.0,
+                blue: CGFloat((raw & 0x0000FF00) >> 8) / 255.0,
+                alpha: CGFloat(raw & 0x000000FF) / 255.0
+            )
+        default:
+            return fallback
+        }
+    }
+}
+
+private final class PluginThemeBridge: @unchecked Sendable {
+    static let shared = PluginThemeBridge()
+    private let lock = NSLock()
+    private var snapshot = PluginThemeSnapshot.default
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardThemeDidChange"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshFromHost()
+            }
+        }
+    }
+
+    func current() -> PluginThemeSnapshot {
+        lock.withLock { snapshot }
+    }
+
+    @MainActor
+    func refreshFromHost() {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: NSSelectorFromString("currentThemeJSON")),
+              let json = ctx.currentThemeJSON?(),
+              let parsed = PluginThemeSnapshot.parse(json: json) else {
+            return
+        }
+        lock.withLock { snapshot = parsed }
+        PluginThemeObserver.shared.bumpRevision()
+    }
+}
+
+@MainActor
+public final class PluginThemeObserver: ObservableObject {
+    public static let shared = PluginThemeObserver()
+    @Published public private(set) var revision: Int = 0
+    private init() {}
+    func bumpRevision() {
+        revision &+= 1
+    }
+}
 
 public enum PluginPalette {
-    public static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1)
-            : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
-    })
-    public static let canvas = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.96, alpha: 1)
-    })
-    public static let surface = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.18, alpha: 1) : .white
-    })
+    private static func dynamic(_ light: @escaping @Sendable (PluginThemeSnapshot) -> NSColor, _ dark: @escaping @Sendable (PluginThemeSnapshot) -> NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let snap = PluginThemeBridge.shared.current()
+            return appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark(snap) : light(snap)
+        })
+    }
+
+    public static var accent: Color { dynamic(\.lightAccent, \.darkAccent) }
+    public static var canvas: Color { dynamic(\.lightCanvas, \.darkCanvas) }
+    public static var surface: Color { dynamic(\.lightSurface, \.darkSurface) }
     public static let elevated = Color(nsColor: .windowBackgroundColor)
-    public static let hover = Color.primary.opacity(0.055)
-    public static let border = Color.primary.opacity(0.09)
+    public static var hover: Color { dynamic(\.lightHover, \.darkHover) }
+    public static var border: Color { dynamic(\.lightBorder, \.darkBorder) }
     public static let ink = Color.primary
     public static let text = Color.primary
     public static let muted = Color.secondary
     public static let secondary = Color.secondary
-    public static let onAccent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
-    })
+    public static var onAccent: Color { dynamic(\.lightOnAccent, \.darkOnAccent) }
     public static let teal = Color(nsColor: .systemTeal)
     public static let warning = Color.orange
 }
 
 public enum PluginMetrics {
-    public static let pageInset: CGFloat = 28
-    public static let panelInset: CGFloat = 16
-    public static let cardRadius: CGFloat = 12
-    public static let controlRadius: CGFloat = 8
-    public static let controlHeight: CGFloat = 30
+    public static var pageInset: CGFloat { PluginThemeBridge.shared.current().pageInset }
+    public static var panelInset: CGFloat { PluginThemeBridge.shared.current().panelInset }
+    public static var cardRadius: CGFloat { PluginThemeBridge.shared.current().cardRadius }
+    public static var controlRadius: CGFloat { PluginThemeBridge.shared.current().controlRadius }
+    public static var controlHeight: CGFloat { PluginThemeBridge.shared.current().controlHeight }
 }
 
 public enum PluginMotion {
@@ -440,23 +622,41 @@ public typealias SettingsFieldStyle = PluginFieldStyle
 
 public struct PluginSettingsCard<Content: View>: View {
     private let content: () -> Content
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
 
     public init(@ViewBuilder content: @escaping () -> Content) {
         self.content = content
     }
 
     public var body: some View {
-        content()
+        let _ = themeObserver.revision
+        let cardStyle = PluginThemeBridge.shared.current().cardStyle
+        let radius = PluginMetrics.cardRadius
+        let base = content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: PluginMetrics.cardRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PluginMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(PluginPalette.border, lineWidth: 1)
-            )
             .labeledContentStyle(PluginFieldStyle())
             .toggleStyle(SettingsToggleStyle())
             .controlSize(.regular)
             .tint(PluginPalette.accent)
+
+        switch cardStyle {
+        case "flat":
+            base.background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        case "elevated":
+            base
+                .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PluginPalette.border.opacity(0.6)))
+                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
+        case "glass":
+            base
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(PluginPalette.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.22)))
+        default:
+            base
+                .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PluginPalette.border, lineWidth: 1))
+        }
     }
 }
 
@@ -501,17 +701,35 @@ public struct PluginActionStyle: ButtonStyle {
         let prominent: Bool
         let enabled: Bool
         @State private var hovered = false
+        @ObservedObject private var themeObserver = PluginThemeObserver.shared
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            let _ = themeObserver.revision
+            let buttonStyle = PluginThemeBridge.shared.current().buttonStyle
+            let radius: CGFloat = buttonStyle == "pill" ? 999 : PluginMetrics.controlRadius
+            let fg: Color = {
+                guard prominent else { return PluginPalette.ink }
+                if buttonStyle == "soft" || buttonStyle == "outlined" { return PluginPalette.accent }
+                return PluginPalette.onAccent
+            }()
+            let bg: Color = {
+                guard prominent else { return PluginPalette.hover }
+                switch buttonStyle {
+                case "soft": return PluginPalette.accent.opacity(hovered ? 0.20 : 0.14)
+                case "outlined": return hovered ? PluginPalette.accent.opacity(0.08) : .clear
+                default: return PluginPalette.accent
+                }
+            }()
+
             configuration.label
                 .font(.system(size: 12, weight: .medium))
                 .padding(.horizontal, 12)
                 .frame(minHeight: PluginMetrics.controlHeight)
-                .foregroundStyle(prominent ? PluginPalette.onAccent : PluginPalette.ink)
+                .foregroundStyle(fg)
                 .background(
-                    prominent ? PluginPalette.accent : PluginPalette.hover,
-                    in: RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous)
+                    bg,
+                    in: RoundedRectangle(cornerRadius: radius, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous)
@@ -839,8 +1057,10 @@ public struct FeatureSelectionStyle: ButtonStyle {
 }
 
 public struct PluginBackdrop: View {
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
     public init() {}
     public var body: some View {
+        let _ = themeObserver.revision
         PluginPalette.canvas.ignoresSafeArea()
     }
 }
@@ -849,6 +1069,7 @@ public struct PluginSettingsForm<Content: View>: View {
     public var inset: CGFloat
     public var scrollable: Bool
     private let content: () -> Content
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
 
     public init(
         inset: CGFloat = PluginMetrics.pageInset,
@@ -861,6 +1082,7 @@ public struct PluginSettingsForm<Content: View>: View {
     }
 
     public var body: some View {
+        let _ = themeObserver.revision
         Group {
             if scrollable {
                 ScrollView {

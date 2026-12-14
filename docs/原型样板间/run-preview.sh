@@ -19,6 +19,9 @@ TARGET_TRIPLE="$(uname -m)-apple-macosx15.0"
 
 CORE_SHIM="$page_dir/Sources/PrototypeCoreShim.swift"
 THEME_FILES=(
+  "$repo_dir/OneBoard/Core/Theme/OneBoardTheme.swift"
+  "$repo_dir/OneBoard/Core/Theme/OneBoardCSSCompiler.swift"
+  "$repo_dir/OneBoard/Core/Theme/OneBoardThemeManager.swift"
   "$repo_dir/OneBoard/Core/Theme/OneBoardColors.swift"
   "$repo_dir/OneBoard/Core/Theme/SettingsDesign.swift"
   "$repo_dir/OneBoard/Core/Theme/FeaturePanelDesign.swift"
@@ -29,6 +32,7 @@ PROTO_FILES=(
   "$page_dir/Sources/PrototypeModels.swift"
   "$page_dir/Sources/PrototypeShellView.swift"
   "$page_dir/Sources/Pages/SettingsWindowPages.swift"
+  "$page_dir/Sources/Pages/AppearanceThemePrototypePage.swift"
   "$page_dir/Sources/Pages/ContextMenuSettingsPage.swift"
   "$page_dir/Sources/Pages/LocalKnowledgeBasePage.swift"
   "$page_dir/Sources/Pages/TextToolsWorkbenchPage.swift"

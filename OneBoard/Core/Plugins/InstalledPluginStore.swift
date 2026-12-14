@@ -1103,6 +1103,17 @@ public final class InstalledPluginStore: ObservableObject {
                     if let helperURL = companionHelperURL {
                         self?.startHelperRuntimeIfNeeded(manifest: manifest, entryURL: helperURL)
                     }
+                case .theme:
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardExternalThemePluginDidChange"),
+                        object: nil,
+                        userInfo: [
+                            "pluginID": pluginID,
+                            "directoryURL": directoryURL.path,
+                            "themeEntry": manifest.themeEntry ?? manifest.entry,
+                            "active": true
+                        ]
+                    )
                 case .builtin:
                     break
                 }
@@ -1113,6 +1124,13 @@ public final class InstalledPluginStore: ObservableObject {
                 self?.helperRuntimes[pluginID]?.stop()
                 self?.helperRuntimes.removeValue(forKey: pluginID)
                 self?.nativeRuntimes[pluginID]?.deactivate()
+                if manifest.kind == .theme {
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardExternalThemePluginDidChange"),
+                        object: nil,
+                        userInfo: ["pluginID": pluginID, "active": false]
+                    )
+                }
             }
         )
 
@@ -1128,6 +1146,17 @@ public final class InstalledPluginStore: ObservableObject {
                 if lastError == nil, let helperURL = companionHelperURL {
                     lastError = startHelperRuntimeIfNeeded(manifest: manifest, entryURL: helperURL)
                 }
+            case .theme:
+                NotificationCenter.default.post(
+                    name: Notification.Name("OneBoardExternalThemePluginDidChange"),
+                    object: nil,
+                    userInfo: [
+                        "pluginID": pluginID,
+                        "directoryURL": directoryURL.path,
+                        "themeEntry": manifest.themeEntry ?? manifest.entry,
+                        "active": true
+                    ]
+                )
             case .builtin:
                 break
             }
@@ -1197,6 +1226,34 @@ public final class InstalledPluginStore: ObservableObject {
 
     public func makeSettingsViewController(forPluginID pluginID: String, slot: String) -> NSViewController? {
         nativeRuntimes[pluginID]?.makeSettingsViewController(forSlot: slot)
+    }
+
+    /// 汇总当前已安装且已启用的外部插件声明式设置页。
+    public func activePluginSettingsPages() -> [(pluginID: String, kind: OneBoardPluginKind, page: OneBoardPluginSettingsPageManifest)] {
+        var result: [(pluginID: String, kind: OneBoardPluginKind, page: OneBoardPluginSettingsPageManifest)] = []
+        for record in installedPlugins where registry.isActive(record.id) {
+            guard let pages = record.manifest.settingsPages, !pages.isEmpty else { continue }
+            for page in pages {
+                result.append((pluginID: record.id, kind: record.manifest.kind, page: page))
+            }
+        }
+        return result
+    }
+
+    public func readJSPluginConfig(pluginID: String, key: String) -> String? {
+        userDefaults.string(forKey: JSPluginRuntime.configPrefix(for: pluginID) + key)
+    }
+
+    public func writeJSPluginConfig(pluginID: String, key: String, value: String) {
+        userDefaults.set(value, forKey: JSPluginRuntime.configPrefix(for: pluginID) + key)
+        runtimes[pluginID]?.notifyConfigChanged(key: key, value: value)
+    }
+
+    public func invokeJSPluginAction(pluginID: String, actionID: String) async throws -> String {
+        guard let runtime = runtimes[pluginID] else {
+            throw OneBoardPluginValidationError.commandNotFound(actionID)
+        }
+        return try await runtime.invokeAction(actionID)
     }
 
     @discardableResult

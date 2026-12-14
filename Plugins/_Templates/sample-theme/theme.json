@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "com.oneboard.template.nord-night",
+  "name": "Nord 极夜（示例）",
+  "author": "OneBoard",
+  "summary": "冷调蓝灰与柔和青绿，适合长时间专注",
+  "light": {
+    "accent": "#2E6F9E",
+    "onAccent": "#FFFFFF",
+    "canvas": "#ECEFF4",
+    "surface": "#F8FAFC",
+    "border": "#2E34401A",
+    "hover": "#2E34400D"
+  },
+  "dark": {
+    "accent": "#88C0D0",
+    "onAccent": "#1E222A",
+    "canvas": "#2E3440",
+    "surface": "#3B4252",
+    "border": "#ECEFF41A",
+    "hover": "#ECEFF410"
+  },
+  "style": {
+    "density": "standard",
+    "cornerStyle": "standard",
+    "surfaceMaterial": "solid",
+    "sidebarIconStyle": "colorfulBadge"
+  }
+}

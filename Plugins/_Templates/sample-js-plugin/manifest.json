@@ -1,0 +1,83 @@
+{
+  "id": "com.oneboard.template.text-formatter",
+  "name": "文本格式化助手（示例）",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "kind": "js",
+  "entry": "main.js",
+  "author": "OneBoard",
+  "summary": "演示声明式设置页表单与配置持久化",
+  "category": "developer",
+  "icon": "wand.and.stars",
+  "permissions": ["clipboard.read", "clipboard.write", "notifications", "launcher.commands"],
+  "commands": [
+    {
+      "id": "formatClipboard",
+      "title": "格式化剪贴板文本",
+      "keyword": "fmt"
+    }
+  ],
+  "settingsPages": [
+    {
+      "id": "main",
+      "title": "文本格式化助手",
+      "subtitle": "由 manifest.json 的 settingsPages.fields 自动生成",
+      "icon": "wand.and.stars",
+      "iconColor": "teal",
+      "group": "extensions",
+      "fields": [
+        {
+          "id": "rules",
+          "kind": "section",
+          "title": "格式化规则"
+        },
+        {
+          "id": "autoTrim",
+          "kind": "toggle",
+          "title": "自动修剪首尾空白",
+          "description": "格式化时移除每行多余的首尾空白字符",
+          "defaultValue": "true"
+        },
+        {
+          "id": "indentStyle",
+          "kind": "select",
+          "title": "缩进风格",
+          "defaultValue": "2spaces",
+          "options": [
+            { "value": "2spaces", "label": "2 个空格" },
+            { "value": "4spaces", "label": "4 个空格" },
+            { "value": "tab", "label": "Tab 制表符" }
+          ]
+        },
+        {
+          "id": "maxLines",
+          "kind": "number",
+          "title": "单次处理最大行数",
+          "defaultValue": "200",
+          "minValue": 10,
+          "maxValue": 5000,
+          "step": 50
+        },
+        {
+          "id": "prefix",
+          "kind": "text",
+          "title": "输出前缀",
+          "defaultValue": "OB-",
+          "placeholder": "可选前缀"
+        },
+        {
+          "id": "actions",
+          "kind": "section",
+          "title": "调试与操作"
+        },
+        {
+          "id": "testFormat",
+          "kind": "button",
+          "title": "立即测试当前规则",
+          "description": "触发 JS 插件中的 onAction(\"testFormat\") 回调",
+          "placeholder": "运行测试"
+        }
+      ]
+    }
+  ]
+}

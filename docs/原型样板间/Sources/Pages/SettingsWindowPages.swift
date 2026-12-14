@@ -14,21 +14,62 @@ struct SettingsWindowPrototypeView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        navigationGroup("日常工具", tabs: [.history, .translation, .schedule, .files])
-                        navigationGroup("系统增强", tabs: [.launcher, .macStatus, .gateway])
-                        navigationGroup("AI 中心", tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup("应用", tabs: [.plugins, .appSettings, .hotkeys, .authorization, .storage])
+                        ForEach(state.sidebarGroups, id: \.id) { group in
+                            navigationGroup(group.id, title: group.title, tabs: group.tabs)
+                        }
                     }
                 }
                 .scrollIndicators(.hidden)
                 .hideAppKitScrollIndicators()
+
+                Divider().opacity(0.45).padding(.top, 6)
+
+                HStack(spacing: 6) {
+                    if state.sidebarEditing {
+                        Button("恢复默认") {
+                            state.resetSidebarLayout()
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Button("完成") {
+                            state.sidebarEditing = false
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        .controlSize(.small)
+                    } else {
+                        Button {
+                            state.sidebarEditing = true
+                        } label: {
+                            Label("整理", systemImage: "line.3.horizontal.decrease")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
             .padding(14)
             .padding(.top, 10)
-            .frame(width: 214)
+            .frame(width: CGFloat(state.figmaSidebarWidth))
             .featureCardStyle()
+            .overlay {
+                if state.figmaCanvasActive && state.figmaSelectedNode == "sidebar" {
+                    figmaSelectionFrame(label: "sidebar · \(Int(state.figmaSidebarWidth)) × 728", showWidthHandle: true)
+                }
+            }
             .padding(.leading, 18)
             .padding(.vertical, 16)
+            .onTapGesture {
+                if state.figmaCanvasActive { state.figmaSelectedNode = "sidebar" }
+            }
 
             // 右侧主内容区
             VStack(alignment: .leading, spacing: 0) {
@@ -86,8 +127,34 @@ struct SettingsWindowPrototypeView: View {
 
                 tabContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .overlay {
+                        if state.figmaCanvasActive && state.figmaSelectedNode == "card" {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color(red: 0.05, green: 0.60, blue: 1.0), lineWidth: 1.5)
+                                .overlay(alignment: .topLeading) {
+                                    figmaNodeTag("card · radius: 12px · \(state.figmaCardStyle)")
+                                        .offset(x: 8, y: -11)
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    Circle()
+                                        .fill(.white)
+                                        .overlay(Circle().strokeBorder(Color(red: 0.05, green: 0.60, blue: 1.0), lineWidth: 1.5))
+                                        .frame(width: 9, height: 9)
+                                        .offset(x: -14, y: 14)
+                                }
+                                .padding(.horizontal, 26)
+                                .padding(.top, 6)
+                                .padding(.bottom, 22)
+                                .allowsHitTesting(false)
+                        }
+                    }
             }
             .padding(.trailing, 10)
+        }
+        .overlay {
+            if state.figmaCanvasActive {
+                figmaLiveCanvasOverlay
+            }
         }
         .overlay {
             showcaseOverlayView
@@ -250,23 +317,340 @@ struct SettingsWindowPrototypeView: View {
         }
     }
 
-    private func navigationGroup(_ title: String, tabs: [ProtoSettingsTab]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 13)
+    // MARK: - 真实窗口 Figma 实时画布覆盖层（原型预览）
+
+    private func figmaNodeTag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color(red: 0.05, green: 0.60, blue: 1.0), in: Capsule())
+    }
+
+    private func figmaAnchorDot() -> some View {
+        Rectangle()
+            .fill(.white)
+            .overlay(Rectangle().strokeBorder(Color(red: 0.05, green: 0.60, blue: 1.0), lineWidth: 1.25))
+            .frame(width: 6, height: 6)
+    }
+
+    private func figmaSelectionFrame(label: String, showWidthHandle: Bool = false) -> some View {
+        let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(figmaBlue, lineWidth: 1.5)
+                .allowsHitTesting(false)
+            VStack {
+                HStack {
+                    figmaAnchorDot().offset(x: -3, y: -3)
+                    Spacer()
+                    figmaAnchorDot().offset(x: 3, y: -3)
+                }
+                Spacer()
+                HStack {
+                    figmaAnchorDot().offset(x: -3, y: 3)
+                    Spacer()
+                    figmaAnchorDot().offset(x: 3, y: 3)
+                }
+            }
+            .allowsHitTesting(false)
+
+            VStack {
+                HStack {
+                    figmaNodeTag(label).offset(x: 8, y: -11)
+                    Spacer()
+                }
+                Spacer()
+            }
+            .allowsHitTesting(false)
+
+            if showWidthHandle {
+                HStack {
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(figmaBlue)
+                        .frame(width: 5, height: 34)
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.white, lineWidth: 1))
+                        .offset(x: 2.5)
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    let next = min(280, max(180, state.figmaSidebarWidth + Double(value.translation.width)))
+                                    state.figmaSidebarWidth = next
+                                }
+                        )
+                }
+            }
+        }
+    }
+
+    private var figmaLiveCanvasOverlay: some View {
+        let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
+        return ZStack {
+            if state.figmaShowDockZones {
+                // 顶部吸附热区
+                VStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "dock.rectangle")
+                        Text("拖至此处切换为顶部导航栏")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(figmaBlue)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(figmaBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
+                    .padding(.horizontal, 250)
+                    .padding(.top, 56)
+                    Spacer()
+                }
+
+                // 右侧吸附热区
+                HStack {
+                    Spacer()
+                    VStack(spacing: 6) {
+                        Image(systemName: "sidebar.right")
+                            .font(.system(size: 18))
+                        Text("拖至右侧栏")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(figmaBlue)
+                    .frame(width: 120)
+                    .frame(maxHeight: .infinity)
+                    .background(figmaBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
+                    .padding(.vertical, 64)
+                    .padding(.trailing, 260)
+                }
+            }
+
+            VStack(spacing: 0) {
+                // 顶部极简 Figma 画布浮条
+                HStack(spacing: 8) {
+                    Circle().fill(figmaBlue).frame(width: 7, height: 7)
+                    Text("Figma 实时画布")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text("选中: \(state.figmaSelectedNode)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(SettingsPalette.hover, in: Capsule())
+
+                    Divider().frame(height: 14)
+
+                    Button(state.figmaShowDockZones ? "隐藏吸附热区" : "吸附热区演示") {
+                        state.figmaShowDockZones.toggle()
+                    }
+                    .controlSize(.small)
+
+                    Button("CSS 覆写") {
+                        state.figmaShowCSSDrawer.toggle()
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: state.figmaShowCSSDrawer))
+                    .controlSize(.small)
+
+                    Button("导出 .obtheme.zip") {
+                        state.pluginToastMessage = "已导出完整主题分享包"
+                    }
+                    .controlSize(.small)
+
+                    Button("退出画布") {
+                        state.figmaCanvasActive = false
+                    }
+                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(figmaBlue.opacity(0.45), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
                 .padding(.top, 10)
-                .padding(.bottom, 5)
-            ForEach(tabs) { tab in
-                WorkspaceNavigationItem(
-                    title: tab.title,
-                    icon: tab.systemImage,
-                    iconColor: tab.iconColor,
-                    selected: tab == state.selectedSettingsTab,
-                    namespace: sidebarNamespace
-                ) {
-                    state.selectedSettingsTab = tab
+
+                Spacer()
+
+                // 底部悬浮 CSS 覆写抽屉
+                if state.figmaShowCSSDrawer {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 11))
+                                .foregroundStyle(figmaBlue)
+                            Text("style.css（实时双向覆写）")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            Spacer()
+                            Label("语法正常 · 已实时应用", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.green)
+                            Button {
+                                state.figmaShowCSSDrawer = false
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        TextEditor(text: $state.figmaCSSCode)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 128)
+                            .padding(6)
+                            .background(SettingsPalette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .padding(12)
+                    .frame(maxWidth: 680)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SettingsPalette.border))
+                    .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
+                    .padding(.bottom, 16)
+                }
+            }
+
+            // 右侧轻量悬浮检查器 HUD
+            HStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("节点检查器")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Spacer()
+                        Text(state.figmaSelectedNode)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(figmaBlue)
+                    }
+
+                    HStack(spacing: 6) {
+                        ForEach(["sidebar", "card", "button", "icon"], id: \.self) { node in
+                            Button(node) {
+                                state.figmaSelectedNode = node
+                            }
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(
+                                state.figmaSelectedNode == node ? figmaBlue.opacity(0.16) : SettingsPalette.hover,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .foregroundStyle(state.figmaSelectedNode == node ? figmaBlue : .secondary)
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().opacity(0.45)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("侧栏位置与宽度").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            ForEach([("left", "左"), ("right", "右"), ("top", "顶")], id: \.0) { item in
+                                Button(item.1) { state.figmaSidebarPosition = item.0 }
+                                    .buttonStyle(FeatureSelectionStyle(selected: state.figmaSidebarPosition == item.0, horizontalPadding: 8))
+                            }
+                        }
+                        HStack {
+                            Slider(value: $state.figmaSidebarWidth, in: 180...280, step: 2)
+                            Text("\(Int(state.figmaSidebarWidth))px")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("卡片与按钮").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            ForEach([("bordered", "边框"), ("elevated", "阴影"), ("glass", "玻璃")], id: \.0) { item in
+                                Button(item.1) { state.figmaCardStyle = item.0 }
+                                    .buttonStyle(FeatureSelectionStyle(selected: state.figmaCardStyle == item.0, horizontalPadding: 6))
+                            }
+                        }
+                        Toggle("双列卡片网格", isOn: $state.figmaContentTwoColumn)
+                            .font(.system(size: 11))
+                    }
+
+                    Button("替换图标 / 壁纸…") {
+                        state.figmaSelectedNode = "icon"
+                    }
+                    .frame(maxWidth: .infinity)
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .frame(width: 236)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SettingsPalette.border))
+                .shadow(color: Color.black.opacity(0.16), radius: 16, y: 6)
+                .padding(.trailing, 18)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func navigationGroup(_ groupID: String, title: String, tabs: [ProtoSettingsTab]) -> some View {
+        let visibleTabs = state.sidebarEditing ? tabs : tabs.filter { !state.hiddenSidebarTabs.contains($0) }
+        if !visibleTabs.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 13)
+                    .padding(.top, 10)
+                    .padding(.bottom, 5)
+                ForEach(visibleTabs) { tab in
+                    if state.sidebarEditing {
+                        let isHidden = state.hiddenSidebarTabs.contains(tab)
+                        let isLocked = PrototypeState.coreLockedTabs.contains(tab)
+                        HStack(spacing: 6) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(state.styleSidebarIcon == "monochrome" ? Color.secondary : tab.iconColor)
+                                .frame(width: 16)
+                            Text(tab.title)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(isHidden ? .tertiary : .primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isLocked {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                Button {
+                                    state.toggleHidden(tab)
+                                } label: {
+                                    Image(systemName: isHidden ? "eye.slash" : "eye")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isHidden ? Color.secondary : SettingsPalette.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            SettingsPalette.hover.opacity(tab == state.selectedSettingsTab ? 0.9 : 0.45),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                    } else {
+                        WorkspaceNavigationItem(
+                            title: tab.title,
+                            icon: tab.systemImage,
+                            iconColor: state.styleSidebarIcon == "monochrome" ? nil : tab.iconColor,
+                            selected: tab == state.selectedSettingsTab,
+                            namespace: sidebarNamespace
+                        ) {
+                            state.selectedSettingsTab = tab
+                        }
+                    }
                 }
             }
         }
@@ -680,6 +1064,10 @@ struct SettingsWindowPrototypeView: View {
                     }
                 } header: { Text("网页离线归档") }
             }
+        case .appearance:
+            AppearanceThemePrototypePage(state: state)
+        case .samplePlugin:
+            SamplePluginSchemaPrototypePage(state: state)
         case .appSettings, .about:
             // 合并页：通用（外观 / 语言 / 启动）+ 关于与更新
             SettingsForm {

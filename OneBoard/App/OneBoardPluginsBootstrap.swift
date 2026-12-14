@@ -2,6 +2,7 @@ import AppKit
 import EventKit
 import Foundation
 import OneBoardCore
+import OneBoardDesignSystem
 import WidgetKit
 
 /// 宿主微内核插件总装配入口：集中注册核心能力、内置可开关模块描述符、生命周期回调与外部插件加载。
@@ -29,6 +30,28 @@ enum OneBoardPluginsBootstrap {
             }
         )
         InstalledPluginStore.shared.nativeHostContext = OneBoardNativeHostContextAdapter.shared
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardExternalThemePluginDidChange"),
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let info = notification.userInfo,
+                  let pluginID = info["pluginID"] as? String,
+                  let active = info["active"] as? Bool else { return }
+            let dirPath = info["directoryURL"] as? String
+            let themeEntry = info["themeEntry"] as? String ?? "theme.json"
+            MainActor.assumeIsolated {
+                if active, let dirPath {
+                    OneBoardThemeManager.shared.registerExternalThemePlugin(
+                        pluginID: pluginID,
+                        directoryURL: URL(fileURLWithPath: dirPath),
+                        themeEntry: themeEntry
+                    )
+                } else {
+                    OneBoardThemeManager.shared.unregisterExternalThemePlugin(pluginID: pluginID)
+                }
+            }
+        }
         let isSafeMode = NSEvent.modifierFlags.contains(.option)
             || ProcessInfo.processInfo.arguments.contains("--safe-mode")
         InstalledPluginStore.shared.bootstrap(safeMode: isSafeMode)
@@ -354,5 +377,91 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
         default:
             break
         }
+    }
+
+    @MainActor
+    func currentThemeJSON() -> String? {
+        OneBoardThemeManager.shared.serializedEffectiveThemeJSON()
+    }
+
+    @MainActor
+    func listThemesJSON() -> String? {
+        struct Payload: Codable {
+            let activeThemeID: String
+            let themes: [OneBoardThemeDefinition]
+        }
+        let manager = OneBoardThemeManager.shared
+        let payload = Payload(activeThemeID: manager.activeThemeID, themes: manager.availableThemes)
+        guard let data = try? JSONEncoder().encode(payload) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @MainActor
+    func selectTheme(id: String) -> Bool {
+        let manager = OneBoardThemeManager.shared
+        guard manager.availableThemes.contains(where: { $0.id == id }) else { return false }
+        manager.selectTheme(id: id)
+        return true
+    }
+
+    @MainActor
+    func importThemeAtPath(_ path: String) -> String? {
+        do {
+            let theme = try OneBoardThemeManager.shared.importTheme(from: URL(fileURLWithPath: path))
+            let resp: [String: Any] = ["ok": true, "id": theme.id, "name": theme.name]
+            if let data = try? JSONSerialization.data(withJSONObject: resp) {
+                return String(data: data, encoding: .utf8)
+            }
+            return "{\"ok\":true}"
+        } catch {
+            let resp: [String: Any] = ["ok": false, "error": error.localizedDescription]
+            if let data = try? JSONSerialization.data(withJSONObject: resp) {
+                return String(data: data, encoding: .utf8)
+            }
+            return "{\"ok\":false}"
+        }
+    }
+
+    @MainActor
+    func exportTheme(id: String?, toPath: String) -> String? {
+        do {
+            try OneBoardThemeManager.shared.exportThemePackage(themeID: id, to: URL(fileURLWithPath: toPath))
+            return "{\"ok\":true}"
+        } catch {
+            let resp: [String: Any] = ["ok": false, "error": error.localizedDescription]
+            if let data = try? JSONSerialization.data(withJSONObject: resp) {
+                return String(data: data, encoding: .utf8)
+            }
+            return "{\"ok\":false}"
+        }
+    }
+
+    @MainActor
+    func deleteCustomTheme(id: String) -> Bool {
+        do {
+            try OneBoardThemeManager.shared.deleteCustomTheme(id: id)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @MainActor
+    func openThemesDirectory() {
+        OneBoardThemeManager.shared.openThemesDirectory()
+    }
+
+    @MainActor
+    func reloadCustomThemes() {
+        OneBoardThemeManager.shared.reloadCustomThemes()
+    }
+
+    @MainActor
+    func setLiveThemeCanvasEnabled(_ enabled: Bool) {
+        NotificationCenter.default.post(
+            name: .oneBoardLiveThemeCanvasToggle,
+            object: nil,
+            userInfo: ["enabled": enabled]
+        )
     }
 }

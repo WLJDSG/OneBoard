@@ -14,6 +14,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case screenshotHistory
     case appSettings
+    case appearance
     case authorization
     case hotkeys
     case gateway
@@ -65,6 +66,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .appSettings: return L10n.tr("通用")
+        case .appearance: return L10n.tr("外观与主题")
         case .history: return L10n.tr("历史记录")
         case .schedule: return L10n.tr("日程")
         case .general: return L10n.tr("剪贴板")
@@ -97,7 +99,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .appSettings: return L10n.tr("调整外观、界面语言、开机自启与版本更新。")
+        case .appSettings: return L10n.tr("调整界面语言、开机自启与版本更新。")
+        case .appearance: return L10n.tr("自定义配色主题、界面密度、材质与侧边栏布局。")
         case .history: return L10n.tr("统一管理剪贴板、截图与录屏历史的保留周期和容量。")
         case .schedule: return L10n.tr("在一个面板里管理日历、倒数日与待办。")
         case .general: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
@@ -131,6 +134,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .appSettings: return "slider.horizontal.3"
+        case .appearance: return "paintbrush.fill"
         case .history: return "clock.arrow.circlepath"
         case .schedule: return "calendar.badge.clock"
         case .general: return "doc.on.clipboard.fill"
@@ -185,6 +189,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .geminiAccounts: return .blue
         case .deepseekAccounts: return .cyan
         case .appSettings: return .gray
+        case .appearance: return .pink
         case .hotkeys: return .purple
         case .authorization: return .blue
         case .plugins: return .purple
@@ -226,10 +231,6 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     }
 
     public func show(selectedTab: SettingsTab = .history) {
-        deferredReleaseTask?.cancel()
-        deferredReleaseTask = nil
-        NSApp.setActivationPolicy(.accessory)
-        NSApp.activate(ignoringOtherApps: true)
         let resolvedTab: SettingsTab
         switch selectedTab {
         case .codexAccounts:
@@ -247,7 +248,15 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         default:
             resolvedTab = selectedTab
         }
-        UserDefaults.standard.set(resolvedTab.rawValue, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
+        show(pageID: resolvedTab.rawValue)
+    }
+
+    public func show(pageID: String) {
+        deferredReleaseTask?.cancel()
+        deferredReleaseTask = nil
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.activate(ignoringOtherApps: true)
+        UserDefaults.standard.set(pageID, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
 
         if let window {
             window.center()
@@ -325,136 +334,84 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.history.rawValue
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @State private var pluginSectionTab: PluginsSectionTab = .installed
+    @State private var isEditingSidebar = false
+    @State private var isLiveThemeCanvasActive = false
+    @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
+    @State private var liveCanvasShowDockZones = false
     @StateObject private var pluginsToolbarBridge = PluginsToolbarBridge()
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @ObservedObject private var pluginStore = InstalledPluginStore.shared
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @ObservedObject private var layoutStore = SettingsLayoutStore.shared
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let descriptors = allPageDescriptors
+        let resolvedGroups = layoutStore.resolvedGroups(from: descriptors, includeHidden: isEditingSidebar)
+        let activePage = resolveSelectedPage(in: descriptors)
+        let layoutTokens = themeManager.resolvedLayout
+
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                WorkspaceSidebarBrand()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        navigationGroup(L10n.tr("日常工具"), tabs: [.history, .translation, .schedule, .files])
-                        navigationGroup(L10n.tr("系统增强"), tabs: [.launcher, .macStatus, .gateway])
-                        navigationGroup(L10n.tr("AI 中心"), tabs: [.aiModels, .aiAccounts, .intelligence])
-                        navigationGroup(L10n.tr("应用"), tabs: [.appSettings, .hotkeys, .authorization, .plugins, .storage])
+            ZStack {
+                Group {
+                    switch layoutTokens.sidebarPosition {
+                    case .left:
+                        HStack(spacing: 0) {
+                            verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
+                                .padding(.leading, 18)
+                                .padding(.vertical, 16)
+                            mainContentPane(activePage: activePage, descriptors: descriptors)
+                                .padding(.trailing, 10)
+                        }
+                    case .right:
+                        HStack(spacing: 0) {
+                            mainContentPane(activePage: activePage, descriptors: descriptors)
+                                .padding(.leading, 10)
+                            verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
+                                .padding(.trailing, 18)
+                                .padding(.vertical, 16)
+                        }
+                    case .top:
+                        VStack(spacing: 0) {
+                            topNavigationBar(resolvedGroups: resolvedGroups, descriptors: descriptors, activePage: activePage)
+                                .padding(.horizontal, 18)
+                                .padding(.top, 14)
+                            mainContentPane(activePage: activePage, descriptors: descriptors)
+                                .padding(.horizontal, 6)
+                        }
                     }
                 }
-                .scrollIndicators(.hidden)
-                .hideAppKitScrollIndicators()
+                .background(SettingsBackdrop())
+
+                if isLiveThemeCanvasActive && liveCanvasShowDockZones {
+                    liveCanvasDockZonesOverlay
+                }
             }
-            .padding(14)
-            .padding(.top, 10)
-            .frame(width: 214)
-            .featureCardStyle()
-            .padding(.leading, 18)
-            .padding(.top, 16)
-            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 12) {
-                    SettingsBadgeIcon(symbol: selectedSettingsTab.systemImage, color: selectedSettingsTab.iconColor, size: 28)
-                    Text(selectedSettingsTab.title)
-                        .font(.system(size: 24, weight: .semibold))
-                    Spacer()
-                    if selectedSettingsTab == .plugins {
-                        HStack(spacing: 8) {
-                            SettingsSegmentedPicker(
-                                selection: $pluginSectionTab,
-                                options: PluginsSectionTab.primaryTabs.map { SettingsPickerOption($0, $0.title) },
-                                compact: true
-                            )
-                            Menu {
-                                Button(L10n.tr("刷新当前源")) {
-                                    pluginsToolbarBridge.triggerRefresh()
-                                }
-                                Button(L10n.tr("管理市场源…")) {
-                                    pluginsToolbarBridge.showSourcesSheet = true
-                                }
-                                Button(L10n.tr("导入三方插件…")) {
-                                    pluginsToolbarBridge.showAddThirdPartySheet = true
-                                }
-                                Divider()
-                                Button(L10n.tr("开发者工具")) {
-                                    pluginsToolbarBridge.showDeveloperSheet = true
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28)
-                                    .background(Color.primary.opacity(0.05), in: Circle())
-                            }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .help(L10n.tr("更多选项与开发者工具"))
-                        }
-                    }
+            if isLiveThemeCanvasActive {
+                LiveThemeCanvasDockView(
+                    allPageDescriptors: descriptors,
+                    selectedNode: $liveCanvasSelectedNode,
+                    showDockZones: $liveCanvasShowDockZones
+                ) {
+                    isLiveThemeCanvasActive = false
+                    liveCanvasShowDockZones = false
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 20)
-                .padding(.bottom, 16)
-
-                if pluginStore.starterSeedingActive || pluginStore.starterSeedingError != nil {
-                    HStack(spacing: 8) {
-                        if pluginStore.starterSeedingActive {
-                            ProgressView().controlSize(.small)
-                            Text(L10n.format(
-                                "正在安装基础插件（%@/%@）…",
-                                String(pluginStore.starterSeedingCompleted),
-                                String(pluginStore.starterSeedingTotal)
-                            ))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        } else {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.orange)
-                            Text(L10n.tr("部分基础插件安装失败，请检查网络后重试"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if !pluginStore.starterSeedingActive && pluginStore.starterSeedingError != nil {
-                            Button(L10n.tr("重试")) {
-                                pluginStore.seedDefaultStarterPluginsIfNeeded(forceRetry: true)
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                            .controlSize(.small)
-
-                            Button {
-                                pluginStore.dismissStarterSeedingError()
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .featureCardStyle()
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 10)
-                }
-
-                selectedSettingsContent
-                    .id(selectedSettingsTab)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(.trailing, 10)
         }
-        .frame(minWidth: 960, minHeight: 680)
-        .background(SettingsBackdrop())
+        .frame(minWidth: isLiveThemeCanvasActive ? 1140 : 960, minHeight: 680)
         .environment(\.locale, Locale(identifier: L10n.language))
         .tint(SettingsPalette.accent)
+        .onReceive(NotificationCenter.default.publisher(for: .oneBoardLiveThemeCanvasToggle)) { notification in
+            let next = (notification.userInfo?["enabled"] as? Bool) ?? !isLiveThemeCanvasActive
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                isLiveThemeCanvasActive = next
+            }
+        }
         .onAppear {
             systemCapabilities.refresh()
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
@@ -479,9 +436,431 @@ struct SettingsView: View {
         }
     }
 
-    private var selectedSettingsTab: SettingsTab {
-        let resolved = SettingsTab.resolve(selectedTabRawValue)
-        return isTabVisible(resolved) ? resolved : .plugins
+    @ViewBuilder
+    private func verticalSidebar(
+        resolvedGroups: [ResolvedSettingsGroup],
+        descriptors: [SettingsPageDescriptor],
+        width: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceSidebarBrand()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(resolvedGroups) { group in
+                        navigationGroup(group, allDescriptors: descriptors)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .hideAppKitScrollIndicators()
+
+            Divider().opacity(0.45).padding(.top, 6)
+
+            sidebarOrganizeBar
+                .padding(.horizontal, 6)
+                .padding(.top, 8)
+        }
+        .padding(14)
+        .padding(.top, 10)
+        .frame(width: CGFloat(width))
+        .featureCardStyle()
+        .overlay {
+            if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar {
+                LiveCanvasSidebarSelectionOverlay(
+                    width: width,
+                    onWidthChange: { nextWidth in
+                        if var draft = themeManager.draftTheme {
+                            draft.layout.sidebarWidth = nextWidth
+                            themeManager.updateDraft(draft)
+                        }
+                    },
+                    onSelectSidebar: {
+                        liveCanvasSelectedNode = .sidebar
+                    }
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var liveCanvasDockZonesOverlay: some View {
+        let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
+        ZStack {
+            VStack {
+                Button {
+                    if var draft = themeManager.draftTheme {
+                        draft.layout.sidebarPosition = .top
+                        themeManager.updateDraft(draft)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "dock.rectangle")
+                        Text(L10n.tr("切换为顶部导航栏"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(figmaBlue)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(figmaBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 240)
+                .padding(.top, 16)
+                Spacer()
+            }
+
+            HStack {
+                Button {
+                    if var draft = themeManager.draftTheme {
+                        draft.layout.sidebarPosition = .left
+                        themeManager.updateDraft(draft)
+                    }
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: "sidebar.left")
+                        Text(L10n.tr("左侧栏")).font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(figmaBlue)
+                    .frame(width: 90)
+                    .frame(maxHeight: .infinity)
+                    .background(figmaBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 80)
+                .padding(.leading, 18)
+
+                Spacer()
+
+                Button {
+                    if var draft = themeManager.draftTheme {
+                        draft.layout.sidebarPosition = .right
+                        themeManager.updateDraft(draft)
+                    }
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: "sidebar.right")
+                        Text(L10n.tr("右侧栏")).font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(figmaBlue)
+                    .frame(width: 90)
+                    .frame(maxHeight: .infinity)
+                    .background(figmaBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 80)
+                .padding(.trailing, 18)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func topNavigationBar(
+        resolvedGroups: [ResolvedSettingsGroup],
+        descriptors: [SettingsPageDescriptor],
+        activePage: SettingsPageDescriptor
+    ) -> some View {
+        HStack(spacing: 10) {
+            OneBoardCustomIconView(
+                targetID: "app.brand",
+                defaultSymbol: "square.stack.3d.up.fill",
+                defaultColor: SettingsPalette.accent,
+                size: 28
+            )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(resolvedGroups) { group in
+                        ForEach(group.pages) { page in
+                            let selected = page.id == activePage.id
+                            Button {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85)) {
+                                    selectedTabRawValue = page.id
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    OneBoardCustomIconView(
+                                        targetID: page.id,
+                                        defaultSymbol: page.systemImage,
+                                        defaultColor: Self.resolvedIconColor(page.iconColorName),
+                                        size: 16
+                                    )
+                                    Text(page.title)
+                                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? SettingsPalette.accent.opacity(0.14) : SettingsPalette.hover.opacity(0.45),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .foregroundStyle(selected ? SettingsPalette.accent : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .hideAppKitScrollIndicators()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .featureCardStyle()
+    }
+
+    private var sidebarOrganizeBar: some View {
+        HStack(spacing: 6) {
+            if isEditingSidebar {
+                Button(L10n.tr("恢复默认")) {
+                    layoutStore.resetToDefault()
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(L10n.tr("完成")) {
+                    isEditingSidebar = false
+                }
+                .buttonStyle(SettingsActionStyle(prominent: true))
+                .controlSize(.small)
+            } else {
+                Button {
+                    isEditingSidebar = true
+                } label: {
+                    Label(L10n.tr("整理"), systemImage: "line.3.horizontal.decrease")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mainContentPane(
+        activePage: SettingsPageDescriptor,
+        descriptors: [SettingsPageDescriptor]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                SettingsBadgeIcon(
+                    symbol: activePage.systemImage,
+                    color: Self.resolvedIconColor(activePage.iconColorName),
+                    size: 28,
+                    targetID: activePage.id
+                )
+                Text(activePage.title)
+                    .font(.system(size: 24, weight: .semibold))
+                Spacer()
+                if activePage.id == SettingsTab.plugins.rawValue {
+                    HStack(spacing: 8) {
+                        SettingsSegmentedPicker(
+                            selection: $pluginSectionTab,
+                            options: PluginsSectionTab.primaryTabs.map { SettingsPickerOption($0, $0.title) },
+                            compact: true
+                        )
+                        Menu {
+                            Button(L10n.tr("刷新当前源")) {
+                                pluginsToolbarBridge.triggerRefresh()
+                            }
+                            Button(L10n.tr("管理市场源…")) {
+                                pluginsToolbarBridge.showSourcesSheet = true
+                            }
+                            Button(L10n.tr("导入三方插件…")) {
+                                pluginsToolbarBridge.showAddThirdPartySheet = true
+                            }
+                            Divider()
+                            Button(L10n.tr("开发者工具")) {
+                                pluginsToolbarBridge.showDeveloperSheet = true
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(Color.primary.opacity(0.05), in: Circle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help(L10n.tr("更多选项与开发者工具"))
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+
+            if pluginStore.starterSeedingActive || pluginStore.starterSeedingError != nil {
+                HStack(spacing: 8) {
+                    if pluginStore.starterSeedingActive {
+                        ProgressView().controlSize(.small)
+                        Text(L10n.format(
+                            "正在安装基础插件（%@/%@）…",
+                            String(pluginStore.starterSeedingCompleted),
+                            String(pluginStore.starterSeedingTotal)
+                        ))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                        Text(L10n.tr("部分基础插件安装失败，请检查网络后重试"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !pluginStore.starterSeedingActive && pluginStore.starterSeedingError != nil {
+                        Button(L10n.tr("重试")) {
+                            pluginStore.seedDefaultStarterPluginsIfNeeded(forceRetry: true)
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+
+                        Button {
+                            pluginStore.dismissStarterSeedingError()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .featureCardStyle()
+                .padding(.horizontal, 28)
+                .padding(.bottom, 10)
+            }
+
+            pageContent(for: activePage, allDescriptors: descriptors)
+                .id(activePage.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private static let coreLockedBuiltinTabs: Set<SettingsTab> = [.appSettings, .plugins]
+
+    private var allPageDescriptors: [SettingsPageDescriptor] {
+        let builtinSpec: [(SettingsGroupID, [SettingsTab])] = [
+            (.dailyTools, [.history, .translation, .schedule, .files]),
+            (.system, [.launcher, .macStatus, .gateway]),
+            (.aiHub, [.aiModels, .aiAccounts, .intelligence]),
+            (.app, [.appSettings, .hotkeys, .authorization, .plugins, .storage]),
+        ]
+        var list: [SettingsPageDescriptor] = []
+        for (group, tabs) in builtinSpec {
+            for tab in tabs where isTabVisible(tab) {
+                list.append(SettingsPageDescriptor(
+                    id: tab.rawValue,
+                    title: tab.title,
+                    subtitle: tab.subtitle,
+                    systemImage: tab.systemImage,
+                    iconColorName: Self.colorName(for: tab),
+                    defaultGroup: group,
+                    isCoreLocked: Self.coreLockedBuiltinTabs.contains(tab),
+                    source: .builtin(tab.rawValue)
+                ))
+            }
+        }
+        for entry in pluginStore.activePluginSettingsPages() {
+            let page = entry.page
+            let pageID = SettingsPageDescriptor.pluginPageID(pluginID: entry.pluginID, pageID: page.id)
+            let source: SettingsPageSource
+            if entry.kind == .nativeBundle, let slot = page.slot, !slot.isEmpty {
+                source = .nativePlugin(pluginID: entry.pluginID, slot: slot)
+            } else {
+                source = .jsSchemaPlugin(pluginID: entry.pluginID, page: page)
+            }
+            list.append(SettingsPageDescriptor(
+                id: pageID,
+                title: page.title,
+                subtitle: page.subtitle ?? "",
+                systemImage: page.icon ?? "puzzlepiece.extension.fill",
+                iconColorName: page.iconColor ?? "purple",
+                defaultGroup: SettingsGroupID.resolve(page.group),
+                isCoreLocked: false,
+                source: source
+            ))
+        }
+        return list
+    }
+
+    private func resolveSelectedPage(in descriptors: [SettingsPageDescriptor]) -> SettingsPageDescriptor {
+        if let direct = descriptors.first(where: { $0.id == selectedTabRawValue }),
+           direct.isCoreLocked || !layoutStore.isHidden(direct.id) {
+            return direct
+        }
+        let resolvedBuiltin = SettingsTab.resolve(selectedTabRawValue)
+        if let mapped = descriptors.first(where: { $0.id == resolvedBuiltin.rawValue }),
+           mapped.isCoreLocked || !layoutStore.isHidden(mapped.id) {
+            return mapped
+        }
+        if let pluginsPage = descriptors.first(where: { $0.id == SettingsTab.plugins.rawValue }) {
+            return pluginsPage
+        }
+        return descriptors.first ?? SettingsPageDescriptor(
+            id: SettingsTab.plugins.rawValue,
+            title: SettingsTab.plugins.title,
+            subtitle: SettingsTab.plugins.subtitle,
+            systemImage: SettingsTab.plugins.systemImage,
+            iconColorName: "purple",
+            defaultGroup: .app,
+            isCoreLocked: true,
+            source: .builtin(SettingsTab.plugins.rawValue)
+        )
+    }
+
+    private static func colorName(for tab: SettingsTab) -> String {
+        switch tab {
+        case .history, .general, .launcher, .aiModels: return "indigo"
+        case .schedule, .calendar: return "red"
+        case .screenshotHistory, .recognition, .aiAccounts, .geminiAccounts, .authorization, .storage, .mouseScrolling: return "blue"
+        case .translation, .contextMenu: return "teal"
+        case .todo, .codexAccounts: return "green"
+        case .files, .claudeAccounts: return "orange"
+        case .macStatus, .intelligence, .hotkeys, .plugins: return "purple"
+        case .gateway, .deepseekAccounts, .iCloud: return "cyan"
+        case .appearance: return "pink"
+        case .appSettings, .about: return "gray"
+        }
+    }
+
+    private static func resolvedIconColor(_ name: String) -> Color {
+        switch name.lowercased() {
+        case "indigo": return .indigo
+        case "red": return .red
+        case "blue": return .blue
+        case "teal": return .teal
+        case "green": return .green
+        case "orange": return .orange
+        case "purple": return .purple
+        case "cyan": return .cyan
+        case "pink": return .pink
+        case "gray": return .gray
+        default:
+            if name.hasPrefix("#") {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: name, fallback: .systemPurple))
+            }
+            return .purple
+        }
     }
 
     private func isTabVisible(_ tab: SettingsTab) -> Bool {
@@ -515,22 +894,84 @@ struct SettingsView: View {
             return pluginRegistry.isActive(OneBoardPluginID.localIntelligence)
         case .authorization:
             return !pluginRegistry.activeSystemPermissions().isEmpty
-        case .appSettings, .hotkeys, .plugins, .storage, .iCloud, .about:
+        case .appSettings, .appearance, .hotkeys, .plugins, .storage, .iCloud, .about:
             return true
         }
     }
 
     @ViewBuilder
-    private func navigationGroup(_ title: String, tabs: [SettingsTab]) -> some View {
-        let visibleTabs = tabs.filter { isTabVisible($0) }
-        if !visibleTabs.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
-                ForEach(visibleTabs) { tab in
-                    SettingsNavigationItem(tab: tab, selected: tab == selectedSettingsTab, namespace: sidebarNamespace) {
+    private func navigationGroup(_ group: ResolvedSettingsGroup, allDescriptors: [SettingsPageDescriptor]) -> some View {
+        let useMonochrome = themeManager.resolvedStyle.sidebarIconStyle == .monochrome
+        VStack(alignment: .leading, spacing: 3) {
+            Text(group.title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 13)
+                .padding(.top, 10)
+                .padding(.bottom, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dropDestination(for: String.self) { items, _ in
+                    guard isEditingSidebar, let draggedID = items.first else { return false }
+                    layoutStore.movePage(draggedID, toGroup: group.id, before: nil, allDescriptors: allDescriptors)
+                    return true
+                }
+
+            ForEach(group.pages) { page in
+                if isEditingSidebar {
+                    let isHidden = layoutStore.isHidden(page.id)
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                        Image(systemName: page.systemImage)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(useMonochrome ? Color.secondary : Self.resolvedIconColor(page.iconColorName))
+                            .frame(width: 16)
+                        Text(page.title)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(isHidden ? .tertiary : .primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if page.isCoreLocked {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                                .help(L10n.tr("核心页面不可隐藏"))
+                        } else {
+                            Button {
+                                layoutStore.setHidden(!isHidden, for: page.id, isCoreLocked: false)
+                            } label: {
+                                Image(systemName: isHidden ? "eye.slash" : "eye")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(isHidden ? Color.secondary : SettingsPalette.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        SettingsPalette.hover.opacity(page.id == selectedTabRawValue ? 0.9 : 0.45),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .draggable(page.id)
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let draggedID = items.first, draggedID != page.id else { return false }
+                        layoutStore.movePage(draggedID, toGroup: group.id, before: page.id, allDescriptors: allDescriptors)
+                        return true
+                    }
+                } else {
+                    WorkspaceNavigationItem(
+                        title: page.title,
+                        icon: page.systemImage,
+                        iconColor: Self.resolvedIconColor(page.iconColorName),
+                        targetID: page.id,
+                        selected: page.id == selectedTabRawValue || (SettingsTab.resolve(selectedTabRawValue).rawValue == page.id),
+                        namespace: sidebarNamespace
+                    ) {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                            selectedTabRawValue = tab.rawValue
+                            selectedTabRawValue = page.id
                         }
                     }
                 }
@@ -539,9 +980,21 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private var selectedSettingsContent: some View {
-        switch selectedSettingsTab {
-        case .appSettings, .about:
+    private func pageContent(for page: SettingsPageDescriptor, allDescriptors: [SettingsPageDescriptor]) -> some View {
+        switch page.source {
+        case .nativePlugin(let pluginID, let slot):
+            PluginSlotHostView(pluginID: pluginID, slot: slot, fillsViewport: true)
+        case .jsSchemaPlugin(let pluginID, let pageManifest):
+            PluginSchemaSettingsView(pluginID: pluginID, page: pageManifest)
+        case .builtin(let rawTab):
+            builtinSettingsContent(for: SettingsTab.resolve(rawTab), allDescriptors: allDescriptors)
+        }
+    }
+
+    @ViewBuilder
+    private func builtinSettingsContent(for tab: SettingsTab, allDescriptors: [SettingsPageDescriptor]) -> some View {
+        switch tab {
+        case .appSettings, .about, .appearance:
             AppPreferencesView()
         case .history, .general, .screenshotHistory:
             HistorySettingsView()

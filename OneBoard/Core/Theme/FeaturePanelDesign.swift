@@ -3,12 +3,12 @@ import SwiftUI
 
 /// 所有工具外壳共享中性底色、强调色和控件尺寸。
 public enum FeaturePalette {
-    public static let accent = SettingsPalette.accent
+    public static var accent: Color { SettingsPalette.accent }
     public static let text = Color.primary
     public static let secondary = Color.secondary
-    public static let surface = SettingsPalette.surface
-    public static let border = SettingsPalette.border
-    public static let hover = SettingsPalette.hover
+    public static var surface: Color { SettingsPalette.surface }
+    public static var border: Color { SettingsPalette.border }
+    public static var hover: Color { SettingsPalette.hover }
 }
 
 public enum InterfaceMotion {
@@ -146,16 +146,40 @@ public struct FeatureEmptyState: View {
 }
 
 private struct FeatureCardModifier: ViewModifier {
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+
     func body(content: Content) -> some View {
-        content
-            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius).strokeBorder(FeaturePalette.border))
+        let _ = themeManager.revision
+        let cardStyle = themeManager.resolvedStyle.cardStyle
+        let radius = InterfaceMetrics.cardRadius
+        switch cardStyle {
+        case .bordered:
+            content
+                .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(FeaturePalette.border))
+        case .flat:
+            content
+                .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        case .elevated:
+            content
+                .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(FeaturePalette.border.opacity(0.6)))
+                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
+        case .glass:
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(FeaturePalette.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.22)))
+        }
     }
 }
 
 public struct FeaturePanelModifier: ViewModifier {
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+
     public init() {}
     public func body(content: Content) -> some View {
+        let _ = themeManager.revision
         content
             .environment(\.locale, Locale(identifier: L10n.language))
             .foregroundStyle(FeaturePalette.text)

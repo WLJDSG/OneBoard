@@ -4,6 +4,7 @@
 
 - 发布 OneBoard 新版本时，**不会**编译或打包本目录。
 - 发布或更新某个插件时，只需执行 `bash script/release_plugins.sh --plugin <目录名> --version <版本号>`，**不会**重编 OneBoard 本体，也不重编未改动的其他插件；若插件目录含 `build.sh`，脚本会自动在临时目录编译签名原生 `.bundle` 再打入 `.obplugin.zip`。
+- 插件更新说明统一维护在 [CHANGELOG.md](CHANGELOG.md)（与主程序更新日志分离），发布时自动提取对应版本段落作为 Release Notes。
 - 发布产物托管在公开仓库 `WLJDSG/OneBoard-Plugins` 的 GitHub Releases（客户端默认拉取其 `catalog.json` 并执行 Ed25519 验签）。
 
 ## 目录清单
@@ -11,6 +12,7 @@
 | 目录 | 类型 | 说明 |
 | --- | --- | --- |
 | [_SDK](_SDK/README.md) | 共享 SDK | 原生 `.bundle` 插件共用的 `@objc` 宿主桥接协议、进程执行器与 OneBoard 视觉组件（打包自动忽略） |
+| [_Templates](_Templates/README.md) | 开发模板 | 主题包 `theme.json` 与声明式 JS 插件开发模板（打包自动忽略） |
 | [com.oneboard.plugin.app-uninstaller](com.oneboard.plugin.app-uninstaller/README.md) | 原生 `.bundle` | 应用卸载残留清理 |
 | [com.oneboard.plugin.mouse-scrolling](com.oneboard.plugin.mouse-scrolling/README.md) | 原生 `.bundle` | 鼠标平滑滚动与方向配置 |
 | [com.oneboard.plugin.gateway](com.oneboard.plugin.gateway/README.md) | 原生 `.bundle` | 网关与网络配置直切 |
@@ -25,6 +27,7 @@
 | [com.oneboard.plugin.launcher](com.oneboard.plugin.launcher/README.md) | 原生 `.bundle` | 全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势 |
 | [com.oneboard.plugin.ai-hub](com.oneboard.plugin.ai-hub/README.md) | 原生 `.bundle` | AI 模型供应商、本地 Rust 代理运行时与 Codex / Gemini / Claude / DeepSeek / WorkBuddy 官方账号 |
 | [com.oneboard.plugin.local-intelligence](com.oneboard.plugin.local-intelligence/README.md) | 原生 `.bundle` | 本地 MLX 小模型推理、屏幕记忆（ScreenMemory）、全盘文件索引与网页归档 |
+| [com.oneboard.plugin.theme-studio](com.oneboard.plugin.theme-studio/README.md) | 原生 `.bundle` | 可选外观与主题工坊：Figma 实时画布、CSS 覆写、主题预设与 `.obtheme.zip` 一键分享 |
 
 ## 新增官方插件约定
 

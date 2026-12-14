@@ -78,7 +78,8 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
     case history, translation, schedule, files
     case launcher, contextMenu, mouseScrolling, macStatus, gateway
     case aiModels, aiAccounts, intelligence
-    case plugins, appSettings, hotkeys, authorization, storage, iCloud, about
+    case plugins, appSettings, appearance, hotkeys, authorization, storage, iCloud, about
+    case samplePlugin
 
     var id: String { rawValue }
 
@@ -98,7 +99,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .intelligence: return "本地知识库"
         case .plugins: return "插件"
         case .appSettings: return "通用"
+        case .appearance: return "外观与主题"
         case .hotkeys: return "快捷键"
+        case .samplePlugin: return "文本格式化助手"
         case .authorization: return "授权"
         case .storage: return "数据与备份"
         case .iCloud: return "iCloud 备份"
@@ -122,7 +125,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .intelligence: return "books.vertical.fill"
         case .plugins: return "puzzlepiece.extension.fill"
         case .appSettings: return "slider.horizontal.3"
+        case .appearance: return "paintbrush.fill"
         case .hotkeys: return "keyboard.fill"
+        case .samplePlugin: return "wand.and.stars"
         case .authorization: return "lock.shield.fill"
         case .storage: return "externaldrive.badge.icloud"
         case .iCloud: return "icloud.fill"
@@ -146,7 +151,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .intelligence: return .purple
         case .plugins: return .purple
         case .appSettings: return .gray
+        case .appearance: return .pink
         case .hotkeys: return .purple
+        case .samplePlugin: return .teal
         case .authorization: return .blue
         case .storage: return .blue
         case .iCloud: return .cyan
@@ -398,6 +405,87 @@ final class PrototypeState: ObservableObject {
     @Published var surface: PrototypeSurface = .settings
     @Published var showcaseOverlay: String = ""
     let appVersion: String
+
+    // 外观与主题 & 动态侧边栏原型状态
+    @Published var sidebarEditing = false
+    @Published var selectedThemeID = "oneboard.default"
+    @Published var styleDensity = "standard"
+    @Published var styleCorner = "standard"
+    @Published var styleMaterial = "solid"
+    @Published var styleSidebarIcon = "colorfulBadge"
+    @Published var hiddenSidebarTabs: Set<ProtoSettingsTab> = []
+    @Published var sidebarGroups: [(id: String, title: String, tabs: [ProtoSettingsTab])] = PrototypeState.defaultSidebarGroups
+    @Published var samplePluginAutoFormat = true
+    @Published var samplePluginIndentStyle = "2 个空格"
+    @Published var samplePluginMaxLines = 200.0
+    @Published var samplePluginCustomPrefix = "OB-"
+
+    // 真实窗口 Figma 实时画布原型状态
+    @Published var figmaCanvasActive = false
+    @Published var figmaSelectedNode: String = "sidebar"
+    @Published var figmaShowCSSDrawer = false
+    @Published var figmaSidebarPosition: String = "left"
+    @Published var figmaSidebarWidth: Double = 214
+    @Published var figmaContentTwoColumn = false
+    @Published var figmaCardStyle: String = "glass"
+    @Published var figmaButtonStyle: String = "pill"
+    @Published var figmaShowDockZones = false
+    @Published var figmaCSSCode: String = """
+    :root {
+      --accent: #385CE0;
+      --canvas: #F5F5F5;
+      --surface: #FFFFFF;
+    }
+    sidebar {
+      position: left;
+      width: 214px;
+      icon-shape: roundedSquare;
+    }
+    card {
+      style: glass;
+      radius: rounded;
+    }
+    button {
+      style: pill;
+    }
+    """
+
+    static let coreLockedTabs: Set<ProtoSettingsTab> = [.appSettings, .appearance, .plugins]
+    static let defaultSidebarGroups: [(id: String, title: String, tabs: [ProtoSettingsTab])] = [
+        ("dailyTools", "日常工具", [.history, .translation, .schedule, .files]),
+        ("system", "系统增强", [.launcher, .macStatus, .gateway]),
+        ("aiHub", "AI 中心", [.aiModels, .aiAccounts, .intelligence]),
+        ("extensions", "扩展", [.samplePlugin]),
+        ("app", "应用", [.plugins, .appearance, .appSettings, .hotkeys, .authorization, .storage]),
+    ]
+
+    func resetSidebarLayout() {
+        sidebarGroups = Self.defaultSidebarGroups
+        hiddenSidebarTabs = []
+        pluginToastMessage = "已恢复默认侧边栏分组与顺序"
+    }
+
+    func toggleHidden(_ tab: ProtoSettingsTab) {
+        guard !Self.coreLockedTabs.contains(tab) else { return }
+        if hiddenSidebarTabs.contains(tab) {
+            hiddenSidebarTabs.remove(tab)
+        } else {
+            hiddenSidebarTabs.insert(tab)
+            if selectedSettingsTab == tab {
+                selectedSettingsTab = .appearance
+            }
+        }
+    }
+
+    func moveTab(_ tab: ProtoSettingsTab, inGroup groupID: String, delta: Int) {
+        guard let gIdx = sidebarGroups.firstIndex(where: { $0.id == groupID }),
+              let tIdx = sidebarGroups[gIdx].tabs.firstIndex(of: tab) else { return }
+        let newIdx = tIdx + delta
+        guard newIdx >= 0, newIdx < sidebarGroups[gIdx].tabs.count else { return }
+        var tabs = sidebarGroups[gIdx].tabs
+        tabs.swapAt(tIdx, newIdx)
+        sidebarGroups[gIdx].tabs = tabs
+    }
 
     @Published var selectedSettingsTab: ProtoSettingsTab = .hotkeys
     @Published var secureInputLocked = false

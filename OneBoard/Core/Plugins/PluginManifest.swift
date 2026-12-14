@@ -9,6 +9,7 @@ public enum OneBoardPluginKind: String, Codable, Hashable, Sendable {
     case nativeBundle
     case js
     case helper
+    case theme
 }
 
 /// 插件声明权限枚举：用于安装前权限确认与运行时最小权限拦截。
@@ -98,6 +99,97 @@ public struct OneBoardPluginCommandManifest: Codable, Identifiable, Hashable, Se
     }
 }
 
+/// 声明式设置表单控件类型（供 JS 插件自动生成原生设置页）。
+public enum OneBoardPluginSettingsFieldKind: String, Codable, Hashable, Sendable {
+    case section
+    case toggle
+    case text
+    case number
+    case select
+    case button
+}
+
+/// 声明式下拉选项。
+public struct OneBoardPluginSettingsFieldOption: Codable, Hashable, Sendable {
+    public let value: String
+    public let label: String
+
+    public init(value: String, label: String) {
+        self.value = value
+        self.label = label
+    }
+}
+
+/// 声明式设置表单字段定义。
+public struct OneBoardPluginSettingsFieldManifest: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let kind: OneBoardPluginSettingsFieldKind
+    public let title: String
+    public let description: String?
+    public let defaultValue: String?
+    public let placeholder: String?
+    public let minValue: Double?
+    public let maxValue: Double?
+    public let step: Double?
+    public let options: [OneBoardPluginSettingsFieldOption]?
+
+    public init(
+        id: String,
+        kind: OneBoardPluginSettingsFieldKind,
+        title: String,
+        description: String? = nil,
+        defaultValue: String? = nil,
+        placeholder: String? = nil,
+        minValue: Double? = nil,
+        maxValue: Double? = nil,
+        step: Double? = nil,
+        options: [OneBoardPluginSettingsFieldOption]? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.description = description
+        self.defaultValue = defaultValue
+        self.placeholder = placeholder
+        self.minValue = minValue
+        self.maxValue = maxValue
+        self.step = step
+        self.options = options
+    }
+}
+
+/// 插件声明的设置页入口：原生 `.bundle` 使用 `slot`，JS 插件使用 `fields`。
+public struct OneBoardPluginSettingsPageManifest: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let icon: String?
+    public let iconColor: String?
+    public let group: String?
+    public let slot: String?
+    public let fields: [OneBoardPluginSettingsFieldManifest]?
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        icon: String? = nil,
+        iconColor: String? = nil,
+        group: String? = nil,
+        slot: String? = nil,
+        fields: [OneBoardPluginSettingsFieldManifest]? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.iconColor = iconColor
+        self.group = group
+        self.slot = slot
+        self.fields = fields
+    }
+}
+
 /// 插件清单（manifest.json）结构定义（兼容 v1 与 v2 微内核规范）。
 public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable {
     public let id: String
@@ -122,6 +214,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
     public let providedCapabilities: [OneBoardPluginCapabilityID]?
     public let optionalCapabilities: [OneBoardPluginCapabilityID]?
     public let commands: [OneBoardPluginCommandManifest]?
+    public let settingsPages: [OneBoardPluginSettingsPageManifest]?
+    public let themeEntry: String?
     public let dataSubdirectories: [String]?
     public let expectedTeamID: String?
     public let sha256: String?
@@ -150,6 +244,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         providedCapabilities: [OneBoardPluginCapabilityID]? = nil,
         optionalCapabilities: [OneBoardPluginCapabilityID]? = nil,
         commands: [OneBoardPluginCommandManifest]? = nil,
+        settingsPages: [OneBoardPluginSettingsPageManifest]? = nil,
+        themeEntry: String? = nil,
         dataSubdirectories: [String]? = nil,
         expectedTeamID: String? = nil,
         sha256: String? = nil,
@@ -177,6 +273,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.providedCapabilities = providedCapabilities
         self.optionalCapabilities = optionalCapabilities
         self.commands = commands
+        self.settingsPages = settingsPages
+        self.themeEntry = themeEntry
         self.dataSubdirectories = dataSubdirectories
         self.expectedTeamID = expectedTeamID
         self.sha256 = sha256
@@ -186,7 +284,7 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, pluginApiVersion, minHostVersion, kind, entry, helperEntry
         case author, summary, highlights, usageSteps, previewImages, previewVideoURL, category, icon, permissions, requiredPluginIDs
-        case systemPermissions, providedCapabilities, optionalCapabilities, commands
+        case systemPermissions, providedCapabilities, optionalCapabilities, commands, settingsPages, themeEntry
         case dataSubdirectories, expectedTeamID, sha256, signature
     }
 
@@ -218,6 +316,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.providedCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .providedCapabilities))?.elements
         self.optionalCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .optionalCapabilities))?.elements
         self.commands = try c.decodeIfPresent([OneBoardPluginCommandManifest].self, forKey: .commands)
+        self.settingsPages = try c.decodeIfPresent([OneBoardPluginSettingsPageManifest].self, forKey: .settingsPages)
+        self.themeEntry = try c.decodeIfPresent(String.self, forKey: .themeEntry)
         self.dataSubdirectories = try c.decodeIfPresent([String].self, forKey: .dataSubdirectories)
         self.expectedTeamID = try c.decodeIfPresent(String.self, forKey: .expectedTeamID)
         self.sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)

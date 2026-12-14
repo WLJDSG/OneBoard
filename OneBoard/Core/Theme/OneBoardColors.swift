@@ -8,9 +8,9 @@ public enum OneBoardColors {
 
     // MARK: 自适应强调色
 
-    public static let accent = SettingsPalette.accent
-    public static let accentLight = accent.opacity(0.08)
-    public static let accentMedium = accent.opacity(0.15)
+    public static var accent: Color { SettingsPalette.accent }
+    public static var accentLight: Color { accent.opacity(0.08) }
+    public static var accentMedium: Color { accent.opacity(0.15) }
 
     // MARK: 语义色
 
@@ -27,38 +27,38 @@ public enum OneBoardColors {
     // MARK: 背景色
 
     /// 面板底色
-    public static let panelBg = SettingsPalette.canvas
+    public static var panelBg: Color { SettingsPalette.canvas }
     /// 搜索栏/Hover 背景
-    public static let hoverBg = SettingsPalette.hover
+    public static var hoverBg: Color { SettingsPalette.hover }
     /// 选中行背景
-    public static let selectedBg = accent.opacity(0.06)
+    public static var selectedBg: Color { accent.opacity(0.06) }
     /// Header 底
-    public static let headerBg = SettingsPalette.canvas
+    public static var headerBg: Color { SettingsPalette.canvas }
 
     // MARK: 边框
 
     /// 面板边框
-    public static let panelBorder = SettingsPalette.border
+    public static var panelBorder: Color { SettingsPalette.border }
     /// 分割线
-    public static let divider = SettingsPalette.border
+    public static var divider: Color { SettingsPalette.border }
     /// Header 底线
-    public static let headerBorder = divider
+    public static var headerBorder: Color { divider }
     /// 搜索栏背景
-    public static let searchBg = SettingsPalette.surface
+    public static var searchBg: Color { SettingsPalette.surface }
 
     // MARK: 内容区颜色
 
     public static let background = Color(nsColor: .controlBackgroundColor)
-    public static let surface = hoverBg
-    public static let border = divider
+    public static var surface: Color { hoverBg }
+    public static var border: Color { divider }
     public static let borderSubtle = Color.primary.opacity(0.05)
-    public static let pinnedHighlight = accent.opacity(0.04)
+    public static var pinnedHighlight: Color { accent.opacity(0.04) }
 
     // MARK: NSColor
 
-    public static let nsAccent = NSColor(SettingsPalette.accent)
-    public static let nsAccentLight = nsAccent.withAlphaComponent(0.08)
-    public static let nsAccentDark = nsAccent
+    public static var nsAccent: NSColor { NSColor(SettingsPalette.accent) }
+    public static var nsAccentLight: NSColor { nsAccent.withAlphaComponent(0.08) }
+    public static var nsAccentDark: NSColor { nsAccent }
 }
 
 // MARK: - 间距（8pt 网格）

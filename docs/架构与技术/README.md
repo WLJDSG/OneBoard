@@ -16,6 +16,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [文本与开发工具](文本与开发工具.md) | 收藏与变量模板、AI 文本处理、JSON/时间戳/IP 及静态链接 OpenSSL/CryptoKit 密码算法规格 |
+| [插件与主题开发指南](插件与主题开发指南.md) | 声明式 `theme.json` 主题包、JS 插件 `settingsPages` 表单与原生 `.bundle` 主题桥接开发指南 |
 | [Codex 登录账号接入方案](Codex登录账号接入方案.md) | Codex 官方 App Server 协议边界、账号/工作区隔离与额度归属说明 |
 
 ## 3. UI 组件库与开源实现参考

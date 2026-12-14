@@ -30,6 +30,24 @@ struct OneBoardPrototypeApp {
         let state = PrototypeState()
 
         state.darkMode = args.contains("--dark")
+        if args.contains("--sidebar-editing") {
+            state.sidebarEditing = true
+        }
+        if args.contains("--figma-canvas") {
+            state.figmaCanvasActive = true
+        }
+        if args.contains("--figma-css") {
+            state.figmaShowCSSDrawer = true
+        }
+        if args.contains("--figma-dock-zones") {
+            state.figmaShowDockZones = true
+        }
+        if let idx = args.firstIndex(of: "--figma-select"), args.count > idx + 1 {
+            state.figmaSelectedNode = args[idx + 1]
+        }
+        if let idx = args.firstIndex(of: "--theme"), args.count > idx + 1 {
+            state.selectedThemeID = args[idx + 1]
+        }
         if args.contains("--highlight-iterating") {
             state.highlightIteratingOnly = true
         }
