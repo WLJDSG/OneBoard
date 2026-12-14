@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.todo",
   "name": "待办",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
