@@ -1,0 +1,19 @@
+[package]
+name = "oneboard-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+oneboard-contracts = { path = "../oneboard-contracts" }
+oneboard-data-core = { path = "../oneboard-data-core" }
+oneboard-sync-core = { path = "../oneboard-sync-core" }
+oneboard-text-core = { path = "../oneboard-text-core" }
+serde_json.workspace = true
+
+[build-dependencies]
+csbindgen.workspace = true

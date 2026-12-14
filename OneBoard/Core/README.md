@@ -7,6 +7,8 @@
 - [Database/DatabaseManager.swift](Database/DatabaseManager.swift)
 - [Theme/SettingsDesign.swift](Theme/SettingsDesign.swift)
 - [Plugins/README.md](Plugins/README.md) — 微内核插件契约、注册表、验签与双轨运行时
+- [NativeBridge/README.md](NativeBridge/README.md) — macOS 动态桥接 `CoreRust`（`liboneboard_ffi.dylib`）
+- [Resources/README.md](Resources/README.md) — 跨平台统一资源管理器（CPU/内存/有界队列/子进程/256KB缓存/低电量）
 - [OneBoardCoreExports.swift](OneBoardCoreExports.swift) — 导出独立 SwiftPM 基础 target `OneBoardCore`
 
 ## 归属边界

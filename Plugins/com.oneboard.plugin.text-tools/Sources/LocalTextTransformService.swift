@@ -30,10 +30,23 @@ public enum LocalTextTransformService {
         public let categoryCounts: [String: Int]
     }
 
-    /// 离线隐私脱敏：返回脱敏后的安全文本与命中统计。
+    /// 离线隐私脱敏：优先调用 CoreRust 共享内核，缺失时自动回退至 Swift 实现。
     public static func redact(_ text: String, options: RedactionOptions = .all) -> RedactionResult {
         guard !text.isEmpty else {
             return RedactionResult(output: "", hitCount: 0, categoryCounts: [:])
+        }
+
+        var flags: UInt32 = 0
+        if options.maskPhoneAndEmail { flags |= (1 << 0) }
+        if options.maskSecretsAndTokens { flags |= (1 << 1) }
+        if options.maskIPAddresses { flags |= (1 << 2) }
+        if options.maskIDAndBankCards { flags |= (1 << 3) }
+        if let rustResult = TextToolsCoreRustBridge.shared.redact(text, maskFlags: flags) {
+            return RedactionResult(
+                output: rustResult.output,
+                hitCount: rustResult.hitCount,
+                categoryCounts: rustResult.categoryCounts
+            )
         }
 
         var working = text
@@ -112,8 +125,11 @@ public enum LocalTextTransformService {
         return RedactionResult(output: working, hitCount: totalHits, categoryCounts: counts)
     }
 
-    /// 将杂乱的 CSV / TSV / 空白对齐列 / Key-Value 文本清洗为标准 Markdown 表格。
+    /// 将杂乱的 CSV / TSV / 空白对齐列 / Key-Value 文本清洗为标准 Markdown 表格；优先调用 CoreRust 共享内核。
     public static func toMarkdownTable(_ text: String) -> String {
+        if let rustTable = TextToolsCoreRustBridge.shared.toMarkdownTable(text), !rustTable.isEmpty {
+            return rustTable
+        }
         let rawLines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }

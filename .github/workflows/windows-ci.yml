@@ -1,0 +1,92 @@
+name: Windows CI (CoreRust + .NET 10)
+
+on:
+  push:
+    paths:
+      - "CoreRust/**"
+      - "OneBoardWin/**"
+      - ".github/workflows/windows-ci.yml"
+  pull_request:
+    paths:
+      - "CoreRust/**"
+      - "OneBoardWin/**"
+      - ".github/workflows/windows-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build-and-test:
+    name: Build & Test (x64 & ARM64 Rust Engines + .NET 10 WPF)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (x64 + ARM64 Windows MSVC targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+      - name: Cache Cargo registry & CoreRust target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: CoreRust
+
+      - name: Run CoreRust tests & Criterion smoke check
+        shell: pwsh
+        run: |
+          cargo test --manifest-path CoreRust/Cargo.toml --workspace
+          cargo bench --manifest-path CoreRust/Cargo.toml -- --test
+
+      - name: Build Rust FFI & isolated engines for Windows x64 and ARM64
+        shell: pwsh
+        run: |
+          cargo build --manifest-path CoreRust/Cargo.toml --release -p oneboard-ffi -p oneboard-capture -p oneboard-indexer --target x86_64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/Cargo.toml --release -p oneboard-ffi -p oneboard-capture -p oneboard-indexer --target aarch64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/engines/oneboard-proxy/Cargo.toml --release --target x86_64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/engines/oneboard-proxy/Cargo.toml --release --target aarch64-pc-windows-msvc
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore, build, and test OneBoardWin solution
+        shell: pwsh
+        run: |
+          dotnet restore OneBoardWin/OneBoardWin.sln
+          dotnet build OneBoardWin/OneBoardWin.sln -c Release --no-restore
+          dotnet test OneBoardWin/OneBoardWin.sln -c Release --no-build --logger "trx;LogFileName=oneboard-win-tests.trx"
+
+      - name: Publish OneBoard Windows (win-x64 & win-arm64) & portable ZIP
+        shell: pwsh
+        run: |
+          dotnet publish OneBoardWin/src/OneBoard.App/OneBoard.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/oneboard-win-x64
+          dotnet publish OneBoardWin/src/OneBoard.App/OneBoard.App.csproj -c Release -r win-arm64 --self-contained false -o artifacts/oneboard-win-arm64
+          New-Item -ItemType Directory -Force -Path artifacts/oneboard-win-x64/engines, artifacts/oneboard-win-arm64/engines | Out-Null
+
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard_ffi.dll artifacts/oneboard-win-x64/
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-capture.exe artifacts/oneboard-win-x64/engines/
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-indexer.exe artifacts/oneboard-win-x64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-proxy.exe artifacts/oneboard-win-x64/engines/
+
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard_ffi.dll artifacts/oneboard-win-arm64/
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-capture.exe artifacts/oneboard-win-arm64/engines/
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-indexer.exe artifacts/oneboard-win-arm64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-proxy.exe artifacts/oneboard-win-arm64/engines/
+
+          Compress-Archive -Path artifacts/oneboard-win-x64/* -DestinationPath artifacts/OneBoard-Portable-win-x64.zip -Force
+          Compress-Archive -Path artifacts/oneboard-win-arm64/* -DestinationPath artifacts/OneBoard-Portable-win-arm64.zip -Force
+
+      - name: Upload OneBoard Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneboard-win-release-artifacts
+          path: |
+            artifacts/OneBoard-Portable-win-x64.zip
+            artifacts/OneBoard-Portable-win-arm64.zip
+          retention-days: 14

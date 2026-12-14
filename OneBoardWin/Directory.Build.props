@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Version>0.1.0</Version>
+    <Company>OneBoard</Company>
+    <Product>OneBoard for Windows</Product>
+  </PropertyGroup>
+
+  <!--
+    在 macOS M3 + Win11 ARM64 虚拟机共享目录开发时，可设置环境变量
+    ONEBOARD_BUILD_CACHE=C:\build-cache\oneboard-win 将 obj/bin 重定向至 VM 本地盘以加速编译。
+  -->
+  <PropertyGroup Condition="'$(ONEBOARD_BUILD_CACHE)' != ''">
+    <BaseIntermediateOutputPath>$(ONEBOARD_BUILD_CACHE)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(ONEBOARD_BUILD_CACHE)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+</Project>

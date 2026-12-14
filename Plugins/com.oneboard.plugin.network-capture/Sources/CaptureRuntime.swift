@@ -123,6 +123,20 @@ final class CaptureRuntime {
         #endif
         return (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("OneBoard/NetworkCapture", isDirectory: true)
     }
+    static var rustCaptureExecutable: URL? {
+        let pluginBundleURL = OneBoardNetworkCapturePluginEntry.pluginBundleURL
+        let pluginDir = pluginBundleURL.deletingLastPathComponent()
+        let cwd = FileManager.default.currentDirectoryPath
+        let paths = [
+            ProcessInfo.processInfo.environment["ONEBOARD_RUST_CAPTURE_ENGINE"] ?? "",
+            pluginBundleURL.appendingPathComponent("Contents/Helpers/oneboard-capture").path,
+            pluginDir.appendingPathComponent("oneboard-capture").path,
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/oneboard-capture").path,
+            (cwd as NSString).appendingPathComponent("CoreRust/target/release/oneboard-capture"),
+            (cwd as NSString).appendingPathComponent("CoreRust/target/debug/oneboard-capture"),
+        ]
+        return paths.first { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
     static var executable: URL? {
         let pluginBundleURL = OneBoardNetworkCapturePluginEntry.pluginBundleURL
         let pluginDir = pluginBundleURL.deletingLastPathComponent()
@@ -147,19 +161,42 @@ final class CaptureRuntime {
     }
     func start(_ configuration: CaptureConfiguration, certificateOnly: Bool = false, replayOnly: Bool = false) throws {
         guard !isRunning else { throw CaptureFailure(message: "抓包引擎仍在运行，请先停止") }
-        guard let executable = Self.executable, let addon = Self.addon else { throw CaptureFailure(message: "安装包缺少抓包运行时，请重新安装完整版本") }
+        let preferMitmproxy = ProcessInfo.processInfo.environment["ONEBOARD_PREFER_MITMPROXY"] == "1"
+        let canUseRustEngine = !preferMitmproxy
+            && !certificateOnly
+            && !replayOnly
+            && configuration.mode == "regular"
+            && configuration.uploadKB == 0
+            && configuration.downloadKB == 0
+            && Self.rustCaptureExecutable != nil
+
         let directory = Self.directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         var privateDirectory = directory
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try privateDirectory.setResourceValues(values)
-        var args = try configuration.arguments(directory: directory, addon: addon)
-        if certificateOnly || replayOnly { args += ["--set", "server=false"] }
-        let p = Process(); p.executableURL = executable; p.arguments = args
-        p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
-                         "ONEBOARD_DEVICE_IP": configuration.deviceIP, "PYTHONUNBUFFERED": "1",
-                         "ONEBOARD_CERTIFICATE_ONLY": certificateOnly ? "1" : "0"]
+
+        let p = Process()
+        if canUseRustEngine, let rustBin = Self.rustCaptureExecutable {
+            p.executableURL = rustBin
+            p.arguments = [
+                "--listen", "\(configuration.listenHost):\(configuration.port)",
+                "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
+            ]
+            p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"]
+        } else {
+            guard let executable = Self.executable, let addon = Self.addon else {
+                throw CaptureFailure(message: "安装包缺少抓包运行时，请重新安装完整版本")
+            }
+            var args = try configuration.arguments(directory: directory, addon: addon)
+            if certificateOnly || replayOnly { args += ["--set", "server=false"] }
+            p.executableURL = executable
+            p.arguments = args
+            p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
+                             "ONEBOARD_DEVICE_IP": configuration.deviceIP, "PYTHONUNBUFFERED": "1",
+                             "ONEBOARD_CERTIFICATE_ONLY": certificateOnly ? "1" : "0"]
+        }
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         p.standardInput = stdin; p.standardOutput = stdout; p.standardError = stderr
         let inbox = CaptureEventInbox(); self.inbox = inbox

@@ -1,0 +1,20 @@
+[package]
+name = "oneboard-benches"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oneboard-contracts = { path = "../crates/oneboard-contracts" }
+oneboard-data-core = { path = "../crates/oneboard-data-core" }
+oneboard-sync-core = { path = "../crates/oneboard-sync-core" }
+oneboard-text-core = { path = "../crates/oneboard-text-core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "core_microbench"
+harness = false

@@ -56,8 +56,10 @@ let coreTarget = Target.target(
         "Extensions/README.md",
         "Utilities/README.md",
         "Plugins/README.md",
+        "NativeBridge/README.md",
+        "Resources/README.md",
     ],
-    sources: ["Localization", "Extensions", "Utilities", "Plugins"],
+    sources: ["Localization", "Extensions", "Utilities", "Plugins", "NativeBridge", "Resources"],
     swiftSettings: strictConcurrencySettings,
     linkerSettings: [
         .linkedFramework("LocalAuthentication"),
@@ -112,7 +114,7 @@ let kitTarget = Target.target(
     name: "OneBoardKit",
     dependencies: kitDependencies,
     path: ".",
-    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Plugins", "Core/Database", "Core/Theme"] + hostDocumentation,
+    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Plugins", "Core/NativeBridge", "Core/Resources", "Core/Database", "Core/Theme"] + hostDocumentation,
     sources: ["App", "Core", "Modules", "Shared"],
     linkerSettings: kitLinkerSettings
 )

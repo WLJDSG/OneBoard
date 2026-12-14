@@ -1,0 +1,119 @@
+name: Windows Release (win-v* -> Setup + Portable + releases-windows.json)
+
+on:
+  push:
+    tags:
+      - "win-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        default: "0.5.0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-package-windows-release:
+    name: Build, Verify & Package Windows Release (x64 & ARM64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".TrimStart("v", "V")
+          } else {
+            $ver = "${{ github.ref_name }}".Replace("win-v", "")
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Install Rust toolchain (x64 + ARM64 Windows MSVC targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+      - name: Cache Cargo registry & CoreRust target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: CoreRust
+
+      - name: Run CoreRust tests & Criterion smoke check
+        shell: pwsh
+        run: |
+          cargo test --manifest-path CoreRust/Cargo.toml --workspace
+          cargo bench --manifest-path CoreRust/Cargo.toml -- --test
+
+      - name: Build Rust FFI & isolated engines (x64 & ARM64)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path CoreRust/Cargo.toml --release -p oneboard-ffi -p oneboard-capture -p oneboard-indexer --target x86_64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/Cargo.toml --release -p oneboard-ffi -p oneboard-capture -p oneboard-indexer --target aarch64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/engines/oneboard-proxy/Cargo.toml --release --target x86_64-pc-windows-msvc
+          cargo build --manifest-path CoreRust/engines/oneboard-proxy/Cargo.toml --release --target aarch64-pc-windows-msvc
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build & run full regression test suite (Phase 0-5)
+        shell: pwsh
+        run: |
+          dotnet restore OneBoardWin/OneBoardWin.sln
+          dotnet build OneBoardWin/OneBoardWin.sln -c Release --no-restore
+          dotnet test OneBoardWin/OneBoardWin.sln -c Release --no-build --logger "trx;LogFileName=oneboard-win-release-tests.trx"
+
+      - name: Publish win-x64 & win-arm64 payloads
+        shell: pwsh
+        run: |
+          dotnet publish OneBoardWin/src/OneBoard.App/OneBoard.App.csproj -c Release -r win-x64 --self-contained false -o publish/win-x64
+          dotnet publish OneBoardWin/src/OneBoard.App/OneBoard.App.csproj -c Release -r win-arm64 --self-contained false -o publish/win-arm64
+          New-Item -ItemType Directory -Force -Path publish/win-x64/engines, publish/win-arm64/engines, release-dist | Out-Null
+
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard_ffi.dll publish/win-x64/
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-capture.exe publish/win-x64/engines/
+          Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-indexer.exe publish/win-x64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-proxy.exe publish/win-x64/engines/
+
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard_ffi.dll publish/win-arm64/
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-capture.exe publish/win-arm64/engines/
+          Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-indexer.exe publish/win-arm64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-proxy.exe publish/win-arm64/engines/
+
+          Compress-Archive -Path publish/win-x64/* -DestinationPath "release-dist/OneBoard-Portable-win-x64-${{ steps.meta.outputs.version }}.zip" -Force
+          Compress-Archive -Path publish/win-arm64/* -DestinationPath "release-dist/OneBoard-Portable-win-arm64-${{ steps.meta.outputs.version }}.zip" -Force
+
+      - name: Build per-user Inno Setup installers (x64 & ARM64)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $env:PATH += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          iscc /DAppVersion=${{ steps.meta.outputs.version }} /DArch=x64 /DSourceDir=..\..\publish\win-x64 OneBoardWin\installer\OneBoard.iss
+          iscc /DAppVersion=${{ steps.meta.outputs.version }} /DArch=arm64 /DSourceDir=..\..\publish\win-arm64 OneBoardWin\installer\OneBoard.iss
+          Copy-Item OneBoardWin\installer\output\*.exe release-dist\
+
+      - name: Generate releases-windows.json & SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          pwsh -File OneBoardWin/scripts/generate-windows-release-manifest.ps1 `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -ArtifactsDir "release-dist" `
+            -Notes "OneBoard for Windows v${{ steps.meta.outputs.version }} (SignPath code-signing ready)"
+
+      - name: Upload Windows release bundle (Setup + Portable + releases-windows.json)
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneboard-win-v${{ steps.meta.outputs.version }}
+          path: release-dist/
+          retention-days: 30

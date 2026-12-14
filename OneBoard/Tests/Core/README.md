@@ -11,5 +11,7 @@
 - [SettingsLayoutStoreTests.swift](SettingsLayoutStoreTests.swift) — 设置页侧边栏分组排序、跨组移动、核心页锁定与恢复默认。
 - [ThemeCSSCompilerTests.swift](ThemeCSSCompilerTests.swift) — CSS 样式子集双向解析/序列化、别名兼容与行级语法诊断。
 - [ThemeEngineTests.swift](ThemeEngineTests.swift) — 主题预设、主色派生、草稿预览、`.obtheme.zip` 导出导入与 `OneBoardThemeDidChange` 通知。
+- [CoreRustBridgeTests.swift](CoreRustBridgeTests.swift) — `CoreRustBridge` 动态加载 `liboneboard_ffi.dylib` 的 JSON/脱敏/洗表/搜索/`.obbackup` 加解密 C-ABI 集成测试。
+- [ResourceManagerTests.swift](ResourceManagerTests.swift) — macOS `ResourceManager` 6 大子系统（CPU 上限、内存警告淘汰、有界任务队列、引擎空闲超时、256KB 缓存拦截、低电量降频）单元测试。
 
 [返回 Tests](../README.md)

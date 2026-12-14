@@ -58,7 +58,7 @@ final class QuickLaunchMigrationTests: XCTestCase {
         XCTAssertEqual(migrated["A"]?.target, existing["A"]?.target)
         XCTAssertTrue(migrated.values.contains { $0.target == "https://example.com" })
         XCTAssertNil(migrated["-"])
-        for target in ["clipboard", "screenshot", "translate", "gateway", "todo", "addTodo"] {
+        for target in ["clipboard", "screenshot", "translate", "gateway"] {
             XCTAssertEqual(migrated.values.filter { $0.kind == "tool" && $0.target == target }.count, 1)
         }
         // 截图历史与录屏由启动阶段的独立迁移补齐，不归 migrate() 负责。

@@ -1,0 +1,26 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- 紧凑面板 Token（与 macOS 端视觉克制与无视觉噪音原则一致） -->
+  <SolidColorBrush x:Key="OneBoardSurfaceBrush" Color="#EE181A20" />
+  <SolidColorBrush x:Key="OneBoardSurfaceElevatedBrush" Color="#F5222630" />
+  <SolidColorBrush x:Key="OneBoardBorderBrush" Color="#38FFFFFF" />
+  <SolidColorBrush x:Key="OneBoardAccentBrush" Color="#FF3B82F6" />
+  <SolidColorBrush x:Key="OneBoardMutedTextBrush" Color="#99E5E7EB" />
+  <CornerRadius x:Key="OneBoardPanelRadius">12</CornerRadius>
+  <CornerRadius x:Key="OneBoardItemRadius">8</CornerRadius>
+
+  <!-- 全局隐藏滚动条视觉轨道，同时保留滚轮与触控板原生滚动能力 -->
+  <Style TargetType="{x:Type ScrollViewer}">
+    <Setter Property="HorizontalScrollBarVisibility" Value="Hidden" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Hidden" />
+    <Setter Property="PanningMode" Value="VerticalOnly" />
+  </Style>
+
+  <Style x:Key="OneBoardFloatingCardBorder" TargetType="{x:Type Border}">
+    <Setter Property="Background" Value="{StaticResource OneBoardSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OneBoardBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource OneBoardPanelRadius}" />
+    <Setter Property="Padding" Value="12" />
+  </Style>
+</ResourceDictionary>

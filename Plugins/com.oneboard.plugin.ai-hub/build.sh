@@ -62,14 +62,19 @@ if [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]; then
     SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
 fi
 
-PROXY_MANIFEST="$PLUGIN_DIR/ProxyRuntime/Cargo.toml"
-PROXY_BINARY="$PLUGIN_DIR/ProxyRuntime/target/release/oneboard-ai-proxy"
+if [ -f "$REPO_DIR/CoreRust/engines/oneboard-proxy/Cargo.toml" ]; then
+    PROXY_DIR="$REPO_DIR/CoreRust/engines/oneboard-proxy"
+else
+    PROXY_DIR="$PLUGIN_DIR/ProxyRuntime"
+fi
+PROXY_MANIFEST="$PROXY_DIR/Cargo.toml"
+PROXY_BINARY="$PROXY_DIR/target/release/oneboard-ai-proxy"
 
 if [ ! -x "$PROXY_BINARY" ] \
-    || [ "$PLUGIN_DIR/ProxyRuntime/Cargo.toml" -nt "$PROXY_BINARY" ] \
-    || [ "$PLUGIN_DIR/ProxyRuntime/Cargo.lock" -nt "$PROXY_BINARY" ] \
-    || [ "$PLUGIN_DIR/ProxyRuntime/src/main.rs" -nt "$PROXY_BINARY" ]; then
-    echo "Building oneboard-ai-proxy (Rust release)..."
+    || [ "$PROXY_DIR/Cargo.toml" -nt "$PROXY_BINARY" ] \
+    || [ "$PROXY_DIR/Cargo.lock" -nt "$PROXY_BINARY" ] \
+    || [ "$PROXY_DIR/src/main.rs" -nt "$PROXY_BINARY" ]; then
+    echo "Building oneboard-ai-proxy (Rust release) from $PROXY_DIR..."
     nice -n 10 env -u ONEBOARD_CODESIGN_IDENTITY cargo build -j 4 --release --locked --manifest-path "$PROXY_MANIFEST"
 else
     echo "Reusing up-to-date oneboard-ai-proxy binary."

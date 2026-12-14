@@ -113,11 +113,14 @@ public enum TextToolService {
         guard text.utf8.count <= maxInputBytes else { throw TextToolError(message: "文本超过 1 MB，请缩小内容后重试") }
     }
 
-    /// 只重排 JSON 的空白，保留数字精度、键顺序及字符串转义。
+    /// 只重排 JSON 的空白，保留数字精度、键顺序及字符串转义；优先调用 CoreRust 共享内核。
     public static func formatJSON(_ text: String, compact: Bool = false) throws -> String {
         try validate(text)
         do { _ = try JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]) }
         catch { throw TextToolError(message: "JSON 无效：\(error.localizedDescription)") }
+        if let rustFormatted = TextToolsCoreRustBridge.shared.formatJSON(text, compact: compact) {
+            return rustFormatted
+        }
         var output = "", depth = 0, quoted = false, escaped = false
         let chars = Array(text)
         func newline() -> String { compact ? "" : "\n" + String(repeating: "  ", count: depth) }

@@ -68,7 +68,22 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -o "$HELPERS_DIR/oneboard-capture-guardian"
 chmod +x "$HELPERS_DIR/oneboard-capture-guardian"
 
-# 若本地已缓存 mitmproxy.app 且显式开启 ONEBOARD_BUNDLE_MITMPROXY=1，一并随插件打包
+# 优先打包纯 Rust 抓包引擎 oneboard-capture（若已编译或开启 ONEBOARD_BUILD_RUST_CAPTURE=1）
+RUST_CAPTURE_BIN=""
+if [ -f "$REPO_DIR/CoreRust/target/release/oneboard-capture" ]; then
+    RUST_CAPTURE_BIN="$REPO_DIR/CoreRust/target/release/oneboard-capture"
+elif [ -f "$REPO_DIR/CoreRust/target/debug/oneboard-capture" ]; then
+    RUST_CAPTURE_BIN="$REPO_DIR/CoreRust/target/debug/oneboard-capture"
+elif [ "${ONEBOARD_BUILD_RUST_CAPTURE:-0}" = "1" ] && command -v cargo >/dev/null 2>&1; then
+    cargo build --release --manifest-path "$REPO_DIR/CoreRust/Cargo.toml" -p oneboard-capture
+    RUST_CAPTURE_BIN="$REPO_DIR/CoreRust/target/release/oneboard-capture"
+fi
+if [ -n "$RUST_CAPTURE_BIN" ] && [ -f "$RUST_CAPTURE_BIN" ]; then
+    cp "$RUST_CAPTURE_BIN" "$HELPERS_DIR/oneboard-capture"
+    chmod +x "$HELPERS_DIR/oneboard-capture"
+fi
+
+# 若本地已缓存 mitmproxy.app 且显式开启 ONEBOARD_BUNDLE_MITMPROXY=1，一并随插件打包作为兼容兜底
 CAPTURE_RUNTIME_APP="$REPO_DIR/.build-work/capture-runtime/runtime-${BUILD_ARCH}/mitmproxy.app"
 if [ "${ONEBOARD_BUNDLE_MITMPROXY:-0}" = "1" ] && [ -d "$CAPTURE_RUNTIME_APP" ]; then
     ditto "$CAPTURE_RUNTIME_APP" "$OUT_ROOT/mitmproxy.app"
@@ -76,11 +91,17 @@ fi
 
 if [ "$SIGN_IDENTITY" != "-" ]; then
     /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$HELPERS_DIR/oneboard-capture-guardian"
+    if [ -f "$HELPERS_DIR/oneboard-capture" ]; then
+        /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$HELPERS_DIR/oneboard-capture"
+    fi
     /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \
         -r="designated => identifier \"com.oneboard.plugin.network-capture\" and anchor apple generic" \
         "$BUNDLE_DIR"
 else
     /usr/bin/codesign --force --sign - "$HELPERS_DIR/oneboard-capture-guardian"
+    if [ -f "$HELPERS_DIR/oneboard-capture" ]; then
+        /usr/bin/codesign --force --sign - "$HELPERS_DIR/oneboard-capture"
+    fi
     /usr/bin/codesign --force --sign - "$BUNDLE_DIR"
 fi
 

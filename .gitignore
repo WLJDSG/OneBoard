@@ -58,3 +58,18 @@ promo/
 
 # Compiled native plugin bundles (built during release_plugins.sh / local dev)
 Plugins/*/*.bundle/
+
+# CoreRust workspace
+CoreRust/target/
+CoreRust/engines/oneboard-proxy/target/
+!CoreRust/Cargo.lock
+!CoreRust/engines/oneboard-proxy/Cargo.lock
+
+# OneBoardWin (.NET 10 / WPF / BenchmarkDotNet / Inno Setup)
+OneBoardWin/**/bin/
+OneBoardWin/**/obj/
+OneBoardWin/installer/output/
+BenchmarkDotNet.Artifacts/
+OneBoardWin/**/BenchmarkDotNet.Artifacts/
+*.user
+*.suo
