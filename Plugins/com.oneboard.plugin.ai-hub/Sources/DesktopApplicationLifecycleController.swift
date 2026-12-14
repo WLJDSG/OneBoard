@@ -46,22 +46,97 @@ final class SystemDesktopApplicationLifecycleController: DesktopApplicationLifec
         guard !applications.isEmpty else { return }
 
         let rootPIDs = applications.map(\.processIdentifier)
+        let childPIDs = await captureBundleDescendantPIDs(of: applications)
+        let allPIDs = Array(Set(rootPIDs + childPIDs))
+
         for application in applications {
             _ = application.terminate()
         }
 
         let gracefulDeadline = DispatchTime.now().uptimeNanoseconds + gracefulWaitNanoseconds
-        if await waitUntilExited(rootPIDs, deadline: gracefulDeadline) {
-            return
+        let rootsExited = await waitUntilExited(rootPIDs, deadline: gracefulDeadline)
+        if rootsExited {
+            let childGraceDeadline = DispatchTime.now().uptimeNanoseconds + 500_000_000
+            if await waitUntilExited(childPIDs, deadline: childGraceDeadline) {
+                return
+            }
         }
 
-        for pid in rootPIDs where isProcessRunning(pid) {
+        for pid in allPIDs where isProcessRunning(pid) {
             _ = Darwin.kill(pid, SIGTERM)
         }
 
         let finalDeadline = DispatchTime.now().uptimeNanoseconds + totalWaitNanoseconds
-        guard await waitUntilExited(rootPIDs, deadline: finalDeadline) else {
+        guard await waitUntilExited(allPIDs, deadline: finalDeadline) else {
             throw DesktopApplicationLifecycleError.closeFailed(displayName)
+        }
+    }
+
+    private func captureBundleDescendantPIDs(of applications: [NSRunningApplication]) async -> [pid_t] {
+        let rootPIDs = Set(applications.map(\.processIdentifier))
+        let bundlePaths = applications.compactMap { $0.bundleURL?.standardizedFileURL.path }
+        let psResult = await Task.detached(priority: .userInitiated) {
+            ProcessRunner.run(
+                executablePath: "/bin/ps",
+                arguments: ["-axo", "pid=,ppid=,command="],
+                timeout: 3
+            )
+        }.value
+        guard !psResult.timedOut,
+              psResult.exitCode == 0,
+              let text = String(data: psResult.stdoutData, encoding: .utf8) else {
+            return []
+        }
+        return Self.parseBundleDescendantPIDs(text, rootPIDs: rootPIDs, bundlePaths: bundlePaths)
+    }
+
+    static func parseBundleDescendantPIDs(
+        _ psOutput: String,
+        rootPIDs: Set<pid_t>,
+        bundlePaths: [String]
+    ) -> [pid_t] {
+        guard !rootPIDs.isEmpty else { return [] }
+        let currentPID = getpid()
+        let normalizedBundlePrefixes = bundlePaths
+            .map { $0.hasSuffix("/") ? $0 : "\($0)/" }
+            .filter { !$0.isEmpty }
+
+        struct ProcessRow {
+            let pid: pid_t
+            let ppid: pid_t
+            let command: String
+        }
+
+        var rows: [ProcessRow] = []
+        var childrenByParent: [pid_t: [pid_t]] = [:]
+        for line in psOutput.split(separator: "\n") {
+            let fields = line.split(maxSplits: 2, whereSeparator: \Character.isWhitespace)
+            guard fields.count == 3,
+                  let pid = pid_t(fields[0]),
+                  let ppid = pid_t(fields[1]) else { continue }
+            let command = String(fields[2])
+            rows.append(ProcessRow(pid: pid, ppid: ppid, command: command))
+            childrenByParent[ppid, default: []].append(pid)
+        }
+
+        var descendants = Set<pid_t>()
+        var queue = Array(rootPIDs)
+        while let parent = queue.popLast() {
+            for child in childrenByParent[parent] ?? [] {
+                if !rootPIDs.contains(child), descendants.insert(child).inserted {
+                    queue.append(child)
+                }
+            }
+        }
+
+        return rows.compactMap { row in
+            guard row.pid != currentPID,
+                  !rootPIDs.contains(row.pid),
+                  descendants.contains(row.pid) else { return nil }
+            if normalizedBundlePrefixes.isEmpty {
+                return row.pid
+            }
+            return normalizedBundlePrefixes.contains(where: { row.command.contains($0) }) ? row.pid : nil
         }
     }
 

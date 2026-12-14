@@ -27,12 +27,15 @@ struct GeminiAccountSettingsView: View {
                 }
                 if !viewModel.profiles.isEmpty {
                     Button {
-                        Task { await viewModel.refreshAllAccountStatuses() }
+                        Task { await viewModel.refreshAllAccountStatuses(includeInactiveAntigravity: true) }
                     } label: {
-                        Label(L10n.tr("刷新额度"), systemImage: "arrow.clockwise")
+                        Label(
+                            viewModel.isRefreshingAll ? L10n.tr("刷新中…") : L10n.tr("刷新额度"),
+                            systemImage: "arrow.clockwise"
+                        )
                     }
                     .buttonStyle(SettingsActionStyle())
-                    .disabled(!viewModel.refreshingAccountIDs.isEmpty || viewModel.isRefreshingAntigravityQuota)
+                    .disabled(viewModel.isRefreshingAll || viewModel.isSwitching || viewModel.isLoggingInAntigravityCLI)
                 }
             },
             listContent: {

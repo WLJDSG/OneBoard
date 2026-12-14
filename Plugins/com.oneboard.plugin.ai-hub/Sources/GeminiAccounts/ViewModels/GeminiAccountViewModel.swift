@@ -21,6 +21,7 @@ final class GeminiAccountViewModel: ObservableObject {
     @Published private(set) var isInstallingAntigravityCLI = false
     @Published private(set) var isLoggingInAntigravityCLI = false
     @Published private(set) var isRefreshingAntigravityQuota = false
+    @Published private(set) var isRefreshingAll = false
     @Published private(set) var antigravityAuthorizationURL: URL?
 
     var isAntigravityCLIInstalled: Bool { antigravityCLIPath != nil }
@@ -34,6 +35,8 @@ final class GeminiAccountViewModel: ObservableObject {
     private let store: GeminiAccountStore
     private let antigravityAccountsRoot: (() -> URL)?
     private var pageStatusRefreshTask: Task<Void, Never>?
+    private var manualBatchRefreshTask: Task<Void, Never>?
+    private var accountRefreshTasks: [UUID: Task<Void, Never>] = [:]
     private var statusRefreshTask: Task<Void, Never>?
     private var authCodeAutoFillTask: Task<Void, Never>?
     private var isSyncingExternalAntigravity = false
@@ -152,8 +155,7 @@ final class GeminiAccountViewModel: ObservableObject {
             let target = service.profiles.first(where: { $0.id == id })
             let isAntigravity = target?.agyHomePath != nil
             if isAntigravity {
-                pageStatusRefreshTask?.cancel()
-                pageStatusRefreshTask = nil
+                cancelAllInFlightRefreshes()
             }
             do {
                 try await service.switchAccount(id: id)
@@ -228,9 +230,8 @@ final class GeminiAccountViewModel: ObservableObject {
         refreshState()
     }
 
-    /// 同步 Antigravity 当前实际登录账号：
-    /// 优先以 Antigravity 桌面端 `app_storage.json` 为准，并在系统钥匙串失配时自动校准；
-    /// 桌面端无记录或未命中已有账号时，回退读取系统钥匙串会话。
+    /// 同步 Antigravity 当前实际登录账号：以系统钥匙串会话为唯一实时登录态来源，
+    /// 并在切换账号重启桌面端的保护窗口期内抑制外部同步以免回写旧会话。
     @discardableResult
     func syncExternalAntigravityAccount(force: Bool = false) async -> ExternalAntigravitySyncResult {
         guard !isSwitching, !isLoggingInAntigravityCLI, !isSyncingExternalAntigravity else {
@@ -242,46 +243,14 @@ final class GeminiAccountViewModel: ObservableObject {
         isSyncingExternalAntigravity = true
         defer { isSyncingExternalAntigravity = false }
 
-        let desktopEmail = antigravityCLI.currentDesktopAccountEmail()
+        if await antigravityCLI.remainingKeychainProtection() > 0 {
+            return .unchanged
+        }
+
         let session = await antigravityCLI.currentKeychainSession()
         lastExternalSyncAt = Date()
         guard !isSwitching, !isLoggingInAntigravityCLI else {
             return .unchanged
-        }
-
-        if let desktopEmail {
-            let alignment = service.alignExternalAntigravityDesktopAccount(
-                desktopEmail: desktopEmail,
-                keychainSession: session
-            )
-            if case .aligned(let syncResult, let homeToActivate) = alignment {
-                var didAlignKeychain = false
-                if let homeToActivate {
-                    didAlignKeychain = await antigravityCLI.activateAccountToken(
-                        homeDirectory: homeToActivate,
-                        holdSeconds: 0
-                    )
-                    if didAlignKeychain {
-                        AppLogger.app.info("[GeminiAccountViewModel] 已将系统钥匙串校准为桌面端登录账号: \(desktopEmail)")
-                    }
-                }
-                if didAlignKeychain || syncResult != .unchanged {
-                    refreshState()
-                }
-                if case .activatedExisting(let id, let tokenUpdated) = syncResult {
-                    let profile = profiles.first(where: { $0.id == id })
-                    if tokenUpdated || profile?.status == nil || profile?.statusError != nil {
-                        Task { @MainActor [weak self] in
-                            await self?.refreshAccountStatus(id: id)
-                        }
-                    }
-                }
-                if let session,
-                   session.email.caseInsensitiveCompare(desktopEmail) == .orderedSame {
-                    lastSyncedExternalSession = session
-                }
-                return syncResult
-            }
         }
 
         guard let session else {
@@ -334,22 +303,63 @@ final class GeminiAccountViewModel: ObservableObject {
         pageStatusRefreshTask = Task { [weak self] in
             guard let self else { return }
             defer { pageStatusRefreshTask = nil }
-            await refreshAllAccountStatuses()
+            await refreshAllAccountStatuses(includeInactiveAntigravity: false, skipFreshAntigravity: true)
         }
     }
 
-    func refreshAllAccountStatuses() async {
-        await syncExternalAntigravityAccount(force: true)
-        guard refreshingAccountIDs.isEmpty else { return }
+    func refreshAllAccountStatuses(
+        includeInactiveAntigravity: Bool = true,
+        skipFreshAntigravity: Bool = false
+    ) async {
+        if includeInactiveAntigravity {
+            guard !isRefreshingAll else { return }
+            isRefreshingAll = true
+            defer {
+                isRefreshingAll = false
+                manualBatchRefreshTask = nil
+            }
+            let batchTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await syncExternalAntigravityAccount(force: true)
+                let snapshotProfiles = profiles
+                for profile in snapshotProfiles {
+                    guard !Task.isCancelled else { break }
+                    await refreshAccountStatus(id: profile.id)
+                }
+            }
+            manualBatchRefreshTask = batchTask
+            await batchTask.value
+            return
+        }
+
+        await syncExternalAntigravityAccount()
         let activeAntigravityID = primaryQuotaAccountID
-        for profile in profiles {
+        let snapshotProfiles = profiles
+        for profile in snapshotProfiles {
             guard !Task.isCancelled else { break }
-            // 自动/后台批量刷新仅刷新当前“使用中”的 Antigravity 账号，避免临时覆写系统钥匙串导致桌面端串号。
-            if profile.agyHomePath != nil, profile.id != activeAntigravityID {
-                continue
+            if profile.agyHomePath != nil {
+                // 自动/后台批量刷新仅刷新当前“使用中”的 Antigravity 账号，避免临时覆写系统钥匙串导致桌面端串号。
+                guard profile.id == activeAntigravityID else { continue }
+                if skipFreshAntigravity,
+                   profile.statusError == nil,
+                   let fetchedAt = profile.status?.fetchedAt,
+                   Date().timeIntervalSince(fetchedAt) < 60 {
+                    continue
+                }
             }
             await refreshAccountStatus(id: profile.id)
         }
+    }
+
+    private func cancelAllInFlightRefreshes() {
+        pageStatusRefreshTask?.cancel()
+        pageStatusRefreshTask = nil
+        manualBatchRefreshTask?.cancel()
+        manualBatchRefreshTask = nil
+        for task in accountRefreshTasks.values {
+            task.cancel()
+        }
+        accountRefreshTasks.removeAll()
     }
 
     func refreshAntigravityQuota() async {
@@ -670,11 +680,25 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     func refreshAccountStatus(id: UUID) async {
-        guard refreshingAccountIDs.insert(id).inserted else { return }
-        defer {
-            refreshingAccountIDs.remove(id)
-            refreshState()
+        if let existingTask = accountRefreshTasks[id] {
+            await existingTask.value
+            return
         }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            refreshingAccountIDs.insert(id)
+            defer {
+                refreshingAccountIDs.remove(id)
+                accountRefreshTasks.removeValue(forKey: id)
+                refreshState()
+            }
+            await performRefreshAccountStatus(id: id)
+        }
+        accountRefreshTasks[id] = task
+        await task.value
+    }
+
+    private func performRefreshAccountStatus(id: UUID) async {
         if let profile = profiles.first(where: { $0.id == id }),
            let agyHomePath = profile.agyHomePath {
             do {
@@ -770,7 +794,7 @@ final class GeminiAccountViewModel: ObservableObject {
             try? await Task.sleep(for: .seconds(900))
             guard !Task.isCancelled else { break }
             if !profiles.isEmpty {
-                await refreshAllAccountStatuses()
+                await refreshAllAccountStatuses(includeInactiveAntigravity: false, skipFreshAntigravity: false)
             }
         }
     }

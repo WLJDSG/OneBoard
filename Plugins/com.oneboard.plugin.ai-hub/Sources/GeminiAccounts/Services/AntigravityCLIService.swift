@@ -557,16 +557,25 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }) ?? nil
     }
 
-    func currentDesktopAccountEmail() -> String? {
-        guard fileManager.fileExists(atPath: desktopAppStorageURL.path),
+    func remainingKeychainProtection() async -> TimeInterval {
+        await executionGate.remainingKeychainProtection(now: now())
+    }
+
+    func syncDesktopAppStorageEmail(_ email: String) {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              fileManager.fileExists(atPath: desktopAppStorageURL.path),
               let data = try? Data(contentsOf: desktopAppStorageURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = json["agy.onboarding.lastLoginUsername"] as? String else {
-            return nil
+              var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let current = json["agy.onboarding.lastLoginUsername"] as? String else {
+            return
         }
-        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty, email.contains("@") else { return nil }
-        return email
+        guard current.caseInsensitiveCompare(trimmed) != .orderedSame else { return }
+        json["agy.onboarding.lastLoginUsername"] = trimmed
+        guard let updatedData = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) else {
+            return
+        }
+        try? updatedData.write(to: desktopAppStorageURL, options: .atomic)
     }
 
     func submitAuthorizationCode(_ code: String) {

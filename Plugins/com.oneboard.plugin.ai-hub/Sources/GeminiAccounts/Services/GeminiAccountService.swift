@@ -6,11 +6,6 @@ enum ExternalAntigravitySyncResult: Equatable {
     case importedNew(UUID)
 }
 
-enum ExternalAntigravityDesktopAlignment: Equatable {
-    case noDesktopMatch
-    case aligned(ExternalAntigravitySyncResult, keychainHomeToActivate: String?)
-}
-
 @MainActor
 final class GeminiAccountService {
     private let store: GeminiAccountStore
@@ -216,6 +211,10 @@ final class GeminiAccountService {
                 }
             }
 
+            if !target.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                antigravityCLI.syncDesktopAppStorageEmail(target.email)
+            }
+
             if let targetToken {
                 try? antigravityTokenVault.save(targetToken, for: target.id)
                 try AntigravityCLIService.writeOAuthTokenData(targetToken, homeDirectory: nil)
@@ -223,6 +222,7 @@ final class GeminiAccountService {
 
             try? modelConfigWriter.clearAntigravityCustomModel()
             store.activeAccountID = target.id
+            AppLogger.app.info("[GeminiAccountService] 已完成 Antigravity 隔离账号钥匙串切换: \(target.displayTitle)")
         } catch {
             if wasRunning {
                 try? await lifecycle?.launch()
@@ -470,51 +470,6 @@ final class GeminiAccountService {
         store.add(profile)
         store.activeAccountID = profile.id
         return .importedNew(profile.id)
-    }
-
-    @discardableResult
-    func alignExternalAntigravityDesktopAccount(
-        desktopEmail: String,
-        keychainSession: AntigravityKeychainSession?
-    ) -> ExternalAntigravityDesktopAlignment {
-        guard let email = GeminiAccountProfile.clean(desktopEmail),
-              email.contains("@") else {
-            return .noDesktopMatch
-        }
-
-        let emailMatches = profiles.filter {
-            !$0.email.isEmpty && $0.email.caseInsensitiveCompare(email) == .orderedSame
-        }
-        guard let existing = emailMatches.first(where: { $0.agyHomePath != nil }) ?? emailMatches.first else {
-            return .noDesktopMatch
-        }
-
-        if let keychainSession,
-           let sessionEmail = GeminiAccountProfile.clean(keychainSession.email),
-           sessionEmail.caseInsensitiveCompare(email) == .orderedSame {
-            let syncResult = syncExternalAntigravitySession(keychainSession)
-            return .aligned(syncResult, keychainHomeToActivate: nil)
-        }
-
-        let activeChanged = store.activeAccountID != existing.id
-        if activeChanged {
-            store.activeAccountID = existing.id
-        }
-
-        var keychainHomeToActivate: String?
-        if let home = existing.agyHomePath?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !home.isEmpty,
-           let storedToken = AntigravityCLIService.readKeychainToken(homeDirectory: home) {
-            let storedEmail = AntigravityKeychainTokenStore().email(from: storedToken)
-            if storedEmail == nil || storedEmail?.caseInsensitiveCompare(email) == .orderedSame {
-                keychainHomeToActivate = home
-            }
-        }
-
-        let syncResult: ExternalAntigravitySyncResult = activeChanged
-            ? .activatedExisting(existing.id, tokenUpdated: false)
-            : .unchanged
-        return .aligned(syncResult, keychainHomeToActivate: keychainHomeToActivate)
     }
 
     func deleteAccount(id: UUID) throws {

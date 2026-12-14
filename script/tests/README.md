@@ -4,6 +4,7 @@
 
 ## 应用与构建回归
 
+- [antigravity_accounts_regression.swift](antigravity_accounts_regression.swift) — 验证 Antigravity 隔离账号切换不回退、手动刷新覆盖全部账号、后台刷新去重与子进程树解析
 - [folder_activation.swift](folder_activation.swift) — 离屏检查文件夹预览激活请求，初始/导航/重载不抢占键盘
 - [folder_key_equivalent.swift](folder_key_equivalent.swift) — 检查预览优先消费 Command/Space 等键，未命中才交还宿主
 - [folder_preview.swift](folder_preview.swift) — 目录枚举、排序、隐藏项、包/链接、权限拒绝、导航与关闭取消
@@ -11,6 +12,7 @@
 - [navigation_accessibility.swift](navigation_accessibility.swift) — 通过辅助功能树检查设置窗口导航按钮
 - [settings_cold_start.swift](settings_cold_start.swift) — 校验打包资源与 KeyboardShortcuts 本地化后冷启动设置
 - [test_ai_usage_proxy.py](test_ai_usage_proxy.py) — 用本地假上游验证代理的非流式与流式 Token 事件
+- [test_antigravity_accounts.py](test_antigravity_accounts.py) — 在隔离临时目录编译并运行 Antigravity 账号切换与额度刷新回归检查
 - [test_bundle_resources.py](test_bundle_resources.py) — 测试 `bundle_resources.py` 的资源搬迁、排除测试包与校验
 - [test_folder_activation.py](test_folder_activation.py) — 编译并运行文件夹预览激活检查
 - [test_folder_key_equivalent.py](test_folder_key_equivalent.py) — 编译并运行命令等价检查
