@@ -81,12 +81,12 @@ jobs:
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard_ffi.dll publish/win-x64/
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-capture.exe publish/win-x64/engines/
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-indexer.exe publish/win-x64/engines/
-          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-proxy.exe publish/win-x64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-ai-proxy.exe publish/win-x64/engines/oneboard-proxy.exe
 
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard_ffi.dll publish/win-arm64/
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-capture.exe publish/win-arm64/engines/
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-indexer.exe publish/win-arm64/engines/
-          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-proxy.exe publish/win-arm64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-ai-proxy.exe publish/win-arm64/engines/oneboard-proxy.exe
 
           Compress-Archive -Path publish/win-x64/* -DestinationPath "release-dist/OneBoard-Portable-win-x64-${{ steps.meta.outputs.version }}.zip" -Force
           Compress-Archive -Path publish/win-arm64/* -DestinationPath "release-dist/OneBoard-Portable-win-arm64-${{ steps.meta.outputs.version }}.zip" -Force

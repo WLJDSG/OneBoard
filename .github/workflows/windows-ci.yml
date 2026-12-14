@@ -72,12 +72,12 @@ jobs:
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard_ffi.dll artifacts/oneboard-win-x64/
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-capture.exe artifacts/oneboard-win-x64/engines/
           Copy-Item CoreRust/target/x86_64-pc-windows-msvc/release/oneboard-indexer.exe artifacts/oneboard-win-x64/engines/
-          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-proxy.exe artifacts/oneboard-win-x64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/x86_64-pc-windows-msvc/release/oneboard-ai-proxy.exe artifacts/oneboard-win-x64/engines/oneboard-proxy.exe
 
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard_ffi.dll artifacts/oneboard-win-arm64/
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-capture.exe artifacts/oneboard-win-arm64/engines/
           Copy-Item CoreRust/target/aarch64-pc-windows-msvc/release/oneboard-indexer.exe artifacts/oneboard-win-arm64/engines/
-          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-proxy.exe artifacts/oneboard-win-arm64/engines/
+          Copy-Item CoreRust/engines/oneboard-proxy/target/aarch64-pc-windows-msvc/release/oneboard-ai-proxy.exe artifacts/oneboard-win-arm64/engines/oneboard-proxy.exe
 
           Compress-Archive -Path artifacts/oneboard-win-x64/* -DestinationPath artifacts/OneBoard-Portable-win-x64.zip -Force
           Compress-Archive -Path artifacts/oneboard-win-arm64/* -DestinationPath artifacts/OneBoard-Portable-win-arm64.zip -Force
