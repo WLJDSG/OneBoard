@@ -37,6 +37,11 @@ struct LowBatteryAlertTracker: Sendable {
 final class DeviceBatteryMonitor: ObservableObject {
     static let shared = DeviceBatteryMonitor()
 
+    nonisolated static let usbDirectRetention: TimeInterval = 5 * 60
+    nonisolated static let wifiDirectRetention: TimeInterval = 30 * 60
+    nonisolated static let bluetoothRetention: TimeInterval = 30 * 60
+    nonisolated static let cloudRetention: TimeInterval = 24 * 3600
+
     @Published private(set) var devices: [DeviceBatterySnapshot] = []
 
     private var pollingTask: Task<Void, Never>?
@@ -143,10 +148,12 @@ final class DeviceBatteryMonitor: ObservableObject {
         }
         return decoded.filter { snapshot in
             switch snapshot.source {
-            case .usb, .wifi:
-                return now.timeIntervalSince(snapshot.updatedAt) <= 12 * 3600
+            case .usb:
+                return now.timeIntervalSince(snapshot.updatedAt) <= Self.usbDirectRetention
+            case .wifi:
+                return now.timeIntervalSince(snapshot.updatedAt) <= Self.wifiDirectRetention
             case .bluetooth:
-                return now.timeIntervalSince(snapshot.updatedAt) <= 2 * 3600
+                return now.timeIntervalSince(snapshot.updatedAt) <= Self.bluetoothRetention
             case .localMac, .iCloud:
                 return false
             }
@@ -175,11 +182,8 @@ final class DeviceBatteryMonitor: ObservableObject {
         previous: [DeviceBatterySnapshot] = [],
         now: Date = Date()
     ) -> [DeviceBatterySnapshot] {
-        // Wi-Fi/USB iOS 设备休眠锁屏期间保留 12 小时最后已知电量；蓝牙外设保留 2 小时；
+        // Wi-Fi iOS 设备与蓝牙外设短时断连保留 30 分钟；USB 直连保留 5 分钟；
         // iCloud 快照由快捷指令低频更新，保留 24 小时与 `isStale` 的阈值一致。
-        let mobileDirectRetention: TimeInterval = 12 * 3600
-        let bluetoothRetention: TimeInterval = 2 * 3600
-        let cloudRetention: TimeInterval = 24 * 3600
         var bestByKey: [String: DeviceBatterySnapshot] = [:]
         for snapshot in snapshots {
             let normalizedName = snapshot.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -201,11 +205,13 @@ final class DeviceBatteryMonitor: ObservableObject {
             case .localMac:
                 continue
             case .iCloud:
-                retention = cloudRetention
-            case .usb, .wifi:
-                retention = mobileDirectRetention
+                retention = Self.cloudRetention
+            case .usb:
+                retention = Self.usbDirectRetention
+            case .wifi:
+                retention = Self.wifiDirectRetention
             case .bluetooth:
-                retention = bluetoothRetention
+                retention = Self.bluetoothRetention
             }
             if now.timeIntervalSince(prev.updatedAt) <= retention {
                 bestByKey[key] = prev

@@ -399,6 +399,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         requestTermination()
     }
 
+    public func relaunchApplication() {
+        scheduleRelaunch()
+        requestTermination()
+    }
+
     private func scheduleRelaunch() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")

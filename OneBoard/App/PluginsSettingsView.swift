@@ -234,6 +234,9 @@ struct BuiltinPluginsSettingsView: View {
         .onDisappear {
             resetAllLocalSheets()
         }
+        .task {
+            await store.refreshOfficialMarketplaceIfNeeded()
+        }
         .sheet(item: $postInstallPermissionPrompt) { prompt in
             PluginPostInstallPermissionSheet(
                 pluginName: prompt.pluginName,
@@ -293,14 +296,22 @@ struct BuiltinPluginsSettingsView: View {
             .frame(width: 680, height: 520)
         }
         .sheet(item: $activeDetailPlugin) { plugin in
+            let availableUpdate = store.availableUpdate(for: plugin.id)
             PluginDetailSheet(
                 plugin: plugin,
                 isInstalled: isPluginInstalled(plugin),
                 isEnabled: registry.isEnabled(plugin.id),
                 isDownloading: store.downloadingPluginIDs.contains(plugin.id),
+                availableUpdate: availableUpdate,
                 onPrimaryInstall: {
                     activeDetailPlugin = nil
                     triggerInstall(for: plugin)
+                },
+                onUpdate: availableUpdate.map { update in
+                    {
+                        activeDetailPlugin = nil
+                        updateSinglePlugin(update)
+                    }
                 },
                 onEnable: {
                     enablePlugin(plugin)
@@ -702,6 +713,61 @@ struct BuiltinPluginsSettingsView: View {
                 .disabled(store.isRefreshingMarketplace)
             }
 
+            if !store.pendingRestartPluginIDs.isEmpty {
+                SettingsCard {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.orange)
+                        Text(L10n.tr("已更新原生插件，重启 OneBoard 后生效"))
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Button(L10n.tr("立即重启")) {
+                            (NSApp.delegate as? AppDelegate)?.relaunchApplication()
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+            }
+
+            if !store.availableUpdates.isEmpty {
+                let updates = store.availableUpdates
+                SettingsCard {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(SettingsPalette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.format("发现 %@ 个插件可更新", String(updates.count)))
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(updates.map { "\($0.item.name) v\($0.installedVersion) → v\($0.item.version)" }.joined(separator: " · "))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button {
+                            updateAllPlugins()
+                        } label: {
+                            if store.isUpdatingAllPlugins {
+                                HStack(spacing: 5) {
+                                    ProgressView().controlSize(.mini)
+                                    Text(L10n.tr("正在更新…"))
+                                }
+                            } else {
+                                Text(L10n.tr("全部更新"))
+                            }
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                        .disabled(store.isUpdatingAllPlugins)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+            }
+
             if allVisibleItems.isEmpty {
                 SettingsCard {
                     HStack {
@@ -797,6 +863,9 @@ struct BuiltinPluginsSettingsView: View {
     private func installedSetappRow(_ plugin: UnifiedMarketPlugin) -> some View {
         let enabled = registry.isEnabled(plugin.id)
         let record = store.installedPlugins.first { $0.id == plugin.id }
+        let update = store.availableUpdate(for: plugin.id)
+        let isDownloading = store.downloadingPluginIDs.contains(plugin.id)
+        let needsRestart = store.pendingRestartPluginIDs.contains(plugin.id)
         return HStack(spacing: 14) {
             PluginAppStoreIcon(symbol: plugin.icon, theme: plugin.iconTheme, size: 38)
                 .opacity(enabled ? 1.0 : 0.45)
@@ -825,7 +894,15 @@ struct BuiltinPluginsSettingsView: View {
 
             Spacer(minLength: 10)
 
-            if let version = plugin.version {
+            if let update {
+                Text("v\(update.installedVersion) → v\(update.item.version)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SettingsPalette.accent)
+            } else if needsRestart, let version = plugin.version {
+                Text("v\(version) · \(L10n.tr("重启后生效"))")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.orange)
+            } else if let version = plugin.version {
                 Text(plugin.isBuiltin ? "v\(version) · \(L10n.tr("官方内置"))" : "v\(version) · \(plugin.sizeLabel)")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
@@ -836,6 +913,30 @@ struct BuiltinPluginsSettingsView: View {
                     runCommand(pluginID: record.id, commandID: firstCommand.id)
                 }
                 .controlSize(.small)
+            }
+
+            if isDownloading {
+                HStack(spacing: 4) {
+                    ProgressView().controlSize(.mini)
+                    Text(L10n.tr("更新中"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+            } else if let update {
+                Button {
+                    updateSinglePlugin(update)
+                } label: {
+                    Text(L10n.tr("更新"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.onAccent)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(SettingsPalette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isUpdatingAllPlugins)
             }
 
             Button {
@@ -1069,12 +1170,15 @@ struct BuiltinPluginsSettingsView: View {
                             spacing: 14
                         ) {
                             ForEach(filtered) { plugin in
+                                let availableUpdate = store.availableUpdate(for: plugin.id)
                                 PluginSetappCard(
                                     plugin: plugin,
                                     isInstalled: isPluginInstalled(plugin),
                                     isEnabled: registry.isEnabled(plugin.id),
                                     isDownloading: store.downloadingPluginIDs.contains(plugin.id),
+                                    hasUpdate: availableUpdate != nil,
                                     onInstall: { triggerInstall(for: plugin) },
+                                    onUpdate: availableUpdate.map { update in { updateSinglePlugin(update) } },
                                     onEnable: { enablePlugin(plugin) },
                                     onOpenDetail: { activeDetailPlugin = plugin }
                                 )
@@ -1283,11 +1387,76 @@ struct BuiltinPluginsSettingsView: View {
     // MARK: - Actions
 
     private func refreshActiveSource() async {
-        await store.refreshMarketplaceSource(id: activeSource.id)
+        if selectedSection == .installed {
+            await store.refreshAllMarketplaceSources()
+        } else {
+            await store.refreshMarketplaceSource(id: activeSource.id)
+        }
         if let err = activeSource.lastError ?? store.lastMarketplaceError {
             showBanner(err, isError: true)
+        } else if !store.availableUpdates.isEmpty {
+            showBanner(L10n.format("发现 %@ 个插件可更新", String(store.availableUpdates.count)), isError: false)
+        } else if selectedSection == .installed {
+            showBanner(L10n.tr("所有已安装插件均为最新版本"), isError: false)
         } else {
             showBanner(L10n.tr("已刷新插件市场源"), isError: false)
+        }
+    }
+
+    private func updateSinglePlugin(_ update: AvailablePluginUpdate) {
+        Task {
+            do {
+                let record = try await store.installMarketplaceItemAsync(update.item)
+                SystemCapabilityViewModel.shared.refresh()
+                if store.pendingRestartPluginIDs.contains(update.id) {
+                    showBanner(
+                        L10n.format("已更新 %@ 至 v%@，重启后生效", record.manifest.name, record.manifest.version),
+                        isError: false,
+                        actionTitle: L10n.tr("立即重启"),
+                        action: {
+                            (NSApp.delegate as? AppDelegate)?.relaunchApplication()
+                        }
+                    )
+                } else {
+                    showBanner(
+                        L10n.format("已更新 %@ 至 v%@", record.manifest.name, record.manifest.version),
+                        isError: false
+                    )
+                }
+            } catch {
+                showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func updateAllPlugins() {
+        Task {
+            let result = await store.updateAllAvailablePlugins()
+            SystemCapabilityViewModel.shared.refresh()
+            if result.updatedNames.isEmpty && result.failed.isEmpty {
+                showBanner(L10n.tr("所有已安装插件均为最新版本"), isError: false)
+            } else if result.failed.isEmpty {
+                let countText = String(result.updatedNames.count)
+                if result.requiresRestart {
+                    showBanner(
+                        L10n.format("已更新 %@ 个插件，重启后生效", countText),
+                        isError: false,
+                        actionTitle: L10n.tr("立即重启"),
+                        action: {
+                            (NSApp.delegate as? AppDelegate)?.relaunchApplication()
+                        }
+                    )
+                } else {
+                    showBanner(L10n.format("已更新 %@ 个插件", countText), isError: false)
+                }
+            } else {
+                let summary = L10n.format(
+                    "已更新 %@ 个，%@ 个失败",
+                    String(result.updatedNames.count),
+                    String(result.failed.count)
+                )
+                showBanner(summary, isError: true)
+            }
         }
     }
 
@@ -1610,7 +1779,9 @@ private struct PluginAppStoreCapsuleButton: View {
     let isInstalled: Bool
     let isEnabled: Bool
     let isDownloading: Bool
+    var hasUpdate: Bool = false
     let onInstall: () -> Void
+    var onUpdate: (() -> Void)? = nil
     let onEnable: () -> Void
 
     @State private var isHovered = false
@@ -1626,7 +1797,21 @@ private struct PluginAppStoreCapsuleButton: View {
             .padding(.horizontal, 10)
             .frame(height: 26)
         } else if isInstalled {
-            if isEnabled {
+            if hasUpdate, let onUpdate {
+                Button(action: onUpdate) {
+                    Text(L10n.tr("更新"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isHovered ? SettingsPalette.onAccent : SettingsPalette.accent)
+                        .padding(.horizontal, 15)
+                        .frame(height: 26)
+                        .background(
+                            isHovered ? SettingsPalette.accent : SettingsPalette.accent.opacity(0.11),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { isHovered = $0 }
+            } else if isEnabled {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9.5, weight: .bold))
@@ -1782,7 +1967,9 @@ private struct PluginSetappCard: View {
     let isInstalled: Bool
     let isEnabled: Bool
     let isDownloading: Bool
+    var hasUpdate: Bool = false
     let onInstall: () -> Void
+    var onUpdate: (() -> Void)? = nil
     let onEnable: () -> Void
     let onOpenDetail: () -> Void
 
@@ -1805,7 +1992,9 @@ private struct PluginSetappCard: View {
                     isInstalled: isInstalled,
                     isEnabled: isEnabled,
                     isDownloading: isDownloading,
+                    hasUpdate: hasUpdate,
                     onInstall: onInstall,
+                    onUpdate: onUpdate,
                     onEnable: onEnable
                 )
             }
@@ -1868,7 +2057,9 @@ private struct PluginDetailSheet: View {
     let isInstalled: Bool
     let isEnabled: Bool
     let isDownloading: Bool
+    var availableUpdate: AvailablePluginUpdate? = nil
     let onPrimaryInstall: () -> Void
+    var onUpdate: (() -> Void)? = nil
     let onEnable: () -> Void
     let onToggleEnabled: (Bool) -> Void
     let onUninstall: () -> Void
@@ -1952,7 +2143,11 @@ private struct PluginDetailSheet: View {
                     Divider().opacity(0.35)
 
                     HStack(spacing: 0) {
-                        metaColumn(title: L10n.tr("版本"), value: plugin.version.map { "v\($0)" } ?? "1.0.0")
+                        metaColumn(
+                            title: L10n.tr("版本"),
+                            value: availableUpdate.map { "v\($0.installedVersion) → v\($0.item.version)" }
+                                ?? (plugin.version.map { "v\($0)" } ?? "1.0.0")
+                        )
                         verticalSeparator
                         metaColumn(title: L10n.tr("包体积"), value: plugin.sizeLabel)
                         verticalSeparator
@@ -2296,6 +2491,21 @@ private struct PluginDetailSheet: View {
             .frame(height: 32)
         } else if isInstalled {
             HStack(spacing: 8) {
+                if availableUpdate != nil, let onUpdate {
+                    Button(action: onUpdate) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 12))
+                            Text(L10n.tr("更新"))
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(SettingsPalette.onAccent)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(SettingsPalette.accent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 if !isEnabled {
                     Button(action: onEnable) {
                         Text(L10n.tr("启用"))

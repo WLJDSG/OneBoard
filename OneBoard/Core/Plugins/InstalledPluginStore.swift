@@ -2,6 +2,25 @@ import AppKit
 import Combine
 import Foundation
 
+/// 可更新插件描述：记录当前已安装版本与市场最新版本。
+public struct AvailablePluginUpdate: Identifiable, Equatable, Sendable {
+    public var id: String { item.id }
+    public let installedVersion: String
+    public let item: OneBoardMarketplaceItem
+
+    public init(installedVersion: String, item: OneBoardMarketplaceItem) {
+        self.installedVersion = installedVersion
+        self.item = item
+    }
+}
+
+/// 批量插件更新结果。
+public struct BatchPluginUpdateResult: Sendable {
+    public let updatedNames: [String]
+    public let failed: [(name: String, error: String)]
+    public let requiresRestart: Bool
+}
+
 /// 外部插件安装、开发者热重载、运行时日志、安全模式与市场索引管理器。
 @MainActor
 public final class InstalledPluginStore: ObservableObject {
@@ -30,6 +49,8 @@ public final class InstalledPluginStore: ObservableObject {
     private let defaultStarterSeededKey = "oneboard.plugins.default_starter_seeded_v1"
     private var isSeedingDefaultStarterPlugins = false
     @Published public private(set) var downloadingPluginIDs: Set<String> = []
+    @Published public private(set) var pendingRestartPluginIDs: Set<String> = []
+    @Published public private(set) var isUpdatingAllPlugins = false
     @Published public private(set) var starterSeedingActive = false
     @Published public private(set) var starterSeedingTotal = 0
     @Published public private(set) var starterSeedingCompleted = 0
@@ -429,6 +450,80 @@ public final class InstalledPluginStore: ObservableObject {
         await refreshAllMarketplaceSources()
     }
 
+    /// 比较版本号大小（忽略前导 `v`/`V` 与预发布后缀）。
+    public static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+        func segments(_ raw: String) -> [Int] {
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.hasPrefix("v") || s.hasPrefix("V") {
+                s.removeFirst()
+            }
+            if let dash = s.firstIndex(of: "-") {
+                s = String(s[..<dash])
+            }
+            if let plus = s.firstIndex(of: "+") {
+                s = String(s[..<plus])
+            }
+            return s.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let lhs = segments(candidate)
+        let rhs = segments(current)
+        let count = max(lhs.count, rhs.count)
+        for idx in 0..<count {
+            let l = idx < lhs.count ? lhs[idx] : 0
+            let r = idx < rhs.count ? rhs[idx] : 0
+            if l != r {
+                return l > r
+            }
+        }
+        return false
+    }
+
+    /// 查询指定插件是否有可用更新（排除本地开发者链接插件）。
+    public func availableUpdate(for pluginID: String) -> AvailablePluginUpdate? {
+        guard let record = installedPlugins.first(where: { $0.id == pluginID && !$0.isDeveloperLink }) else {
+            return nil
+        }
+        let item = marketplaceCatalog.plugins.first(where: { $0.id == pluginID })
+            ?? thirdPartyCatalogItems.first(where: { $0.id == pluginID })
+        guard let item, Self.isVersion(item.version, newerThan: record.manifest.version) else {
+            return nil
+        }
+        return AvailablePluginUpdate(installedVersion: record.manifest.version, item: item)
+    }
+
+    /// 返回所有可更新的已安装插件列表。
+    public var availableUpdates: [AvailablePluginUpdate] {
+        installedPlugins
+            .compactMap { availableUpdate(for: $0.id) }
+            .sorted { $0.item.name.localizedStandardCompare($1.item.name) == .orderedAscending }
+    }
+
+    /// 一键更新全部有新版本的已安装插件。
+    public func updateAllAvailablePlugins() async -> BatchPluginUpdateResult {
+        guard !isUpdatingAllPlugins else {
+            return BatchPluginUpdateResult(updatedNames: [], failed: [], requiresRestart: !pendingRestartPluginIDs.isEmpty)
+        }
+        isUpdatingAllPlugins = true
+        defer { isUpdatingAllPlugins = false }
+
+        let updates = availableUpdates
+        var updatedNames: [String] = []
+        var failed: [(name: String, error: String)] = []
+        for update in updates {
+            do {
+                let record = try await installMarketplaceItemAsync(update.item)
+                updatedNames.append(record.manifest.name)
+            } catch {
+                failed.append((name: update.item.name, error: error.localizedDescription))
+            }
+        }
+        return BatchPluginUpdateResult(
+            updatedNames: updatedNames,
+            failed: failed,
+            requiresRestart: !pendingRestartPluginIDs.isEmpty
+        )
+    }
+
     /// 按市场源 ID 返回对应的插件列表，供界面按源独立展示与动态提取分类。
     public func items(forSourceID sourceID: String) -> [OneBoardMarketplaceItem] {
         if sourceID == OneBoardMarketplaceSource.officialID {
@@ -494,12 +589,14 @@ public final class InstalledPluginStore: ObservableObject {
         )
     }
 
-    /// 统一拉取索引/插件资源：网络地址走 URLSession 并校验 HTTP 状态码，本地 file:// 索引直接读盘。
+    /// 统一拉取索引/插件资源：网络地址走 URLSession 并禁用本地缓存校验 HTTP 状态码，本地 file:// 索引直接读盘。
     private func fetchData(from url: URL) async throws -> Data {
         if url.isFileURL {
             return try Data(contentsOf: url)
         }
-        let (data, response) = try await URLSession.shared.data(from: url)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw NSError(
                 domain: "OneBoardMarketplace",
@@ -687,11 +784,36 @@ public final class InstalledPluginStore: ObservableObject {
 
         try fm.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
         let targetURL = pluginsRootURL.appendingPathComponent(manifest.id, isDirectory: true)
+        let wasNativeLoaded = (nativeRuntimes[manifest.id]?.isLoaded == true)
+        if !wasNativeLoaded {
+            runtimes[manifest.id]?.dispose()
+            runtimes.removeValue(forKey: manifest.id)
+            helperRuntimes[manifest.id]?.stop()
+            helperRuntimes.removeValue(forKey: manifest.id)
+        }
         if fm.fileExists(atPath: targetURL.path) {
             try fm.removeItem(at: targetURL)
         }
         try fm.moveItem(at: packageRoot, to: targetURL)
+        if manifest.kind == .nativeBundle && wasNativeLoaded {
+            let record = InstalledPluginRecord(
+                manifest: manifest,
+                directoryURL: targetURL,
+                isDeveloperLink: false,
+                commands: manifest.commands ?? [],
+                lastError: nil
+            )
+            installedPlugins.removeAll { $0.id == manifest.id }
+            installedPlugins.append(record)
+            pendingRestartPluginIDs.insert(manifest.id)
+            persistInstalledSnapshot()
+            registry.syncEnabledPluginIDsToAppGroup()
+            NotificationCenter.default.post(name: .oneBoardPluginsDidChange, object: manifest.id)
+            appendLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Updated native plugin \(manifest.name) to v\(manifest.version) (restart required)"))
+            return record
+        }
         let record = try loadPlugin(from: targetURL, isDeveloperLink: false)
+        pendingRestartPluginIDs.remove(manifest.id)
         persistInstalledSnapshot()
         appendLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Installed archive plugin \(manifest.name) v\(manifest.version)"))
         return record
@@ -799,6 +921,8 @@ public final class InstalledPluginStore: ObservableObject {
 
         try FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
         let targetURL = pluginsRootURL.appendingPathComponent(item.id, isDirectory: true)
+        runtimes[item.id]?.dispose()
+        runtimes.removeValue(forKey: item.id)
         if FileManager.default.fileExists(atPath: targetURL.path) {
             try FileManager.default.removeItem(at: targetURL)
         }

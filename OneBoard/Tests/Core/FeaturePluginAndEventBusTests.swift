@@ -1005,4 +1005,65 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         XCTAssertGreaterThan(hostingView.frame.width, 0)
         XCTAssertGreaterThan(box.height ?? 0, 100)
     }
+
+    @MainActor
+    func testPluginVersionComparisonAndAvailableUpdates() throws {
+        XCTAssertTrue(InstalledPluginStore.isVersion("1.0.1", newerThan: "1.0.0"))
+        XCTAssertTrue(InstalledPluginStore.isVersion("1.10.0", newerThan: "1.2.0"))
+        XCTAssertTrue(InstalledPluginStore.isVersion("v1.0.2", newerThan: "1.0.1"))
+        XCTAssertTrue(InstalledPluginStore.isVersion("2.0", newerThan: "1.9.9"))
+        XCTAssertFalse(InstalledPluginStore.isVersion("1.0.0", newerThan: "1.0.0"))
+        XCTAssertFalse(InstalledPluginStore.isVersion("1.0.0", newerThan: "1.0.1"))
+
+        let suiteName = "com.oneboard.tests.updates.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OneBoardUpdateTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let registry = FeaturePluginRegistry(eventBus: DomainEventBus(), userDefaults: defaults, storageKey: "disabled")
+        let store = InstalledPluginStore(
+            pluginsRootURL: tempRoot,
+            registry: registry,
+            userDefaults: defaults,
+            devLinksStorageKey: "dev",
+            officialPublicKeyBase64: nil
+        )
+
+        let itemV1 = OneBoardMarketplaceItem(
+            id: "com.oneboard.market.updatable",
+            name: "Updatable",
+            version: "1.0.0",
+            author: "Official",
+            summary: "Test plugin",
+            category: .developer,
+            bundledScript: "oneboard.registerCommand('ping', 'Ping', () => 'v1');"
+        )
+        _ = try store.installMarketplaceItem(itemV1)
+        XCTAssertNil(store.availableUpdate(for: "com.oneboard.market.updatable"))
+
+        let catalog = OneBoardMarketplaceCatalog(
+            schemaVersion: 2,
+            revoked: [],
+            plugins: [
+                OneBoardMarketplaceItem(
+                    id: "com.oneboard.market.updatable",
+                    name: "Updatable",
+                    version: "1.0.1",
+                    author: "Official",
+                    summary: "Test plugin",
+                    category: .developer,
+                    bundledScript: "oneboard.registerCommand('ping', 'Ping', () => 'v2');"
+                )
+            ]
+        )
+        store.applyMarketplaceCatalog(catalog, saveCache: false)
+        let update = store.availableUpdate(for: "com.oneboard.market.updatable")
+        XCTAssertEqual(update?.installedVersion, "1.0.0")
+        XCTAssertEqual(update?.item.version, "1.0.1")
+        XCTAssertEqual(store.availableUpdates.map(\.id), ["com.oneboard.market.updatable"])
+    }
 }

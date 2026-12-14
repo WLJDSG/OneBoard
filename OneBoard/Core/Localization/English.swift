@@ -2402,5 +2402,18 @@ public extension L10n {
         "智能合并（推荐）": "Smart Merge (Recommended)",
         "正在安装基础插件（%@/%@）…": "Installing starter plugins (%@/%@)…",
         "部分基础插件安装失败，请检查网络后重试": "Some starter plugins failed to install. Check your network and retry.",
+        "全部更新": "Update All",
+        "发现 %@ 个插件可更新": "%@ plugin update(s) available",
+        "已更新 %@ 个插件": "Updated %@ plugin(s)",
+        "已更新 %@ 个插件，重启后生效": "Updated %@ plugin(s); restart to apply",
+        "已更新 %@ 个，%@ 个失败": "Updated %@, %@ failed",
+        "已更新 %@ 至 v%@": "Updated %@ to v%@",
+        "已更新 %@ 至 v%@，重启后生效": "Updated %@ to v%@; restart to apply",
+        "已更新原生插件，重启 OneBoard 后生效": "Native plugin(s) updated. Restart OneBoard to apply.",
+        "所有已安装插件均为最新版本": "All installed plugins are up to date",
+        "更新": "Update",
+        "更新中": "Updating",
+        "正在更新…": "Updating…",
+        "重启后生效": "Restart to apply",
 ]
 }
