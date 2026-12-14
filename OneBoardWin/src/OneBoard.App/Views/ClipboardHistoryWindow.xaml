@@ -1,0 +1,48 @@
+<ds:AcrylicFloatingWindow x:Class="OneBoard.App.Views.ClipboardHistoryWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ds="clr-namespace:OneBoard.DesignSystem.Controls;assembly=OneBoard.DesignSystem"
+                          Title="OneBoard Clipboard"
+                          Width="520"
+                          Height="440"
+                          WindowStartupLocation="CenterScreen">
+  <Border Style="{StaticResource OneBoardFloatingCardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+      <TextBox x:Name="SearchBox"
+               Grid.Row="0"
+               Height="34"
+               Padding="8,5"
+               Background="#22FFFFFF"
+               Foreground="White"
+               BorderThickness="0"
+               CaretBrush="White"
+               TextChanged="SearchBox_TextChanged" />
+      <ListBox x:Name="HistoryList"
+               Grid.Row="1"
+               Margin="0,8,0,0"
+               Background="Transparent"
+               BorderThickness="0"
+               Foreground="White"
+               MouseDoubleClick="HistoryList_MouseDoubleClick">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Margin="4,6">
+              <TextBlock Text="{Binding PreviewText}"
+                         TextTrimming="CharacterEllipsis"
+                         MaxHeight="40"
+                         FontSize="12.5"
+                         Foreground="White" />
+              <TextBlock Text="{Binding ByteSize, StringFormat='{}{0} bytes'}"
+                         FontSize="10.5"
+                         Foreground="#99E5E7EB" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+  </Border>
+</ds:AcrylicFloatingWindow>

@@ -1,0 +1,47 @@
+<ds:AcrylicFloatingWindow x:Class="OneBoard.App.Views.LocalIntelligenceWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ds="clr-namespace:OneBoard.DesignSystem.Controls;assembly=OneBoard.DesignSystem"
+                          Title="OneBoard Local Intelligence"
+                          Width="540"
+                          Height="390"
+                          WindowStartupLocation="CenterScreen">
+  <Border Style="{StaticResource OneBoardFloatingCardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <DockPanel Grid.Row="0" Margin="0,0,0,8">
+        <TextBlock Text="本地智能与索引引擎 (按需启停)" FontWeight="SemiBold" FontSize="13.5" Foreground="White" VerticalAlignment="Center" />
+        <TextBlock x:Name="BackendText" HorizontalAlignment="Right" FontSize="11.5" Foreground="#FF60A5FA" VerticalAlignment="Center" />
+      </DockPanel>
+      <Border Grid.Row="1" Background="#1CFFFFFF" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+        <TextBlock x:Name="HardwareSummaryText" FontSize="11.5" Foreground="#FFE5E7EB" TextWrapping="Wrap" />
+      </Border>
+      <ListBox x:Name="ModelsList"
+               Grid.Row="2"
+               Background="Transparent"
+               BorderThickness="0"
+               Foreground="White">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel Margin="4,5">
+              <StackPanel>
+                <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold" Foreground="White" />
+                <TextBlock Text="{Binding EstimatedSizeMb, StringFormat='按需下载大小约 {0} MB'}" FontSize="10.5" Foreground="#99E5E7EB" />
+              </StackPanel>
+              <TextBlock Text="{Binding IsInstalled}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="#99E5E7EB" />
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+        <Button Content="重新探测硬件" Padding="10,4" Margin="0,0,6,0" Click="Probe_Click" />
+        <Button Content="停止全部本地引擎 (0 MB)" Padding="10,4" Click="StopAll_Click" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</ds:AcrylicFloatingWindow>

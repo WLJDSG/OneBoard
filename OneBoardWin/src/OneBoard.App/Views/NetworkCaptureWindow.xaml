@@ -1,0 +1,39 @@
+<ds:AcrylicFloatingWindow x:Class="OneBoard.App.Views.NetworkCaptureWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ds="clr-namespace:OneBoard.DesignSystem.Controls;assembly=OneBoard.DesignSystem"
+                          Title="OneBoard Network Capture"
+                          Width="520"
+                          Height="360"
+                          WindowStartupLocation="CenterScreen">
+  <Border Style="{StaticResource OneBoardFloatingCardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <DockPanel Grid.Row="0" Margin="0,0,0,8">
+        <TextBlock Text="网络抓包 (纯 Rust oneboard-capture)" FontWeight="SemiBold" FontSize="13.5" Foreground="White" VerticalAlignment="Center" />
+        <TextBlock x:Name="CaptureStatusText" HorizontalAlignment="Right" FontSize="11.5" Foreground="#99E5E7EB" VerticalAlignment="Center" />
+      </DockPanel>
+      <Border Grid.Row="1" Background="#1CFFFFFF" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+        <TextBlock x:Name="ConsentNoticeText" TextWrapping="Wrap" FontSize="11.5" Foreground="#FFE5E7EB" />
+      </Border>
+      <StackPanel Grid.Row="2">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <TextBlock Text="监听端口：" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+          <TextBox x:Name="PortBox" Width="90" Padding="6,3" Background="#22FFFFFF" Foreground="White" BorderThickness="0" />
+          <CheckBox x:Name="ApplySystemProxyCheck" Content="自动接管并托管恢复系统代理" IsChecked="True" Margin="14,0,0,0" Foreground="White" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock x:Name="LeaseInfoText" FontSize="11.5" Foreground="#99E5E7EB" TextWrapping="Wrap" />
+      </StackPanel>
+      <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+        <Button Content="启动抓包引擎" Padding="10,4" Margin="0,0,6,0" Click="StartCapture_Click" />
+        <Button Content="停止并恢复代理" Padding="10,4" Margin="0,0,6,0" Click="StopCapture_Click" />
+        <Button Content="吊销 CA 证书" Padding="10,4" Click="RevokeCert_Click" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</ds:AcrylicFloatingWindow>

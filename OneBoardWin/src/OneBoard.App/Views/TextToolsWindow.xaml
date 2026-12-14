@@ -1,0 +1,54 @@
+<ds:AcrylicFloatingWindow x:Class="OneBoard.App.Views.TextToolsWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ds="clr-namespace:OneBoard.DesignSystem.Controls;assembly=OneBoard.DesignSystem"
+                          Title="OneBoard Text Tools"
+                          Width="640"
+                          Height="440"
+                          WindowStartupLocation="CenterScreen">
+  <Border Style="{StaticResource OneBoardFloatingCardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+        <Button Content="JSON 格式化" Padding="10,4" Margin="0,0,6,0" Click="FormatJson_Click" />
+        <Button Content="JSON 压缩" Padding="10,4" Margin="0,0,6,0" Click="CompactJson_Click" />
+        <Button Content="隐私脱敏" Padding="10,4" Margin="0,0,6,0" Click="Redact_Click" />
+        <Button Content="CSV/KV 转 Markdown" Padding="10,4" Click="ToMarkdown_Click" />
+      </StackPanel>
+      <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="8" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="InputBox"
+                 Grid.Column="0"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 Background="#22FFFFFF"
+                 Foreground="White"
+                 BorderThickness="0"
+                 Padding="8" />
+        <TextBox x:Name="OutputBox"
+                 Grid.Column="2"
+                 IsReadOnly="True"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 Background="#18FFFFFF"
+                 Foreground="White"
+                 BorderThickness="0"
+                 Padding="8" />
+      </Grid>
+      <TextBlock x:Name="StatusText"
+                 Grid.Row="2"
+                 Margin="0,6,0,0"
+                 FontSize="11"
+                 Foreground="#99E5E7EB"
+                 Text="就绪（核心算法由 CoreRust 提供）" />
+    </Grid>
+  </Border>
+</ds:AcrylicFloatingWindow>

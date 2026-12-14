@@ -66,6 +66,8 @@ CoreRust/engines/oneboard-proxy/target/
 !CoreRust/engines/oneboard-proxy/Cargo.lock
 
 # OneBoardWin (.NET 10 / WPF / BenchmarkDotNet / Inno Setup)
+!OneBoardWin/src/OneBoard.App/
+!OneBoardWin/src/OneBoard.App/**
 OneBoardWin/**/bin/
 OneBoardWin/**/obj/
 OneBoardWin/installer/output/

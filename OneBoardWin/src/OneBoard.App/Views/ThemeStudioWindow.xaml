@@ -1,0 +1,31 @@
+<ds:AcrylicFloatingWindow x:Class="OneBoard.App.Views.ThemeStudioWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ds="clr-namespace:OneBoard.DesignSystem.Controls;assembly=OneBoard.DesignSystem"
+                          Title="OneBoard Theme Studio"
+                          Width="460"
+                          Height="320"
+                          WindowStartupLocation="CenterScreen">
+  <Border Style="{StaticResource OneBoardFloatingCardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <TextBlock Grid.Row="0" Text="主题工坊 (动态换肤 &amp; .obtheme.zip)" FontWeight="SemiBold" FontSize="13.5" Foreground="White" Margin="0,0,0,8" />
+      <StackPanel Grid.Row="1">
+        <TextBlock Text="表面色 (Hex)" FontSize="11" Foreground="#99E5E7EB" />
+        <TextBox x:Name="SurfaceBox" Text="#EE181A20" Height="30" Padding="8,4" Margin="0,2,0,6" Background="#22FFFFFF" Foreground="White" BorderThickness="0" />
+        <TextBlock Text="强调色 (Hex)" FontSize="11" Foreground="#99E5E7EB" />
+        <TextBox x:Name="AccentBox" Text="#FF3B82F6" Height="30" Padding="8,4" Margin="0,2,0,6" Background="#22FFFFFF" Foreground="White" BorderThickness="0" />
+        <TextBlock Text="边框色 (Hex)" FontSize="11" Foreground="#99E5E7EB" />
+        <TextBox x:Name="BorderBox" Text="#38FFFFFF" Height="30" Padding="8,4" Margin="0,2,0,6" Background="#22FFFFFF" Foreground="White" BorderThickness="0" />
+        <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="#FF60A5FA" Margin="0,4,0,0" />
+      </StackPanel>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+        <Button Content="实时应用主题" Padding="10,4" Click="ApplyTheme_Click" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</ds:AcrylicFloatingWindow>
