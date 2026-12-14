@@ -435,7 +435,7 @@ struct SettingsWindowPrototypeView: View {
                 // 顶部极简 Figma 画布浮条
                 HStack(spacing: 8) {
                     Circle().fill(figmaBlue).frame(width: 7, height: 7)
-                    Text("Figma 实时画布")
+                    Text("主题画布")
                         .font(.system(size: 11.5, weight: .semibold))
                     Text("选中: \(state.figmaSelectedNode)")
                         .font(.system(size: 11, design: .monospaced))
@@ -446,7 +446,7 @@ struct SettingsWindowPrototypeView: View {
 
                     Divider().frame(height: 14)
 
-                    Button(state.figmaShowDockZones ? "隐藏吸附热区" : "吸附热区演示") {
+                    Button(state.figmaShowDockZones ? "隐藏拖拽热区" : "拖拽换位热区") {
                         state.figmaShowDockZones.toggle()
                     }
                     .controlSize(.small)

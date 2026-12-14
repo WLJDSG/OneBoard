@@ -11,8 +11,11 @@ public struct OneBoardPrimaryButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
         let _ = themeManager.revision
-        let style = themeManager.resolvedStyle.buttonStyle
-        let radius: CGFloat = style == .pill ? 999 : InterfaceMetrics.controlRadius
+        let resolvedStyle = themeManager.resolvedStyle
+        let style = resolvedStyle.buttonStyle
+        let shape = resolvedStyle.buttonShape
+        let size = resolvedStyle.buttonSize
+        let radius: CGFloat = style == .pill ? 999 : shape.cornerRadius
         let fg: Color = (style == .soft || style == .outlined) ? OneBoardColors.accent : SettingsPalette.onAccent
         let bg: Color = {
             switch style {
@@ -22,9 +25,9 @@ public struct OneBoardPrimaryButtonStyle: ButtonStyle {
             }
         }()
         configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 12)
-            .frame(minHeight: InterfaceMetrics.controlHeight)
+            .font(.system(size: size.fontSize, weight: .medium))
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(minHeight: size.minHeight)
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(bg).opacity(configuration.isPressed ? 0.8 : (isEnabled ? 1.0 : 0.5)))
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)

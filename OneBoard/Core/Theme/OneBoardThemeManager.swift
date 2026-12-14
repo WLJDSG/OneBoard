@@ -259,6 +259,17 @@ public final class OneBoardThemeManager: ObservableObject {
         return "assets/\(fileName)"
     }
 
+    public func stageDraftMascotImage(from sourceURL: URL) throws -> String {
+        let stagingDir = try ensureDraftStagingDirectory()
+        let assetsDir = stagingDir.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
+        let fileName = "mascot-\(UUID().uuidString.prefix(8)).\(ext)"
+        let dest = assetsDir.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: dest)
+        return "assets/\(fileName)"
+    }
+
     public func stageDraftIconImage(from sourceURL: URL, targetID: String) throws -> String {
         let stagingDir = try ensureDraftStagingDirectory()
         let iconsDir = stagingDir.appendingPathComponent("icons", isDirectory: true)

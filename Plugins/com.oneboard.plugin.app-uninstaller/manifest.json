@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.app-uninstaller",
   "name": "应用卸载残留清理",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",

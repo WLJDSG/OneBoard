@@ -4,25 +4,50 @@ import SwiftUI
 /// 剪贴板与截图/录屏历史的保留策略设置页（按已启用插件动态显隐各区块）。
 struct HistorySettingsView: View {
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if pluginRegistry.isActive(OneBoardPluginID.clipboard) {
-                    PluginSlotHostView(pluginID: OneBoardPluginID.clipboard, slot: "settings.history.clipboard")
-                }
+        let _ = themeManager.revision
+        let density = themeManager.resolvedStyle.density
+        let layout = themeManager.resolvedLayout.contentLayout
 
-                if pluginRegistry.isActive(OneBoardPluginID.screenshot)
-                    || pluginRegistry.isActive(OneBoardPluginID.screenRecording) {
-                    PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.history.screenshot")
+        ScrollView {
+            Group {
+                if layout == .twoColumn {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 18, alignment: .top),
+                            GridItem(.flexible(), spacing: 18, alignment: .top),
+                        ],
+                        alignment: .leading,
+                        spacing: density.sectionSpacing
+                    ) {
+                        historySections
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                        historySections
+                    }
                 }
             }
-            .padding(.horizontal, InterfaceMetrics.pageInset)
+            .padding(.horizontal, density.pageInset)
             .padding(.top, 8)
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()
+    }
+
+    @ViewBuilder
+    private var historySections: some View {
+        if pluginRegistry.isActive(OneBoardPluginID.clipboard) {
+            PluginSlotHostView(pluginID: OneBoardPluginID.clipboard, slot: "settings.history.clipboard")
+        }
+
+        if pluginRegistry.isActive(OneBoardPluginID.screenshot)
+            || pluginRegistry.isActive(OneBoardPluginID.screenRecording) {
+            PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.history.screenshot")
+        }
     }
 }
 

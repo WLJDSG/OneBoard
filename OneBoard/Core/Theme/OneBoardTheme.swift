@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OneBoardCore
+import SwiftUI
 
 /// 界面密度：控制设置页分区间距、行内边距与控件高度。
 public enum OneBoardInterfaceDensity: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -168,6 +169,75 @@ public enum OneBoardButtonStyle: String, Codable, CaseIterable, Identifiable, Se
     }
 }
 
+/// 按钮圆角形状。
+public enum OneBoardButtonShape: String, Codable, CaseIterable, Identifiable, Sendable {
+    case sharp
+    case rounded
+    case soft
+    case pill
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .sharp: return L10n.tr("利落")
+        case .rounded: return L10n.tr("圆角")
+        case .soft: return L10n.tr("大圆角")
+        case .pill: return L10n.tr("胶囊")
+        }
+    }
+
+    public var cornerRadius: CGFloat {
+        switch self {
+        case .sharp: return 4
+        case .rounded: return 8
+        case .soft: return 12
+        case .pill: return 999
+        }
+    }
+}
+
+/// 按钮尺寸规格。
+public enum OneBoardButtonSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case small
+    case medium
+    case large
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .small: return L10n.tr("小")
+        case .medium: return L10n.tr("中")
+        case .large: return L10n.tr("大")
+        }
+    }
+
+    public var minHeight: CGFloat {
+        switch self {
+        case .small: return 26
+        case .medium: return 30
+        case .large: return 34
+        }
+    }
+
+    public var fontSize: CGFloat {
+        switch self {
+        case .small: return 11
+        case .medium: return 12
+        case .large: return 13
+        }
+    }
+
+    public var horizontalPadding: CGFloat {
+        switch self {
+        case .small: return 10
+        case .medium: return 12
+        case .large: return 15
+        }
+    }
+}
+
 /// 图标底托形态。
 public enum OneBoardIconShape: String, Codable, CaseIterable, Identifiable, Sendable {
     case roundedSquare
@@ -234,6 +304,144 @@ public enum OneBoardContentLayout: String, Codable, CaseIterable, Identifiable, 
     }
 }
 
+/// 侧栏选中条风格。
+public enum OneBoardSidebarActiveStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case softPill
+    case accentSolid
+    case leftBar
+    case glow
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .softPill: return L10n.tr("柔底胶囊")
+        case .accentSolid: return L10n.tr("实心高亮")
+        case .leftBar: return L10n.tr("左侧彩条")
+        case .glow: return L10n.tr("发光描边")
+        }
+    }
+}
+
+/// 窗口角落装饰贴图挂件位置。
+public enum OneBoardMascotPlacement: String, Codable, CaseIterable, Identifiable, Sendable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case sidebarBottom
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .bottomRight: return L10n.tr("右下角")
+        case .bottomLeft: return L10n.tr("左下角")
+        case .topRight: return L10n.tr("右上角")
+        case .sidebarBottom: return L10n.tr("侧栏底部")
+        }
+    }
+}
+
+/// 全局界面字体风格。
+public enum OneBoardFontDesign: String, Codable, CaseIterable, Identifiable, Sendable {
+    case `default`
+    case rounded
+    case monospaced
+    case serif
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .default: return L10n.tr("系统默认")
+        case .rounded: return L10n.tr("圆润")
+        case .monospaced: return L10n.tr("等宽")
+        case .serif: return L10n.tr("衬线")
+        }
+    }
+
+    public var swiftUIDesign: Font.Design {
+        switch self {
+        case .default: return .default
+        case .rounded: return .rounded
+        case .monospaced: return .monospaced
+        case .serif: return .serif
+        }
+    }
+}
+
+/// 侧栏独立外观令牌（支持蓝底白字、独立渐变、模糊与选中条风格）。
+public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
+    public var useIndependentStyle: Bool
+    public var lightBackgroundHex: String?
+    public var darkBackgroundHex: String?
+    public var lightGradientEndHex: String?
+    public var darkGradientEndHex: String?
+    public var opacity: Double
+    public var blur: Double
+    public var lightTextHex: String?
+    public var darkTextHex: String?
+    public var activeItemStyle: OneBoardSidebarActiveStyle
+    public var lightActiveAccentHex: String?
+    public var darkActiveAccentHex: String?
+
+    public init(
+        useIndependentStyle: Bool = false,
+        lightBackgroundHex: String? = nil,
+        darkBackgroundHex: String? = nil,
+        lightGradientEndHex: String? = nil,
+        darkGradientEndHex: String? = nil,
+        opacity: Double = 1.0,
+        blur: Double = 0.0,
+        lightTextHex: String? = nil,
+        darkTextHex: String? = nil,
+        activeItemStyle: OneBoardSidebarActiveStyle = .softPill,
+        lightActiveAccentHex: String? = nil,
+        darkActiveAccentHex: String? = nil
+    ) {
+        self.useIndependentStyle = useIndependentStyle
+        self.lightBackgroundHex = lightBackgroundHex
+        self.darkBackgroundHex = darkBackgroundHex
+        self.lightGradientEndHex = lightGradientEndHex
+        self.darkGradientEndHex = darkGradientEndHex
+        self.opacity = min(1.0, max(0.2, opacity))
+        self.blur = min(24.0, max(0.0, blur))
+        self.lightTextHex = lightTextHex
+        self.darkTextHex = darkTextHex
+        self.activeItemStyle = activeItemStyle
+        self.lightActiveAccentHex = lightActiveAccentHex
+        self.darkActiveAccentHex = darkActiveAccentHex
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case useIndependentStyle
+        case lightBackgroundHex, darkBackgroundHex
+        case lightGradientEndHex, darkGradientEndHex
+        case opacity, blur
+        case lightTextHex, darkTextHex
+        case activeItemStyle
+        case lightActiveAccentHex, darkActiveAccentHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.useIndependentStyle = (try? c.decodeIfPresent(Bool.self, forKey: .useIndependentStyle)) ?? false
+        self.lightBackgroundHex = try c.decodeIfPresent(String.self, forKey: .lightBackgroundHex)
+        self.darkBackgroundHex = try c.decodeIfPresent(String.self, forKey: .darkBackgroundHex)
+        self.lightGradientEndHex = try c.decodeIfPresent(String.self, forKey: .lightGradientEndHex)
+        self.darkGradientEndHex = try c.decodeIfPresent(String.self, forKey: .darkGradientEndHex)
+        let rawOpacity = (try? c.decodeIfPresent(Double.self, forKey: .opacity)) ?? 1.0
+        self.opacity = min(1.0, max(0.2, rawOpacity))
+        let rawBlur = (try? c.decodeIfPresent(Double.self, forKey: .blur)) ?? 0.0
+        self.blur = min(24.0, max(0.0, rawBlur))
+        self.lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)
+        self.darkTextHex = try c.decodeIfPresent(String.self, forKey: .darkTextHex)
+        self.activeItemStyle = (try? c.decodeIfPresent(OneBoardSidebarActiveStyle.self, forKey: .activeItemStyle)) ?? .softPill
+        self.lightActiveAccentHex = try c.decodeIfPresent(String.self, forKey: .lightActiveAccentHex)
+        self.darkActiveAccentHex = try c.decodeIfPresent(String.self, forKey: .darkActiveAccentHex)
+    }
+}
+
 /// 窗口背景类型。
 public enum OneBoardBackgroundKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case solid
@@ -264,6 +472,12 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
     public var wallpaperRelativePath: String?
     public var wallpaperBlur: Double
     public var wallpaperDimOpacity: Double
+    public var mascotRelativePath: String?
+    public var mascotPlacement: OneBoardMascotPlacement
+    public var mascotSize: Double
+    public var mascotOpacity: Double
+    public var mascotOffsetX: Double
+    public var mascotOffsetY: Double
 
     public init(
         kind: OneBoardBackgroundKind = .solid,
@@ -274,7 +488,13 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
         gradientAngle: Double = 135,
         wallpaperRelativePath: String? = nil,
         wallpaperBlur: Double = 16,
-        wallpaperDimOpacity: Double = 0.22
+        wallpaperDimOpacity: Double = 0.22,
+        mascotRelativePath: String? = nil,
+        mascotPlacement: OneBoardMascotPlacement = .bottomRight,
+        mascotSize: Double = 140,
+        mascotOpacity: Double = 0.92,
+        mascotOffsetX: Double = 12,
+        mascotOffsetY: Double = 12
     ) {
         self.kind = kind
         self.lightGradientStartHex = lightGradientStartHex
@@ -285,11 +505,18 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
         self.wallpaperRelativePath = wallpaperRelativePath
         self.wallpaperBlur = wallpaperBlur
         self.wallpaperDimOpacity = wallpaperDimOpacity
+        self.mascotRelativePath = mascotRelativePath
+        self.mascotPlacement = mascotPlacement
+        self.mascotSize = min(280, max(60, mascotSize))
+        self.mascotOpacity = min(1.0, max(0.1, mascotOpacity))
+        self.mascotOffsetX = mascotOffsetX
+        self.mascotOffsetY = mascotOffsetY
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, lightGradientStartHex, lightGradientEndHex, darkGradientStartHex, darkGradientEndHex
         case gradientAngle, wallpaperRelativePath, wallpaperBlur, wallpaperDimOpacity
+        case mascotRelativePath, mascotPlacement, mascotSize, mascotOpacity, mascotOffsetX, mascotOffsetY
     }
 
     public init(from decoder: Decoder) throws {
@@ -303,6 +530,14 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
         self.wallpaperRelativePath = try c.decodeIfPresent(String.self, forKey: .wallpaperRelativePath)
         self.wallpaperBlur = (try? c.decodeIfPresent(Double.self, forKey: .wallpaperBlur)) ?? 16
         self.wallpaperDimOpacity = (try? c.decodeIfPresent(Double.self, forKey: .wallpaperDimOpacity)) ?? 0.22
+        self.mascotRelativePath = try c.decodeIfPresent(String.self, forKey: .mascotRelativePath)
+        self.mascotPlacement = (try? c.decodeIfPresent(OneBoardMascotPlacement.self, forKey: .mascotPlacement)) ?? .bottomRight
+        let rawSize = (try? c.decodeIfPresent(Double.self, forKey: .mascotSize)) ?? 140
+        self.mascotSize = min(280, max(60, rawSize))
+        let rawMascotOpacity = (try? c.decodeIfPresent(Double.self, forKey: .mascotOpacity)) ?? 0.92
+        self.mascotOpacity = min(1.0, max(0.1, rawMascotOpacity))
+        self.mascotOffsetX = (try? c.decodeIfPresent(Double.self, forKey: .mascotOffsetX)) ?? 12
+        self.mascotOffsetY = (try? c.decodeIfPresent(Double.self, forKey: .mascotOffsetY)) ?? 12
     }
 }
 
@@ -405,6 +640,21 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
     public var buttonStyle: OneBoardButtonStyle
     public var iconShape: OneBoardIconShape
     public var iconTintMode: OneBoardIconTintMode
+    public var cardBorderWidth: Double
+    public var cardTopAccentHex: String?
+    public var cardCornerBadge: String?
+    public var cardOpacity: Double
+    public var cardBlur: Double
+    public var buttonShape: OneBoardButtonShape
+    public var buttonSize: OneBoardButtonSize
+    public var cardCornerRadius: Double?
+    public var cardShadowOpacity: Double
+    public var cardShadowRadius: Double
+    public var cardShadowHex: String?
+    public var cardPaddingScale: Double
+    public var fontDesign: OneBoardFontDesign
+    public var fontScale: Double
+    public var toggleAccentHex: String?
 
     public init(
         density: OneBoardInterfaceDensity = .standard,
@@ -414,7 +664,22 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         cardStyle: OneBoardCardStyle = .bordered,
         buttonStyle: OneBoardButtonStyle = .filled,
         iconShape: OneBoardIconShape = .roundedSquare,
-        iconTintMode: OneBoardIconTintMode = .multiColor
+        iconTintMode: OneBoardIconTintMode = .multiColor,
+        cardBorderWidth: Double = 1.0,
+        cardTopAccentHex: String? = nil,
+        cardCornerBadge: String? = nil,
+        cardOpacity: Double = 1.0,
+        cardBlur: Double = 0.0,
+        buttonShape: OneBoardButtonShape = .rounded,
+        buttonSize: OneBoardButtonSize = .medium,
+        cardCornerRadius: Double? = nil,
+        cardShadowOpacity: Double = 0.08,
+        cardShadowRadius: Double = 12,
+        cardShadowHex: String? = nil,
+        cardPaddingScale: Double = 1.0,
+        fontDesign: OneBoardFontDesign = .default,
+        fontScale: Double = 1.0,
+        toggleAccentHex: String? = nil
     ) {
         self.density = density
         self.cornerStyle = cornerStyle
@@ -424,11 +689,34 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         self.buttonStyle = buttonStyle
         self.iconShape = iconShape
         self.iconTintMode = iconTintMode
+        self.cardBorderWidth = min(3.0, max(0.0, cardBorderWidth))
+        let trimmedAccent = cardTopAccentHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardTopAccentHex = trimmedAccent.isEmpty ? nil : trimmedAccent
+        let trimmedBadge = cardCornerBadge?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardCornerBadge = trimmedBadge.isEmpty ? nil : trimmedBadge
+        self.cardOpacity = min(1.0, max(0.2, cardOpacity))
+        self.cardBlur = min(24.0, max(0.0, cardBlur))
+        self.buttonShape = buttonShape
+        self.buttonSize = buttonSize
+        self.cardCornerRadius = cardCornerRadius.map { min(28.0, max(0.0, $0)) }
+        self.cardShadowOpacity = min(0.45, max(0.0, cardShadowOpacity))
+        self.cardShadowRadius = min(28.0, max(0.0, cardShadowRadius))
+        let trimmedShadowHex = cardShadowHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardShadowHex = trimmedShadowHex.isEmpty ? nil : trimmedShadowHex
+        self.cardPaddingScale = min(1.35, max(0.75, cardPaddingScale))
+        self.fontDesign = fontDesign
+        self.fontScale = min(1.15, max(0.90, fontScale))
+        let trimmedToggle = toggleAccentHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.toggleAccentHex = trimmedToggle.isEmpty ? nil : trimmedToggle
     }
 
     private enum CodingKeys: String, CodingKey {
         case density, cornerStyle, surfaceMaterial, sidebarIconStyle
         case cardStyle, buttonStyle, iconShape, iconTintMode
+        case cardBorderWidth, cardTopAccentHex, cardCornerBadge
+        case cardOpacity, cardBlur, buttonShape, buttonSize
+        case cardCornerRadius, cardShadowOpacity, cardShadowRadius, cardShadowHex, cardPaddingScale
+        case fontDesign, fontScale, toggleAccentHex
     }
 
     public init(from decoder: Decoder) throws {
@@ -439,13 +727,45 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         let legacyIcon = (try? c.decodeIfPresent(OneBoardSidebarIconStyle.self, forKey: .sidebarIconStyle)) ?? .colorfulBadge
         self.sidebarIconStyle = legacyIcon
         self.cardStyle = (try? c.decodeIfPresent(OneBoardCardStyle.self, forKey: .cardStyle)) ?? .bordered
-        self.buttonStyle = (try? c.decodeIfPresent(OneBoardButtonStyle.self, forKey: .buttonStyle)) ?? .filled
+        let decodedButtonStyle = (try? c.decodeIfPresent(OneBoardButtonStyle.self, forKey: .buttonStyle)) ?? .filled
+        self.buttonStyle = decodedButtonStyle
         self.iconShape = (try? c.decodeIfPresent(OneBoardIconShape.self, forKey: .iconShape)) ?? .roundedSquare
         if let tint = try? c.decodeIfPresent(OneBoardIconTintMode.self, forKey: .iconTintMode) {
             self.iconTintMode = tint
         } else {
             self.iconTintMode = legacyIcon == .monochrome ? .monochrome : .multiColor
         }
+        let rawBorderWidth = (try? c.decodeIfPresent(Double.self, forKey: .cardBorderWidth)) ?? 1.0
+        self.cardBorderWidth = min(3.0, max(0.0, rawBorderWidth))
+        let decodedAccent = (try? c.decodeIfPresent(String.self, forKey: .cardTopAccentHex))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardTopAccentHex = decodedAccent.isEmpty ? nil : decodedAccent
+        let decodedBadge = (try? c.decodeIfPresent(String.self, forKey: .cardCornerBadge))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardCornerBadge = decodedBadge.isEmpty ? nil : decodedBadge
+        let rawOpacity = (try? c.decodeIfPresent(Double.self, forKey: .cardOpacity)) ?? 1.0
+        self.cardOpacity = min(1.0, max(0.2, rawOpacity))
+        let rawBlur = (try? c.decodeIfPresent(Double.self, forKey: .cardBlur)) ?? 0.0
+        self.cardBlur = min(24.0, max(0.0, rawBlur))
+        self.buttonShape = (try? c.decodeIfPresent(OneBoardButtonShape.self, forKey: .buttonShape))
+            ?? (decodedButtonStyle == .pill ? .pill : .rounded)
+        self.buttonSize = (try? c.decodeIfPresent(OneBoardButtonSize.self, forKey: .buttonSize)) ?? .medium
+        self.cardCornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .cardCornerRadius)).map { min(28.0, max(0.0, $0)) }
+        let rawShadowOp = (try? c.decodeIfPresent(Double.self, forKey: .cardShadowOpacity)) ?? 0.08
+        self.cardShadowOpacity = min(0.45, max(0.0, rawShadowOp))
+        let rawShadowRad = (try? c.decodeIfPresent(Double.self, forKey: .cardShadowRadius)) ?? 12.0
+        self.cardShadowRadius = min(28.0, max(0.0, rawShadowRad))
+        let decodedShadowHex = (try? c.decodeIfPresent(String.self, forKey: .cardShadowHex))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.cardShadowHex = decodedShadowHex.isEmpty ? nil : decodedShadowHex
+        let rawPaddingScale = (try? c.decodeIfPresent(Double.self, forKey: .cardPaddingScale)) ?? 1.0
+        self.cardPaddingScale = min(1.35, max(0.75, rawPaddingScale))
+        self.fontDesign = (try? c.decodeIfPresent(OneBoardFontDesign.self, forKey: .fontDesign)) ?? .default
+        let rawFontScale = (try? c.decodeIfPresent(Double.self, forKey: .fontScale)) ?? 1.0
+        self.fontScale = min(1.15, max(0.90, rawFontScale))
+        let decodedToggle = (try? c.decodeIfPresent(String.self, forKey: .toggleAccentHex))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.toggleAccentHex = decodedToggle.isEmpty ? nil : decodedToggle
     }
 }
 
@@ -461,6 +781,13 @@ public struct OneBoardThemeStyleOverrides: Codable, Hashable, Sendable {
     public var iconTintMode: OneBoardIconTintMode?
     public var sidebarPosition: OneBoardSidebarPosition?
     public var contentLayout: OneBoardContentLayout?
+    public var cardBorderWidth: Double?
+    public var cardTopAccentHex: String?
+    public var cardCornerBadge: String?
+    public var cardOpacity: Double?
+    public var cardBlur: Double?
+    public var buttonShape: OneBoardButtonShape?
+    public var buttonSize: OneBoardButtonSize?
 
     public init(
         density: OneBoardInterfaceDensity? = nil,
@@ -472,7 +799,14 @@ public struct OneBoardThemeStyleOverrides: Codable, Hashable, Sendable {
         iconShape: OneBoardIconShape? = nil,
         iconTintMode: OneBoardIconTintMode? = nil,
         sidebarPosition: OneBoardSidebarPosition? = nil,
-        contentLayout: OneBoardContentLayout? = nil
+        contentLayout: OneBoardContentLayout? = nil,
+        cardBorderWidth: Double? = nil,
+        cardTopAccentHex: String? = nil,
+        cardCornerBadge: String? = nil,
+        cardOpacity: Double? = nil,
+        cardBlur: Double? = nil,
+        buttonShape: OneBoardButtonShape? = nil,
+        buttonSize: OneBoardButtonSize? = nil
     ) {
         self.density = density
         self.cornerStyle = cornerStyle
@@ -484,12 +818,21 @@ public struct OneBoardThemeStyleOverrides: Codable, Hashable, Sendable {
         self.iconTintMode = iconTintMode
         self.sidebarPosition = sidebarPosition
         self.contentLayout = contentLayout
+        self.cardBorderWidth = cardBorderWidth
+        self.cardTopAccentHex = cardTopAccentHex
+        self.cardCornerBadge = cardCornerBadge
+        self.cardOpacity = cardOpacity
+        self.cardBlur = cardBlur
+        self.buttonShape = buttonShape
+        self.buttonSize = buttonSize
     }
 
     public var isEmpty: Bool {
         density == nil && cornerStyle == nil && surfaceMaterial == nil && sidebarIconStyle == nil
             && cardStyle == nil && buttonStyle == nil && iconShape == nil && iconTintMode == nil
             && sidebarPosition == nil && contentLayout == nil
+            && cardBorderWidth == nil && cardTopAccentHex == nil && cardCornerBadge == nil
+            && cardOpacity == nil && cardBlur == nil && buttonShape == nil && buttonSize == nil
     }
 
     public func applying(to base: OneBoardThemeStyleTokens) -> OneBoardThemeStyleTokens {
@@ -503,7 +846,22 @@ public struct OneBoardThemeStyleOverrides: Codable, Hashable, Sendable {
             cardStyle: cardStyle ?? base.cardStyle,
             buttonStyle: buttonStyle ?? base.buttonStyle,
             iconShape: iconShape ?? base.iconShape,
-            iconTintMode: resolvedTint
+            iconTintMode: resolvedTint,
+            cardBorderWidth: cardBorderWidth ?? base.cardBorderWidth,
+            cardTopAccentHex: cardTopAccentHex ?? base.cardTopAccentHex,
+            cardCornerBadge: cardCornerBadge ?? base.cardCornerBadge,
+            cardOpacity: cardOpacity ?? base.cardOpacity,
+            cardBlur: cardBlur ?? base.cardBlur,
+            buttonShape: buttonShape ?? base.buttonShape,
+            buttonSize: buttonSize ?? base.buttonSize,
+            cardCornerRadius: base.cardCornerRadius,
+            cardShadowOpacity: base.cardShadowOpacity,
+            cardShadowRadius: base.cardShadowRadius,
+            cardShadowHex: base.cardShadowHex,
+            cardPaddingScale: base.cardPaddingScale,
+            fontDesign: base.fontDesign,
+            fontScale: base.fontScale,
+            toggleAccentHex: base.toggleAccentHex
         )
     }
 
@@ -531,6 +889,7 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
     public var style: OneBoardThemeStyleTokens
     public var background: OneBoardBackgroundConfig
     public var layout: OneBoardLayoutTokens
+    public var sidebar: OneBoardSidebarThemeTokens
     public var customIcons: [String: OneBoardCustomIconSpec]
 
     public init(
@@ -545,6 +904,7 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         style: OneBoardThemeStyleTokens = OneBoardThemeStyleTokens(),
         background: OneBoardBackgroundConfig = OneBoardBackgroundConfig(),
         layout: OneBoardLayoutTokens = OneBoardLayoutTokens(),
+        sidebar: OneBoardSidebarThemeTokens = OneBoardSidebarThemeTokens(),
         customIcons: [String: OneBoardCustomIconSpec] = [:]
     ) {
         self.schemaVersion = schemaVersion
@@ -558,12 +918,13 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         self.style = style
         self.background = background
         self.layout = layout
+        self.sidebar = sidebar
         self.customIcons = customIcons
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, summary, isBuiltin, light, dark, style
-        case background, layout, customIcons
+        case background, layout, sidebar, customIcons
     }
 
     public init(from decoder: Decoder) throws {
@@ -584,6 +945,7 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
             self.background = OneBoardBackgroundConfig(kind: decodedStyle.surfaceMaterial == .translucent ? .translucent : .solid)
         }
         self.layout = (try? c.decodeIfPresent(OneBoardLayoutTokens.self, forKey: .layout)) ?? OneBoardLayoutTokens()
+        self.sidebar = (try? c.decodeIfPresent(OneBoardSidebarThemeTokens.self, forKey: .sidebar)) ?? OneBoardSidebarThemeTokens()
         self.customIcons = (try? c.decodeIfPresent([String: OneBoardCustomIconSpec].self, forKey: .customIcons)) ?? [:]
     }
 }

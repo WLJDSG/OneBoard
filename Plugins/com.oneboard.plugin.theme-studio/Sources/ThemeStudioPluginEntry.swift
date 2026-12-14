@@ -33,6 +33,7 @@ private final class ThemeStudioViewModel: ObservableObject {
     @Published var liveCanvasEnabled = false
 
     private var observer: NSObjectProtocol?
+    private var canvasToggleObserver: NSObjectProtocol?
 
     init() {
         refresh()
@@ -43,6 +44,20 @@ private final class ThemeStudioViewModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refresh()
+            }
+        }
+        canvasToggleObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardLiveThemeCanvasToggle"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let enabled = notification.userInfo?["enabled"] as? Bool
+            MainActor.assumeIsolated {
+                if let enabled {
+                    self?.liveCanvasEnabled = enabled
+                } else {
+                    self?.liveCanvasEnabled.toggle()
+                }
             }
         }
     }
@@ -131,26 +146,27 @@ private struct ThemeStudioSettingsView: View {
     var body: some View {
         let _ = themeObserver.revision
         PluginSettingsForm {
-            PluginSectionCard {
+            Section {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(PluginHostBridge.localize("真实窗口 Figma 实时画布"))
+                        Text(PluginHostBridge.localize("实时主题画布"))
                             .font(.system(size: 13.5, weight: .semibold))
                         Text(PluginHostBridge.localize("直接在当前窗口拖拽侧栏方位与宽度，并在右侧停靠面板实时编辑属性与 CSS 代码。"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(PluginHostBridge.localize(vm.liveCanvasEnabled ? "关闭实时画布" : "开启 Figma 实时画布")) {
+                    Button(PluginHostBridge.localize(vm.liveCanvasEnabled ? "关闭主题画布" : "开启主题画布")) {
                         vm.toggleLiveCanvas()
                     }
                     .buttonStyle(PluginActionStyle(prominent: true))
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             } header: {
                 Text(PluginHostBridge.localize("画布工坊"))
             }
 
-            PluginSectionCard {
+            Section {
                 VStack(alignment: .leading, spacing: 12) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(vm.themes) { theme in
@@ -161,27 +177,35 @@ private struct ThemeStudioSettingsView: View {
                     Divider().opacity(0.45)
 
                     HStack(spacing: 8) {
-                        Button(PluginHostBridge.localize("一键导入主题包…")) {
+                        Button(PluginHostBridge.localize("导入主题包…")) {
                             importThemePanel()
                         }
                         .buttonStyle(PluginActionStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                        Button(PluginHostBridge.localize("导出分享包 (.obtheme.zip)…")) {
+                        Button(PluginHostBridge.localize("导出分享包…")) {
                             exportThemePanel(themeID: nil)
                         }
                         .buttonStyle(PluginActionStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                        Button(PluginHostBridge.localize("打开主题目录")) {
+                        Button(PluginHostBridge.localize("主题目录")) {
                             vm.openThemesFolder()
                         }
                         .buttonStyle(PluginActionStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                         Button(PluginHostBridge.localize("重新扫描")) {
                             vm.reloadThemes()
                         }
                         .buttonStyle(PluginActionStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
 
                     Text(PluginHostBridge.localize("提示：可直接把 .obtheme.zip、.json 或 .css 文件拖入此窗口一键导入并应用。"))

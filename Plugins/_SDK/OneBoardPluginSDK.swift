@@ -400,6 +400,8 @@ private struct PluginThemeSnapshot: Sendable {
         let surface: String
         let border: String
         let hover: String
+        let textPrimary: String?
+        let textSecondary: String?
     }
 
     struct Style: Codable, Sendable {
@@ -407,12 +409,30 @@ private struct PluginThemeSnapshot: Sendable {
         let cornerStyle: String?
         let cardStyle: String?
         let buttonStyle: String?
+        let cardBorderWidth: Double?
+        let cardOpacity: Double?
+        let cardBlur: Double?
+        let buttonShape: String?
+        let buttonSize: String?
+        let cardCornerRadius: Double?
+        let cardShadowOpacity: Double?
+        let cardShadowRadius: Double?
+        let cardShadowHex: String?
+        let cardPaddingScale: Double?
+        let fontDesign: String?
+        let fontScale: Double?
+        let toggleAccentHex: String?
+    }
+
+    struct Layout: Codable, Sendable {
+        let contentLayout: String?
     }
 
     struct Payload: Codable, Sendable {
         let light: Palette
         let dark: Palette
         let style: Style?
+        let layout: Layout?
     }
 
     let lightAccent: NSColor
@@ -427,13 +447,31 @@ private struct PluginThemeSnapshot: Sendable {
     let darkBorder: NSColor
     let lightHover: NSColor
     let darkHover: NSColor
+    let lightTextPrimary: NSColor?
+    let darkTextPrimary: NSColor?
+    let lightTextSecondary: NSColor?
+    let darkTextSecondary: NSColor?
     let pageInset: CGFloat
     let panelInset: CGFloat
     let cardRadius: CGFloat
     let controlRadius: CGFloat
     let controlHeight: CGFloat
+    let sectionSpacing: CGFloat
+    let rowVerticalPadding: CGFloat
+    let contentLayout: String
     let cardStyle: String
     let buttonStyle: String
+    let cardBorderWidth: CGFloat
+    let cardOpacity: Double
+    let cardBlur: Double
+    let buttonShape: String
+    let buttonSize: String
+    let cardShadowOpacity: Double
+    let cardShadowRadius: CGFloat
+    let cardShadowColor: NSColor?
+    let fontDesign: Font.Design
+    let fontScale: Double
+    let toggleAccentColor: NSColor?
 
     static let `default` = PluginThemeSnapshot(
         lightAccent: NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1),
@@ -448,13 +486,31 @@ private struct PluginThemeSnapshot: Sendable {
         darkBorder: NSColor.white.withAlphaComponent(0.09),
         lightHover: NSColor.black.withAlphaComponent(0.055),
         darkHover: NSColor.white.withAlphaComponent(0.055),
+        lightTextPrimary: nil,
+        darkTextPrimary: nil,
+        lightTextSecondary: nil,
+        darkTextSecondary: nil,
         pageInset: 28,
         panelInset: 16,
         cardRadius: 12,
         controlRadius: 8,
         controlHeight: 30,
+        sectionSpacing: 20,
+        rowVerticalPadding: 14,
+        contentLayout: "singleColumn",
         cardStyle: "bordered",
-        buttonStyle: "filled"
+        buttonStyle: "filled",
+        cardBorderWidth: 1,
+        cardOpacity: 1.0,
+        cardBlur: 0.0,
+        buttonShape: "rounded",
+        buttonSize: "medium",
+        cardShadowOpacity: 0.08,
+        cardShadowRadius: 12,
+        cardShadowColor: nil,
+        fontDesign: .default,
+        fontScale: 1.0,
+        toggleAccentColor: nil
     )
 
     static func parse(json: String) -> PluginThemeSnapshot? {
@@ -465,12 +521,35 @@ private struct PluginThemeSnapshot: Sendable {
         let d = PluginThemeSnapshot.default
         let density = payload.style?.density ?? "standard"
         let corner = payload.style?.cornerStyle ?? "standard"
+        let paddingScale = min(1.35, max(0.75, payload.style?.cardPaddingScale ?? 1.0))
 
-        let pageInset: CGFloat = density == "compact" ? 22 : (density == "comfortable" ? 32 : 28)
-        let panelInset: CGFloat = density == "compact" ? 12 : (density == "comfortable" ? 20 : 16)
+        let pageInset: CGFloat = (density == "compact" ? 22 : (density == "comfortable" ? 32 : 28)) * CGFloat(paddingScale)
+        let panelInset: CGFloat = (density == "compact" ? 12 : (density == "comfortable" ? 20 : 16)) * CGFloat(paddingScale)
         let controlHeight: CGFloat = density == "compact" ? 27 : (density == "comfortable" ? 34 : 30)
-        let cardRadius: CGFloat = corner == "sharp" ? 8 : (corner == "rounded" ? 16 : 12)
+        let sectionSpacing: CGFloat = density == "compact" ? 14 : (density == "comfortable" ? 26 : 20)
+        let rowVerticalPadding: CGFloat = (density == "compact" ? 10 : (density == "comfortable" ? 18 : 14)) * CGFloat(paddingScale)
+        let defaultCardRadius: CGFloat = corner == "sharp" ? 8 : (corner == "rounded" ? 16 : 12)
+        let cardRadius: CGFloat = payload.style?.cardCornerRadius.map { CGFloat(min(28.0, max(0.0, $0))) } ?? defaultCardRadius
         let controlRadius: CGFloat = corner == "sharp" ? 5 : (corner == "rounded" ? 11 : 8)
+
+        let rawBtnStyle = payload.style?.buttonStyle ?? "filled"
+        let resolvedBtnShape = payload.style?.buttonShape ?? (rawBtnStyle == "pill" ? "pill" : "rounded")
+        let shadowColor = payload.style?.cardShadowHex.flatMap {
+            let c = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return c.isEmpty ? nil : parseHex(c, fallback: .black)
+        }
+        let toggleColor = payload.style?.toggleAccentHex.flatMap {
+            let c = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return c.isEmpty ? nil : parseHex(c, fallback: .systemBlue)
+        }
+        let fontDesign: Font.Design = {
+            switch payload.style?.fontDesign {
+            case "rounded": return .rounded
+            case "monospaced": return .monospaced
+            case "serif": return .serif
+            default: return .default
+            }
+        }()
 
         return PluginThemeSnapshot(
             lightAccent: parseHex(payload.light.accent, fallback: d.lightAccent),
@@ -485,13 +564,31 @@ private struct PluginThemeSnapshot: Sendable {
             darkBorder: parseHex(payload.dark.border, fallback: d.darkBorder),
             lightHover: parseHex(payload.light.hover, fallback: d.lightHover),
             darkHover: parseHex(payload.dark.hover, fallback: d.darkHover),
+            lightTextPrimary: payload.light.textPrimary.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .labelColor) },
+            darkTextPrimary: payload.dark.textPrimary.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .labelColor) },
+            lightTextSecondary: payload.light.textSecondary.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .secondaryLabelColor) },
+            darkTextSecondary: payload.dark.textSecondary.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .secondaryLabelColor) },
             pageInset: pageInset,
             panelInset: panelInset,
             cardRadius: cardRadius,
             controlRadius: controlRadius,
             controlHeight: controlHeight,
+            sectionSpacing: sectionSpacing,
+            rowVerticalPadding: rowVerticalPadding,
+            contentLayout: payload.layout?.contentLayout ?? "singleColumn",
             cardStyle: payload.style?.cardStyle ?? "bordered",
-            buttonStyle: payload.style?.buttonStyle ?? "filled"
+            buttonStyle: rawBtnStyle,
+            cardBorderWidth: CGFloat(min(2.5, max(0.0, payload.style?.cardBorderWidth ?? 1.0))),
+            cardOpacity: min(1.0, max(0.2, payload.style?.cardOpacity ?? 1.0)),
+            cardBlur: min(24.0, max(0.0, payload.style?.cardBlur ?? 0.0)),
+            buttonShape: resolvedBtnShape,
+            buttonSize: payload.style?.buttonSize ?? "medium",
+            cardShadowOpacity: min(0.45, max(0.0, payload.style?.cardShadowOpacity ?? 0.08)),
+            cardShadowRadius: CGFloat(min(28.0, max(0.0, payload.style?.cardShadowRadius ?? 12.0))),
+            cardShadowColor: shadowColor,
+            fontDesign: fontDesign,
+            fontScale: min(1.15, max(0.90, payload.style?.fontScale ?? 1.0)),
+            toggleAccentColor: toggleColor
         )
     }
 
@@ -573,6 +670,11 @@ public enum PluginPalette {
         })
     }
 
+    fileprivate static func resolved(_ keyPath: KeyPath<PluginThemeSnapshot, NSColor>, colorScheme: ColorScheme) -> Color {
+        let snap = PluginThemeBridge.shared.current()
+        return Color(nsColor: snap[keyPath: keyPath])
+    }
+
     public static var accent: Color { dynamic(\.lightAccent, \.darkAccent) }
     public static var canvas: Color { dynamic(\.lightCanvas, \.darkCanvas) }
     public static var surface: Color { dynamic(\.lightSurface, \.darkSurface) }
@@ -623,6 +725,7 @@ public typealias SettingsFieldStyle = PluginFieldStyle
 public struct PluginSettingsCard<Content: View>: View {
     private let content: () -> Content
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(@ViewBuilder content: @escaping () -> Content) {
         self.content = content
@@ -630,32 +733,104 @@ public struct PluginSettingsCard<Content: View>: View {
 
     public var body: some View {
         let _ = themeObserver.revision
-        let cardStyle = PluginThemeBridge.shared.current().cardStyle
-        let radius = PluginMetrics.cardRadius
+        let snap = PluginThemeBridge.shared.current()
+        let cardStyle = snap.cardStyle
+        let radius = snap.cardRadius
+        let borderWidth = min(2.5, max(0.0, snap.cardBorderWidth))
+        let cardOpacity = min(1.0, max(0.2, snap.cardOpacity))
+        let cardBlur = min(24.0, max(0.0, snap.cardBlur))
+        let surfaceColor = PluginPalette.resolved(colorScheme == .dark ? \.darkSurface : \.lightSurface, colorScheme: colorScheme)
+        let borderColor = PluginPalette.resolved(colorScheme == .dark ? \.darkBorder : \.lightBorder, colorScheme: colorScheme)
+        let accentColor = PluginPalette.resolved(colorScheme == .dark ? \.darkAccent : \.lightAccent, colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shadowOpacity = snap.cardShadowOpacity
+        let shadowRadius = snap.cardShadowRadius
+        let shadowColor: Color = {
+            if let ns = snap.cardShadowColor { return Color(nsColor: ns) }
+            return colorScheme == .dark ? Color.black : Color(red: 0.05, green: 0.16, blue: 0.28)
+        }()
+        let effectiveMaterial: Material = {
+            if cardBlur >= 16 { return .regularMaterial }
+            if cardBlur >= 8 { return .thinMaterial }
+            return .ultraThinMaterial
+        }()
+
         let base = content()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .fontDesign(snap.fontDesign)
             .labeledContentStyle(PluginFieldStyle())
             .toggleStyle(SettingsToggleStyle())
             .controlSize(.regular)
-            .tint(PluginPalette.accent)
+            .tint(accentColor)
 
         switch cardStyle {
         case "flat":
-            base.background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            base.background {
+                let flatOpacity = cardOpacity * (colorScheme == .dark ? 0.90 : 0.96)
+                if cardBlur > 0.5 {
+                    shape.fill(effectiveMaterial)
+                        .overlay(shape.fill(surfaceColor.opacity(flatOpacity)))
+                } else {
+                    shape.fill(surfaceColor.opacity(flatOpacity))
+                }
+            }
         case "elevated":
             base
-                .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PluginPalette.border.opacity(0.6)))
-                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
+                .background {
+                    if cardBlur > 0.5 {
+                        shape.fill(effectiveMaterial)
+                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
+                    } else {
+                        shape.fill(surfaceColor.opacity(cardOpacity))
+                    }
+                }
+                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor.opacity(0.75) : .clear, lineWidth: borderWidth))
+                .shadow(
+                    color: shadowColor.opacity(colorScheme == .dark ? min(0.55, shadowOpacity * 2.5) : shadowOpacity),
+                    radius: shadowRadius,
+                    x: 0,
+                    y: max(1, shadowRadius * 0.35)
+                )
+                .shadow(
+                    color: shadowColor.opacity(shadowOpacity * 0.45),
+                    radius: 2,
+                    x: 0,
+                    y: 1
+                )
         case "glass":
             base
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .background(PluginPalette.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.22)))
+                .background(cardBlur >= 14 ? .thinMaterial : .ultraThinMaterial, in: shape)
+                .background(surfaceColor.opacity(min(0.85, cardOpacity * (colorScheme == .dark ? 0.24 : 0.36))), in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.26 : 0.68),
+                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: max(0.5, borderWidth)
+                    )
+                )
+                .shadow(
+                    color: shadowColor.opacity(colorScheme == .dark ? min(0.45, shadowOpacity * 2.0) : shadowOpacity * 0.8),
+                    radius: max(4, shadowRadius * 0.7),
+                    x: 0,
+                    y: 3
+                )
         default:
             base
-                .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PluginPalette.border, lineWidth: 1))
+                .background {
+                    if cardBlur > 0.5 {
+                        shape.fill(effectiveMaterial)
+                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
+                    } else {
+                        shape.fill(surfaceColor.opacity(cardOpacity))
+                    }
+                }
+                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth))
         }
     }
 }
@@ -703,39 +878,62 @@ public struct PluginActionStyle: ButtonStyle {
         @State private var hovered = false
         @ObservedObject private var themeObserver = PluginThemeObserver.shared
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
             let _ = themeObserver.revision
-            let buttonStyle = PluginThemeBridge.shared.current().buttonStyle
-            let radius: CGFloat = buttonStyle == "pill" ? 999 : PluginMetrics.controlRadius
+            let snap = PluginThemeBridge.shared.current()
+            let buttonStyle = snap.buttonStyle
+            let radius: CGFloat = {
+                if buttonStyle == "pill" { return 999 }
+                switch snap.buttonShape {
+                case "sharp": return 4
+                case "soft": return 12
+                case "pill": return 999
+                default: return 8
+                }
+            }()
+            let btnFontSize: CGFloat = snap.buttonSize == "small" ? 11 : (snap.buttonSize == "large" ? 13 : 12)
+            let btnMinHeight: CGFloat = snap.buttonSize == "small" ? 26 : (snap.buttonSize == "large" ? 34 : 30)
+            let btnHPad: CGFloat = snap.buttonSize == "small" ? 10 : (snap.buttonSize == "large" ? 15 : 12)
+            let accentColor = PluginPalette.resolved(colorScheme == .dark ? \.darkAccent : \.lightAccent, colorScheme: colorScheme)
+            let onAccentColor = PluginPalette.resolved(colorScheme == .dark ? \.darkOnAccent : \.lightOnAccent, colorScheme: colorScheme)
+            let hoverColor = PluginPalette.resolved(colorScheme == .dark ? \.darkHover : \.lightHover, colorScheme: colorScheme)
+
             let fg: Color = {
                 guard prominent else { return PluginPalette.ink }
-                if buttonStyle == "soft" || buttonStyle == "outlined" { return PluginPalette.accent }
-                return PluginPalette.onAccent
+                if buttonStyle == "soft" || buttonStyle == "outlined" { return accentColor }
+                return onAccentColor
             }()
             let bg: Color = {
-                guard prominent else { return PluginPalette.hover }
+                guard prominent else { return hoverColor }
                 switch buttonStyle {
-                case "soft": return PluginPalette.accent.opacity(hovered ? 0.20 : 0.14)
-                case "outlined": return hovered ? PluginPalette.accent.opacity(0.08) : .clear
-                default: return PluginPalette.accent
+                case "soft": return accentColor.opacity(hovered ? 0.20 : 0.14)
+                case "outlined": return hovered ? accentColor.opacity(0.08) : .clear
+                default: return accentColor
                 }
+            }()
+            let borderColor: Color = {
+                if prominent && buttonStyle == "outlined" {
+                    return accentColor.opacity(hovered ? 0.85 : 0.65)
+                }
+                return hovered && enabled ? accentColor.opacity(0.45) : .clear
             }()
 
             configuration.label
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 12)
-                .frame(minHeight: PluginMetrics.controlHeight)
+                .font(.system(size: btnFontSize, weight: .medium))
+                .padding(.horizontal, btnHPad)
+                .frame(minHeight: btnMinHeight)
                 .foregroundStyle(fg)
                 .background(
                     bg,
                     in: RoundedRectangle(cornerRadius: radius, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous)
-                        .strokeBorder(hovered && enabled ? PluginPalette.accent.opacity(0.45) : .clear, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: prominent && buttonStyle == "outlined" ? 1.2 : 1)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.97 : 1)
                 .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
                 .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
@@ -1066,13 +1264,13 @@ public struct PluginBackdrop: View {
 }
 
 public struct PluginSettingsForm<Content: View>: View {
-    public var inset: CGFloat
+    public var inset: CGFloat?
     public var scrollable: Bool
     private let content: () -> Content
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
 
     public init(
-        inset: CGFloat = PluginMetrics.pageInset,
+        inset: CGFloat? = nil,
         scrollable: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -1083,11 +1281,13 @@ public struct PluginSettingsForm<Content: View>: View {
 
     public var body: some View {
         let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
+        let resolvedInset = inset ?? snap.pageInset
         Group {
             if scrollable {
                 ScrollView {
-                    formStack
-                        .padding(.horizontal, inset)
+                    formStack(snap: snap)
+                        .padding(.horizontal, resolvedInset)
                         .padding(.top, 8)
                         .padding(.bottom, 28)
                 }
@@ -1095,8 +1295,8 @@ public struct PluginSettingsForm<Content: View>: View {
                 .scrollIndicators(.hidden)
                 .hideAppKitScrollIndicators()
             } else {
-                formStack
-                    .padding(.horizontal, inset)
+                formStack(snap: snap)
+                    .padding(.horizontal, resolvedInset)
             }
         }
         .labeledContentStyle(PluginFieldStyle())
@@ -1106,37 +1306,57 @@ public struct PluginSettingsForm<Content: View>: View {
         .buttonStyle(PluginActionStyle())
     }
 
-    private var formStack: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            ForEach(sections: content()) { section in
-                VStack(alignment: .leading, spacing: 10) {
-                    if !section.header.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) { ForEach(section.header) { $0 } }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
-                    }
-                    PluginSettingsCard {
-                        VStack(spacing: 0) {
-                            ForEach(section.content) { row in
-                                if row.id != section.content.first?.id {
-                                    Divider().opacity(0.45).padding(.horizontal, 20)
-                                }
-                                row
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 14)
-                            }
+    @ViewBuilder
+    private func formStack(snap: PluginThemeSnapshot) -> some View {
+        if snap.contentLayout == "twoColumn" {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                ],
+                alignment: .leading,
+                spacing: snap.sectionSpacing
+            ) {
+                ForEach(sections: content()) { section in
+                    sectionBlock(section, rowPadding: snap.rowVerticalPadding)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: snap.sectionSpacing) {
+                ForEach(sections: content()) { section in
+                    sectionBlock(section, rowPadding: snap.rowVerticalPadding)
+                }
+            }
+        }
+    }
+
+    private func sectionBlock(_ section: SectionConfiguration, rowPadding: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !section.header.isEmpty {
+                VStack(alignment: .leading, spacing: 6) { ForEach(section.header) { $0 } }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            PluginSettingsCard {
+                VStack(spacing: 0) {
+                    ForEach(section.content) { row in
+                        if row.id != section.content.first?.id {
+                            Divider().opacity(0.45).padding(.horizontal, 20)
                         }
-                    }
-                    if !section.footer.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) { ForEach(section.footer) { $0 } }
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(3)
-                            .padding(.horizontal, 4)
+                        row
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, rowPadding)
                     }
                 }
+            }
+            if !section.footer.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { ForEach(section.footer) { $0 } }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 4)
             }
         }
     }
@@ -1145,6 +1365,7 @@ public struct PluginSettingsForm<Content: View>: View {
 public struct PluginSectionCard<Content: View, Header: View>: View {
     private let header: () -> Header
     private let content: () -> Content
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
 
     public init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder header: @escaping () -> Header) {
         self.content = content
@@ -1152,6 +1373,8 @@ public struct PluginSectionCard<Content: View, Header: View>: View {
     }
 
     public var body: some View {
+        let _ = themeObserver.revision
+        let rowPadding = PluginThemeBridge.shared.current().rowVerticalPadding
         VStack(alignment: .leading, spacing: 10) {
             header()
                 .font(.system(size: 12, weight: .semibold))
@@ -1167,7 +1390,7 @@ public struct PluginSectionCard<Content: View, Header: View>: View {
                             row
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 20)
-                                .padding(.vertical, 14)
+                                .padding(.vertical, rowPadding)
                         }
                     }
                 }
@@ -1380,14 +1603,24 @@ public struct WorkspaceNavigationItem: View {
 }
 
 public struct SettingsToggleStyle: ToggleStyle {
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @Environment(\.colorScheme) private var colorScheme
+
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
+        let toggleAccent: Color = {
+            if let ns = snap.toggleAccentColor { return Color(nsColor: ns) }
+            return PluginPalette.resolved(colorScheme == .dark ? \.darkAccent : \.lightAccent, colorScheme: colorScheme)
+        }()
         HStack {
             configuration.label.accessibilityHidden(true)
             Spacer()
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .tint(toggleAccent)
         }
     }
 }

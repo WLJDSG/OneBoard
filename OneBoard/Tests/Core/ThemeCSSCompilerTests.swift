@@ -14,6 +14,26 @@ struct ThemeCSSCompilerTests {
         base.style.buttonStyle = .pill
         base.style.iconShape = .circle
         base.style.iconTintMode = .themeAccent
+        base.style.cardBorderWidth = 1.5
+        base.style.cardOpacity = 0.85
+        base.style.cardBlur = 12
+        base.style.buttonShape = .soft
+        base.style.buttonSize = .large
+        base.style.cardTopAccentHex = "#E63946"
+        base.style.cardCornerBadge = "🔔"
+        base.style.cardPaddingScale = 1.15
+        base.style.cardCornerRadius = 18
+        base.style.cardShadowOpacity = 0.16
+        base.style.cardShadowRadius = 20
+        base.style.cardShadowHex = "#0077B6"
+        base.style.fontDesign = .rounded
+        base.style.fontScale = 1.05
+        base.style.toggleAccentHex = "#F25C66"
+        base.sidebar.useIndependentStyle = true
+        base.sidebar.lightBackgroundHex = "#009FE8"
+        base.sidebar.lightTextHex = "#FFFFFF"
+        base.sidebar.activeItemStyle = .accentSolid
+        base.sidebar.lightActiveAccentHex = "#FFD23F"
         base.background.kind = .gradient
         base.background.gradientAngle = 90
         base.background.wallpaperBlur = 22
@@ -21,19 +41,41 @@ struct ThemeCSSCompilerTests {
 
         let css = OneBoardCSSCompiler.serialize(base)
         #expect(css.contains("position: right;"))
+        #expect(css.contains("independent: true;"))
+        #expect(css.contains("active-style: accentSolid;"))
         #expect(css.contains("layout: twoColumn;"))
         #expect(css.contains("style: glass;"))
-        #expect(css.contains("style: pill;"))
+        #expect(css.contains("radius-px: 18px;"))
+        #expect(css.contains("border-width: 1.5px;"))
+        #expect(css.contains("opacity: 0.85;"))
+        #expect(css.contains("blur: 12px;"))
+        #expect(css.contains("shadow-color: #0077B6;"))
+        #expect(css.contains("font-design: rounded;"))
+        #expect(css.contains("toggle-accent: #F25C66;"))
 
         let parsed = OneBoardCSSCompiler.parse(css, onto: OneBoardThemePresets.defaultNeutral)
         #expect(parsed.diagnostics.isEmpty)
         #expect(parsed.theme.layout.sidebarPosition == .right)
         #expect(parsed.theme.layout.sidebarWidth == 240)
+        #expect(parsed.theme.sidebar.useIndependentStyle == true)
+        #expect(parsed.theme.sidebar.lightBackgroundHex == "#009FE8")
+        #expect(parsed.theme.sidebar.activeItemStyle == .accentSolid)
+        #expect(parsed.theme.style.cardCornerRadius == 18)
+        #expect(parsed.theme.style.cardShadowHex == "#0077B6")
+        #expect(parsed.theme.style.fontDesign == .rounded)
+        #expect(parsed.theme.style.toggleAccentHex == "#F25C66")
         #expect(parsed.theme.layout.contentLayout == .twoColumn)
         #expect(parsed.theme.style.cardStyle == .glass)
         #expect(parsed.theme.style.buttonStyle == .pill)
+        #expect(parsed.theme.style.buttonShape == .soft)
+        #expect(parsed.theme.style.buttonSize == .large)
         #expect(parsed.theme.style.iconShape == .circle)
         #expect(parsed.theme.style.iconTintMode == .themeAccent)
+        #expect(parsed.theme.style.cardBorderWidth == 1.5)
+        #expect(parsed.theme.style.cardOpacity == 0.85)
+        #expect(parsed.theme.style.cardBlur == 12)
+        #expect(parsed.theme.style.cardTopAccentHex == "#E63946")
+        #expect(parsed.theme.style.cardCornerBadge == "🔔")
         #expect(parsed.theme.background.kind == .gradient)
         #expect(parsed.theme.background.gradientAngle == 90)
     }

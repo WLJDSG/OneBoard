@@ -19,6 +19,16 @@ public enum SettingsPalette {
         })
     }
 
+    public static func resolved(
+        _ keyPath: KeyPath<OneBoardThemePaletteTokens, String>,
+        colorScheme: ColorScheme,
+        fallback: NSColor
+    ) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        let hex = colorScheme == .dark ? snap.theme.dark[keyPath: keyPath] : snap.theme.light[keyPath: keyPath]
+        return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: fallback))
+    }
+
     public static var accent: Color {
         dynamicColor(
             lightKey: \.accent,
@@ -70,6 +80,24 @@ public enum SettingsPalette {
             darkFallback: .black
         )
     }
+
+    public static func resolvedTextPrimary(colorScheme: ColorScheme) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        let hex = colorScheme == .dark ? snap.theme.dark.textPrimary : snap.theme.light.textPrimary
+        if let hex, !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .labelColor))
+        }
+        return .primary
+    }
+
+    public static func resolvedTextSecondary(colorScheme: ColorScheme) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        let hex = colorScheme == .dark ? snap.theme.dark.textSecondary : snap.theme.light.textSecondary
+        if let hex, !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .secondaryLabelColor))
+        }
+        return .secondary
+    }
 }
 
 public enum InterfaceMetrics {
@@ -77,7 +105,11 @@ public enum InterfaceMetrics {
         OneBoardThemeManager.currentSnapshot().style.cornerStyle.panelRadius
     }
     public static var cardRadius: CGFloat {
-        OneBoardThemeManager.currentSnapshot().style.cornerStyle.cardRadius
+        let style = OneBoardThemeManager.currentSnapshot().style
+        if let px = style.cardCornerRadius {
+            return CGFloat(px)
+        }
+        return style.cornerStyle.cardRadius
     }
     public static var controlRadius: CGFloat {
         OneBoardThemeManager.currentSnapshot().style.cornerStyle.controlRadius
@@ -86,10 +118,12 @@ public enum InterfaceMetrics {
         OneBoardThemeManager.currentSnapshot().style.density.controlHeight
     }
     public static var panelInset: CGFloat {
-        OneBoardThemeManager.currentSnapshot().style.density.panelInset
+        let style = OneBoardThemeManager.currentSnapshot().style
+        return style.density.panelInset * CGFloat(style.cardPaddingScale)
     }
     public static var pageInset: CGFloat {
-        OneBoardThemeManager.currentSnapshot().style.density.pageInset
+        let style = OneBoardThemeManager.currentSnapshot().style
+        return style.density.pageInset * CGFloat(style.cardPaddingScale)
     }
 }
 
@@ -102,13 +136,18 @@ public struct SettingsBackdrop: View {
         let _ = themeManager.revision
         let effective = themeManager.effectiveTheme
         let bg = effective.background
+        let resolvedCanvas = SettingsPalette.resolved(
+            \.canvas,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.96, alpha: 1)
+        )
         switch bg.kind {
         case .solid:
-            SettingsPalette.canvas.ignoresSafeArea()
+            resolvedCanvas.ignoresSafeArea()
         case .translucent:
             ZStack {
                 AcrylicVisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                SettingsPalette.canvas.opacity(0.65)
+                resolvedCanvas.opacity(0.65)
             }
             .ignoresSafeArea()
         case .gradient:
@@ -152,9 +191,11 @@ public struct SettingsBackdrop: View {
 }
 
 public struct SettingsCard<Content: View>: View {
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @ViewBuilder public var content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
     public var body: some View {
+        let _ = themeManager.revision
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .featureCardStyle()
@@ -379,40 +420,59 @@ public struct SettingsActionStyle: ButtonStyle {
         @State private var hovered = false
         @ObservedObject private var themeManager = OneBoardThemeManager.shared
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
             let _ = themeManager.revision
-            let buttonStyle = themeManager.resolvedStyle.buttonStyle
-            let cornerRadius: CGFloat = buttonStyle == .pill ? 999 : InterfaceMetrics.controlRadius
+            let style = themeManager.resolvedStyle
+            let buttonStyle = style.buttonStyle
+            let buttonShape = style.buttonShape
+            let buttonSize = style.buttonSize
+            let cornerRadius: CGFloat = buttonStyle == .pill ? 999 : buttonShape.cornerRadius
+            let accentColor = SettingsPalette.resolved(
+                \.accent,
+                colorScheme: colorScheme,
+                fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+            )
+            let onAccentColor = SettingsPalette.resolved(
+                \.onAccent,
+                colorScheme: colorScheme,
+                fallback: colorScheme == .dark ? .black : .white
+            )
+            let hoverColor = SettingsPalette.resolved(
+                \.hover,
+                colorScheme: colorScheme,
+                fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.055)
+            )
 
             let fgColor: Color = {
                 guard prominent else { return SettingsPalette.ink }
                 switch buttonStyle {
-                case .filled, .pill: return SettingsPalette.onAccent
-                case .soft, .outlined: return SettingsPalette.accent
+                case .filled, .pill: return onAccentColor
+                case .soft, .outlined: return accentColor
                 }
             }()
 
             let bgColor: Color = {
-                guard prominent else { return SettingsPalette.hover }
+                guard prominent else { return hoverColor }
                 switch buttonStyle {
-                case .filled, .pill: return SettingsPalette.accent
-                case .soft: return SettingsPalette.accent.opacity(hovered ? 0.20 : 0.14)
-                case .outlined: return hovered ? SettingsPalette.accent.opacity(0.08) : .clear
+                case .filled, .pill: return accentColor
+                case .soft: return accentColor.opacity(hovered ? 0.20 : 0.14)
+                case .outlined: return hovered ? accentColor.opacity(0.08) : .clear
                 }
             }()
 
             let borderColor: Color = {
                 if prominent && buttonStyle == .outlined {
-                    return SettingsPalette.accent.opacity(hovered ? 0.85 : 0.65)
+                    return accentColor.opacity(hovered ? 0.85 : 0.65)
                 }
-                return hovered && enabled ? SettingsPalette.accent.opacity(0.45) : .clear
+                return hovered && enabled ? accentColor.opacity(0.45) : .clear
             }()
 
             configuration.label
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 12)
-                .frame(minHeight: InterfaceMetrics.controlHeight)
+                .font(.system(size: buttonSize.fontSize, weight: .medium))
+                .padding(.horizontal, buttonSize.horizontalPadding)
+                .frame(minHeight: buttonSize.minHeight)
                 .foregroundStyle(fgColor)
                 .background(bgColor, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(
@@ -440,6 +500,7 @@ public struct WorkspaceNavigationItem: View {
     @State private var hovered = false
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     public init(title: String, icon: String, iconColor: Color? = nil, targetID: String? = nil, selected: Bool, namespace: Namespace.ID? = nil, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
@@ -451,14 +512,53 @@ public struct WorkspaceNavigationItem: View {
     }
     public var body: some View {
         let _ = themeManager.revision
+        let effective = themeManager.effectiveTheme
+        let sidebar = effective.sidebar
         let hasCustomIcon = targetID.flatMap { themeManager.customIcon(for: $0) } != nil
+        let defaultAccent = SettingsPalette.resolved(
+            \.accent,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+        )
+        let activeAccent: Color = {
+            if sidebar.useIndependentStyle,
+               let hex = colorScheme == .dark ? sidebar.darkActiveAccentHex : sidebar.lightActiveAccentHex,
+               !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .systemBlue))
+            }
+            return defaultAccent
+        }()
+        let baseTextColor: Color = {
+            if sidebar.useIndependentStyle,
+               let hex = colorScheme == .dark ? sidebar.darkTextHex : sidebar.lightTextHex,
+               !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .white))
+            }
+            return SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme)
+        }()
+        let isIndependent = sidebar.useIndependentStyle
+        let activeStyle = sidebar.activeItemStyle
+
+        let fgColor: Color = {
+            if selected {
+                if activeStyle == .accentSolid {
+                    return isIndependent ? Color.black.opacity(0.88) : SettingsPalette.resolved(\.onAccent, colorScheme: colorScheme, fallback: .white)
+                }
+                return isIndependent ? baseTextColor : activeAccent
+            }
+            if isIndependent {
+                return baseTextColor.opacity(hovered ? 0.96 : 0.82)
+            }
+            return hovered ? baseTextColor : SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme)
+        }()
+
         Button(action: action) {
             HStack(spacing: 9) {
                 if hasCustomIcon || iconColor != nil {
                     OneBoardCustomIconView(
                         targetID: targetID,
                         defaultSymbol: icon,
-                        defaultColor: iconColor ?? SettingsPalette.accent,
+                        defaultColor: iconColor ?? activeAccent,
                         size: 22
                     )
                     .scaleEffect(hovered && !reduceMotion ? 1.06 : 1)
@@ -472,27 +572,50 @@ public struct WorkspaceNavigationItem: View {
                     .lineLimit(1).minimumScaleFactor(0.85)
                     .help(L10n.tr(title))
                 Spacer(minLength: 0)
-                // 选中标记始终占位，避免点击后压缩标题并改变行高。
-                Circle().fill(SettingsPalette.accent).frame(width: 5, height: 5)
+                Circle()
+                    .fill(activeStyle == .accentSolid && isIndependent ? Color.black.opacity(0.65) : activeAccent)
+                    .frame(width: 5, height: 5)
                     .scaleEffect(selected ? 1 : 0.4)
-                    .opacity(selected ? 1 : 0).accessibilityHidden(true)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(selected ? SettingsPalette.accent : (hovered ? .primary : .secondary))
+            .foregroundStyle(fgColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background {
                 if selected {
-                    if let namespace {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(SettingsPalette.accent.opacity(0.11))
-                            .matchedGeometryEffect(id: "settings.sidebar.selection", in: namespace)
-                    } else {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(SettingsPalette.accent.opacity(0.11))
+                    Group {
+                        switch activeStyle {
+                        case .softPill:
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isIndependent ? Color.white.opacity(0.22) : activeAccent.opacity(0.11))
+                        case .accentSolid:
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(activeAccent)
+                        case .leftBar:
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isIndependent ? Color.white.opacity(0.16) : activeAccent.opacity(0.09))
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(activeAccent)
+                                    .frame(width: 3.5)
+                                    .padding(.vertical, 6)
+                                    .padding(.leading, 2)
+                            }
+                        case .glow:
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isIndependent ? Color.white.opacity(0.18) : activeAccent.opacity(0.12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(activeAccent.opacity(0.75), lineWidth: 1.2)
+                                )
+                                .shadow(color: activeAccent.opacity(0.28), radius: 6, y: 1)
+                        }
                     }
+                    .modifier(OptionalMatchedGeometry(id: "settings.sidebar.selection", namespace: namespace))
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(hovered ? 0.045 : 0))
+                        .fill((isIndependent ? Color.white : Color.primary).opacity(hovered ? (isIndependent ? 0.12 : 0.045) : 0))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
@@ -501,6 +624,19 @@ public struct WorkspaceNavigationItem: View {
         .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct OptionalMatchedGeometry: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedGeometryEffect(id: id, in: namespace)
+        } else {
+            content
+        }
     }
 }
 
@@ -517,13 +653,29 @@ public struct SettingsEditorGroupStyle: GroupBoxStyle {
 
 
 public struct SettingsToggleStyle: ToggleStyle {
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
+
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        let _ = themeManager.revision
+        let toggleAccent: Color = {
+            if let hex = themeManager.resolvedStyle.toggleAccentHex, !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .systemBlue))
+            }
+            return SettingsPalette.resolved(
+                \.accent,
+                colorScheme: colorScheme,
+                fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+            )
+        }()
         HStack {
             configuration.label.accessibilityHidden(true)
             Spacer()
             Toggle(isOn: configuration.$isOn) { configuration.label }
-                .labelsHidden().toggleStyle(.switch)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(toggleAccent)
         }
     }
 }
@@ -542,6 +694,7 @@ public struct SettingsFieldStyle: LabeledContentStyle {
 /// 设置页和工具箱共用品牌区，支持自定义 `app.brand` 图标。
 public struct WorkspaceSidebarBrand: View {
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
 
@@ -565,6 +718,15 @@ public struct WorkspaceSidebarBrand: View {
 
     public var body: some View {
         let _ = themeManager.revision
+        let sidebar = themeManager.effectiveTheme.sidebar
+        let brandTextColor: Color = {
+            if sidebar.useIndependentStyle,
+               let hex = colorScheme == .dark ? sidebar.darkTextHex : sidebar.lightTextHex,
+               !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .white))
+            }
+            return SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme)
+        }()
         HStack(spacing: 10) {
             if themeManager.customIcon(for: "app.brand") != nil {
                 OneBoardCustomIconView(
@@ -587,9 +749,58 @@ public struct WorkspaceSidebarBrand: View {
                     .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("OneBoard").font(.system(size: 18, weight: .bold))
+                Text("OneBoard")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(brandTextColor)
             }
         }.padding(.horizontal, 12).padding(.bottom, 22)
+    }
+}
+
+/// 在窗口角落或侧栏底部渲染主题装饰贴图挂件（强制鼠标透传，绝不遮挡交互）。
+public struct SettingsMascotOverlay: View {
+    public let targetPlacement: OneBoardMascotPlacement?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+
+    public init(targetPlacement: OneBoardMascotPlacement? = nil) {
+        self.targetPlacement = targetPlacement
+    }
+
+    public var body: some View {
+        let _ = themeManager.revision
+        let effective = themeManager.effectiveTheme
+        let bg = effective.background
+        if let relPath = bg.mascotRelativePath,
+           let nsImage = themeManager.loadAssetImage(relativePath: relPath, themeID: effective.id) {
+            let matches: Bool = {
+                if let targetPlacement {
+                    return bg.mascotPlacement == targetPlacement
+                }
+                return bg.mascotPlacement != .sidebarBottom
+            }()
+            if matches {
+                let alignment: Alignment = {
+                    switch bg.mascotPlacement {
+                    case .bottomRight: return .bottomTrailing
+                    case .bottomLeft: return .bottomLeading
+                    case .topRight: return .topTrailing
+                    case .sidebarBottom: return .bottom
+                    }
+                }()
+                Color.clear
+                    .overlay(alignment: alignment) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: CGFloat(bg.mascotSize), maxHeight: CGFloat(bg.mascotSize))
+                            .opacity(bg.mascotOpacity)
+                            .padding(.horizontal, CGFloat(max(0, bg.mascotOffsetX)))
+                            .padding(.vertical, CGFloat(max(0, bg.mascotOffsetY)))
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -613,8 +824,10 @@ public struct SettingsDropdownPicker<Value: Hashable>: View {
 
     @State private var hovered = false
     @State private var anchorView: NSView?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(title: String? = nil, selection: Binding<Value>, options: [SettingsPickerOption<Value>], width: CGFloat? = 180, compact: Bool = false) {
         self.title = title
@@ -637,7 +850,29 @@ public struct SettingsDropdownPicker<Value: Hashable>: View {
     }
 
     private var trigger: some View {
-        Button(action: showMenu) {
+        let _ = themeManager.revision
+        let accentColor = SettingsPalette.resolved(
+            \.accent,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+        )
+        let surfaceColor = SettingsPalette.resolved(
+            \.surface,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(white: 0.18, alpha: 1) : .white
+        )
+        let borderColor = SettingsPalette.resolved(
+            \.border,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09)
+        )
+        let hoverColor = SettingsPalette.resolved(
+            \.hover,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.055)
+        )
+
+        return Button(action: showMenu) {
             HStack(spacing: 6) {
                 Text(selectedLabel)
                     .font(.system(size: compact ? 11.5 : 12, weight: .medium))
@@ -654,12 +889,12 @@ public struct SettingsDropdownPicker<Value: Hashable>: View {
             .frame(minWidth: width, minHeight: compact ? 26 : InterfaceMetrics.controlHeight, alignment: .leading)
             .fixedSize(horizontal: true, vertical: true)
             .background(
-                hovered && enabled ? SettingsPalette.hover : SettingsPalette.surface,
+                hovered && enabled ? hoverColor : surfaceColor,
                 in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous)
-                    .strokeBorder(hovered && enabled ? SettingsPalette.accent.opacity(0.45) : SettingsPalette.border, lineWidth: 1)
+                    .strokeBorder(hovered && enabled ? accentColor.opacity(0.45) : borderColor, lineWidth: 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius, style: .continuous))
         }
@@ -733,6 +968,8 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
     @Binding public var selection: Value
     public let options: [SettingsPickerOption<Value>]
     public var compact: Bool = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(title: String? = nil, selection: Binding<Value>, options: [SettingsPickerOption<Value>], compact: Bool = false) {
         self.title = title
@@ -750,7 +987,19 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
     }
 
     private var control: some View {
-        HStack(spacing: 3) {
+        let _ = themeManager.revision
+        let hoverColor = SettingsPalette.resolved(
+            \.hover,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.055)
+        )
+        let borderColor = SettingsPalette.resolved(
+            \.border,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09)
+        )
+
+        return HStack(spacing: 3) {
             ForEach(options) { option in
                 Button {
                     selection = option.value
@@ -764,12 +1013,12 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
         }
         .padding(3)
         .background(
-            SettingsPalette.hover.opacity(0.65),
+            hoverColor.opacity(0.65),
             in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius + 3, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius + 3, style: .continuous)
-                .strokeBorder(SettingsPalette.border, lineWidth: 1)
+                .strokeBorder(borderColor, lineWidth: 1)
         )
         .fixedSize(horizontal: true, vertical: true)
     }

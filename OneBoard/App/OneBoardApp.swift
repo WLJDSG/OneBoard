@@ -337,7 +337,9 @@ struct SettingsView: View {
     @State private var isEditingSidebar = false
     @State private var isLiveThemeCanvasActive = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
-    @State private var liveCanvasShowDockZones = false
+    @State private var isDraggingSidebarDock = false
+    @State private var hoveredDockZone: OneBoardSidebarPosition? = nil
+    @State private var liveCanvasSize: CGSize = .zero
     @StateObject private var pluginsToolbarBridge = PluginsToolbarBridge()
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
@@ -346,6 +348,7 @@ struct SettingsView: View {
     @ObservedObject private var layoutStore = SettingsLayoutStore.shared
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let _ = themeManager.revision
@@ -355,39 +358,62 @@ struct SettingsView: View {
         let layoutTokens = themeManager.resolvedLayout
 
         HStack(spacing: 0) {
-            ZStack {
-                Group {
-                    switch layoutTokens.sidebarPosition {
-                    case .left:
-                        HStack(spacing: 0) {
-                            verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
-                                .padding(.leading, 18)
-                                .padding(.vertical, 16)
-                            mainContentPane(activePage: activePage, descriptors: descriptors)
-                                .padding(.trailing, 10)
-                        }
-                    case .right:
-                        HStack(spacing: 0) {
-                            mainContentPane(activePage: activePage, descriptors: descriptors)
-                                .padding(.leading, 10)
-                            verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
-                                .padding(.trailing, 18)
-                                .padding(.vertical, 16)
-                        }
-                    case .top:
-                        VStack(spacing: 0) {
-                            topNavigationBar(resolvedGroups: resolvedGroups, descriptors: descriptors, activePage: activePage)
-                                .padding(.horizontal, 18)
-                                .padding(.top, 14)
-                            mainContentPane(activePage: activePage, descriptors: descriptors)
-                                .padding(.horizontal, 6)
+            GeometryReader { canvasGeo in
+                ZStack {
+                    Group {
+                        switch layoutTokens.sidebarPosition {
+                        case .left:
+                            HStack(spacing: 0) {
+                                verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
+                                    .padding(.leading, 18)
+                                    .padding(.vertical, 16)
+                                mainContentPane(activePage: activePage, descriptors: descriptors)
+                                    .padding(.trailing, 10)
+                            }
+                        case .right:
+                            HStack(spacing: 0) {
+                                mainContentPane(activePage: activePage, descriptors: descriptors)
+                                    .padding(.leading, 10)
+                                verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
+                                    .padding(.trailing, 18)
+                                    .padding(.vertical, 16)
+                            }
+                        case .top:
+                            VStack(spacing: 0) {
+                                topNavigationBar(resolvedGroups: resolvedGroups, descriptors: descriptors, activePage: activePage)
+                                    .padding(.horizontal, 18)
+                                    .padding(.top, 14)
+                                mainContentPane(activePage: activePage, descriptors: descriptors)
+                                    .padding(.horizontal, 6)
+                            }
                         }
                     }
-                }
-                .background(SettingsBackdrop())
+                    .background(SettingsBackdrop())
+                    .overlay {
+                        SettingsMascotOverlay(targetPlacement: nil)
+                    }
 
-                if isLiveThemeCanvasActive && liveCanvasShowDockZones {
-                    liveCanvasDockZonesOverlay
+                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .background {
+                        LiveCanvasWindowSelectionOverlay()
+                    }
+
+                    if isLiveThemeCanvasActive && isDraggingSidebarDock {
+                        liveCanvasDockZonesOverlay(highlighted: hoveredDockZone)
+                    }
+                }
+                .coordinateSpace(name: "LiveCanvasRoot")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: isLiveThemeCanvasActive) { _, active in
+                    if !active {
+                        isDraggingSidebarDock = false
+                        hoveredDockZone = nil
+                    }
+                }
+                .onAppear {
+                    liveCanvasSize = canvasGeo.size
+                }
+                .onChange(of: canvasGeo.size) { _, newSize in
+                    liveCanvasSize = newSize
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -395,15 +421,22 @@ struct SettingsView: View {
             if isLiveThemeCanvasActive {
                 LiveThemeCanvasDockView(
                     allPageDescriptors: descriptors,
-                    selectedNode: $liveCanvasSelectedNode,
-                    showDockZones: $liveCanvasShowDockZones
+                    selectedNode: $liveCanvasSelectedNode
                 ) {
                     isLiveThemeCanvasActive = false
-                    liveCanvasShowDockZones = false
+                    isDraggingSidebarDock = false
+                    hoveredDockZone = nil
+                    NotificationCenter.default.post(
+                        name: .oneBoardLiveThemeCanvasToggle,
+                        object: nil,
+                        userInfo: ["enabled": false]
+                    )
                 }
             }
         }
         .frame(minWidth: isLiveThemeCanvasActive ? 1140 : 960, minHeight: 680)
+        .fontDesign(themeManager.resolvedStyle.fontDesign.swiftUIDesign)
+        .foregroundStyle(SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
         .environment(\.locale, Locale(identifier: L10n.language))
         .tint(SettingsPalette.accent)
         .onReceive(NotificationCenter.default.publisher(for: .oneBoardLiveThemeCanvasToggle)) { notification in
@@ -464,10 +497,14 @@ struct SettingsView: View {
         .padding(14)
         .padding(.top, 10)
         .frame(width: CGFloat(width))
-        .featureCardStyle()
+        .sidebarSurfaceStyle()
+        .overlay {
+            SettingsMascotOverlay(targetPlacement: .sidebarBottom)
+        }
         .overlay {
             if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar {
                 LiveCanvasSidebarSelectionOverlay(
+                    sidebarPosition: themeManager.resolvedLayout.sidebarPosition,
                     width: width,
                     onWidthChange: { nextWidth in
                         if var draft = themeManager.draftTheme {
@@ -475,95 +512,129 @@ struct SettingsView: View {
                             themeManager.updateDraft(draft)
                         }
                     },
+                    onDragDockChanged: { location in
+                        isDraggingSidebarDock = true
+                        hoveredDockZone = resolvedDockZone(for: location)
+                    },
+                    onDragDockEnded: { location in
+                        let target = resolvedDockZone(for: location)
+                        if let target, var draft = themeManager.draftTheme {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                                draft.layout.sidebarPosition = target
+                                themeManager.updateDraft(draft)
+                            }
+                        }
+                        isDraggingSidebarDock = false
+                        hoveredDockZone = nil
+                    },
                     onSelectSidebar: {
                         liveCanvasSelectedNode = .sidebar
                     }
                 )
             }
         }
+        .onTapGesture {
+            if isLiveThemeCanvasActive {
+                liveCanvasSelectedNode = .sidebar
+            }
+        }
+    }
+
+    private func resolvedDockZone(for point: CGPoint) -> OneBoardSidebarPosition? {
+        let size = liveCanvasSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        if point.y < 110 {
+            return .top
+        }
+        if point.x < size.width * 0.35 {
+            return .left
+        }
+        if point.x > size.width * 0.65 {
+            return .right
+        }
+        return nil
     }
 
     @ViewBuilder
-    private var liveCanvasDockZonesOverlay: some View {
+    private func liveCanvasDockZonesOverlay(highlighted: OneBoardSidebarPosition?) -> some View {
         let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
         ZStack {
             VStack {
-                Button {
-                    if var draft = themeManager.draftTheme {
-                        draft.layout.sidebarPosition = .top
-                        themeManager.updateDraft(draft)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "dock.rectangle")
-                        Text(L10n.tr("切换为顶部导航栏"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .foregroundStyle(figmaBlue)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 46)
-                    .background(figmaBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 240)
+                dockZoneBadge(
+                    title: L10n.tr("松手切换为顶部导航栏"),
+                    symbol: "dock.rectangle",
+                    active: highlighted == .top,
+                    figmaBlue: figmaBlue
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .padding(.horizontal, 180)
                 .padding(.top, 16)
                 Spacer()
             }
 
             HStack {
-                Button {
-                    if var draft = themeManager.draftTheme {
-                        draft.layout.sidebarPosition = .left
-                        themeManager.updateDraft(draft)
-                    }
-                } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: "sidebar.left")
-                        Text(L10n.tr("左侧栏")).font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(figmaBlue)
-                    .frame(width: 90)
-                    .frame(maxHeight: .infinity)
-                    .background(figmaBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 80)
+                dockZoneBadge(
+                    title: L10n.tr("左侧栏"),
+                    symbol: "sidebar.left",
+                    active: highlighted == .left,
+                    figmaBlue: figmaBlue,
+                    vertical: true
+                )
+                .frame(width: 110)
+                .frame(maxHeight: .infinity)
+                .padding(.vertical, 84)
                 .padding(.leading, 18)
 
                 Spacer()
 
-                Button {
-                    if var draft = themeManager.draftTheme {
-                        draft.layout.sidebarPosition = .right
-                        themeManager.updateDraft(draft)
-                    }
-                } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: "sidebar.right")
-                        Text(L10n.tr("右侧栏")).font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(figmaBlue)
-                    .frame(width: 90)
-                    .frame(maxHeight: .infinity)
-                    .background(figmaBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(figmaBlue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 80)
+                dockZoneBadge(
+                    title: L10n.tr("右侧栏"),
+                    symbol: "sidebar.right",
+                    active: highlighted == .right,
+                    figmaBlue: figmaBlue,
+                    vertical: true
+                )
+                .frame(width: 110)
+                .frame(maxHeight: .infinity)
+                .padding(.vertical, 84)
                 .padding(.trailing, 18)
             }
         }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func dockZoneBadge(
+        title: String,
+        symbol: String,
+        active: Bool,
+        figmaBlue: Color,
+        vertical: Bool = false
+    ) -> some View {
+        Group {
+            if vertical {
+                VStack(spacing: 6) {
+                    Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+                    Text(title).font(.system(size: 11.5, weight: .semibold))
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                    Text(title).font(.system(size: 12, weight: .semibold))
+                }
+            }
+        }
+        .foregroundStyle(active ? Color.white : figmaBlue)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            (active ? figmaBlue.opacity(0.82) : figmaBlue.opacity(0.10)),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(figmaBlue, style: active ? StrokeStyle(lineWidth: 2) : StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+        )
     }
 
     @ViewBuilder
@@ -617,7 +688,46 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .featureCardStyle()
+        .sidebarSurfaceStyle()
+        .overlay {
+            if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar {
+                LiveCanvasTopBarSelectionOverlay(
+                    onDragDockChanged: { location in
+                        isDraggingSidebarDock = true
+                        hoveredDockZone = resolvedDockZone(for: location)
+                    },
+                    onDragDockEnded: { location in
+                        let target = resolvedDockZone(for: location)
+                        if let target, var draft = themeManager.draftTheme {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                                draft.layout.sidebarPosition = target
+                                themeManager.updateDraft(draft)
+                            }
+                        }
+                        isDraggingSidebarDock = false
+                        hoveredDockZone = nil
+                    },
+                    onSelectSidebar: {
+                        liveCanvasSelectedNode = .sidebar
+                    }
+                )
+            }
+        }
+        .onTapGesture {
+            if isLiveThemeCanvasActive {
+                liveCanvasSelectedNode = .sidebar
+            }
+        }
+    }
+
+    private var sidebarMutedTextColor: Color {
+        let sidebar = themeManager.effectiveTheme.sidebar
+        if sidebar.useIndependentStyle,
+           let hex = colorScheme == .dark ? sidebar.darkTextHex : sidebar.lightTextHex,
+           !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .white)).opacity(0.72)
+        }
+        return SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme)
     }
 
     private var sidebarOrganizeBar: some View {
@@ -627,7 +737,7 @@ struct SettingsView: View {
                     layoutStore.resetToDefault()
                 }
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(sidebarMutedTextColor)
                 .buttonStyle(.plain)
 
                 Spacer()
@@ -643,7 +753,7 @@ struct SettingsView: View {
                 } label: {
                     Label(L10n.tr("整理"), systemImage: "line.3.horizontal.decrease")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(sidebarMutedTextColor)
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -753,6 +863,33 @@ struct SettingsView: View {
             pageContent(for: activePage, allDescriptors: descriptors)
                 .id(activePage.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .overlay {
+                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .card {
+                        LiveCanvasCardSelectionOverlay(
+                            cardStyle: themeManager.resolvedStyle.cardStyle,
+                            cornerStyle: themeManager.resolvedStyle.cornerStyle,
+                            contentLayout: themeManager.resolvedLayout.contentLayout,
+                            onChangeCardStyle: { style in
+                                if var draft = themeManager.draftTheme {
+                                    draft.style.cardStyle = style
+                                    themeManager.updateDraft(draft)
+                                }
+                            },
+                            onChangeContentLayout: { layout in
+                                if var draft = themeManager.draftTheme {
+                                    draft.layout.contentLayout = layout
+                                    themeManager.updateDraft(draft)
+                                }
+                            }
+                        )
+                    }
+                }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isLiveThemeCanvasActive && liveCanvasSelectedNode != .card {
+                liveCanvasSelectedNode = .card
+            }
         }
     }
 
@@ -905,7 +1042,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(group.title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(sidebarMutedTextColor)
                 .padding(.horizontal, 13)
                 .padding(.top, 10)
                 .padding(.bottom, 5)
