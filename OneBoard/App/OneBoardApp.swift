@@ -205,8 +205,11 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public static let shared = SettingsWindowManager()
 
+    public var isWindowVisible: Bool { window?.isVisible == true }
+
     private var window: NSWindow?
     private var auxiliaryObserver: Any?
+    private var bringToFrontObserver: Any?
     private var deferredReleaseTask: Task<Void, Never>?
 
     private override init() {
@@ -220,6 +223,15 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
                 self?.hideIfInactiveForAuxiliaryWindow()
             }
         }
+        bringToFrontObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardBringSettingsToFrontIfVisible"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.bringToFrontIfVisible(afterSystemDialog: true)
+            }
+        }
     }
 
     /// 快捷键唤起独立浮窗（剪贴板/回想/启动器等）时，收起后台或最小化的设置窗口，避免被 NSApp.activate 一并拉到前台。
@@ -227,6 +239,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         guard let window else { return }
         if (window.isVisible || window.isMiniaturized) && (!NSApp.isActive || !window.isKeyWindow) {
             window.orderOut(nil)
+            syncActivationPolicy(forSettingsVisible: false)
         }
     }
 
@@ -254,7 +267,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public func show(pageID: String) {
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
-        NSApp.setActivationPolicy(.accessory)
+        syncActivationPolicy(forSettingsVisible: true)
         NSApp.activate(ignoringOtherApps: true)
         UserDefaults.standard.set(pageID, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
 
@@ -288,28 +301,43 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = false
     }
 
-    public func bringToFront() {
+    private func syncActivationPolicy(forSettingsVisible visible: Bool) {
+        guard NSApp != nil else { return }
+        let target: NSApplication.ActivationPolicy = visible ? .regular : .accessory
+        if NSApp.activationPolicy() != target {
+            NSApp.setActivationPolicy(target)
+        }
+    }
+
+    public func bringToFront(afterSystemDialog: Bool = false) {
         // 测试等无 AppKit 运行环境时跳过，避免访问未初始化的 NSApp 崩溃。
         guard NSApp != nil else { return }
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
-        NSApp.setActivationPolicy(.accessory)
-        NSApp.activate(ignoringOtherApps: true)
-        if let window { window.makeKeyAndOrderFront(nil) }
+        if let window, window.isVisible {
+            syncActivationPolicy(forSettingsVisible: true)
+            if !NSApp.isActive || !window.isKeyWindow {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
-    public func bringToFrontIfVisible() {
+    public func bringToFrontIfVisible(afterSystemDialog: Bool = false) {
         guard NSApp != nil, let window, window.isVisible else { return }
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
-        NSApp.setActivationPolicy(.accessory)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        syncActivationPolicy(forSettingsVisible: true)
+        if !NSApp.isActive || !window.isKeyWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         NotificationCenter.default.post(name: Notification.Name("OneBoardSettingsWindowDidHide"), object: nil)
         sender.orderOut(nil)
+        syncActivationPolicy(forSettingsVisible: false)
         scheduleDeferredRelease()
         return false
     }
@@ -449,17 +477,15 @@ struct SettingsView: View {
             systemCapabilities.refresh()
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in systemCapabilities.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in systemCapabilities.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in systemCapabilities.refresh() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in systemCapabilities.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .permissionFlowCompleted)) { _ in systemCapabilities.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in systemCapabilities.scheduleDebouncedRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in systemCapabilities.scheduleDebouncedRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in systemCapabilities.scheduleDebouncedRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .permissionFlowCompleted)) { _ in systemCapabilities.scheduleDebouncedRefresh() }
         .onReceive(NotificationCenter.default.publisher(for: .systemCapabilityStatusDidChange)) { _ in
-            systemCapabilities.refresh()
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.gateway, action: "refreshHelperStatus")
         }
         .onReceive(NotificationCenter.default.publisher(for: .oneBoardPluginsDidChange)) { _ in
-            systemCapabilities.refresh()
+            systemCapabilities.scheduleDebouncedRefresh()
         }
         .onChange(of: selectedTabRawValue) { _, _ in
             pluginsToolbarBridge.dismissAllSheets()
@@ -1266,7 +1292,15 @@ struct SettingsView: View {
         let summary = item.consumerSummary
         switch item.kind {
         case .gatewayHelper:
-            capabilityRow(title: L10n.tr("网关安全 Helper"), iconColor: .cyan, description: summary, isGranted: systemCapabilities.gatewayHelperInstalled, onEnable: { systemCapabilities.setGatewayHelperEnabled(true) }, onDisable: { systemCapabilities.setGatewayHelperEnabled(false) })
+            capabilityRow(
+                title: L10n.tr("网关安全 Helper"),
+                iconColor: .cyan,
+                description: summary,
+                isGranted: systemCapabilities.gatewayHelperInstalled,
+                operation: systemCapabilities.gatewayHelperOperation,
+                onEnable: { systemCapabilities.setGatewayHelperEnabled(true) },
+                onDisable: { systemCapabilities.setGatewayHelperEnabled(false) }
+            )
         case .finderExtension:
             finderExtensionRow(detail: summary)
         case .folderPreview:
@@ -1341,9 +1375,38 @@ struct SettingsView: View {
     }
 
     /// 系统能力行
-    private func capabilityRow(title: String, iconColor: Color? = nil, description: String, isGranted: Bool, onEnable: @escaping () -> Void, onDisable: @escaping () -> Void) -> some View {
-        AuthorizationRow(title: title, icon: "network", iconColor: iconColor, detail: description, status: isGranted ? "已安装" : "未安装", connected: isGranted) {
-            Button(L10n.tr(isGranted ? "卸载..." : "安装")) { isGranted ? onDisable() : onEnable() }
+    private func capabilityRow(
+        title: String,
+        iconColor: Color? = nil,
+        description: String,
+        isGranted: Bool,
+        operation: GatewayHelperOperation? = nil,
+        onEnable: @escaping () -> Void,
+        onDisable: @escaping () -> Void
+    ) -> some View {
+        let statusText: String = switch operation {
+        case .installing: "安装中"
+        case .uninstalling: "卸载中"
+        case nil: isGranted ? "已安装" : "未安装"
+        }
+        let buttonTitle: String = switch operation {
+        case .installing: "安装中"
+        case .uninstalling: "卸载中"
+        case nil: isGranted ? "卸载" : "安装"
+        }
+        return AuthorizationRow(
+            title: title,
+            icon: "network",
+            iconColor: iconColor,
+            detail: description,
+            status: statusText,
+            connected: isGranted
+        ) {
+            Button(L10n.tr(buttonTitle)) {
+                isGranted ? onDisable() : onEnable()
+            }
+            .buttonStyle(SettingsActionStyle(prominent: !isGranted && operation == nil))
+            .disabled(operation != nil)
         }
     }
 

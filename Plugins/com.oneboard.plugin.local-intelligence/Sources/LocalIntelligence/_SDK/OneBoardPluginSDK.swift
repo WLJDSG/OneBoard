@@ -1709,3 +1709,360 @@ public func makePluginSettingsHostingController<V: View>(_ rootView: V, fullHeig
     }
     return NSHostingController(rootView: rootView)
 }
+
+// MARK: - 跨插件 AI 能力桥接与统一模型选择器
+
+/// AI 模型选项（与 `com.oneboard.plugin.ai-hub` 的 `listModels` 返回结构对齐）。
+public struct PluginAIModelOption: Decodable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let group: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, group
+    }
+
+    public init(id: String, title: String, subtitle: String = "", group: String = "") {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.group = group
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        self.group = try container.decodeIfPresent(String.self, forKey: .group) ?? ""
+    }
+}
+
+/// `listModels` 标准载荷结构。
+public struct PluginAIModelCatalogPayload: Decodable {
+    public let selection: String
+    public let items: [PluginAIModelOption]
+}
+
+/// AI 中心插件的当前可用状态（供可选依赖 AI 能力的插件做三态优雅降级）。
+public enum PluginAIHubAvailability: Equatable {
+    case pluginDisabled
+    case noModelsConfigured
+    case ready(defaultSelection: String, items: [PluginAIModelOption])
+}
+
+/// 统一读取 AI 模型目录并校验模型选择是否可用，避免各插件重复解析协议。
+@MainActor
+public enum PluginAIBridge {
+    public static let aiHubPluginID = "com.oneboard.plugin.ai-hub"
+
+    public static func loadModelCatalog() -> PluginAIHubAvailability {
+        guard PluginHostBridge.isPluginEnabled(aiHubPluginID) else {
+            return .pluginDisabled
+        }
+        guard let raw = PluginHostBridge.performPluginAction(
+            pluginID: aiHubPluginID,
+            action: "listModels",
+            payloadJSON: nil
+        ),
+        let data = raw.data(using: .utf8) else {
+            return .noModelsConfigured
+        }
+
+        let decoder = JSONDecoder()
+        if let payload = try? decoder.decode(PluginAIModelCatalogPayload.self, from: data) {
+            return payload.items.isEmpty
+                ? .noModelsConfigured
+                : .ready(defaultSelection: payload.selection, items: payload.items)
+        }
+        if let items = try? decoder.decode([PluginAIModelOption].self, from: data) {
+            return items.isEmpty
+                ? .noModelsConfigured
+                : .ready(defaultSelection: "", items: items)
+        }
+        return .noModelsConfigured
+    }
+
+    public static func isSelectionAvailable(_ selection: String) -> Bool {
+        switch loadModelCatalog() {
+        case .pluginDisabled, .noModelsConfigured:
+            return false
+        case let .ready(defaultSelection, _):
+            let trimmed = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return true
+            }
+            return !defaultSelection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+}
+
+@MainActor
+private final class PluginAIMenuActionTarget: NSObject {
+    let handler: (Int) -> Void
+
+    init(handler: @escaping (Int) -> Void) {
+        self.handler = handler
+        super.init()
+    }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        handler(sender.tag)
+    }
+}
+
+/// 供工具箱、翻译面板等依赖 AI 能力的插件复用的统一模型下拉选择器（原生分组 NSMenu + 三态降级）。
+public struct PluginAIModelPicker: View {
+    @Binding public var selection: String
+    public var compact: Bool
+    public var onSelectionChange: ((String) -> Void)?
+
+    @State private var availability: PluginAIHubAvailability = .pluginDisabled
+    @State private var hovered = false
+    @State private var anchorView: NSView?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        selection: Binding<String>,
+        compact: Bool = false,
+        onSelectionChange: ((String) -> Void)? = nil
+    ) {
+        self._selection = selection
+        self.compact = compact
+        self.onSelectionChange = onSelectionChange
+    }
+
+    public var body: some View {
+        content
+            .onAppear { reload() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                reload()
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch availability {
+        case .pluginDisabled:
+            if compact {
+                Button {
+                    PluginHostBridge.openSettings(tab: "plugins")
+                } label: {
+                    Label(PluginHostBridge.localize("启用 AI 中心"), systemImage: "puzzlepiece.extension")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(PluginActionStyle())
+                .help(PluginHostBridge.localize("需先在插件中启用「AI 模型与账号中心」"))
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Text(PluginHostBridge.localize("需启用「AI 模型与账号中心」插件"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button(PluginHostBridge.localize("前往插件")) {
+                        PluginHostBridge.openSettings(tab: "plugins")
+                    }
+                    .buttonStyle(PluginActionStyle())
+                    refreshButton
+                }
+            }
+
+        case .noModelsConfigured:
+            if compact {
+                HStack(spacing: 4) {
+                    Button(PluginHostBridge.localize("配置模型")) {
+                        PluginHostBridge.openSettings(tab: "aiModels")
+                    }
+                    .buttonStyle(PluginActionStyle())
+                    refreshButton
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Text(PluginHostBridge.localize("尚未配置可用 AI 模型"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button(PluginHostBridge.localize("配置模型")) {
+                        PluginHostBridge.openSettings(tab: "aiModels")
+                    }
+                    .buttonStyle(PluginActionStyle())
+                    refreshButton
+                }
+            }
+
+        case let .ready(defaultSelection, items):
+            Button {
+                showMenu()
+            } label: {
+                HStack(spacing: 6) {
+                    if !compact {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(currentTitle(defaultSelection: defaultSelection, items: items))
+                        .font(.system(size: compact ? 11.5 : 12, weight: .medium))
+                        .foregroundStyle(enabled ? PluginPalette.ink : PluginPalette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, compact ? 9 : 10)
+                .frame(minHeight: compact ? 26 : PluginMetrics.controlHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    hovered && enabled ? PluginPalette.hover : PluginPalette.surface,
+                    in: RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous)
+                        .strokeBorder(hovered && enabled ? PluginPalette.accent.opacity(0.45) : PluginPalette.border, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: PluginMetrics.controlRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .background(PluginDropdownMenuAnchor { view in
+                if anchorView !== view {
+                    DispatchQueue.main.async { anchorView = view }
+                }
+            })
+            .opacity(enabled ? 1 : 0.45)
+            .animation(reduceMotion ? nil : PluginMotion.feedback, value: hovered)
+            .onHover { hovered = $0 }
+        }
+    }
+
+    private var refreshButton: some View {
+        Button {
+            reload()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 11))
+        }
+        .buttonStyle(PluginActionStyle())
+        .help(PluginHostBridge.localize("刷新"))
+    }
+
+    private func showMenu() {
+        reload()
+        guard enabled, let anchor = anchorView,
+              case let .ready(defaultSelection, items) = availability else {
+            return
+        }
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.minimumWidth = max(anchor.bounds.width, 220)
+
+        var actions: [() -> Void] = []
+        let target = PluginAIMenuActionTarget { tag in
+            guard actions.indices.contains(tag) else { return }
+            actions[tag]()
+        }
+
+        func addActionItem(title: String, checked: Bool, action: @escaping () -> Void) {
+            let tag = actions.count
+            actions.append(action)
+            let item = NSMenuItem(
+                title: title,
+                action: #selector(PluginAIMenuActionTarget.pick(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.tag = tag
+            item.state = checked ? .on : .off
+            item.isEnabled = true
+            menu.addItem(item)
+        }
+
+        if !defaultSelection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            addActionItem(
+                title: PluginHostBridge.localize("跟随 AI 中心默认"),
+                checked: selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ) {
+                updateSelection("")
+            }
+            menu.addItem(NSMenuItem.separator())
+        }
+
+        var groupOrder: [String] = []
+        var grouped: [String: [PluginAIModelOption]] = [:]
+        for item in items {
+            let key = item.group.isEmpty ? item.subtitle : item.group
+            if grouped[key] == nil {
+                groupOrder.append(key)
+            }
+            grouped[key, default: []].append(item)
+        }
+
+        for (groupIndex, groupKey) in groupOrder.enumerated() {
+            if groupIndex > 0 {
+                menu.addItem(NSMenuItem.separator())
+            }
+            if !groupKey.isEmpty {
+                menu.addItem(NSMenuItem.sectionHeader(title: groupKey))
+            }
+            for item in grouped[groupKey] ?? [] {
+                addActionItem(title: item.title, checked: selection == item.id) {
+                    updateSelection(item.id)
+                }
+            }
+        }
+
+        menu.addItem(NSMenuItem.separator())
+        addActionItem(title: PluginHostBridge.localize("配置模型…"), checked: false) {
+            PluginHostBridge.openSettings(tab: "aiModels")
+        }
+
+        _ = withExtendedLifetime(target) {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
+        }
+    }
+
+    private func currentTitle(defaultSelection: String, items: [PluginAIModelOption]) -> String {
+        let trimmedDefault = defaultSelection.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !trimmedDefault.isEmpty {
+                if let def = items.first(where: { $0.id == defaultSelection }) {
+                    return compact
+                        ? def.title
+                        : "\(PluginHostBridge.localize("跟随 AI 中心默认"))（\(def.title)）"
+                }
+                return PluginHostBridge.localize("跟随 AI 中心默认")
+            }
+            return PluginHostBridge.localize("选择模型")
+        }
+        if let matched = items.first(where: { $0.id == selection }) {
+            if compact || matched.subtitle.isEmpty {
+                return matched.title
+            }
+            return "\(matched.subtitle) · \(matched.title)"
+        }
+        return PluginHostBridge.localize("选择模型")
+    }
+
+    private func updateSelection(_ value: String) {
+        selection = value
+        onSelectionChange?(value)
+    }
+
+    private func reload() {
+        availability = PluginAIBridge.loadModelCatalog()
+    }
+}

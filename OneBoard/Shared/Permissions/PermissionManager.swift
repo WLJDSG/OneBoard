@@ -65,6 +65,7 @@ final class PermissionManager {
 
     @MainActor func openFullDiskAccessSettings() {
         if let url = OneBoardSystemManagedCapability.fullDiskAccess.settingsURL {
+            PermissionGuideWindowManager.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             NSWorkspace.shared.open(url)
             returnToSettingsWhenSystemSettingsCloses()
@@ -76,6 +77,8 @@ final class PermissionManager {
 
     @MainActor func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            PermissionGuideWindowManager.shared.hide()
+            AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             NSWorkspace.shared.open(url)
             returnToSettingsWhenSystemSettingsCloses()
@@ -125,16 +128,21 @@ final class PermissionManager {
             openFullDiskAccessSettings()
         case .appManagement:
             if let url = kind.settingsURL {
+                PermissionGuideWindowManager.shared.hide()
                 lastOpenedSystemSettingsAt = Date()
                 NSWorkspace.shared.open(url)
                 returnToSettingsWhenSystemSettingsCloses()
                 AppDragHelperPanel.shared.show(settingName: kind.title)
             }
         case .finderExtension:
+            PermissionGuideWindowManager.shared.hide()
+            AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             openFinderExtensionSetting()
             returnToSettingsWhenSystemSettingsCloses()
         case .folderPreview:
+            PermissionGuideWindowManager.shared.hide()
+            AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             openFinderExtensionSetting()
             returnToSettingsWhenSystemSettingsCloses()
@@ -294,6 +302,57 @@ final class PermissionManager {
     }
     var hasFinderExtensionEnabled: Bool { FIFinderSyncController.isExtensionEnabled }
 
+    /// 后台查询 FinderSync 扩展是否已在系统显式启用（`FIFinderSyncController.isExtensionEnabled` 在 macOS 15/26 非沙盒宿主中常误报 `false`，回退到 `pluginkit -m -v -i` 核验 `+` 显式启用标记）。
+    func checkFinderExtensionEnabled() -> Bool {
+        if FIFinderSyncController.isExtensionEnabled {
+            return true
+        }
+        let mainID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
+        let embeddedBundleID: String? = Bundle.main.builtInPlugInsURL
+            .map { $0.appendingPathComponent("OneBoardFinderSync.appex") }
+            .flatMap { Bundle(url: $0)?.bundleIdentifier }
+        let extensionID = embeddedBundleID ?? "\(mainID).Findersync"
+        let result = ProcessRunner.run(
+            executablePath: "/usr/bin/pluginkit",
+            arguments: ["-m", "-v", "-i", extensionID],
+            timeout: 2
+        )
+        guard result.exitCode == 0,
+              let output = String(data: result.stdoutData, encoding: .utf8) else {
+            return false
+        }
+        return Self.parseFinderExtensionPluginkitEnabled(
+            output: output,
+            bundleIdentifier: extensionID,
+            expectedAppPath: Bundle.main.bundlePath
+        )
+    }
+
+    /// FinderSync 扩展在 macOS 中默认关闭，只有用户在系统设置显式开启后 `pluginkit` 才会标为 `+`；空白/未选、`-`、`!` 均视为未启用。
+    static func parseFinderExtensionPluginkitEnabled(
+        output: String,
+        bundleIdentifier: String,
+        expectedAppPath: String? = nil
+    ) -> Bool {
+        let matchingLines = output
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .filter { $0.contains(bundleIdentifier) }
+        guard !matchingLines.isEmpty else { return false }
+
+        let targetLines: [String]
+        if let expectedAppPath, !expectedAppPath.isEmpty {
+            let pathMatched = matchingLines.filter { $0.contains(expectedAppPath) }
+            targetLines = pathMatched.isEmpty ? matchingLines : pathMatched
+        } else {
+            targetLines = matchingLines
+        }
+
+        return targetLines.contains { line in
+            line.drop(while: \.isWhitespace).first == "+"
+        }
+    }
+
     /// 只读查询 `TCC.db` 判断当前应用是否已获得「App 管理」权限；若数据库不可读返回 `nil`。
     func checkAppManagementPermission() -> Bool? {
         let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
@@ -410,6 +469,24 @@ final class PermissionManager {
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
+    func requestNotificationAccess() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional:
+            return true
+        case .notDetermined:
+            do {
+                return try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            } catch {
+                AppLogger.shared.error("[PermissionManager] 通知权限请求失败: \(error)")
+                return false
+            }
+        default:
+            return false
+        }
+    }
+
     @MainActor func promptAccessibilityPermission() {
         promptPermission(.accessibility)
     }
@@ -447,9 +524,15 @@ final class PermissionManager {
             NSWorkspace.shared.open(url)
             Task { @MainActor in
                 PermissionManager.shared.returnToSettingsWhenSystemSettingsCloses()
-                if kind.supportsAppDrag,
-                   !PermissionGuideWindowManager.shared.hasActiveFlow {
-                    AppDragHelperPanel.shared.show(settingName: kind.systemSettingName)
+                if PermissionGuideWindowManager.shared.activeKind != kind {
+                    PermissionGuideWindowManager.shared.hide()
+                }
+                if kind.supportsAppDrag {
+                    if !PermissionGuideWindowManager.shared.hasActiveFlow {
+                        AppDragHelperPanel.shared.show(settingName: kind.systemSettingName)
+                    }
+                } else {
+                    AppDragHelperPanel.shared.hide()
                 }
             }
         }
@@ -503,14 +586,13 @@ final class PermissionManager {
     }
 
     private func resetPrivacyAuthorization(service: String, bundleID: String) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        process.arguments = ["reset", service, bundleID]
-        try process.run()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            throw PrivacyAuthorizationResetError(service: service, status: process.terminationStatus)
+        let result = ProcessRunner.run(
+            executablePath: "/usr/bin/tccutil",
+            arguments: ["reset", service, bundleID],
+            timeout: 5
+        )
+        guard result.exitCode == 0 else {
+            throw PrivacyAuthorizationResetError(service: service, status: result.exitCode)
         }
     }
 

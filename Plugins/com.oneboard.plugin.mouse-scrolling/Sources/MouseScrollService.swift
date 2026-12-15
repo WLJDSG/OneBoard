@@ -179,7 +179,13 @@ public final class MouseScrollService: NSObject, ObservableObject {
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             cancelAnimation()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            let trusted = AXIsProcessTrusted()
+            if type == .tapDisabledByUserInput || !trusted {
+                removeTap()
+                status = trusted ? "已暂停" : "需要辅助功能权限"
+            } else if let tap {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
             return Unmanaged.passUnretained(event)
         }
         guard type == .scrollWheel else { return Unmanaged.passUnretained(event) }

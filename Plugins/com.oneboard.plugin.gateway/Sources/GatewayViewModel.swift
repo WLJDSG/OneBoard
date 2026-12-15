@@ -1,5 +1,11 @@
 import Foundation
 
+enum GatewayStatusKind: Equatable {
+    case info
+    case success
+    case error
+}
+
 @MainActor
 final class GatewayViewModel: ObservableObject {
     static let shared = GatewayViewModel()
@@ -14,13 +20,17 @@ final class GatewayViewModel: ObservableObject {
     @Published private(set) var profiles: [GatewayProfile] = []
     @Published private(set) var isRefreshing = false
     @Published private(set) var isSwitching = false
+    @Published private(set) var switchingProfileID: UUID?
     @Published private(set) var isHelperInstalled = false
+    @Published private(set) var isOperatingHelper = false
     @Published var statusMessage: String?
+    @Published private(set) var statusKind: GatewayStatusKind = .info
 
     private let service: any GatewayServicing
     private let profileStore: GatewayProfileStore
     private let authorizer: PluginSensitiveAuthorizing
     private var refreshTimer: Timer?
+    private var statusDismissTask: Task<Void, Never>?
 
     init(
         service: any GatewayServicing = GatewayService(),
@@ -112,65 +122,111 @@ final class GatewayViewModel: ObservableObject {
         refreshTimer = nil
     }
 
+    func setStatus(_ message: String, kind: GatewayStatusKind, autoDismissAfter: TimeInterval? = nil) {
+        statusDismissTask?.cancel()
+        statusDismissTask = nil
+        statusKind = kind
+        statusMessage = message
+        guard let autoDismissAfter, autoDismissAfter > 0 else { return }
+        statusDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(autoDismissAfter * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.statusMessage == message else { return }
+            self.statusMessage = nil
+            self.statusDismissTask = nil
+        }
+    }
+
+    func clearStatus() {
+        statusDismissTask?.cancel()
+        statusDismissTask = nil
+        statusMessage = nil
+    }
+
+    func clearTransientStatus() {
+        guard statusKind != .error else { return }
+        clearStatus()
+    }
+
     func switchGateway(to profile: GatewayProfile) {
         guard !isSwitching else { return }
         isSwitching = true
-        statusMessage = "正在切换到 \(profile.title)..."
+        switchingProfileID = profile.id
+        setStatus("正在切换到 \(profile.title)...", kind: .info)
 
         let ips = Array(Set(whitelistIPs + profile.dnsServers + [profile.gateway])).filter(GatewayProfile.isValidIPv4)
         Task { [service] in
             do {
                 let installed = await Task.detached { service.isHelperInstalled() }.value
                 if !installed {
-                    self.statusMessage = "请先授权安装网关 Helper…"
-                    try await Task.detached(priority: .userInitiated) {
-                        try service.installHelper(allowedIPs: ips)
-                    }.value
+                    self.setStatus("请先授权安装网关 Helper…", kind: .info)
+                    do {
+                        try await Task.detached(priority: .userInitiated) {
+                            try service.installHelper(allowedIPs: ips)
+                        }.value
+                        NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                    } catch {
+                        NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                        throw error
+                    }
                     self.isHelperInstalled = await Task.detached { service.isHelperInstalled() }.value
                     guard self.isHelperInstalled else {
                         throw GatewayError.commandFailed("Helper 尚未启用，请完成系统管理员授权后重试")
                     }
                     NotificationCenter.default.post(name: Notification.Name("OneBoardSystemCapabilityStatusDidChange"), object: nil)
                 }
-                self.statusMessage = "正在切换到 \(profile.title)..."
+                self.setStatus("正在切换到 \(profile.title)...", kind: .info)
                 let result = try await Task.detached(priority: .userInitiated) {
                     try service.switchGateway(to: profile, snapshot: service.currentSnapshot())
                     return (service.currentSnapshot(), service.isHelperInstalled())
                 }.value
                 self.snapshot = result.0
                 self.isHelperInstalled = result.1
-                self.statusMessage = "已切换到 \(profile.title)"
                 self.isSwitching = false
+                self.switchingProfileID = nil
+                self.setStatus("已切换到 \(profile.title)", kind: .success, autoDismissAfter: 2.2)
             } catch {
-                self.statusMessage = error.localizedDescription
                 self.isSwitching = false
+                self.switchingProfileID = nil
+                self.setStatus(error.localizedDescription, kind: .error)
                 self.refreshHelperStatus()
             }
         }
     }
 
     func installHelper() {
-        statusMessage = "正在安装 OneBoard 网关免密 Helper..."
+        guard !isOperatingHelper else { return }
+        isOperatingHelper = true
+        setStatus("正在安装 OneBoard 网关免密 Helper...", kind: .info)
         let ips = whitelistIPs
         Task.detached(priority: .userInitiated) { [service, ips] in
             do {
                 try service.installHelper(allowedIPs: ips)
                 await MainActor.run {
+                    self.isOperatingHelper = false
                     self.isHelperInstalled = service.isHelperInstalled()
-                    self.statusMessage = "网关免密 Helper 已启用"
+                    self.setStatus("网关免密 Helper 已启用", kind: .success, autoDismissAfter: 2.2)
                     NotificationCenter.default.post(name: Notification.Name("OneBoardSystemCapabilityStatusDidChange"), object: nil)
+                    NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
                 }
             } catch {
                 await MainActor.run {
-                    self.statusMessage = error.localizedDescription
+                    self.isOperatingHelper = false
+                    if Self.isUserCancellation(error) {
+                        self.clearStatus()
+                    } else {
+                        self.setStatus(error.localizedDescription, kind: .error)
+                    }
                     self.refreshHelperStatus()
+                    NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
                 }
             }
         }
     }
 
     func uninstallHelper() {
-        statusMessage = "正在卸载 OneBoard 网关免密 Helper..."
+        guard !isOperatingHelper else { return }
+        isOperatingHelper = true
+        setStatus("正在卸载 OneBoard 网关免密 Helper...", kind: .info)
         Task { [service, authorizer] in
             do {
                 try await authorizer.authorize(reason: "确认卸载 OneBoard 网关 Helper")
@@ -178,14 +234,32 @@ final class GatewayViewModel: ObservableObject {
                     try service.uninstallHelper()
                     return service.isHelperInstalled()
                 }.value
+                self.isOperatingHelper = false
                 self.isHelperInstalled = installed
-                self.statusMessage = "网关免密 Helper 已卸载"
+                self.setStatus("网关免密 Helper 已卸载", kind: .success, autoDismissAfter: 2.2)
                 NotificationCenter.default.post(name: Notification.Name("OneBoardSystemCapabilityStatusDidChange"), object: nil)
+                NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
             } catch {
-                self.statusMessage = error.localizedDescription
+                self.isOperatingHelper = false
+                if Self.isUserCancellation(error) {
+                    self.clearStatus()
+                } else {
+                    self.setStatus(error.localizedDescription, kind: .error)
+                }
                 self.refreshHelperStatus()
+                NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
             }
         }
+    }
+
+    private static func isUserCancellation(_ error: Error) -> Bool {
+        let message = error.localizedDescription
+        if message.contains("User canceled") || message.contains("(-128)") || message.contains("已取消") {
+            return true
+        }
+        let nsError = error as NSError
+        return nsError.domain == "com.apple.LocalAuthentication"
+            && [-2, -4, -9].contains(nsError.code)
     }
 
     private var whitelistIPs: [String] {

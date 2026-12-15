@@ -319,8 +319,18 @@ final class KeystrokeOverlayMonitor: ObservableObject {
                 }
                 let monitor = Unmanaged<KeystrokeOverlayMonitor>.fromOpaque(userInfo).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    Task { @MainActor in
-                        monitor.reEnableTapIfNeeded()
+                    let trusted = AXIsProcessTrusted()
+                    if type == .tapDisabledByUserInput || !trusted {
+                        if let tap = monitor.eventTap {
+                            CGEvent.tapEnable(tap: tap, enable: false)
+                        }
+                        Task { @MainActor in
+                            monitor.stop()
+                        }
+                    } else {
+                        Task { @MainActor in
+                            monitor.reEnableTapIfNeeded()
+                        }
                     }
                     return Unmanaged.passUnretained(event)
                 }
@@ -374,7 +384,10 @@ final class KeystrokeOverlayMonitor: ObservableObject {
     }
 
     private func reEnableTapIfNeeded() {
-        guard isRunning, let tap = eventTap else { return }
+        guard isRunning, AXIsProcessTrusted(), let tap = eventTap else {
+            stop()
+            return
+        }
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 

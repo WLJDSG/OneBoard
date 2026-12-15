@@ -61,8 +61,23 @@ final class StepGuideRecorder: ObservableObject {
             options: .listenOnly,
             eventsOfInterest: mask,
             callback: { _, type, event, userInfo in
-                guard type == .leftMouseDown, let userInfo else { return Unmanaged.passUnretained(event) }
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
                 let recorder = Unmanaged<StepGuideRecorder>.fromOpaque(userInfo).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    let trusted = AXIsProcessTrusted()
+                    if type == .tapDisabledByUserInput || !trusted {
+                        if let tap = recorder.eventTap {
+                            CGEvent.tapEnable(tap: tap, enable: false)
+                        }
+                        Task { @MainActor in
+                            recorder.stopRecording()
+                        }
+                    } else if let tap = recorder.eventTap {
+                        CGEvent.tapEnable(tap: tap, enable: true)
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                guard type == .leftMouseDown else { return Unmanaged.passUnretained(event) }
                 let location = event.location
                 Task { @MainActor in
                     recorder.handleLeftClick(at: location)
@@ -97,6 +112,7 @@ final class StepGuideRecorder: ObservableObject {
         captureGeneration = UUID()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
         }
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)

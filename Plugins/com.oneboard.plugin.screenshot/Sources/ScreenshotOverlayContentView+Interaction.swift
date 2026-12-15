@@ -1,5 +1,21 @@
+import AppKit
 import SwiftUI
 import Combine
+
+private extension ScreenshotResizeHandle {
+    var cursor: NSCursor {
+        switch self {
+        case .left, .right:
+            return .resizeLeftRight
+        case .top, .bottom:
+            return .resizeUpDown
+        case .topLeft, .bottomRight:
+            return .frameResize(position: .topLeft, directions: .all)
+        case .topRight, .bottomLeft:
+            return .frameResize(position: .topRight, directions: .all)
+        }
+    }
+}
 
 
 extension ScreenshotOverlayContentView {
@@ -19,6 +35,36 @@ extension ScreenshotOverlayContentView {
         if let onPointerRefresh { onPointerRefresh(); return }
         guard let window else { return }
         updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+    }
+
+    func updateSelectionCursor(at point: CGPoint?) {
+        guard !hasFinished, !isAnnotationLocked else {
+            NSCursor.arrow.set()
+            return
+        }
+        guard let point else {
+            NSCursor.arrow.set()
+            return
+        }
+        if let toolbar = selectionToolbarView, !toolbar.isHidden, toolbar.frame.contains(point) {
+            NSCursor.arrow.set()
+            return
+        }
+        if let rect = selectionRect {
+            if let handle = selectionModel.handle(at: point, in: rect, hitRadius: ScreenshotSelectionModel.handleHitRadius) {
+                handle.cursor.set()
+            } else if rect.contains(point) {
+                if shouldBeginAnnotation(at: point) {
+                    NSCursor.crosshair.set()
+                } else {
+                    (isPointerPressed ? NSCursor.closedHand : NSCursor.openHand).set()
+                }
+            } else {
+                NSCursor.crosshair.set()
+            }
+        } else {
+            NSCursor.crosshair.set()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -53,6 +99,7 @@ extension ScreenshotOverlayContentView {
         if selectionRect == nil { snappedRect = nil; requestOutline(for: nil) }
         selectionModel.begin(at: point, bounds: bounds)
         needsDisplay = true
+        updateSelectionCursor(at: point)
         onPointerRefresh?()
     }
 
@@ -71,11 +118,12 @@ extension ScreenshotOverlayContentView {
             selectionModel.begin(at: anchor, bounds: bounds)
         }
         selectionModel.update(to: point, bounds: bounds)
+        updateSelectionCursor(at: point)
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { isPointerPressed = false; onPointerRefresh?() }
+        defer { isPointerPressed = false; updateSelectionCursor(at: convert(event.locationInWindow, from: nil)); onPointerRefresh?() }
         if isToolbarMouseInteraction {
             isToolbarMouseInteraction = false
             return
@@ -170,6 +218,7 @@ extension ScreenshotOverlayContentView {
     }
 
     func beginInlineAnnotation(firstEvent: NSEvent? = nil) {
+        NSCursor.arrow.set()
         if deferUntilOutlineReady({ [weak self] in self?.beginInlineAnnotation(firstEvent: firstEvent) }) { return }
         guard !hasFinished, !isAnnotationLocked,
               let rect = selectionModel.lock(),

@@ -1627,7 +1627,13 @@ struct BuiltinPluginsSettingsView: View {
                     names.append(L10n.tr("网关安全 Helper"))
                 }
             case .finderExtension:
-                if !PermissionManager.shared.hasFinderExtensionEnabled {
+                var finderEnabled = cap.finderExtensionEnabled
+                if !finderEnabled {
+                    finderEnabled = await Task.detached(priority: .utility) {
+                        PermissionManager.shared.checkFinderExtensionEnabled()
+                    }.value
+                }
+                if !finderEnabled {
                     names.append(OneBoardSystemManagedCapability.finderExtension.title)
                 }
             case .folderPreview:
@@ -2923,6 +2929,11 @@ private struct PluginPostInstallPermissionSheet: View {
                             Text(L10n.tr("已开启"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(SettingsPalette.teal)
+                        } else if req.kind == .gatewayHelper, let operation = capabilities.gatewayHelperOperation {
+                            Button(L10n.tr(operation == .installing ? "安装中" : "卸载中")) {}
+                                .buttonStyle(SettingsActionStyle())
+                                .controlSize(.small)
+                                .disabled(true)
                         } else {
                             Button(L10n.tr("前往授权")) {
                                 triggerAuth(for: req.kind)
@@ -2977,7 +2988,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .calendar: return capabilities.calendarGranted
         case .reminders: return capabilities.remindersGranted
         case .fullDiskAccess: return capabilities.fullDiskAccessGranted
-        case .automation: return !PermissionManager.shared.checkBrowserAutomationStatus().grantedNames.isEmpty
+        case .automation: return !capabilities.browserAutomationGrantedNames.isEmpty
         case .gatewayHelper: return capabilities.gatewayHelperInstalled
         case .finderExtension: return capabilities.finderExtensionEnabled
         case .folderPreview: return capabilities.folderPreviewEnabled

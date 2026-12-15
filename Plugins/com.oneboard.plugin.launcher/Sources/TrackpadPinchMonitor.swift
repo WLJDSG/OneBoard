@@ -257,7 +257,16 @@ final class TrackpadPinchMonitor: ObservableObject {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let userInfo {
                 let monitor = Unmanaged<TrackpadPinchMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-                if let tap = monitor.gestureSuppressTap {
+                let trusted = AXIsProcessTrusted()
+                if type == .tapDisabledByUserInput || !trusted {
+                    if let tap = monitor.gestureSuppressTap {
+                        CGEvent.tapEnable(tap: tap, enable: false)
+                    }
+                    Task { @MainActor in
+                        monitor.removeGestureSuppressionTap()
+                        monitor.isSuppressingNativeGesture = false
+                    }
+                } else if let tap = monitor.gestureSuppressTap {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }

@@ -28,6 +28,10 @@ private enum PermissionGuideWindowAnchor {
         !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty
     }
 
+    static func isSystemSettingsFrontmost() -> Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+    }
+
     static func fallbackScreenOrigin(for panelSize: CGSize) -> NSPoint {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -89,6 +93,119 @@ private enum PermissionGuideWindowAnchor {
     }
 }
 
+// MARK: - 系统设置窗口跟随器
+
+/// 统一管理权限浮窗与「系统设置」窗口的绑定关系：
+/// - 仅在「系统设置」处于前台（或正在拖拽图标 / 刚唤起系统设置的 1.5s 过渡期）时显示并贴靠其右下角；
+/// - 切走其他应用时立即隐藏并暂停定时器，零后台耗电、不遮挡无关应用；
+/// - 系统设置在前台时按 30Hz 跟随窗口移动与缩放，关闭系统设置时自动销毁。
+@MainActor
+private final class SystemSettingsAnchoredPanelTracker {
+    private weak var panel: NSPanel?
+    private let panelSize: CGSize
+    private let onSystemSettingsClosed: () -> Void
+    private let startedAt = Date()
+    private var frameTimer: Timer?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var isDragging = false
+
+    init(panel: NSPanel, panelSize: CGSize, onSystemSettingsClosed: @escaping () -> Void) {
+        self.panel = panel
+        self.panelSize = panelSize
+        self.onSystemSettingsClosed = onSystemSettingsClosed
+        installObservers()
+        syncVisibilityAndAnchor()
+    }
+
+    func setDragging(_ dragging: Bool) {
+        isDragging = dragging
+        syncVisibilityAndAnchor()
+    }
+
+    func invalidate() {
+        stopTimer()
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers.forEach { center.removeObserver($0) }
+        workspaceObservers.removeAll()
+        panel = nil
+    }
+
+    private func installObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification,
+            NSWorkspace.didUnhideApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ]
+        for name in names {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncVisibilityAndAnchor()
+                }
+            }
+            workspaceObservers.append(observer)
+        }
+    }
+
+    private func shouldTrackNow() -> Bool {
+        if isDragging { return true }
+        if PermissionGuideWindowAnchor.isSystemSettingsFrontmost() { return true }
+        return Date().timeIntervalSince(startedAt) < 1.5
+    }
+
+    private func startTimerIfNeeded() {
+        guard frameTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.033, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncVisibilityAndAnchor()
+            }
+        }
+        timer.tolerance = 0.008
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
+    }
+
+    private func stopTimer() {
+        frameTimer?.invalidate()
+        frameTimer = nil
+    }
+
+    private func syncVisibilityAndAnchor() {
+        guard let panel else {
+            invalidate()
+            return
+        }
+        if !PermissionGuideWindowAnchor.isSystemSettingsRunning(),
+           Date().timeIntervalSince(startedAt) >= 2.0 {
+            onSystemSettingsClosed()
+            return
+        }
+        guard shouldTrackNow() else {
+            stopTimer()
+            if panel.isVisible {
+                panel.orderOut(nil)
+            }
+            return
+        }
+        startTimerIfNeeded()
+        if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: panelSize) {
+            if panel.frame.origin != anchored.origin {
+                panel.setFrameOrigin(anchored.origin)
+            }
+            if !panel.isVisible {
+                if anchored.windowNumber > 0 {
+                    panel.order(.above, relativeTo: anchored.windowNumber)
+                } else {
+                    panel.orderFrontRegardless()
+                }
+            }
+        } else if panel.isVisible && !isDragging {
+            panel.orderOut(nil)
+        }
+    }
+}
+
 // MARK: - 权限引导窗口管理
 
 @MainActor
@@ -97,13 +214,14 @@ final class PermissionGuideWindowManager {
 
     private var panel: NSPanel?
     private var timer: Timer?
-    private var anchorTimer: Timer?
+    private var anchorTracker: SystemSettingsAnchoredPanelTracker?
     private var currentKind: OneBoardPermissionKind?
     private var isRevoke: Bool = false
     private var generation = UUID()
     private var flowStartTime: Date = Date()  // 最短保护期，防权限 API 缓存误判
 
     var hasActiveFlow: Bool { currentKind != nil }
+    var activeKind: OneBoardPermissionKind? { currentKind }
     var shouldRelaunchIfTerminated: Bool {
         currentKind != nil
     }
@@ -111,7 +229,8 @@ final class PermissionGuideWindowManager {
     private init() {}
 
     func show(for kind: OneBoardPermissionKind, revokeMode: Bool = false) {
-        // 先清理上一个流程
+        // 先清理上一个流程与拖拽辅助卡，保证浮窗始终跟着当前权限走
+        AppDragHelperPanel.shared.hide()
         hide()
 
         currentKind = kind
@@ -135,9 +254,15 @@ final class PermissionGuideWindowManager {
     private func showGuidePanel(kind: OneBoardPermissionKind) {
         let size = kind.supportsAppDrag ? PermissionDragGuideCardView.size : PermissionGuideView.size
         let rootView: AnyView = kind.supportsAppDrag
-            ? AnyView(PermissionDragGuideCardView(settingName: kind.systemSettingName) { [weak self] in
-                self?.hide()
-            })
+            ? AnyView(PermissionDragGuideCardView(
+                settingName: kind.systemSettingName,
+                onDragStateChanged: { [weak self] dragging in
+                    self?.anchorTracker?.setDragging(dragging)
+                },
+                onClose: { [weak self] in
+                    self?.hide()
+                }
+            ))
             : AnyView(PermissionGuideView(kind: kind) { [weak self] in
                 self?.hide()
             })
@@ -158,55 +283,22 @@ final class PermissionGuideWindowManager {
 
         self.panel?.close()
         self.panel = panel
-
-        let showStart = Date()
-        if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
-            panel.setFrameOrigin(anchored.origin)
-            if anchored.windowNumber > 0 {
-                panel.order(.above, relativeTo: anchored.windowNumber)
-            } else {
-                panel.orderFrontRegardless()
+        self.anchorTracker?.invalidate()
+        self.anchorTracker = SystemSettingsAnchoredPanelTracker(
+            panel: panel,
+            panelSize: size,
+            onSystemSettingsClosed: { [weak self] in
+                self?.hide()
             }
-        }
-
-        // 持续追踪「系统设置」窗口位置：仅在系统设置窗口实际可见时贴靠其右下角，最小化或隐藏时立即一同隐藏。
-        anchorTimer?.invalidate()
-        let expectedGeneration = generation
-        let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
-            Task { @MainActor in
-                guard let self, let panel, self.generation == expectedGeneration, self.panel === panel else { return }
-                if !PermissionGuideWindowAnchor.isSystemSettingsRunning(),
-                   Date().timeIntervalSince(showStart) >= 2.0 {
-                    self.hide()
-                    return
-                }
-                if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
-                    if panel.frame.origin != anchored.origin {
-                        panel.setFrameOrigin(anchored.origin)
-                    }
-                    if !panel.isVisible {
-                        if anchored.windowNumber > 0 {
-                            panel.order(.above, relativeTo: anchored.windowNumber)
-                        } else {
-                            panel.orderFrontRegardless()
-                        }
-                    }
-                } else if panel.isVisible {
-                    panel.orderOut(nil)
-                }
-            }
-        }
-        tracker.tolerance = 0.05
-        RunLoop.main.add(tracker, forMode: .common)
-        anchorTimer = tracker
+        )
     }
 
     func hide() {
         generation = UUID()
         timer?.invalidate()
         timer = nil
-        anchorTimer?.invalidate()
-        anchorTimer = nil
+        anchorTracker?.invalidate()
+        anchorTracker = nil
         panel?.close()
         panel = nil
         currentKind = nil
@@ -273,22 +365,27 @@ final class PermissionGuideWindowManager {
 
 // MARK: - 拖拽授权小窗
 
-/// 打开系统权限列表时显示的可拖拽 OneBoard 引导卡，贴靠系统设置右下角，支持将整个应用条直接拖入列表。
+/// 打开系统权限列表时显示的可拖拽 OneBoard 引导卡，贴靠系统设置右下角，拖拽时仅拖出小巧的应用图标。
 @MainActor
 final class AppDragHelperPanel {
     static let shared = AppDragHelperPanel()
     private var panel: NSPanel?
-    private var anchorTimer: Timer?
-    private var generation = UUID()
+    private var anchorTracker: SystemSettingsAnchoredPanelTracker?
     private init() {}
 
     func show(settingName: String) {
+        PermissionGuideWindowManager.shared.hide()
         hide()
-        let currentGeneration = generation
         let size = PermissionDragGuideCardView.size
-        let view = NSHostingView(rootView: PermissionDragGuideCardView(settingName: settingName) { [weak self] in
-            self?.hide()
-        })
+        let view = NSHostingView(rootView: PermissionDragGuideCardView(
+            settingName: settingName,
+            onDragStateChanged: { [weak self] dragging in
+                self?.anchorTracker?.setDragging(dragging)
+            },
+            onClose: { [weak self] in
+                self?.hide()
+            }
+        ))
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.nonactivatingPanel, .borderless],
@@ -303,61 +400,135 @@ final class AppDragHelperPanel {
         panel.hasShadow = true
         panel.contentView = view
         self.panel = panel
-
-        let showStart = Date()
-        if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
-            panel.setFrameOrigin(anchored.origin)
-            if anchored.windowNumber > 0 {
-                panel.order(.above, relativeTo: anchored.windowNumber)
-            } else {
-                panel.orderFrontRegardless()
+        self.anchorTracker = SystemSettingsAnchoredPanelTracker(
+            panel: panel,
+            panelSize: size,
+            onSystemSettingsClosed: { [weak self] in
+                self?.hide()
             }
-        }
-
-        // 持续追踪「系统设置」窗口右下角；最小化、隐藏或切走时同步隐藏，关闭系统设置时自动关闭。
-        let tracker = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak panel] _ in
-            Task { @MainActor in
-                guard let self, let panel, self.generation == currentGeneration, self.panel === panel else { return }
-                if !PermissionGuideWindowAnchor.isSystemSettingsRunning(),
-                   Date().timeIntervalSince(showStart) >= 2.0 {
-                    self.hide()
-                    return
-                }
-                if let anchored = PermissionGuideWindowAnchor.settingsWindowAnchor(for: size) {
-                    if panel.frame.origin != anchored.origin {
-                        panel.setFrameOrigin(anchored.origin)
-                    }
-                    if !panel.isVisible {
-                        if anchored.windowNumber > 0 {
-                            panel.order(.above, relativeTo: anchored.windowNumber)
-                        } else {
-                            panel.orderFrontRegardless()
-                        }
-                    }
-                } else if panel.isVisible {
-                    panel.orderOut(nil)
-                }
-            }
-        }
-        tracker.tolerance = 0.05
-        RunLoop.main.add(tracker, forMode: .common)
-        anchorTimer = tracker
+        )
     }
 
     func hide() {
-        generation = UUID()
-        anchorTimer?.invalidate()
-        anchorTimer = nil
+        anchorTracker?.invalidate()
+        anchorTracker = nil
         panel?.close()
         panel = nil
     }
 }
 
-/// 系统设置右下角拖放授权浮窗卡片：蓝色向上箭头 + 清晰提示语 + 整行可拖拽 OneBoard 应用卡片。
+/// 原生 AppKit 拖拽源：点击整行任意位置即可开拖，但拖拽预览仅为居中的 36×36 应用小图标（不拖出一整条大卡片）。
+private struct AppIconDragOverlay: NSViewRepresentable {
+    let appURL: URL
+    let onHoverChanged: (Bool) -> Void
+    let onDragStateChanged: (Bool) -> Void
+
+    func makeNSView(context: Context) -> AppIconDragSourceView {
+        let view = AppIconDragSourceView()
+        view.appURL = appURL
+        view.onHoverChanged = onHoverChanged
+        view.onDragStateChanged = onDragStateChanged
+        return view
+    }
+
+    func updateNSView(_ nsView: AppIconDragSourceView, context: Context) {
+        nsView.appURL = appURL
+        nsView.onHoverChanged = onHoverChanged
+        nsView.onDragStateChanged = onDragStateChanged
+    }
+}
+
+private final class AppIconDragSourceView: NSView, NSDraggingSource {
+    var appURL: URL = Bundle.main.bundleURL
+    var onHoverChanged: ((Bool) -> Void)?
+    var onDragStateChanged: ((Bool) -> Void)?
+
+    private var mouseDownPoint: NSPoint?
+    private var didStartDrag = false
+    private var trackingArea: NSTrackingArea?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChanged?(true)
+        NSCursor.openHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverChanged?(false)
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        didStartDrag = false
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDownPoint = nil
+        didStartDrag = false
+        let point = convert(event.locationInWindow, from: nil)
+        if bounds.contains(point) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !didStartDrag, let start = mouseDownPoint else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        guard hypot(current.x - start.x, current.y - start.y) >= 3 else { return }
+        didStartDrag = true
+
+        let iconSize: CGFloat = 36
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        icon.size = NSSize(width: iconSize, height: iconSize)
+
+        let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
+        item.setDraggingFrame(
+            NSRect(x: current.x - iconSize / 2, y: current.y - iconSize / 2, width: iconSize, height: iconSize),
+            contents: icon
+        )
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        onDragStateChanged?(true)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        didStartDrag = false
+        mouseDownPoint = nil
+        onDragStateChanged?(false)
+        NSCursor.arrow.set()
+    }
+}
+
+/// 系统设置右下角拖放授权浮窗卡片：蓝色向上箭头 + 清晰提示语 + 可拖拽 OneBoard 应用条（拖出小图标）。
 struct PermissionDragGuideCardView: View {
     static let size = CGSize(width: 316, height: 136)
 
     let settingName: String
+    var onDragStateChanged: (Bool) -> Void = { _ in }
     let onClose: () -> Void
 
     @State private var isDragRowHovered = false
@@ -421,18 +592,14 @@ struct PermissionDragGuideCardView: View {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(Color.primary.opacity(isDragRowHovered ? 0.18 : 0.10), lineWidth: 1)
             )
+            .overlay(
+                AppIconDragOverlay(
+                    appURL: Bundle.main.bundleURL,
+                    onHoverChanged: { isDragRowHovered = $0 },
+                    onDragStateChanged: onDragStateChanged
+                )
+            )
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .onHover { hovering in
-                isDragRowHovered = hovering
-                if hovering {
-                    NSCursor.openHand.set()
-                } else {
-                    NSCursor.arrow.set()
-                }
-            }
-            .onDrag {
-                NSItemProvider(object: Bundle.main.bundleURL as NSURL)
-            }
             .help(L10n.tr("拖动图标到系统设置列表"))
         }
         .padding(.horizontal, 16)

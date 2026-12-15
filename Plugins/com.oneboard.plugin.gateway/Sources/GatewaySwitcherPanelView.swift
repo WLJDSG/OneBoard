@@ -18,6 +18,7 @@ enum GatewaySwitcherPanelLayout {
 /// 网关切换面板
 struct GatewaySwitcherPanelView: View {
     @StateObject private var viewModel = GatewayViewModel.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,14 +36,6 @@ struct GatewaySwitcherPanelView: View {
 
             ScrollView {
                 VStack(spacing: 10) {
-                    if let message = viewModel.statusMessage {
-                        Text(message)
-                            .font(.system(size: 11.5))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(PluginPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                            .textSelection(.enabled)
-                    }
                     if viewModel.profiles.isEmpty {
                         PluginEmptyState(title: PluginHostBridge.localize("尚未添加网关配置"), subtitle: PluginHostBridge.localize("在管理配置中添加网关和 DNS，再从这里切换。"), icon: "network")
                     }
@@ -51,6 +44,7 @@ struct GatewaySwitcherPanelView: View {
                             profile: profile,
                             isActive: viewModel.activeProfile?.id == profile.id,
                             isSwitching: viewModel.isSwitching,
+                            isSwitchingThis: viewModel.switchingProfileID == profile.id,
                             summary: summary(for: profile)
                         ) {
                             guard viewModel.activeProfile?.id != profile.id else { return }
@@ -71,7 +65,8 @@ struct GatewaySwitcherPanelView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                    .help(viewModel.snapshot.dnsServers.joined(separator: ", "))
                 Spacer(minLength: 8)
                 Button {
                     GatewaySwitcherPanelController.shared.close()
@@ -90,18 +85,101 @@ struct GatewaySwitcherPanelView: View {
         }
         .frame(width: GatewaySwitcherPanelLayout.width, height: GatewaySwitcherPanelLayout.height(for: viewModel.profiles.count))
         .background(PluginPalette.elevated)
+        .overlay(alignment: .bottom) {
+            if let message = viewModel.statusMessage {
+                floatingToastView(message: message, kind: viewModel.statusKind)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 44)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: viewModel.statusMessage)
         .onAppear {
             viewModel.refresh()
             viewModel.startPolling()
         }
         .onDisappear {
             viewModel.stopPolling()
+            viewModel.clearTransientStatus()
+        }
+    }
+
+    @ViewBuilder
+    private func floatingToastView(message: String, kind: GatewayStatusKind) -> some View {
+        switch kind {
+        case .error:
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 1)
+                Text(message)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(PluginPalette.text)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                Spacer(minLength: 4)
+                Button {
+                    viewModel.clearStatus()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+
+        case .success, .info:
+            HStack(spacing: 7) {
+                if kind == .success {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(PluginPalette.teal)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PluginPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(PluginPalette.border, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+            .contentShape(Capsule())
+            .onTapGesture {
+                if kind == .success {
+                    viewModel.clearStatus()
+                }
+            }
         }
     }
 
     private var dnsSummary: String {
-        guard !viewModel.snapshot.dnsServers.isEmpty else { return PluginHostBridge.localize("DNS 跟随系统设置") }
-        return "DNS \(viewModel.snapshot.dnsServers.joined(separator: ", "))"
+        let servers = viewModel.snapshot.dnsServers
+        guard let first = servers.first else {
+            return PluginHostBridge.localize("DNS 跟随系统设置")
+        }
+        if servers.count == 1 {
+            return "DNS \(first)"
+        }
+        return "DNS \(first) +\(servers.count - 1)"
     }
 
     private func summary(for profile: GatewayProfile) -> String {
@@ -117,6 +195,7 @@ private struct GatewaySwitcherRowCard: View {
     let profile: GatewayProfile
     let isActive: Bool
     let isSwitching: Bool
+    let isSwitchingThis: Bool
     let summary: String
     let action: () -> Void
 
@@ -148,7 +227,7 @@ private struct GatewaySwitcherRowCard: View {
 
                 Spacer(minLength: 6)
 
-                if isSwitching && !isActive {
+                if isSwitchingThis {
                     ProgressView().controlSize(.small)
                 } else if isActive {
                     Label(PluginHostBridge.localize("当前"), systemImage: "checkmark.circle.fill")

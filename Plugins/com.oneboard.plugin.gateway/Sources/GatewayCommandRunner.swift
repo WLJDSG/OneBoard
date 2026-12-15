@@ -12,10 +12,11 @@ protocol GatewayCommandRunning {
 
 struct ProcessGatewayCommandRunner: GatewayCommandRunning {
     func run(_ launchPath: String, arguments: [String]) throws -> GatewayCommandResult {
+        let timeout: TimeInterval = launchPath == "/usr/bin/osascript" ? 90 : 15
         let result = PluginProcessRunner.run(
             executablePath: launchPath,
             arguments: arguments,
-            timeout: 15
+            timeout: timeout
         )
         return GatewayCommandResult(
             standardOutput: String(data: result.stdoutData, encoding: .utf8) ?? "",

@@ -2,6 +2,12 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.13] - 2026-12-15
+
+### 优化与修复
+- `网关`（`com.oneboard.plugin.gateway` v1.0.3）：将菜单栏浮窗与设置页中的网关切换状态提示改为非占位悬浮 Toast，成功提示 2.2 秒自动消失（支持点击立即关闭），仅在正在切换的配置行显示进度指示器；修复激活态卡片误显转圈及底栏多 DNS 截断显示问题（改为「主 DNS +N」并支持悬停查看完整列表）；将 Helper 安装/卸载改为异步后台执行并在授权结束后拉回设置窗，同时支持操作防重入、取消静默复位与统一 Team ID 签名
+- `快捷搜索与启动台`（`com.oneboard.plugin.launcher` v1.0.3）、`平滑滚轮`（`com.oneboard.plugin.mouse-scrolling` v1.0.3）、`截图、OCR、翻译与录屏`（`com.oneboard.plugin.screenshot` v1.0.5）：修复关闭辅助功能权限时 `CGEventTap` 回调在无权限下重复自启导致全机键鼠卡死的问题；优化截图选区支持整条边缘命中缩放并随边缘/四角/选区内部动态切换对应光标
+
 ## [1.0.12] - 2026-12-15
 
 ### 修复

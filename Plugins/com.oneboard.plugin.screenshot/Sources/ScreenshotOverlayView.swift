@@ -308,6 +308,7 @@ final class ScreenshotOverlayContentView: NSView {
         longCaptureButton = nil
         annotationCanvasView?.removeFromSuperview()
         eventManager.cleanup()
+        NSCursor.arrow.set()
         super.removeFromSuperview()
     }
 
@@ -356,15 +357,19 @@ final class ScreenshotOverlayContentView: NSView {
                 hoveredWindowRect = nil
                 requestOutline(for: nil)
             }
+            updateSelectionCursor(at: nil)
             needsDisplay = true
             return
         }
         if !magnifierDismissed { magnifierPoint = point }
         if allowsHover { updateWindowHover(at: point) }
-        else if selectionModel.rect == nil && windowClickAnchor == nil {
-            hoveredWindowRect = nil
-            hoverPoint = nil
-            requestOutline(for: nil)
+        else {
+            if selectionModel.rect == nil && windowClickAnchor == nil {
+                hoveredWindowRect = nil
+                hoverPoint = nil
+                requestOutline(for: nil)
+            }
+            updateSelectionCursor(at: point)
         }
         needsDisplay = true
     }
@@ -372,6 +377,7 @@ final class ScreenshotOverlayContentView: NSView {
     func updateWindowHover(at point: CGPoint) {
         guard ScreenshotWindowCandidate.containsInclusive(bounds, point: point) else { updatePointer(at: nil); return }
         if !magnifierDismissed { magnifierPoint = point; needsDisplay = true }
+        updateSelectionCursor(at: point)
         guard !hasFinished, !isAnnotationLocked, selectionModel.rect == nil, windowClickAnchor == nil else { return }
         hoverPoint = point
         let target = windowTarget(at: point)

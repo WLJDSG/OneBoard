@@ -5,14 +5,11 @@ struct GatewaySettingsView: View {
     @State private var editingProfile: GatewayProfile?
     @State private var deletingProfile: GatewayProfile?
     @State private var isAddingProfile = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let statusMessage = viewModel.statusMessage {
-                    statusBanner(statusMessage)
-                }
-
                 currentNetworkCard
                 profilesCard
             }
@@ -21,6 +18,18 @@ struct GatewaySettingsView: View {
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+        .overlay(alignment: .bottom) {
+            if let statusMessage = viewModel.statusMessage {
+                floatingToastView(message: statusMessage, kind: viewModel.statusKind)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: viewModel.statusMessage)
+        .onDisappear {
+            viewModel.clearTransientStatus()
+        }
         .sheet(isPresented: $isAddingProfile) {
             GatewayProfileEditorView(
                 viewModel: GatewayProfileEditorViewModel(),
@@ -143,6 +152,7 @@ struct GatewaySettingsView: View {
                                 profile: profile,
                                 isActive: viewModel.activeProfile?.id == profile.id,
                                 isSwitching: viewModel.isSwitching,
+                                isSwitchingThis: viewModel.switchingProfileID == profile.id,
                                 summary: summary(for: profile),
                                 onSwitch: { viewModel.switchGateway(to: profile) },
                                 onEdit: { editingProfile = profile },
@@ -156,33 +166,71 @@ struct GatewaySettingsView: View {
         }
     }
 
-    private func statusBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(PluginPalette.accent)
-            Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-            Spacer(minLength: 8)
-            Button {
-                viewModel.statusMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+    @ViewBuilder
+    private func floatingToastView(message: String, kind: GatewayStatusKind) -> some View {
+        switch kind {
+        case .error:
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 1)
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PluginPalette.text)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                Spacer(minLength: 6)
+                Button {
+                    viewModel.clearStatus()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+
+        case .success, .info:
+            HStack(spacing: 8) {
+                if kind == .success {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PluginPalette.teal)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(message)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(PluginPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(PluginPalette.border, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+            .contentShape(Capsule())
+            .onTapGesture {
+                if kind == .success {
+                    viewModel.clearStatus()
+                }
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(PluginPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(PluginPalette.accent.opacity(0.18), lineWidth: 1)
-        )
     }
 
     private func summary(for profile: GatewayProfile) -> String {
@@ -199,6 +247,7 @@ private struct GatewayProfileRowCard: View {
     let profile: GatewayProfile
     let isActive: Bool
     let isSwitching: Bool
+    let isSwitchingThis: Bool
     let summary: String
     let onSwitch: () -> Void
     let onEdit: () -> Void
@@ -246,7 +295,17 @@ private struct GatewayProfileRowCard: View {
 
             Spacer(minLength: 8)
 
-            if !isActive {
+            if isSwitchingThis {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(PluginHostBridge.localize("切换中…"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: PluginMetrics.controlHeight)
+            } else if !isActive {
                 Button(PluginHostBridge.localize("切换"), action: onSwitch)
                     .buttonStyle(PluginActionStyle())
                     .disabled(isSwitching)

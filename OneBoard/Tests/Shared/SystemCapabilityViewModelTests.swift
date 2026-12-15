@@ -63,7 +63,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         XCTAssertEqual(permissions.resetServices, [])
     }
 
-    func testConfirmDisableAccessibilityResetsOnlyAccessibility() {
+    func testConfirmDisableAccessibilityResetsOnlyAccessibility() async {
         let permissions = StubPermissionProvider(accessibility: true, screenRecording: true)
         let viewModel = SystemCapabilityViewModel(
             permissions: permissions,
@@ -73,13 +73,14 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         )
 
         viewModel.setAccessibilityEnabled(false)
+        await waitUntil { viewModel.statusMessage == "辅助功能授权已关闭" }
 
         XCTAssertFalse(viewModel.accessibilityGranted)
         XCTAssertTrue(viewModel.screenRecordingGranted)
         XCTAssertEqual(permissions.resetServices, [.accessibility])
     }
 
-    func testConfirmDisableScreenRecordingResetsOnlyScreenRecording() {
+    func testConfirmDisableScreenRecordingResetsOnlyScreenRecording() async {
         let permissions = StubPermissionProvider(accessibility: true, screenRecording: true)
         let viewModel = SystemCapabilityViewModel(
             permissions: permissions,
@@ -89,6 +90,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         )
 
         viewModel.setScreenRecordingEnabled(false)
+        await waitUntil { viewModel.statusMessage == "屏幕录制授权已关闭" }
 
         XCTAssertTrue(viewModel.accessibilityGranted)
         XCTAssertFalse(viewModel.screenRecordingGranted)
@@ -149,7 +151,7 @@ final class SystemCapabilityViewModelTests: XCTestCase {
 
     func testFailedInstallKeepsGatewayHelperUninstalled() async {
         struct InstallError: LocalizedError {
-            var errorDescription: String? { "用户取消" }
+            var errorDescription: String? { "权限写入失败" }
         }
         let helper = StubGatewayHelperProvider(installed: false)
         helper.installError = InstallError()
@@ -166,7 +168,30 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         await waitUntil { viewModel.errorMessage != nil }
 
         XCTAssertFalse(helper.installed)
-        XCTAssertEqual(viewModel.errorMessage, "用户取消")
+        XCTAssertEqual(viewModel.errorMessage, "权限写入失败")
+        XCTAssertNil(viewModel.gatewayHelperOperation)
+    }
+
+    func testCancelledInstallResetsSilentlyWithoutErrorMessage() async {
+        struct CancelError: LocalizedError {
+            var errorDescription: String? { "User canceled. (-128)" }
+        }
+        let helper = StubGatewayHelperProvider(installed: false)
+        helper.installError = CancelError()
+        let viewModel = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper,
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            authorizer: StubSensitiveOperationAuthorizer(),
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.setGatewayHelperEnabled(true)
+        await waitUntil { viewModel.gatewayHelperOperation == nil }
+
+        XCTAssertFalse(helper.installed)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.statusMessage)
     }
 
     func testDisablingGatewayHelperRequiresAuthentication() async {
@@ -185,11 +210,12 @@ final class SystemCapabilityViewModelTests: XCTestCase {
 
         XCTAssertEqual(authorizer.reasons, ["确认卸载 OneBoard 网关 Helper"])
         XCTAssertFalse(helper.installed)
+        XCTAssertNil(viewModel.gatewayHelperOperation)
     }
 
     func testFailedAuthenticationKeepsGatewayHelperInstalled() async {
         let helper = StubGatewayHelperProvider(installed: true)
-        let authorizer = StubSensitiveOperationAuthorizer(error: SensitiveOperationAuthorizationError.failed("用户取消"))
+        let authorizer = StubSensitiveOperationAuthorizer(error: SensitiveOperationAuthorizationError.failed("验证失败"))
         let viewModel = SystemCapabilityViewModel(
             permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
             gatewayHelper: helper,
@@ -202,7 +228,45 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         await waitUntil { viewModel.errorMessage != nil }
 
         XCTAssertTrue(helper.installed)
-        XCTAssertEqual(viewModel.errorMessage, "身份验证未通过：用户取消")
+        XCTAssertEqual(viewModel.errorMessage, "身份验证未通过：验证失败")
+        XCTAssertNil(viewModel.gatewayHelperOperation)
+    }
+
+    func testCancelledAuthenticationResetsSilentlyWithoutErrorMessage() async {
+        let helper = StubGatewayHelperProvider(installed: true)
+        let authorizer = StubSensitiveOperationAuthorizer(error: SensitiveOperationAuthorizationError.cancelled)
+        let viewModel = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper,
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            authorizer: authorizer,
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.setGatewayHelperEnabled(false)
+        await waitUntil { viewModel.gatewayHelperOperation == nil }
+
+        XCTAssertTrue(helper.installed)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.statusMessage)
+    }
+
+    func testNotificationEnableRequestsNativeAccessBeforeGuide() async {
+        let permissions = StubPermissionProvider(accessibility: true, screenRecording: true)
+        permissions.notificationAccessResult = true
+        let viewModel = SystemCapabilityViewModel(
+            permissions: permissions,
+            gatewayHelper: StubGatewayHelperProvider(installed: false),
+            launchAtLogin: StubLaunchAtLoginProvider(enabled: false),
+            confirmsDisablePermission: { _ in true }
+        )
+
+        viewModel.setNotificationEnabled(true)
+        await waitUntil { viewModel.notificationGranted && viewModel.activePermissionOperation == nil }
+
+        XCTAssertTrue(permissions.didRequestNotificationAccess)
+        XCTAssertTrue(permissions.shownGuides.isEmpty)
+        XCTAssertNil(viewModel.permissionRequestingKind)
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool) async {
@@ -233,8 +297,43 @@ final class SystemCapabilityViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.appManagementGranted, true)
         XCTAssertTrue(viewModel.finderExtensionEnabled)
         XCTAssertTrue(viewModel.folderPreviewEnabled)
+        XCTAssertFalse(permissions.finderExtensionCheckedOnMainThread)
         XCTAssertFalse(permissions.appManagementCheckedOnMainThread)
         XCTAssertFalse(permissions.folderPreviewCheckedOnMainThread)
+    }
+
+    func testFinderExtensionPluginkitParserRequiresExplicitPlusAndPrefersCurrentAppPath() {
+        let id = "com.oneboard.mac.Findersync"
+        let appPath = "/Applications/OneBoard.app"
+        XCTAssertTrue(PermissionManager.parseFinderExtensionPluginkitEnabled(
+            output: "+    \(id)(1.0.23)\t73F2E2C0\t2026-12-15\t\(appPath)/Contents/PlugIns/OneBoardFinderSync.appex",
+            bundleIdentifier: id,
+            expectedAppPath: appPath
+        ))
+        XCTAssertFalse(PermissionManager.parseFinderExtensionPluginkitEnabled(
+            output: "     \(id)(1.0.23)\t73F2E2C0\t2026-12-15\t\(appPath)/Contents/PlugIns/OneBoardFinderSync.appex",
+            bundleIdentifier: id,
+            expectedAppPath: appPath
+        ))
+        XCTAssertFalse(PermissionManager.parseFinderExtensionPluginkitEnabled(
+            output: "-    \(id)(1.0.23)\t73F2E2C0\t2026-12-15\t\(appPath)/Contents/PlugIns/OneBoardFinderSync.appex",
+            bundleIdentifier: id,
+            expectedAppPath: appPath
+        ))
+        XCTAssertFalse(PermissionManager.parseFinderExtensionPluginkitEnabled(
+            output: "!    \(id)(1.0.23)\t73F2E2C0\t2026-12-15\t\(appPath)/Contents/PlugIns/OneBoardFinderSync.appex",
+            bundleIdentifier: id,
+            expectedAppPath: appPath
+        ))
+        let multiOutput = """
+        -    \(id)(1.0.22)\tAAAA\t2026-12-14\t/Users/dev/OneBoard/.build-work/OneBoard.app/Contents/PlugIns/OneBoardFinderSync.appex
+        +    \(id)(1.0.23)\tBBBB\t2026-12-15\t\(appPath)/Contents/PlugIns/OneBoardFinderSync.appex
+        """
+        XCTAssertTrue(PermissionManager.parseFinderExtensionPluginkitEnabled(
+            output: multiOutput,
+            bundleIdentifier: id,
+            expectedAppPath: appPath
+        ))
     }
 
     func testPluginkitEnabledParser() {
@@ -268,10 +367,15 @@ private final class StubPermissionProvider: SystemPermissionProviding, @unchecke
     var finderExtension: Bool
     var folderPreview: Bool
     var resetServices: [OneBoardPermissionKind] = []
+    var shownGuides: [OneBoardPermissionKind] = []
+    var notificationAccessResult = false
+    var didRequestNotificationAccess = false
     private let lock = NSLock()
+    private var finderExtensionMainThread = false
     private var appMgmtMainThread = false
     private var folderPreviewMainThread = false
 
+    var finderExtensionCheckedOnMainThread: Bool { lock.withLock { finderExtensionMainThread } }
     var appManagementCheckedOnMainThread: Bool { lock.withLock { appMgmtMainThread } }
     var folderPreviewCheckedOnMainThread: Bool { lock.withLock { folderPreviewMainThread } }
 
@@ -299,6 +403,11 @@ private final class StubPermissionProvider: SystemPermissionProviding, @unchecke
     var hasRemindersPermission: Bool { reminders }
     var hasFinderExtensionEnabled: Bool { finderExtension }
 
+    func checkFinderExtensionEnabled() -> Bool {
+        lock.withLock { finderExtensionMainThread = finderExtensionMainThread || Thread.isMainThread }
+        return finderExtension
+    }
+
     func checkAppManagementPermission() -> Bool? {
         lock.withLock { appMgmtMainThread = appMgmtMainThread || Thread.isMainThread }
         return appManagement
@@ -309,9 +418,16 @@ private final class StubPermissionProvider: SystemPermissionProviding, @unchecke
         return folderPreview
     }
 
-    func hasNotificationPermission() async -> Bool { true }
+    func hasNotificationPermission() async -> Bool { notificationAccessResult }
 
-    func showPermissionGuide(for kind: OneBoardPermissionKind) {}
+    func requestNotificationAccess() async -> Bool {
+        didRequestNotificationAccess = true
+        return notificationAccessResult
+    }
+
+    func showPermissionGuide(for kind: OneBoardPermissionKind) {
+        shownGuides.append(kind)
+    }
 
     func resetAuthorization(for kind: OneBoardPermissionKind) throws {
         resetServices.append(kind)

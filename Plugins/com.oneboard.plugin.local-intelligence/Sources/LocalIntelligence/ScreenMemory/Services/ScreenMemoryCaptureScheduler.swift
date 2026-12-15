@@ -322,8 +322,18 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 guard let userInfo else { return Unmanaged.passUnretained(event) }
                 let scheduler = Unmanaged<ScreenMemoryCaptureScheduler>.fromOpaque(userInfo).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    Task { @MainActor in
-                        scheduler.reEnableInputTapIfNeeded()
+                    let trusted = AXIsProcessTrusted()
+                    if type == .tapDisabledByUserInput || !trusted {
+                        if let tap = scheduler.inputEventTap {
+                            CGEvent.tapEnable(tap: tap, enable: false)
+                        }
+                        Task { @MainActor in
+                            scheduler.teardownInputTap()
+                        }
+                    } else {
+                        Task { @MainActor in
+                            scheduler.reEnableInputTapIfNeeded()
+                        }
                     }
                     return Unmanaged.passUnretained(event)
                 }
@@ -352,8 +362,23 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     private func reEnableInputTapIfNeeded() {
-        guard let tap = inputEventTap else { return }
+        guard AXIsProcessTrusted(), let tap = inputEventTap else {
+            teardownInputTap()
+            return
+        }
         CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func teardownInputTap() {
+        if let tap = inputEventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            inputEventTap = nil
+        }
+        if let source = inputTapRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            inputTapRunLoopSource = nil
+        }
     }
 
     /// 私有用区字符（方向键/功能键的 F700–F8FF）不进入输入文本。

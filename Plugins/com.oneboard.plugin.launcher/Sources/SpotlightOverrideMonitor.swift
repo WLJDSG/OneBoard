@@ -70,7 +70,16 @@ final class SpotlightOverrideMonitor: ObservableObject {
         let monitor = Unmanaged<SpotlightOverrideMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = monitor.eventTap {
+            let trusted = AXIsProcessTrusted()
+            if type == .tapDisabledByUserInput || !trusted {
+                if let tap = monitor.eventTap {
+                    CGEvent.tapEnable(tap: tap, enable: false)
+                }
+                Task { @MainActor in
+                    monitor.stop(keepHandler: true)
+                    monitor.needsAccessibilityPermission = !trusted
+                }
+            } else if let tap = monitor.eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return Unmanaged.passUnretained(event)

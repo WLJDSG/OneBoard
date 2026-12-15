@@ -202,10 +202,23 @@ struct ScreenshotSelectionModel {
 
     func handle(at point: CGPoint, in rect: CGRect? = nil, hitRadius: CGFloat) -> ScreenshotResizeHandle? {
         guard let rect = rect ?? self.rect else { return nil }
-        return ScreenshotResizeHandle.allCases.first { handle in
+        let cornerHandles: [ScreenshotResizeHandle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
+        if let corner = cornerHandles.first(where: { handle in
             let center = handle.center(in: rect)
             return hypot(point.x - center.x, point.y - center.y) <= hitRadius
+        }) {
+            return corner
         }
+        let edgeTolerance = min(hitRadius, 8)
+        if point.x >= rect.minX - edgeTolerance && point.x <= rect.maxX + edgeTolerance {
+            if abs(point.y - rect.maxY) <= edgeTolerance { return .top }
+            if abs(point.y - rect.minY) <= edgeTolerance { return .bottom }
+        }
+        if point.y >= rect.minY - edgeTolerance && point.y <= rect.maxY + edgeTolerance {
+            if abs(point.x - rect.minX) <= edgeTolerance { return .left }
+            if abs(point.x - rect.maxX) <= edgeTolerance { return .right }
+        }
+        return nil
     }
 
     private func clamped(_ point: CGPoint, to bounds: CGRect) -> CGPoint {

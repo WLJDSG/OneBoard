@@ -144,6 +144,33 @@ public final class OneBoardGatewayPluginEntry: NSObject, OneBoardNativePluginEnt
             } catch {
                 return encodeJSON(["ok": false, "error": error.localizedDescription])
             }
+        case "installHelperAsync":
+            let requestID = parseRequestID(from: payloadJSON) ?? UUID().uuidString
+            let vm = GatewayViewModel.shared
+            let ips = vm.profiles.map(\.gateway).filter { !$0.isEmpty } + vm.profiles.flatMap(\.dnsServers)
+            Task.detached(priority: .userInitiated) {
+                var ok = true
+                var errorMessage = ""
+                do {
+                    try GatewayService().installHelper(allowedIPs: ips)
+                } catch {
+                    ok = false
+                    errorMessage = error.localizedDescription
+                }
+                await MainActor.run {
+                    GatewayViewModel.shared.refreshHelperStatus()
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardGatewayHelperOperationDidFinish"),
+                        object: nil,
+                        userInfo: [
+                            "requestID": requestID,
+                            "ok": ok,
+                            "error": errorMessage
+                        ]
+                    )
+                }
+            }
+            return encodeJSON(["ok": true, "async": true, "requestID": requestID])
         case "uninstallHelper":
             do {
                 try OneBoardGatewayHelper().uninstall()
@@ -152,12 +179,48 @@ public final class OneBoardGatewayPluginEntry: NSObject, OneBoardNativePluginEnt
             } catch {
                 return encodeJSON(["ok": false, "error": error.localizedDescription])
             }
+        case "uninstallHelperAsync":
+            let requestID = parseRequestID(from: payloadJSON) ?? UUID().uuidString
+            Task.detached(priority: .userInitiated) {
+                var ok = true
+                var errorMessage = ""
+                do {
+                    try OneBoardGatewayHelper().uninstall()
+                } catch {
+                    ok = false
+                    errorMessage = error.localizedDescription
+                }
+                await MainActor.run {
+                    GatewayViewModel.shared.refreshHelperStatus()
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardGatewayHelperOperationDidFinish"),
+                        object: nil,
+                        userInfo: [
+                            "requestID": requestID,
+                            "ok": ok,
+                            "error": errorMessage
+                        ]
+                    )
+                }
+            }
+            return encodeJSON(["ok": true, "async": true, "requestID": requestID])
         case "refreshHelperStatus":
             GatewayViewModel.shared.refreshHelperStatus()
             return "{\"ok\":true}"
         default:
             return nil
         }
+    }
+
+    private func parseRequestID(from payloadJSON: String?) -> String? {
+        guard let payloadJSON,
+              let data = payloadJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let requestID = obj["requestID"] as? String,
+              !requestID.isEmpty else {
+            return nil
+        }
+        return requestID
     }
 
     private func encodeJSON(_ object: [String: Any]) -> String? {

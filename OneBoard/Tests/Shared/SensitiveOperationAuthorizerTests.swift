@@ -12,8 +12,14 @@ final class SensitiveOperationAuthorizerTests: XCTestCase {
     }
 
     func testFailedErrorPreservesSystemFailureReason() {
-        let error = SensitiveOperationAuthorizationError.failed("用户取消")
+        let error = SensitiveOperationAuthorizationError.failed("验证失败")
 
-        XCTAssertEqual(error.errorDescription, "身份验证未通过：用户取消")
+        XCTAssertEqual(error.errorDescription, "身份验证未通过：验证失败")
+    }
+
+    func testCancelledErrorHasReadableDescription() {
+        let error = SensitiveOperationAuthorizationError.cancelled
+
+        XCTAssertEqual(error.errorDescription, "已取消身份验证")
     }
 }
