@@ -52,6 +52,43 @@ final class WidgetSnapshotPublisher {
         }
     }
 
+    /// 插件写入 App Group 快照后统一走签名去重与 20 分钟预算节流，避免高频轮询打穿 WidgetKit 每日配额。
+    func handleExternalSnapshotChange() {
+        handleExternalSnapshots(
+            battery: WidgetSnapshotStore.loadBattery(),
+            quota: WidgetSnapshotStore.loadQuota(),
+            schedule: WidgetSnapshotStore.loadSchedule()
+        )
+    }
+
+    func handleExternalSnapshots(
+        battery: WidgetBatterySnapshot?,
+        quota: WidgetQuotaSnapshot?,
+        schedule: WidgetScheduleSnapshot?
+    ) {
+        if let battery {
+            let signature = battery.displaySignature
+            if signature != lastBatterySignature {
+                lastBatterySignature = signature
+                requestBatteryReloadIfNeeded()
+            }
+        }
+        if let quota {
+            let signature = quota.displaySignature
+            if signature != lastQuotaSignature {
+                lastQuotaSignature = signature
+                requestQuotaReloadIfNeeded()
+            }
+        }
+        if let schedule {
+            let signature = schedule.displaySignature
+            if signature != lastScheduleSignature {
+                lastScheduleSignature = signature
+                requestScheduleReloadIfNeeded()
+            }
+        }
+    }
+
     func publishSchedule(_ snapshot: WidgetScheduleSnapshot, immediate: Bool = false) {
         WidgetSnapshotStore.saveSchedule(snapshot)
         let signature = snapshot.displaySignature

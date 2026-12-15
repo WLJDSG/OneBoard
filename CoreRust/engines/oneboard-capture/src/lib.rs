@@ -2,6 +2,7 @@
 //! - 严格有界环形缓冲区（绝不无界增长内存），抓包态常驻目标 10–15 MB，停止即退出归零；
 //! - 支持路径/Host Mock 规则匹配、HAR 1.2 导出与 cURL 命令生成。
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -162,6 +163,94 @@ pub fn parse_http_request_line(line: &str) -> Option<(String, String, String)> {
     Some((method, target, version))
 }
 
+/// 拆分 HTTP/1.x 原始响应报文，返回 `(status_code, response_headers, body_slice)`。
+pub fn parse_http_response(raw: &[u8]) -> (u16, Vec<(String, String)>, &[u8]) {
+    let (head_end, sep_len) = if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+        (pos, 4)
+    } else if let Some(pos) = raw.windows(2).position(|w| w == b"\n\n") {
+        (pos, 2)
+    } else {
+        (raw.len(), 0)
+    };
+
+    let head = String::from_utf8_lossy(&raw[..head_end]);
+    let mut lines = head.lines();
+    let status_code = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(200);
+
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+
+    let body = if sep_len > 0 && head_end + sep_len <= raw.len() {
+        &raw[head_end + sep_len..]
+    } else {
+        &[][..]
+    };
+    (status_code, headers, body)
+}
+
+impl CapturedEntry {
+    /// 生成与 macOS `CaptureModels.swift` 中 `CaptureFlow` 1:1 对齐的 `{"event":"flow","flow":{...}}` JSON 载荷。
+    pub fn to_capture_flow_envelope(
+        &self,
+        timestamp_sec: f64,
+        request_body: &[u8],
+        response_body: &[u8],
+        request_bytes: usize,
+        protocol: &str,
+        error: &str,
+    ) -> serde_json::Value {
+        let req_cut = request_bytes > MAX_CAPTURED_BODY_BYTES;
+        let res_cut = self.response_bytes > MAX_CAPTURED_BODY_BYTES;
+        let req_slice = &request_body[..request_body.len().min(MAX_CAPTURED_BODY_BYTES)];
+        let res_slice = &response_body[..response_body.len().min(MAX_CAPTURED_BODY_BYTES)];
+
+        let req_headers: Vec<serde_json::Value> = self
+            .request_headers
+            .iter()
+            .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
+            .collect();
+        let res_headers: Vec<serde_json::Value> = self
+            .response_headers
+            .iter()
+            .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
+            .collect();
+
+        serde_json::json!({
+            "event": "flow",
+            "flow": {
+                "id": format!("rust-{}", self.id),
+                "sessionID": "",
+                "method": self.method,
+                "url": self.url,
+                "status": self.status_code,
+                "duration": self.duration_ms as f64,
+                "timestamp": timestamp_sec,
+                "requestHeaders": req_headers,
+                "responseHeaders": res_headers,
+                "requestBody": BASE64_STANDARD.encode(req_slice),
+                "responseBody": BASE64_STANDARD.encode(res_slice),
+                "requestBytes": request_bytes,
+                "responseBytes": self.response_bytes,
+                "truncated": req_cut || res_cut,
+                "requestTruncated": req_cut,
+                "responseTruncated": res_cut,
+                "error": error,
+                "protocol": protocol,
+                "completed": true,
+                "favorite": false
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +319,45 @@ mod tests {
         assert_eq!(parsed.0, "CONNECT");
         assert_eq!(parsed.1, "example.com:443");
         assert_eq!(parsed.2, "HTTP/1.1");
+    }
+
+    #[test]
+    fn parses_http_response_and_builds_capture_flow_envelope() {
+        let raw = b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nX-Test: 1\r\n\r\n{\"id\":42}";
+        let (status, headers, body) = parse_http_response(raw);
+        assert_eq!(status, 201);
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers[0], ("Content-Type".into(), "application/json".into()));
+        assert_eq!(body, br#"{"id":42}"#);
+
+        let mut entry = sample_entry("https://api.example.com/v1/items");
+        entry.id = 7;
+        entry.status_code = status;
+        entry.response_headers = headers;
+        entry.response_bytes = body.len();
+
+        let envelope = entry.to_capture_flow_envelope(
+            1_700_000_000.5,
+            br#"{"hello":"world"}"#,
+            body,
+            17,
+            "HTTP/1.1",
+            "",
+        );
+        assert_eq!(envelope["event"], "flow");
+        assert_eq!(envelope["flow"]["id"], "rust-7");
+        assert_eq!(envelope["flow"]["status"], 201);
+        assert_eq!(envelope["flow"]["requestBytes"], 17);
+        assert_eq!(envelope["flow"]["responseBytes"], 9);
+        assert_eq!(envelope["flow"]["protocol"], "HTTP/1.1");
+        assert_eq!(envelope["flow"]["completed"], true);
+        assert_eq!(
+            envelope["flow"]["responseHeaders"][0]["name"],
+            "Content-Type"
+        );
+        assert_eq!(
+            envelope["flow"]["responseBody"],
+            BASE64_STANDARD.encode(br#"{"id":42}"#)
+        );
     }
 }

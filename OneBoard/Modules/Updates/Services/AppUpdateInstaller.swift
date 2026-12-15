@@ -322,6 +322,8 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         fi
         if mv "$STAGED" "$TARGET"; then
             rm -rf "$BACKUP"
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" >/dev/null 2>&1 || true
+            /usr/bin/killall OneBoardWidgets >/dev/null 2>&1 || true
             /usr/bin/open "$TARGET"
         else
             [ -d "$BACKUP" ] && mv "$BACKUP" "$TARGET"

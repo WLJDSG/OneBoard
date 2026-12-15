@@ -6,6 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+base64.workspace = true
+rcgen = { version = "0.13", features = ["pem", "x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+webpki-roots = "0.26"

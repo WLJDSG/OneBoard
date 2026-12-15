@@ -248,7 +248,7 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
 
     @MainActor
     func reloadWidgets() {
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetSnapshotPublisher.shared.handleExternalSnapshotChange()
     }
 
     func readSelectedText(completion: @escaping @Sendable (String?) -> Void) {

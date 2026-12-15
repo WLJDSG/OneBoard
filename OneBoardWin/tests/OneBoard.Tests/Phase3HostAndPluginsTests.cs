@@ -178,6 +178,54 @@ public sealed class Phase3HostAndPluginsTests
         Assert.False(upToDate!.HasUpdate);
     }
 
+    [Fact]
+    public void TransparentOverlayWindow_MapsLocalDipToPhysicalRect_AcrossHeterogeneousDpiMonitors()
+    {
+        var primary100 = new MonitorDpiSnapshot(
+            DeviceName: "\\\\.\\DISPLAY1",
+            IsPrimary: true,
+            PhysicalLeft: 0,
+            PhysicalTop: 0,
+            PhysicalWidth: 1920,
+            PhysicalHeight: 1080,
+            DpiX: 96,
+            DpiY: 96,
+            ScaleFactor: 1.0);
+        var secondary200 = new MonitorDpiSnapshot(
+            DeviceName: "\\\\.\\DISPLAY2",
+            IsPrimary: false,
+            PhysicalLeft: 1920,
+            PhysicalTop: 0,
+            PhysicalWidth: 3840,
+            PhysicalHeight: 2160,
+            DpiX: 192,
+            DpiY: 192,
+            ScaleFactor: 2.0);
+        var leftNegative = new MonitorDpiSnapshot(
+            DeviceName: "\\\\.\\DISPLAY3",
+            IsPrimary: false,
+            PhysicalLeft: -1920,
+            PhysicalTop: 0,
+            PhysicalWidth: 1920,
+            PhysicalHeight: 1080,
+            DpiX: 96,
+            DpiY: 96,
+            ScaleFactor: 1.0);
+
+        var rectPrimary = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+            primary100, 100, 50, 300, 250, 1.0, 1.0);
+        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(100, 50, 200, 200), rectPrimary);
+
+        var rectSecondary = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+            secondary200, 100, 50, 300, 250, 2.0, 2.0);
+        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(2120, 100, 400, 400), rectSecondary);
+
+        // 超出屏幕边界应被安全钳位到该显示器物理像素范围内
+        var rectClamped = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+            leftNegative, -10, 10, 2500, 1500, 1.0, 1.0);
+        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(-1920, 10, 1920, 1070), rectClamped);
+    }
+
     private static void TryDeleteDirectory(string path)
     {
         try

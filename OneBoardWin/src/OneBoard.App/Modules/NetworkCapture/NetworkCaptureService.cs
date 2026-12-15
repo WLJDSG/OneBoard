@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 using OneBoard.Runtime.Plugins;
 using OneBoard.Runtime.Resources;
@@ -28,11 +30,65 @@ public sealed class MitmCertificateManager
 
     private readonly string _storageDir;
     public string ProtectedKeyPath => Path.Combine(_storageDir, "oneboard-ca.key.dpapi");
+    public string CaCertPath => Path.Combine(_storageDir, "oneboard-ca.crt.pem");
 
     public MitmCertificateManager(string storageDir)
     {
         _storageDir = Path.GetFullPath(storageDir);
         Directory.CreateDirectory(_storageDir);
+    }
+
+    /// <summary>
+    /// 确保本机根 CA 证书与 DPAPI 加密私钥已就绪；仅将公钥证书写为 PEM，私钥严禁明文落盘。
+    /// </summary>
+    public (string CertPem, byte[] ProtectedKeyBlob) EnsureOrCreateCaCertificate()
+    {
+        if (File.Exists(CaCertPath) && File.Exists(ProtectedKeyPath))
+        {
+            return (File.ReadAllText(CaCertPath, Encoding.UTF8), File.ReadAllBytes(ProtectedKeyPath));
+        }
+
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest(
+            $"CN={CaSubjectCommonName}, O=OneBoard",
+            ecdsa,
+            HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(
+            new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, pathLengthConstraint: 0, critical: true));
+        request.CertificateExtensions.Add(
+            new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, critical: true));
+        request.CertificateExtensions.Add(
+            new X509SubjectKeyIdentifierExtension(request.PublicKey, critical: false));
+
+        var now = DateTimeOffset.UtcNow;
+        using var caCert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(2));
+        var certPem = caCert.ExportCertificatePem();
+        var keyPem = ecdsa.ExportPkcs8PrivateKeyPem();
+
+        File.WriteAllText(CaCertPath, certPem, Encoding.UTF8);
+        SaveProtectedPrivateKey(Encoding.UTF8.GetBytes(keyPem));
+        return (certPem, File.ReadAllBytes(ProtectedKeyPath));
+    }
+
+    /// <summary>在内存中解密 CA 私钥 PEM 供通过匿名 stdin 管道喂给 `oneboard-capture`。</summary>
+    public bool TryLoadDecryptedCaMaterial(out string certPem, out string keyPem)
+    {
+        certPem = string.Empty;
+        keyPem = string.Empty;
+        if (!File.Exists(CaCertPath))
+        {
+            return false;
+        }
+
+        var keyBytes = LoadProtectedPrivateKey();
+        if (keyBytes is null || keyBytes.Length == 0)
+        {
+            return false;
+        }
+
+        certPem = File.ReadAllText(CaCertPath, Encoding.UTF8);
+        keyPem = Encoding.UTF8.GetString(keyBytes);
+        return !string.IsNullOrWhiteSpace(certPem) && !string.IsNullOrWhiteSpace(keyPem);
     }
 
     public void SaveProtectedPrivateKey(ReadOnlySpan<byte> rawPrivateKeyBytes)
@@ -79,6 +135,11 @@ public sealed class MitmCertificateManager
         if (File.Exists(ProtectedKeyPath))
         {
             File.Delete(ProtectedKeyPath);
+        }
+
+        if (File.Exists(CaCertPath))
+        {
+            File.Delete(CaCertPath);
         }
 
         return removed;
@@ -239,7 +300,7 @@ public sealed class NetworkCaptureService
         return Path.Combine(root, "engines", "oneboard-capture.exe");
     }
 
-    public bool StartCapture(string? executableOverride = null)
+    public bool StartCapture(string? executableOverride = null, bool enableHttpsMitm = false)
     {
         var exe = string.IsNullOrWhiteSpace(executableOverride)
             ? ResolveCaptureExecutablePath()
@@ -254,10 +315,37 @@ public sealed class NetworkCaptureService
             FileName = exe,
             Arguments = $"--port {ListenPort} --parent-pid {Environment.ProcessId}",
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            RedirectStandardInput = enableHttpsMitm
         };
 
-        _resources.Processes.StartOrTouch(EngineId, startInfo, TimeSpan.FromMinutes(10));
+        var process = _resources.Processes.StartOrTouch(EngineId, startInfo, TimeSpan.FromMinutes(10));
+        if (enableHttpsMitm)
+        {
+            Certificates.EnsureOrCreateCaCertificate();
+            if (Certificates.TryLoadDecryptedCaMaterial(out var certPem, out var keyPem))
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        var cmd = JsonSerializer.Serialize(new
+                        {
+                            action = "loadMitmCa",
+                            certPem,
+                            keyPem
+                        });
+                        process.StandardInput.WriteLine(cmd);
+                        process.StandardInput.Flush();
+                    }
+                }
+                catch
+                {
+                    // 子进程尚未就绪或管道已关闭时保持非致命降级
+                }
+            }
+        }
+
         IsCapturing = true;
         _pluginRuntime.MarkIsolatedProcessRunning(PluginId);
         return true;

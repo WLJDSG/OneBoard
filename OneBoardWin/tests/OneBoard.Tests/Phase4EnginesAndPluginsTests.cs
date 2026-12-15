@@ -218,6 +218,33 @@ public sealed class Phase4EnginesAndPluginsTests
         }
     }
 
+    [Fact]
+    public void MitmCertificateManager_CreatesDpapiProtectedCaAndCleansUpOnRevoke()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oneboard-mitm-test-{Guid.NewGuid():N}");
+        try
+        {
+            var manager = new MitmCertificateManager(tempDir);
+            var (certPem, protectedBlob) = manager.EnsureOrCreateCaCertificate();
+            Assert.Contains("BEGIN CERTIFICATE", certPem);
+            Assert.NotEmpty(protectedBlob);
+            Assert.True(File.Exists(manager.CaCertPath));
+            Assert.True(File.Exists(manager.ProtectedKeyPath));
+
+            Assert.True(manager.TryLoadDecryptedCaMaterial(out var loadedCert, out var loadedKey));
+            Assert.Contains("BEGIN CERTIFICATE", loadedCert);
+            Assert.Contains("BEGIN PRIVATE KEY", loadedKey);
+
+            manager.RevokeAndDeleteCurrentUserCertificate();
+            Assert.False(File.Exists(manager.CaCertPath));
+            Assert.False(File.Exists(manager.ProtectedKeyPath));
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
     private sealed class StubVerifier(bool result) : IEd25519SignatureVerifier
     {
         public bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKey) => result;

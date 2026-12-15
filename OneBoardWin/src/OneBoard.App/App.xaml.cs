@@ -25,7 +25,7 @@ public partial class App : Application
     private GlobalHotkeyService? _hotkeys;
     private TaskbarIcon? _trayIcon;
 
-    private TransparentOverlayWindow? _overlayWindow;
+    private MultiMonitorOverlaySession? _overlaySession;
     private CommandPaletteWindow? _commandPaletteWindow;
     private ClipboardHistoryWindow? _clipboardWindow;
     private FileStagingDrawerWindow? _fileStagingWindow;
@@ -218,7 +218,22 @@ public partial class App : Application
 
     private void ShowOrToggleOverlay()
     {
-        ToggleFloatingWindow(ref _overlayWindow, () => new TransparentOverlayWindow(_host?.Screenshot), () => _overlayWindow = null);
+        if (_overlaySession is not null)
+        {
+            var current = _overlaySession;
+            _overlaySession = null;
+            current.CloseAll();
+            return;
+        }
+
+        var session = new MultiMonitorOverlaySession(_host?.Screenshot);
+        _overlaySession = session;
+        session.Closed += (_, _) =>
+        {
+            _overlaySession = null;
+            GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+        };
+        session.Show();
     }
 
     private void ShowOrToggleFileStaging()
@@ -330,7 +345,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _overlayWindow?.Close();
+        _overlaySession?.CloseAll();
         _commandPaletteWindow?.Close();
         _clipboardWindow?.Close();
         _fileStagingWindow?.Close();

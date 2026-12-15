@@ -120,6 +120,36 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNotEqual(first.displaySignature, changedRing.displaySignature)
     }
 
+    @MainActor
+    func testHandleExternalSnapshotsIgnoresDuplicateSignaturesWithinBudgetWindow() {
+        let publisher = WidgetSnapshotPublisher.shared
+        let now = Date()
+        let battery = WidgetBatterySnapshot(
+            devices: [
+                WidgetBatteryDevice(
+                    id: "mac-throttle-test",
+                    name: "MacBook",
+                    kindRaw: "mac",
+                    percent: 88,
+                    isCharging: true,
+                    detailText: nil,
+                    sourceLabel: "实时"
+                )
+            ],
+            uptimeText: "1 天 2 小时",
+            updatedAt: now
+        )
+        // 首次签名触发后，以不同 updatedAt 重复写入相同显示内容不应绕过节流窗口再次触发立即重载
+        publisher.handleExternalSnapshots(battery: battery, quota: nil, schedule: nil)
+        let laterSameDisplay = WidgetBatterySnapshot(
+            devices: battery.devices,
+            uptimeText: battery.uptimeText,
+            updatedAt: now.addingTimeInterval(30)
+        )
+        XCTAssertEqual(battery.displaySignature, laterSameDisplay.displaySignature)
+        publisher.handleExternalSnapshots(battery: laterSameDisplay, quota: nil, schedule: nil)
+    }
+
     func testWidgetReloadIsThrottledToBudgetWindow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: .distantPast, now: now), 0)
