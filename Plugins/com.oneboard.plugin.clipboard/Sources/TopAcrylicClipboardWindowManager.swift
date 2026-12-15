@@ -95,6 +95,8 @@ final class TopAcrylicClipboardWindowManager {
     var quickLookPanel: NSPanel?
     var localKeyMonitor: Any?
     var localWheelMonitor: HorizontalWheelScrollMonitor?
+    var globalMouseMonitor: Any?
+    var localMouseMonitor: Any?
     let viewModel = ClipboardListViewModel()
     let state = TopAcrylicClipboardState()
     var onCloseCallback: (() -> Void)?
@@ -218,14 +220,7 @@ final class TopAcrylicClipboardWindowManager {
     func close(notify: Bool = false) {
         closeQuickLook()
         panel?.orderOut(nil)
-        if let localKeyMonitor {
-            NSEvent.removeMonitor(localKeyMonitor)
-            self.localKeyMonitor = nil
-        }
-        if let localWheelMonitor {
-            localWheelMonitor.invalidate()
-            self.localWheelMonitor = nil
-        }
+        removeMonitors()
         state.isWheelScrolling = false
         if notify {
             let cb = onCloseCallback
@@ -236,13 +231,69 @@ final class TopAcrylicClipboardWindowManager {
         }
     }
 
+    private func removeMonitors() {
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
+        if let localWheelMonitor {
+            localWheelMonitor.invalidate()
+            self.localWheelMonitor = nil
+        }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
+    }
+
     func installMonitors(for panel: NSPanel, viewModel: ClipboardListViewModel) {
+        removeMonitors()
         localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel) { [weak self] active in
             self?.state.isWheelScrolling = active
+        }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isVisible else { return }
+                if !self.panelContains(NSEvent.mouseLocation) {
+                    self.close(notify: true)
+                }
+            }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.isVisible else { return event }
+            if event.window === self.panel || event.window === self.quickLookPanel {
+                return event
+            }
+            if let level = event.window?.level, level == .popUpMenu {
+                return event
+            }
+            if !self.panelContains(NSEvent.mouseLocation) {
+                self.close(notify: true)
+            }
+            return event
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel || event.window === self.quickLookPanel else {
                 return event
+            }
+            if event.window === self.quickLookPanel {
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags == .command {
+                    switch event.charactersIgnoringModifiers?.lowercased() {
+                    case "c":
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                        return nil
+                    case "a":
+                        NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                        return nil
+                    default:
+                        break
+                    }
+                }
             }
             let filtered = TopAcrylicClipboardView.filteredEntries(
                 from: viewModel.entries,

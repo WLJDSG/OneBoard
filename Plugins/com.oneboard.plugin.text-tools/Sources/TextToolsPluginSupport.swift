@@ -42,24 +42,15 @@ typealias AIImagePayload = AIImageAttachment
 enum OneBoardModuleHooks {
     static let configuredAIModelSelectionKey = "configured_ai_model_selection"
 
-    static var modelPickerView: (Binding<String>) -> AnyView = { _ in
-        AnyView(
-            HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text(L10n.tr("通过宿主 AI 通道处理（可在 AI 中心配置默认模型）"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .featureCardStyle()
-        )
+    static var modelPickerView: (Binding<String>) -> AnyView = { selection in
+        AnyView(PluginAIModelPicker(selection: selection, compact: false) { value in
+            UserDefaults.standard.set(value, forKey: "textTools.aiProviderID")
+        })
     }
 
-    static var isAISelectionAvailable: (String) -> Bool = { _ in true }
+    static var isAISelectionAvailable: (String) -> Bool = { selection in
+        PluginAIBridge.isSelectionAvailable(selection)
+    }
     static var isBuiltInAISelectionTarget: (String) -> Bool = { _ in true }
 
     static func hasAccessibilityPermission() -> Bool {

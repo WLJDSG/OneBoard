@@ -383,29 +383,3 @@ struct AcrylicVisualEffectView: NSViewRepresentable {
         nsView.state = state
     }
 }
-
-struct PluginAIModelPicker: View {
-    @Binding var selection: String
-
-    private struct ModelEntry: Decodable {
-        let id: String
-        let title: String
-    }
-
-    private var options: [PluginPickerOption<String>] {
-        var result: [PluginPickerOption<String>] = [PluginPickerOption("", L10n.tr("未选择模型"))]
-        if let raw = PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.ai-hub", action: "listModels"),
-           let data = raw.data(using: .utf8),
-           let items = try? JSONDecoder().decode([ModelEntry].self, from: data) {
-            result.append(contentsOf: items.map { PluginPickerOption($0.id, $0.title) })
-        }
-        return result
-    }
-
-    var body: some View {
-        PluginDropdownPicker(
-            selection: $selection,
-            options: options
-        )
-    }
-}

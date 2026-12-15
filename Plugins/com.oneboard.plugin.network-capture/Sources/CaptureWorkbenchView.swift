@@ -220,6 +220,12 @@ public final class CaptureWindowManager: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
     }
 
+    public func bringToFront() {
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     public func windowWillClose(_ notification: Notification) {
         model?.cancelAnalysis()
         scheduleDeferredReleaseIfIdle()

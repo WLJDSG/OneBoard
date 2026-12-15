@@ -381,18 +381,9 @@ extension CaptureWorkbenchView {
                 options: ["生成代码", "写方案", "帮我实现"].map { PluginPickerOption($0, $0) },
                 compact: true
             )
-            HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text("通过宿主 AI 通道执行分析（可在 AI 中心配置默认模型）")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+            PluginAIModelPicker(selection: $model.providerID, compact: false) { value in
+                UserDefaults.standard.set(value, forKey: "capture.aiProviderID")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .featureCardStyle()
             TextField("描述分析目标或代码需求", text: $model.goal, axis: .vertical)
                 .lineLimit(2...4).textFieldStyle(.plain).padding(10).featureCardStyle().accessibilityLabel("想获取什么数据")
             if model.delivery == "生成代码" {
@@ -538,7 +529,14 @@ extension CaptureWorkbenchView {
                         }
                         Divider()
                         Text("HTTPS：" + model.certificateStatus).font(.system(size: 11)).foregroundStyle(.secondary)
-                        HStack {
+                        HStack(spacing: 8) {
+                            if !model.certificateTrusted {
+                                Button(model.installingCertificate ? "正在授权…" : "安装并信任证书") {
+                                    model.installAndTrustCertificate()
+                                }
+                                .buttonStyle(PluginActionStyle(prominent: true))
+                                .disabled(model.installingCertificate)
+                            }
                             Button("查看证书目录") { NSWorkspace.shared.open(CaptureRuntime.directory) }
                             Button("刷新状态") { Task { await model.refreshCertificate() } }
                         }

@@ -75,14 +75,35 @@ final class TranslationPanelViewModel: ObservableObject {
         let requestedSourceLanguage = sourceLanguage
         let requestedTargetLanguage = targetLanguage
         let requestedServiceType = translationServiceType
-        if requestedServiceType == .deepSeek && !usesInjectedTranslationService && selectedProviderID.isEmpty {
-            translatedText = ""
-            errorMessage = "请先配置并选择 AI 模型"
-            isTranslating = false
-            return
+        let effectiveSelection: String
+        if requestedServiceType == .deepSeek && !usesInjectedTranslationService {
+            switch PluginAIBridge.loadModelCatalog() {
+            case .pluginDisabled:
+                translatedText = ""
+                errorMessage = "请先在插件中启用「AI 模型与账号中心」插件"
+                isTranslating = false
+                return
+            case .noModelsConfigured:
+                translatedText = ""
+                errorMessage = "请先在 AI 中心配置可用模型"
+                isTranslating = false
+                return
+            case let .ready(defaultSelection, _):
+                let trimmed = selectedProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolved = trimmed.isEmpty ? defaultSelection.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+                if resolved.isEmpty {
+                    translatedText = ""
+                    errorMessage = "请先选择 AI 模型"
+                    isTranslating = false
+                    return
+                }
+                effectiveSelection = resolved
+            }
+        } else {
+            effectiveSelection = selectedProviderID
         }
         let translationService: TranslationServiceProtocol = requestedServiceType == .deepSeek && !usesInjectedTranslationService
-            ? ConfiguredAITranslationService(selection: selectedProviderID)
+            ? ConfiguredAITranslationService(selection: effectiveSelection)
             : translationServiceProvider(requestedServiceType)
         let shouldInferAppleSource = requestedServiceType == .apple && !usesInjectedTranslationService
         let inferredSourceLanguage = shouldInferAppleSource ? TranslationLanguage.inferredSource(for: trimmedText) : nil
@@ -172,7 +193,7 @@ final class TranslationPanelViewModel: ObservableObject {
         pendingAppleRequest = nil
         translatedText = ""
         errorMessage = nil
-        if !id.isEmpty && !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { await translate() }
+        if PluginAIBridge.isSelectionAvailable(id) && !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { await translate() }
     }
 
     func selectService(_ serviceType: TranslationServiceType) async {

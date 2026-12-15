@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import SwiftUI
+import VisionKit
 
 struct RopeCurveShape: Shape {
     let nodeCount: Int
@@ -266,6 +267,95 @@ struct RopeClipboardNode: View {
     }
 }
 
+private struct LiveTextImageView: NSViewRepresentable {
+    let image: NSImage
+
+    final class Coordinator {
+        let imageView = NSImageView()
+        let overlayView = ImageAnalysisOverlayView()
+        private let analyzer = ImageAnalyzer()
+        private var analysisTask: Task<Void, Never>?
+        private var lastAnalyzedImageID: ObjectIdentifier?
+
+        @MainActor
+        func update(image: NSImage) {
+            let currentID = ObjectIdentifier(image)
+            guard lastAnalyzedImageID != currentID else { return }
+            lastAnalyzedImageID = currentID
+
+            imageView.image = image
+            overlayView.analysis = nil
+            analysisTask?.cancel()
+            analysisTask = nil
+
+            guard ImageAnalyzer.isSupported else { return }
+            analysisTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let config = ImageAnalyzer.Configuration([.text])
+                guard let analysis = try? await self.analyzer.analyze(image, orientation: .up, configuration: config),
+                      !Task.isCancelled else {
+                    return
+                }
+                self.overlayView.analysis = analysis
+            }
+        }
+
+        @MainActor
+        func cleanup() {
+            analysisTask?.cancel()
+            analysisTask = nil
+            overlayView.analysis = nil
+            lastAnalyzedImageID = nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: .zero)
+        let imageView = context.coordinator.imageView
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignCenter
+        imageView.animates = false
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+
+        let overlayView = context.coordinator.overlayView
+        overlayView.translatesAutoresizingMaskIntoConstraints = false
+        overlayView.trackingImageView = imageView
+        overlayView.preferredInteractionTypes = [.textSelection]
+
+        container.addSubview(imageView)
+        container.addSubview(overlayView)
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: container.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            overlayView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            overlayView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            overlayView.topAnchor.constraint(equalTo: container.topAnchor),
+            overlayView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+
+        context.coordinator.update(image: image)
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.update(image: image)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.cleanup()
+    }
+}
+
 struct TopClipboardQuickLookView: View {
     let entry: ClipboardEntry
     let pixelSize: CGSize?
@@ -273,22 +363,6 @@ struct TopClipboardQuickLookView: View {
     let onClose: () -> Void
 
     @State var decodedImage: NSImage?
-    @State var actualSizeMode = false
-    @State var copiedOCRText = false
-
-    var actualImageDisplaySize: CGSize {
-        if let pixelSize, pixelSize.width > 0, pixelSize.height > 0 {
-            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            return CGSize(
-                width: max(1, pixelSize.width / scale),
-                height: max(1, pixelSize.height / scale)
-            )
-        }
-        if let decodedImage, decodedImage.size.width > 0, decodedImage.size.height > 0 {
-            return decodedImage.size
-        }
-        return CGSize(width: 480, height: 320)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -306,34 +380,10 @@ struct TopClipboardQuickLookView: View {
                 Spacer()
                 if entry.isImage {
                     Button {
-                        ClipboardImageQuickActions.copyOCRText(for: entry)
-                        copiedOCRText = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedOCRText = false }
-                    } label: {
-                        Text(copiedOCRText ? L10n.tr("已复制") : L10n.tr("复制文字"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
                         ClipboardImageQuickActions.explainErrorWithAI(for: entry)
                         onClose()
                     } label: {
                         Text(L10n.tr("AI 解释报错"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        actualSizeMode.toggle()
-                    } label: {
-                        Text(actualSizeMode ? L10n.tr("适应窗口") : L10n.tr("1:1 原图"))
                             .font(.system(size: 11.5, weight: .medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -363,25 +413,9 @@ struct TopClipboardQuickLookView: View {
 
             if entry.isImage {
                 if let img = decodedImage ?? TopClipboardImageCache.shared.image(for: entry.id) {
-                    if actualSizeMode {
-                        let size = actualImageDisplaySize
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(nsImage: img)
-                                .resizable()
-                                .frame(width: size.width, height: size.height)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
+                    LiveTextImageView(image: img)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onTapGesture(count: 2) { actualSizeMode.toggle() }
-                    } else {
-                        Image(nsImage: img)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .onTapGesture(count: 2) { actualSizeMode.toggle() }
-                    }
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

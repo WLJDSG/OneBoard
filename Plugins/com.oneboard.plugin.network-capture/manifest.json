@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.network-capture",
   "name": "网络抓包",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -12,6 +12,9 @@
   "icon": "waveform.path.ecg",
   "permissions": [
     "network"
+  ],
+  "optionalCapabilities": [
+    "oneboard.capability.ai-completion"
   ],
   "systemPermissions": [],
   "highlights": [

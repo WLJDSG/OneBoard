@@ -159,16 +159,28 @@ final class CaptureRuntime {
         ]
         return paths.first { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
-    func start(_ configuration: CaptureConfiguration, certificateOnly: Bool = false, replayOnly: Bool = false) throws {
-        guard !isRunning else { throw CaptureFailure(message: "抓包引擎仍在运行，请先停止") }
+    static func canUseRustEngine(
+        for configuration: CaptureConfiguration,
+        certificateOnly: Bool = false,
+        replayOnly: Bool = false
+    ) -> Bool {
         let preferMitmproxy = ProcessInfo.processInfo.environment["ONEBOARD_PREFER_MITMPROXY"] == "1"
-        let canUseRustEngine = !preferMitmproxy
+        return !preferMitmproxy
             && !certificateOnly
             && !replayOnly
             && configuration.mode == "regular"
             && configuration.uploadKB == 0
             && configuration.downloadKB == 0
-            && Self.rustCaptureExecutable != nil
+            && rustCaptureExecutable != nil
+    }
+
+    func start(_ configuration: CaptureConfiguration, certificateOnly: Bool = false, replayOnly: Bool = false) throws {
+        guard !isRunning else { throw CaptureFailure(message: "抓包引擎仍在运行，请先停止") }
+        let canUseRustEngine = Self.canUseRustEngine(
+            for: configuration,
+            certificateOnly: certificateOnly,
+            replayOnly: replayOnly
+        )
 
         let directory = Self.directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -179,11 +191,22 @@ final class CaptureRuntime {
 
         let p = Process()
         if canUseRustEngine, let rustBin = Self.rustCaptureExecutable {
-            p.executableURL = rustBin
-            p.arguments = [
+            try? CaptureCertificate.ensureGenerated(directory: directory)
+            let certStatus = try? CaptureCertificate.status(directory: directory)
+            var args = [
                 "--listen", "\(configuration.listenHost):\(configuration.port)",
                 "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
             ]
+            if certStatus?.trusted == true {
+                let certPath = directory.appendingPathComponent("mitmproxy-ca-cert.cer").path
+                let keyPath = directory.appendingPathComponent("mitmproxy-ca-key.pem").path
+                if FileManager.default.fileExists(atPath: certPath),
+                   FileManager.default.fileExists(atPath: keyPath) {
+                    args += ["--mitm-ca-cert", certPath, "--mitm-ca-key", keyPath]
+                }
+            }
+            p.executableURL = rustBin
+            p.arguments = args
             p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"]
         } else {
             guard let executable = Self.executable, let addon = Self.addon else {

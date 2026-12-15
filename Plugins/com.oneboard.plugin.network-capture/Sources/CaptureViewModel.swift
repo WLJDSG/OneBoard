@@ -45,6 +45,7 @@ public final class CaptureViewModel: ObservableObject {
     @Published var error = ""
     @Published var showSetup = false
     @Published var certificateStatus = "尚未生成"
+    @Published var certificateTrusted = false
     @Published var showCertificate = false
     @Published var installingCertificate = false
     private var wantsCapture = false
@@ -210,6 +211,7 @@ public final class CaptureViewModel: ObservableObject {
         do {
             let result = try await Task.detached { try reader(directory) }.value
             certificateStatus = !result.exists ? "尚未生成" : result.trusted ? "本机信任验证通过" : "已生成，尚未通过本机信任验证"
+            certificateTrusted = result.trusted
             certificateFingerprint = result.fingerprint
             return result
         } catch { self.error = error.localizedDescription; return nil }
@@ -246,6 +248,11 @@ public final class CaptureViewModel: ObservableObject {
     }
     private func continueStart(_ certificate: CaptureCertificateStatus) async {
         guard wantsCapture else { return }
+        if CaptureRuntime.canUseRustEngine(for: configuration) {
+            showCertificate = false
+            await beginCapture()
+            return
+        }
         if !certificate.exists {
             do {
                 preparingCertificate = true; state = .preparing; notice = "正在准备本机证书…"
@@ -273,9 +280,29 @@ public final class CaptureViewModel: ObservableObject {
             do { try await Task.detached { try CaptureCertificate.install(directory: directory) }.value }
             catch { self.error = "证书授权未完成：" + error.localizedDescription }
             installingCertificate = false
+            CaptureWindowManager.shared.bringToFront()
             guard wantsCapture, generation == startGeneration else { return }
             await resumeAfterCertificate()
             if showCertificate && error.isEmpty { error = "本机尚未确认信任，请完成系统授权，或在钥匙串中设为始终信任。" }
+        }
+    }
+    func installAndTrustCertificate() {
+        guard !installingCertificate else { return }
+        installingCertificate = true
+        error = ""
+        let directory = CaptureRuntime.directory
+        Task {
+            do {
+                try await Task.detached { try CaptureCertificate.install(directory: directory) }.value
+            } catch {
+                self.error = "证书授权未完成：" + error.localizedDescription
+            }
+            installingCertificate = false
+            CaptureWindowManager.shared.bringToFront()
+            await refreshCertificate()
+            if !certificateTrusted && error.isEmpty {
+                error = "本机尚未确认信任，请完成系统授权，或在钥匙串中设为始终信任。"
+            }
         }
     }
     private func beginCapture() async {

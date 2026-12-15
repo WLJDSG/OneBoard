@@ -2,6 +2,16 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.11] - 2026-12-15
+
+### 修复与优化
+- `OneBoardPluginSDK` 新增统一 `PluginAIBridge` 与原生分组 `NSMenu` 版 `PluginAIModelPicker`，收口跨插件 AI 模型列表协议解析，并提供「未启用 AI 中心 / 未配置模型 / 已就绪」三态优雅降级与一键跳转入口
+- `AI 模型与账号中心`（`com.oneboard.plugin.ai-hub` v1.0.4）：`listModels` 改为按需异步拉取并短时缓存各已配置供应商与官方账号的真实模型目录（自定义 API、DeepSeek、OpenAI/Codex、Gemini、WorkBuddy）并按供应商分组
+- `截图、OCR、翻译与录屏`（`com.oneboard.plugin.screenshot` v1.0.3）：修复 AI 翻译模型下拉框因 JSON 格式不匹配始终只显示「未选择模型」的问题，接入统一三态降级与 `optionalCapabilities` 声明，并对齐宿主 Team ID 签名以恢复全局快捷键
+- `文本与密码工具`（`com.oneboard.plugin.text-tools` v1.0.3）：迁移至 SDK 统一 `PluginAIModelPicker`，补全 AI 中心未启用与未配置模型时的状态提示与可用性校验
+- `网络抓包`（`com.oneboard.plugin.network-capture` v1.0.3）：支持离线自签本地根 CA 并在证书信任后向 `oneboard-capture` 透传 MITM 参数，解决 HTTPS 仅显示 `CONNECT` 无正文的问题；「设备与证书」提供一键安装并信任证书及授权后窗口回前；AI 助手接入统一 `PluginAIModelPicker` 并补全 `optionalCapabilities` 声明
+- `剪贴板`（`com.oneboard.plugin.clipboard` v1.0.3）：剪贴板速览移除「复制文字」与「1:1 原图」按钮，改为支持直接在图片上滑动选字复制（VisionKit 实况文本）；支持点击非剪贴板区域自动关闭顶部浮窗，并对齐宿主 Team ID 签名以恢复全局快捷键
+
 ## [1.0.10] - 2026-12-14
 
 ### 修复

@@ -14,7 +14,45 @@ MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
 RESOURCES_DIR="$BUNDLE_DIR/Contents/Resources"
 HELPERS_DIR="$BUNDLE_DIR/Contents/Helpers"
 BUILD_ARCH="$(uname -m)"
-SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
+SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    INSTALLED_TEAM_ID=""
+    if [ -d "/Applications/OneBoard.app" ]; then
+        INSTALLED_TEAM_ID="$(/usr/bin/codesign -dv "/Applications/OneBoard.app" 2>&1 | /usr/bin/awk -F= '/^TeamIdentifier=/ && $2 != "not set" && !done { print $2; done=1 }' || true)"
+    fi
+    CANDIDATE_LINES="$(
+        {
+            /usr/bin/security find-identity -v -p codesigning | /usr/bin/awk '/Developer ID Application/ { print $2 }'
+            /usr/bin/security find-identity -v -p codesigning | /usr/bin/awk '/Apple Development/ { print $2 }'
+        } | /usr/bin/awk 'NF && !seen[$0]++'
+    )"
+    FALLBACK_ID=""
+    while IFS= read -r CANDIDATE_ID; do
+        [ -n "$CANDIDATE_ID" ] || continue
+        PROBE_BIN="$(mktemp "$REPO_DIR/.build-work/nc-sign-probe.XXXXXX" 2>/dev/null || mktemp /tmp/nc-sign-probe.XXXXXX)"
+        cp /usr/bin/true "$PROBE_BIN"
+        if /usr/bin/codesign --force --sign "$CANDIDATE_ID" "$PROBE_BIN" >/dev/null 2>&1; then
+            SPCTL_STATUS="$(/usr/sbin/spctl --assess --type execute -vv "$PROBE_BIN" 2>&1 || true)"
+            if ! printf '%s\n' "$SPCTL_STATUS" | /usr/bin/grep -qE 'CSSMERR_TP_CERT_REVOKED|CSSMERR_TP_CERT_EXPIRED'; then
+                CANDIDATE_TEAM="$(/usr/bin/codesign -dv "$PROBE_BIN" 2>&1 | /usr/bin/awk -F= '/^TeamIdentifier=/ && $2 != "not set" && !done { print $2; done=1 }' || true)"
+                if [ -n "$INSTALLED_TEAM_ID" ] && [ "$CANDIDATE_TEAM" = "$INSTALLED_TEAM_ID" ]; then
+                    SIGN_IDENTITY="$CANDIDATE_ID"
+                    rm -f "$PROBE_BIN"
+                    break
+                fi
+                if [ -z "$FALLBACK_ID" ]; then
+                    FALLBACK_ID="$CANDIDATE_ID"
+                fi
+            fi
+        fi
+        rm -f "$PROBE_BIN"
+    done <<EOF
+$CANDIDATE_LINES
+EOF
+    if [ -z "$SIGN_IDENTITY" ]; then
+        SIGN_IDENTITY="${FALLBACK_ID:--}"
+    fi
+fi
 MODULE_CACHE="${ONEBOARD_MODULE_CACHE:-$REPO_DIR/.build-work/swift-module-cache}"
 
 SDK_PATH="$(xcrun --show-sdk-path)"

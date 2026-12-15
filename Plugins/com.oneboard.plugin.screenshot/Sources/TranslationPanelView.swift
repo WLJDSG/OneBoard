@@ -93,9 +93,12 @@ struct TranslationPanelView: View {
             Spacer(minLength: 6)
 
             if viewModel.translationServiceType == .deepSeek {
-                PluginAIModelPicker(selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
-                    Task { await viewModel.selectProvider(value) }
-                }))
+                PluginAIModelPicker(
+                    selection: Binding(get: { viewModel.selectedProviderID }, set: { value in
+                        Task { await viewModel.selectProvider(value) }
+                    }),
+                    compact: true
+                )
                 .controlSize(.small)
                 .frame(maxWidth: 210)
             }
@@ -169,7 +172,7 @@ struct TranslationPanelView: View {
                 }
                 Button(action: onTranslate) { Label(L10n.tr("翻译"), systemImage: "arrow.right") }
                     .buttonStyle(SettingsActionStyle(prominent: true)).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(viewModel.isTranslating || viewModel.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (viewModel.translationServiceType == .deepSeek && viewModel.selectedProviderID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .disabled(viewModel.isTranslating || viewModel.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (viewModel.translationServiceType == .deepSeek && !PluginAIBridge.isSelectionAvailable(viewModel.selectedProviderID)))
             }
             // 只有真实错误才占用空间，正常状态将底部空间归还文本区。
             if let error = viewModel.errorMessage {
@@ -195,7 +198,15 @@ struct TranslationPanelView: View {
         switch viewModel.translationServiceType {
         case .apple: return L10n.tr("Apple 系统翻译")
         case .google: return L10n.tr("Google 翻译")
-        case .deepSeek: return L10n.tr("使用所选 AI 模型")
+        case .deepSeek:
+            switch PluginAIBridge.loadModelCatalog() {
+            case .pluginDisabled:
+                return L10n.tr("需启用「AI 模型与账号中心」插件")
+            case .noModelsConfigured:
+                return L10n.tr("尚未配置可用 AI 模型")
+            case .ready:
+                return L10n.tr("使用所选 AI 模型")
+            }
         }
     }
 }
