@@ -1798,6 +1798,7 @@ public enum PluginAIBridge {
     }
 }
 
+@MainActor
 private final class PluginAIMenuActionTarget: NSObject {
     let handler: (Int) -> Void
 
@@ -1806,7 +1807,7 @@ private final class PluginAIMenuActionTarget: NSObject {
         super.init()
     }
 
-    @objc func perform(_ sender: NSMenuItem) {
+    @objc func pick(_ sender: NSMenuItem) {
         handler(sender.tag)
     }
 }
@@ -1980,7 +1981,7 @@ public struct PluginAIModelPicker: View {
             actions.append(action)
             let item = NSMenuItem(
                 title: title,
-                action: #selector(PluginAIMenuActionTarget.perform(_:)),
+                action: #selector(PluginAIMenuActionTarget.pick(_:)),
                 keyEquivalent: ""
             )
             item.target = target

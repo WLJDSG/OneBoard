@@ -2,6 +2,11 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.12] - 2026-12-15
+
+### 修复
+- `OneBoardPluginSDK`：修复 `PluginAIModelPicker` 的 `PluginAIMenuActionTarget.perform(_:)` 与 `NSObject.perform(_:)` Objective-C selector 冲突导致点击下拉模型菜单项无法选中的问题（同步重编 `com.oneboard.plugin.screenshot`、`com.oneboard.plugin.text-tools`、`com.oneboard.plugin.network-capture` 升至 v1.0.4）
+
 ## [1.0.11] - 2026-12-15
 
 ### 修复与优化
