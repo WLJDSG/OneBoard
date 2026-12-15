@@ -40,10 +40,12 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
 
-      - name: Cache Cargo registry & CoreRust target
+      - name: Cache Cargo registry & CoreRust targets
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: CoreRust
+          workspaces: |
+            CoreRust
+            CoreRust/engines/oneboard-proxy
 
       - name: Run CoreRust tests & Criterion smoke check
         shell: pwsh
