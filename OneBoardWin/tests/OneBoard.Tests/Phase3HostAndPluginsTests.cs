@@ -212,18 +212,18 @@ public sealed class Phase3HostAndPluginsTests
             DpiY: 96,
             ScaleFactor: 1.0);
 
-        var rectPrimary = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+        var rectPrimary = OneBoard.App.Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
             primary100, 100, 50, 300, 250, 1.0, 1.0);
-        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(100, 50, 200, 200), rectPrimary);
+        Assert.Equal(new PhysicalPixelRect(100, 50, 200, 200), rectPrimary);
 
-        var rectSecondary = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+        var rectSecondary = OneBoard.App.Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
             secondary200, 100, 50, 300, 250, 2.0, 2.0);
-        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(2120, 100, 400, 400), rectSecondary);
+        Assert.Equal(new PhysicalPixelRect(2120, 100, 400, 400), rectSecondary);
 
         // 超出屏幕边界应被安全钳位到该显示器物理像素范围内
-        var rectClamped = Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
+        var rectClamped = OneBoard.App.Views.TransparentOverlayWindow.MapLocalDipSelectionToPhysicalRect(
             leftNegative, -10, 10, 2500, 1500, 1.0, 1.0);
-        Assert.Equal(new Modules.Screenshot.PhysicalPixelRect(-1920, 10, 1920, 1070), rectClamped);
+        Assert.Equal(new PhysicalPixelRect(-1920, 10, 1920, 1070), rectClamped);
     }
 
     private static void TryDeleteDirectory(string path)
