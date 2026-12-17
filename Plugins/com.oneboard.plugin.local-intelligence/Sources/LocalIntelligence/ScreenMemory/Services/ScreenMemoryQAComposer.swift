@@ -113,8 +113,8 @@ enum ScreenMemoryQAComposer {
     }
 
     /// 把检索命中按会话或规范化路径分组（保留首次出现顺序），每组保留得分最高的代表帧。
-    /// 同一本地文件路径同时出现在「画面预览」与「文件索引」时按路径跨源合并，避免重复占掉证据位。
-    static func groupBySession(_ hits: [ScreenMemorySearchHit], maxGroups: Int = 6) -> [EvidenceGroup] {
+    /// 同一本地文件路径最多保留 3 个高分分块，兼顾多章节完整上下文与跨源去重。
+    static func groupBySession(_ hits: [ScreenMemorySearchHit], maxGroups: Int = 8) -> [EvidenceGroup] {
         var order: [String] = []
         var groups: [String: (representative: ScreenMemorySearchHit, count: Int, summary: String?)] = [:]
         var fileChunkCounts: [String: Int] = [:]
@@ -125,7 +125,7 @@ enum ScreenMemoryQAComposer {
                !rawPath.isEmpty {
                 let normalized = (rawPath.hasPrefix("file://") ? (URL(string: rawPath)?.path ?? rawPath) : rawPath).lowercased()
                 let seenChunks = fileChunkCounts[normalized, default: 0]
-                if seenChunks >= 2 { continue }
+                if seenChunks >= 3 { continue }
                 fileChunkCounts[normalized] = seenChunks + 1
                 // 首个文件分块与同路径画面帧共享 f:<path> 键以保持跨源去重，其余分块保留独立上下文
                 key = seenChunks == 0 ? "f:\(normalized)" : "chunk:\(hit.frame.id)"
@@ -156,16 +156,15 @@ enum ScreenMemoryQAComposer {
         }
     }
 
-    /// 拼问答上下文：前置注入 L3 长期个人知识库事实，再附会话分组证据与实体行。
-    /// 拼问答上下文：前置注入 L3 长期个人知识库事实，再按检索真实相关性拼接命中核心窗口（控制总长度适配本地小模型）。
+    /// 拼问答上下文：前置注入 L3 长期个人知识库事实，再按检索真实相关性拼接命中核心窗口。
     static func composeEvidenceContext(
         hits: [ScreenMemorySearchHit],
         entities: [ScreenMemoryEntity],
         facts: [ScreenMemoryFactRecord] = [],
         queryTerms: [String] = [],
         summaryLimit: Int = 400,
-        perFrameLimit: Int = 650,
-        maxTotalChars: Int = 3600
+        perFrameLimit: Int = 900,
+        maxTotalChars: Int = 5400
     ) -> String {
         var sections: [String] = []
         var usedChars = 0
@@ -183,7 +182,7 @@ enum ScreenMemoryQAComposer {
         // 保留检索真实相关性顺序，剔除「暂无直接命中」的低相关占位项
         let relevantHits = hits.filter { $0.matchReason != "暂无直接命中" }
         let orderedHits = relevantHits.isEmpty ? Array(hits.prefix(3)) : relevantHits
-        let groups = groupBySession(orderedHits, maxGroups: 6)
+        let groups = groupBySession(orderedHits, maxGroups: 8)
         for (idx, group) in groups.enumerated() {
             if usedChars >= maxTotalChars { break }
             let frame = group.representative.frame
@@ -247,6 +246,7 @@ enum ScreenMemoryQAComposer {
     2. 若本机记录只覆盖了部分信息（例如只记录了用法或零散片段，未直接解释原理），先如实归纳本机命中的内容并标注来源，再另起一段以「**通用知识参考（非本机记录）**」开头简明补充核心原理解释。
     3. 最后一行以「来源：」开头列出命中的时间、应用或文件名（若来自长期知识库可写「个人知识库」）。
     4. 若是纯个人隐私/事件查询（如「我昨天和谁聊过天」「刚才复制了什么」）且所有记录都完全无关：只输出一行「未在记忆中找到」。
+    5. 若记录下方附带「文档完整大纲」，回答章节数量或全文结构时必须严格按大纲完整列出，禁止仅凭截断片段推断章节总数。
     """
 
     /// 问答提示词。支持多轮追问历史（保留最近 3 轮）以及长期个人知识库回答。

@@ -261,29 +261,33 @@ final class DatabaseManager: @unchecked Sendable {
             var config = Configuration()
             config.busyMode = .timeout(5.0)
             let pool = try DatabasePool(path: url.path, configuration: config)
-            var migrator = DatabaseMigrator()
-            migrator.registerMigration("v15_screen_memory") { db in
-                try ScreenMemoryStore.migrate(db)
+            // 宿主 `grdb_migrations` 已为 v15~v22 写入空占位迁移，插件不能复用同一迁移记录，
+            // 否则建表迁移会被跳过导致 `screen_memory_*` 表缺失；这里使用插件独立迁移记录表，
+            // 并在已有旧库上幂等补建/升级表结构。
+            let migrations: [(identifier: String, migrate: @Sendable (Database) throws -> Void)] = [
+                ("v15_screen_memory", { db in try ScreenMemoryStore.migrate(db) }),
+                ("v17_screen_memory_input_index", { db in try ScreenMemoryStore.migrateV17(db) }),
+                ("v18_screen_memory_display", { db in try ScreenMemoryStore.migrateV18(db) }),
+                ("v19_screen_memory_semantic_vectors", { db in try ScreenMemoryStore.migrateV19(db) }),
+                ("v20_screen_memory_multi_source", { db in try ScreenMemoryStore.migrateV20(db) }),
+                ("v21_screen_memory_knowledge_base", { db in try ScreenMemoryStore.migrateV21(db) }),
+                ("v22_screen_memory_file_index", { db in try ScreenMemoryStore.migrateV22(db) }),
+            ]
+            try pool.write { db in
+                try db.execute(sql: """
+                    CREATE TABLE IF NOT EXISTS local_intelligence_schema_migrations (
+                        identifier TEXT PRIMARY KEY NOT NULL
+                    )
+                    """)
+                let applied = try String.fetchSet(db, sql: "SELECT identifier FROM local_intelligence_schema_migrations")
+                for migration in migrations where !applied.contains(migration.identifier) {
+                    try migration.migrate(db)
+                    try db.execute(
+                        sql: "INSERT INTO local_intelligence_schema_migrations (identifier) VALUES (?)",
+                        arguments: [migration.identifier]
+                    )
+                }
             }
-            migrator.registerMigration("v17_screen_memory_input_index") { db in
-                try ScreenMemoryStore.migrateV17(db)
-            }
-            migrator.registerMigration("v18_screen_memory_display") { db in
-                try ScreenMemoryStore.migrateV18(db)
-            }
-            migrator.registerMigration("v19_screen_memory_semantic_vectors") { db in
-                try ScreenMemoryStore.migrateV19(db)
-            }
-            migrator.registerMigration("v20_screen_memory_multi_source") { db in
-                try ScreenMemoryStore.migrateV20(db)
-            }
-            migrator.registerMigration("v21_screen_memory_knowledge_base") { db in
-                try ScreenMemoryStore.migrateV21(db)
-            }
-            migrator.registerMigration("v22_screen_memory_file_index") { db in
-                try ScreenMemoryStore.migrateV22(db)
-            }
-            try migrator.migrate(pool)
             cachedPool = pool
             return pool
         }

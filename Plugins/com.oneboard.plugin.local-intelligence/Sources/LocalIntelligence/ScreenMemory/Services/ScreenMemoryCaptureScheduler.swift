@@ -187,7 +187,6 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         inputEventTap = nil
         inputTapRunLoopSource = nil
         pendingInputText = ""
-        ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
     }
 
     private func scheduleSettledCapture(delay: TimeInterval) {

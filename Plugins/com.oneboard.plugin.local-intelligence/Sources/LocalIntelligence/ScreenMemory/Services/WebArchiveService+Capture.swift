@@ -223,7 +223,7 @@ extension WebArchiveService {
             }
         }
 
-        // SPA 渲染兜底（离屏非持久化 WKWebView，2s 稳定超时）
+        // SPA 渲染兜底（离屏非持久化 WKWebView，智能就绪检测 + 懒加载触发）
         if let spaHTML = try await Self.renderPageInOffscreenWebView(url: url) {
             return CapturedPage(
                 url: urlString,
@@ -248,6 +248,9 @@ extension WebArchiveService {
 
     struct ExtractedContent: Sendable {
         let title: String
+        let author: String
+        let publishedAt: String
+        let excerpt: String
         let markdown: String
         let textLength: Int
         let images: [ExtractedImageToken]
@@ -300,7 +303,7 @@ extension WebArchiveService {
     }
 
     @MainActor
-    private static func compileBlockAllRuleList() async -> WKContentRuleList? {
+    static func compileBlockAllRuleList() async -> WKContentRuleList? {
         let rules = """
         [
           {
@@ -349,6 +352,9 @@ extension WebArchiveService {
         }
 
         let title = (dict["title"] as? String) ?? ""
+        let author = (dict["author"] as? String) ?? ""
+        let publishedAt = (dict["publishedAt"] as? String) ?? ""
+        let excerpt = (dict["excerpt"] as? String) ?? ""
         let markdown = (dict["markdown"] as? String) ?? ""
         let textLength = (dict["textLength"] as? Int) ?? markdown.count
         let rawImages = (dict["images"] as? [[String: Any]]) ?? []
@@ -363,6 +369,9 @@ extension WebArchiveService {
 
         return ExtractedContent(
             title: title,
+            author: author,
+            publishedAt: publishedAt,
+            excerpt: excerpt,
             markdown: markdown,
             textLength: textLength,
             images: images
@@ -388,10 +397,152 @@ extension WebArchiveService {
         request.setValue(Self.desktopUserAgent, forHTTPHeaderField: "User-Agent")
         _ = webView?.load(request)
         try await delegate.waitForFinish(timeout: 6)
-        try? await Task.sleep(for: .seconds(2))
 
         guard let activeWebView = webView else { return nil }
+
+        // 智能等待 SPA 内容稳定（最多 3.2 秒，内容连续两次采样稳定且超过 200 字即提前结束）
+        var lastLen = -1
+        var stableTicks = 0
+        for tick in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(400))
+            let len = (try? await activeWebView.evaluateJavaScript(
+                "(document.body && document.body.innerText) ? document.body.innerText.trim().length : 0"
+            )) as? Int ?? 0
+            if tick == 1 {
+                // 轻触发一次懒加载图片（IntersectionObserver）
+                _ = try? await activeWebView.evaluateJavaScript(
+                    "window.scrollTo(0, Math.min(document.body ? document.body.scrollHeight : 0, 2400)); window.scrollTo(0, 0);"
+                )
+            }
+            if len >= 200 && abs(len - lastLen) <= 16 {
+                stableTicks += 1
+                if stableTicks >= 2 { break }
+            } else {
+                stableTicks = 0
+            }
+            lastLen = len
+        }
+
         return try await activeWebView.evaluateJavaScript("document.documentElement ? document.documentElement.outerHTML : ''") as? String
+    }
+
+    // MARK: - 离线自包含快照构建（snapshot.html）
+
+    static func buildOfflineSnapshotHTML(
+        rawHTML: String,
+        pageURL: URL,
+        title: String,
+        localizedImageMap: [String: String]
+    ) -> String {
+        let trimmed = rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        var html = trimmed
+        // 1. 移除 script、noscript 与 meta refresh，避免离线打开时执行远程脚本或自动跳转
+        let stripPatterns = [
+            "(?is)<script\\b[^>]*>.*?</script>",
+            "(?is)<noscript\\b[^>]*>.*?</noscript>",
+            "(?i)<meta\\b[^>]*http-equiv\\s*=\\s*[\"']?refresh[\"']?[^>]*>",
+            "(?i)<base\\b[^>]*>"
+        ]
+        for pattern in stripPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(html.startIndex..., in: html)
+                html = regex.stringByReplacingMatches(in: html, range: range, withTemplate: "")
+            }
+        }
+
+        // 2. 将已本地化的图片 URL 替换为 ./assets/XX.jpg|png，复用同一份离线资源。
+        //    页面原始 HTML 中常是相对路径（如 /images/a.png），而下载映射按绝对 URL 记录，
+        //    因此同时替换绝对 URL、其路径形式与转义形式。
+        if !localizedImageMap.isEmpty {
+            let sortedPairs = localizedImageMap.sorted { $0.key.count > $1.key.count }
+            for (originalURL, localRelPath) in sortedPairs {
+                var candidates = Set<String>([originalURL])
+                candidates.insert(originalURL.replacingOccurrences(of: "&", with: "&amp;"))
+                if let url = URL(string: originalURL),
+                   let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    let path = url.path
+                    if path.count > 1 {
+                        candidates.insert(path)
+                        candidates.insert(path.replacingOccurrences(of: "&", with: "&amp;"))
+                        let percentPath = url.path(percentEncoded: true)
+                        if percentPath.count > 1 {
+                            candidates.insert(percentPath)
+                            candidates.insert(percentPath.replacingOccurrences(of: "&", with: "&amp;"))
+                        }
+                        if let query = url.query, !query.isEmpty {
+                            candidates.insert("\(path)?\(query)")
+                            candidates.insert("\(percentPath)?\(query)")
+                        }
+                    }
+                }
+                for candidate in candidates.sorted(by: { $0.count > $1.count }) where candidate.count > 1 {
+                    html = html.replacingOccurrences(of: candidate, with: localRelPath)
+                }
+            }
+            // 将常见的懒加载属性（data-src / data-original / data-actualsrc）提升为唯一 src，
+            // 并移除本地图片上的 srcset（避免 WebKit 在离线状态下仍优先尝试远程 srcset）。
+            func replacingMatches(_ text: String, pattern: String, with template: String) -> String {
+                guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+                let range = NSRange(text.startIndex..., in: text)
+                return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+            }
+            if let imgTagRegex = try? NSRegularExpression(pattern: "(?is)<img\\b[^>]*>") {
+                let matches = imgTagRegex.matches(in: html, range: NSRange(html.startIndex..., in: html))
+                for match in matches.reversed() {
+                    guard let tagRange = Range(match.range, in: html) else { continue }
+                    var tag = String(html[tagRange])
+                    guard tag.contains("./assets/") else { continue }
+                    tag = replacingMatches(tag, pattern: "(?i)\\s+srcset\\s*=\\s*([\"'])[^\"']*\\1", with: "")
+                    if let lazyRegex = try? NSRegularExpression(
+                        pattern: "(?i)\\bdata-(?:src|original|actualsrc|lazy-src)\\s*=\\s*([\"'])(\\./assets/[^\"']+)\\1"
+                    ), let lazyMatch = lazyRegex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
+                       let localRange = Range(lazyMatch.range(at: 2), in: tag) {
+                        let localPath = String(tag[localRange])
+                        tag = replacingMatches(tag, pattern: "(?i)\\s+src\\s*=\\s*([\"'])[^\"']*\\1", with: "")
+                        if let imgStart = tag.range(of: "<img", options: .caseInsensitive) {
+                            tag.insert(contentsOf: " src=\"\(localPath)\"", at: imgStart.upperBound)
+                        }
+                    }
+                    html.replaceSubrange(tagRange, with: tag)
+                }
+            }
+        }
+
+        // 3. 仅注入 charset 与来源标记；不注入远程 base href，
+        //    否则本地相对路径的 ./assets/ 图片会被解析回原站 HTTP(S) 并遭断网拦截而裂图。
+        let escapedBase = pageURL.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        let headInjection = "<meta charset=\"utf-8\">\n<meta name=\"oneboard-archived-from\" content=\"\(escapedBase)\">\n"
+
+        if let headRegex = try? NSRegularExpression(pattern: "(?i)<head\\b[^>]*>"),
+           let match = headRegex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+           let range = Range(match.range, in: html) {
+            html.insert(contentsOf: "\n" + headInjection, at: range.upperBound)
+        } else {
+            let escapedTitle = title
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+            html = """
+            <!doctype html>
+            <html>
+            <head>
+            \(headInjection)<title>\(escapedTitle)</title>
+            </head>
+            <body>
+            \(html)
+            </body>
+            </html>
+            """
+        }
+
+        if html.utf8.count > Self.maxSnapshotBytes {
+            return ""
+        }
+        return html
     }
 
     // MARK: - 配图离线本地化
@@ -401,8 +552,8 @@ extension WebArchiveService {
         pageURL: URL,
         assetsDir: URL,
         markdown: String
-    ) async -> (markdown: String, savedCount: Int) {
-        guard !tokens.isEmpty else { return (markdown, 0) }
+    ) async -> (markdown: String, savedCount: Int, urlMap: [String: String]) {
+        guard !tokens.isEmpty else { return (markdown, 0, [:]) }
         let limited = Array(tokens.prefix(maxImagesPerPage))
 
         struct DownloadOutcome: Sendable {
@@ -469,9 +620,11 @@ extension WebArchiveService {
 
         var updatedMarkdown = markdown
         var savedCount = 0
+        var urlMap: [String: String] = [:]
         for outcome in outcomes {
             if let rel = outcome.relativePath {
                 updatedMarkdown = updatedMarkdown.replacingOccurrences(of: outcome.placeholder, with: rel)
+                urlMap[outcome.originalURL] = rel
                 savedCount += 1
             } else {
                 updatedMarkdown = updatedMarkdown.replacingOccurrences(of: outcome.placeholder, with: outcome.originalURL)
@@ -480,10 +633,23 @@ extension WebArchiveService {
         if savedCount == 0 {
             try? fm.removeItem(at: assetsDir)
         }
-        return (updatedMarkdown, savedCount)
+        return (updatedMarkdown, savedCount, urlMap)
     }
 
     private static func downloadImageData(urlString: String, referer: URL) async -> (data: Data?, mime: String?) {
+        // 支持内联 data:image/...;base64,... 图片直接解码落盘
+        if urlString.hasPrefix("data:image/"), let commaIdx = urlString.firstIndex(of: ",") {
+            let header = String(urlString[..<commaIdx])
+            let payload = String(urlString[urlString.index(after: commaIdx)...])
+            if header.contains(";base64"),
+               let decoded = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+               !decoded.isEmpty,
+               decoded.count <= maxSingleImageBytes {
+                return (decoded, nil)
+            }
+            return (nil, nil)
+        }
+
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
@@ -492,6 +658,7 @@ extension WebArchiveService {
         var request = URLRequest(url: url, timeoutInterval: imageDownloadTimeout)
         request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
         request.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)

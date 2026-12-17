@@ -12,6 +12,16 @@ extension ScreenMemoryExplorerView {
                     Toggle(L10n.tr("开启全盘文件知识索引"), isOn: $fileIndexEnabled)
                         .toggleStyle(.switch)
                         .controlSize(.small)
+                        .onChange(of: fileIndexEnabled) { _, enabled in
+                            if enabled {
+                                ScreenMemoryFileIndexer.shared.startHotspotWatcher()
+                                ScreenMemoryFileIndexer.shared.startPeriodicBackgroundScan()
+                                ScreenMemoryFileIndexer.shared.triggerBackgroundScanNow(limit: 128)
+                            } else {
+                                ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
+                                ScreenMemoryFileIndexer.shared.stopPeriodicBackgroundScan()
+                            }
+                        }
 
                     Toggle(L10n.tr("包含代码与配置"), isOn: $fileIndexIncludeCode)
                         .toggleStyle(.switch)
@@ -27,6 +37,8 @@ extension ScreenMemoryExplorerView {
                                         Task { await refreshFileIndexState() }
                                     }
                                 }
+                            } else if fileIndexEnabled {
+                                ScreenMemoryFileIndexer.shared.triggerBackgroundScanNow(limit: 128)
                             }
                         }
 
@@ -39,6 +51,9 @@ extension ScreenMemoryExplorerView {
                     .frame(width: 170)
                     .onChange(of: fileIndexScopeRaw) { _, _ in
                         ScreenMemoryFileIndexer.shared.restartHotspotWatcher()
+                        if fileIndexEnabled {
+                            ScreenMemoryFileIndexer.shared.triggerBackgroundScanNow(limit: 128)
+                        }
                     }
 
                     Spacer()

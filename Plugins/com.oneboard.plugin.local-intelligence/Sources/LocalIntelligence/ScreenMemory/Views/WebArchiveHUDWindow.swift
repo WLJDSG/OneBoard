@@ -111,7 +111,7 @@ final class WebArchiveHUDController: ObservableObject {
     }
 
     func previewResult(_ result: WebArchiveResult) {
-        NSWorkspace.shared.open(result.indexFileURL)
+        WebArchiveReaderWindowManager.shared.open(indexFileURL: result.indexFileURL)
     }
 
     func openBundleInFinder(_ result: WebArchiveResult) {

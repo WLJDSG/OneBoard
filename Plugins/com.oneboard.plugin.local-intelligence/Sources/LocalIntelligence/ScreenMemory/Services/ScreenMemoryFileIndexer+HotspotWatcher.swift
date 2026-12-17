@@ -77,6 +77,10 @@ extension ScreenMemoryFileIndexer {
                 }
             }
         }
+        if let archiveDir = WebArchiveService.archiveDirectoryURL,
+           fm.fileExists(atPath: archiveDir.path) {
+            watchSet.insert(archiveDir.standardizedFileURL.path)
+        }
         return Array(watchSet).sorted()
     }
 
@@ -96,6 +100,69 @@ extension ScreenMemoryFileIndexer {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             fsEventStream = nil
+        }
+    }
+
+    // MARK: - 独立后台定时增量扫描（不依赖录屏权限或插电空闲门禁）
+
+    private static let periodicScanLock = NSLock()
+    private static var periodicScanTimer: DispatchSourceTimer?
+    private static var isPeriodicScanRunning = false
+
+    /// 插件激活或用户开启文件索引时启动：延迟 6 秒执行一次轻量增量扫描，之后每 30 分钟增量同步一次。
+    func startPeriodicBackgroundScan() {
+        guard Self.isEnabled else { return }
+        Self.periodicScanLock.lock()
+        defer { Self.periodicScanLock.unlock() }
+        guard Self.periodicScanTimer == nil else { return }
+
+        let timer = DispatchSource.makeTimerSource(queue: watcherQueue)
+        timer.schedule(deadline: .now() + 6, repeating: .seconds(1800), leeway: .seconds(30))
+        timer.setEventHandler { [weak self] in
+            self?.runBackgroundScanPassIfNeeded(limit: 96)
+        }
+        Self.periodicScanTimer = timer
+        timer.resume()
+    }
+
+    func stopPeriodicBackgroundScan() {
+        Self.periodicScanLock.lock()
+        defer { Self.periodicScanLock.unlock() }
+        Self.periodicScanTimer?.cancel()
+        Self.periodicScanTimer = nil
+    }
+
+    /// 触发一次非阻塞后台增量扫描（带重入保护）。
+    func triggerBackgroundScanNow(limit: Int = 128) {
+        guard Self.isEnabled else { return }
+        watcherQueue.async { [weak self] in
+            self?.runBackgroundScanPassIfNeeded(limit: limit)
+        }
+    }
+
+    private func runBackgroundScanPassIfNeeded(limit: Int) {
+        guard Self.isEnabled else { return }
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        Self.periodicScanLock.lock()
+        if Self.isPeriodicScanRunning {
+            Self.periodicScanLock.unlock()
+            return
+        }
+        Self.isPeriodicScanRunning = true
+        Self.periodicScanLock.unlock()
+        defer {
+            Self.periodicScanLock.lock()
+            Self.isPeriodicScanRunning = false
+            Self.periodicScanLock.unlock()
+        }
+
+        do {
+            let added = try scanIncremental(limit: limit, fullList: false)
+            if added > 0 {
+                AppLogger.shared.info("[FileIndexer] 后台增量扫描完成，新增/更新 \(added) 份文件")
+            }
+        } catch {
+            AppLogger.shared.error("[FileIndexer] 后台增量扫描失败: \(error.localizedDescription)")
         }
     }
 
@@ -123,7 +190,9 @@ extension ScreenMemoryFileIndexer {
 
     private func flushWatchedPaths() {
         let batch = Array(pendingWatchPaths.prefix(16))
-        pendingWatchPaths.removeAll()
+        for path in batch {
+            pendingWatchPaths.remove(path)
+        }
         for path in batch {
             let url = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: path) else {
@@ -144,6 +213,13 @@ extension ScreenMemoryFileIndexer {
             let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
             let chunks = Self.chunkText(text, maxChunks: maxChunks)
             try? store.saveFileChunks(path: path, fileName: url.lastPathComponent, modifiedAt: mtime, chunks: chunks)
+        }
+        if !pendingWatchPaths.isEmpty {
+            let nextWork = DispatchWorkItem { [weak self] in
+                self?.flushWatchedPaths()
+            }
+            watchDebounceWork = nextWork
+            watcherQueue.asyncAfter(deadline: .now() + 1.0, execute: nextWork)
         }
     }
 }

@@ -10,6 +10,8 @@ com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/LocalIntelligen
 - `LocalMLXLLMRunner.swift`
 - `LocalModelManager.swift`
 - `LocalTextTransformService.swift`
+- `ScreenMemoryAgenticRAG.swift`
 - `ScreenMemoryBERTEncoder.swift`
+- `ScreenMemoryReranker.swift`
 - `ScreenMemorySemanticEmbedder.swift`
 - `ScreenMemoryWordPieceTokenizer.swift`

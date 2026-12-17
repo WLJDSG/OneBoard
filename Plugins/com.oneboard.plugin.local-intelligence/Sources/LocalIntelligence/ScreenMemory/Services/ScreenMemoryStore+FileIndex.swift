@@ -38,6 +38,68 @@ extension ScreenMemoryStore {
         }
     }
 
+    /// 解析文件帧 ID 中的分块序号（0-based）。
+    static func chunkIndex(fromFrameID id: String) -> Int {
+        guard let hashIdx = id.lastIndex(of: "#") else { return 0 }
+        return Int(id[id.index(after: hashIdx)...]) ?? 0
+    }
+
+    /// 读取指定已索引文件的全部或指定范围分块（1-based 闭区间，供 Agentic RAG 与邻接上下文展开使用）。
+    func fetchFileChunks(path: String, range: ClosedRange<Int>? = nil) throws -> [(chunkNumber: Int, text: String)] {
+        let writer = try dbProvider()
+        let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+        return try writer.read { db in
+            let rows = try ScreenMemoryFrameRecord
+                .filter(Column("sourceType") == 1 && (Column("urlOrPath") == path || Column("urlOrPath") == normalized))
+                .fetchAll(db)
+            let sorted = rows
+                .map { (chunkNumber: Self.chunkIndex(fromFrameID: $0.id) + 1, text: $0.ocrText ?? "") }
+                .sorted { $0.chunkNumber < $1.chunkNumber }
+            guard let range else { return sorted }
+            return sorted.filter { range.contains($0.chunkNumber) }
+        }
+    }
+
+    /// 提取已索引文档的章节大纲（PageIndex 思路：按分块提取标题或首行摘要，便于 Agent 先定位再精读）。
+    func extractDocumentOutline(path: String, maxEntries: Int = 30) throws -> [String] {
+        let chunks = try fetchFileChunks(path: path)
+        guard !chunks.isEmpty else { return [] }
+        var headingEntries: [String] = []
+        var fallbackEntries: [String] = []
+        var seenHeadings = Set<String>()
+        let chapterPattern = #"^第[0-9零一二三四五六七八九十百千]+[章节篇部](?:\s|$|[：:、])"#
+        func isHeading(_ line: String) -> Bool {
+            guard line.count <= 72 else { return false }
+            if line.hasPrefix("#") { return true }
+            if line.contains("章") || line.contains("节") || line.contains("篇") || line.contains("部分") {
+                return line.range(of: chapterPattern, options: .regularExpression) != nil
+            }
+            return line.range(of: #"^(\d+(\.\d+)*[\.\s、]|[一二三四五六七八九十]+[、\.])"#, options: .regularExpression) != nil
+        }
+        for item in chunks {
+            let lines = item.text.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            // 标题可能位于片段末尾或中间（长段落分块时会被切开），不能只看首行。
+            let headings = lines.filter(isHeading)
+            if headings.isEmpty {
+                if let first = lines.first {
+                    fallbackEntries.append("[片段 \(item.chunkNumber)] \(String(first.prefix(72)))")
+                }
+            } else {
+                for heading in headings {
+                    let normalized = heading.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+                    guard !normalized.isEmpty, seenHeadings.insert(normalized.lowercased()).inserted else { continue }
+                    headingEntries.append("[片段 \(item.chunkNumber)] \(String(normalized.prefix(72)))")
+                }
+            }
+            if headingEntries.count >= maxEntries { break }
+        }
+        // 文档内存在明确标题时，不再把无标题片段的正文首行混入大纲，避免模型把正文误当章节。
+        let result = headingEntries.isEmpty ? fallbackEntries : headingEntries
+        return Array(result.prefix(maxEntries))
+    }
+
     /// 写入/更新文件索引条目（兼容单文本调用）。
     func saveFileFrame(path: String, fileName: String, modifiedAt: TimeInterval, text: String) throws {
         try saveFileChunks(path: path, fileName: fileName, modifiedAt: modifiedAt, chunks: [text])

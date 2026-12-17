@@ -11,3 +11,4 @@ com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Vi
 - `ScreenMemoryWindow.swift`
 - `ScreenMemoryWindowComponents.swift`
 - `WebArchiveHUDWindow.swift`
+- `WebArchiveReaderWindow.swift`

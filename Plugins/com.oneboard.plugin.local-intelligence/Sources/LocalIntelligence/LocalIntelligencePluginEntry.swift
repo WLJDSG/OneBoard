@@ -22,6 +22,8 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
     public func activate() {
         wireHostBridge()
         ScreenMemoryCaptureScheduler.shared.startIfPermitted()
+        ScreenMemoryFileIndexer.shared.startHotspotWatcher()
+        ScreenMemoryFileIndexer.shared.startPeriodicBackgroundScan()
         IdleIntelligenceScheduler.shared.start()
         Task { @MainActor in
             await IntelligenceBackendRouter.shared.refreshLocalServiceStatus()
@@ -31,6 +33,8 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
     @MainActor
     public func deactivate() {
         ScreenMemoryCaptureScheduler.shared.stop()
+        ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
+        ScreenMemoryFileIndexer.shared.stopPeriodicBackgroundScan()
         IdleIntelligenceScheduler.shared.stop()
         bridgeCancellables.removeAll()
     }

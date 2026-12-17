@@ -2706,5 +2706,10 @@ public extension L10n {
         "阴影强度": "Shadow Opacity",
         "阴影扩散": "Shadow Radius",
         "阴影颜色": "Shadow Color",
+        "离线阅读器": "Offline Reader",
+        "纯净阅读": "Clean Read",
+        "原始快照": "Original Snapshot",
+        "外部打开": "Open Externally",
+        "无法读取归档文件": "Unable to read archived file",
 ]
 }

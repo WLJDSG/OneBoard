@@ -84,7 +84,12 @@ extension ScreenMemoryExplorerView {
                 if isLocalFile, let path = hit.frame.urlOrPath {
                     let isArchived = hit.frame.sourceType == 1 && WebArchiveService.isArchivedFilePath(path)
                     Button(isArchived ? L10n.tr("查看离线版") : L10n.tr("打开原文件")) {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                        let targetURL = URL(fileURLWithPath: path)
+                        if isArchived {
+                            WebArchiveReaderWindowManager.shared.open(indexFileURL: targetURL)
+                        } else {
+                            NSWorkspace.shared.open(targetURL)
+                        }
                     }
                     .buttonStyle(SettingsActionStyle())
                     if isArchived,
@@ -151,7 +156,12 @@ extension ScreenMemoryExplorerView {
 
     func openHitPrimary(_ hit: ScreenMemorySearchHit) {
         if hit.frame.sourceType == 1, let path = hit.frame.urlOrPath, FileManager.default.fileExists(atPath: path) {
-            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            let fileURL = URL(fileURLWithPath: path)
+            if WebArchiveService.isArchivedFilePath(path) {
+                WebArchiveReaderWindowManager.shared.open(indexFileURL: fileURL)
+            } else {
+                NSWorkspace.shared.open(fileURL)
+            }
             return
         }
         if let raw = hit.frame.urlOrPath, (raw.hasPrefix("http://") || raw.hasPrefix("https://")), let url = URL(string: raw) {
@@ -350,36 +360,55 @@ extension ScreenMemoryExplorerView {
             }
             expandedTerms = Array(merged.prefix(8))
 
-            let refreshed = searchResult?.hits ?? hits
+            let rawRefreshed = searchResult?.hits ?? hits
             let usedRelaxed = searchResult?.usedRelaxed ?? false
+            // 3. 本地精排（Position-Aware Blending + 本地相关性打分，无模型时自动回退 RRF 序）
+            var refreshed = await ScreenMemoryReranker.shared.rerank(
+                query: effectiveSearchQuery,
+                candidates: rawRefreshed,
+                maxCandidatesToScore: 12
+            )
             hits = refreshed
 
-            // 4. 拼 L3 长期知识 + L2/L1 证据上下文 → 问答生成
+            // 4. 拼 L3 长期知识 + L2/L1 证据上下文 → Agentic RAG 问答生成（支持自主换词重搜、看目录与精读章节）
             deepStage = 3
             let contextTerms = Array(Set(queryTokens + subjectEquivalents))
-            let context = ScreenMemoryQAComposer.composeEvidenceContext(
+            let initialContext = ScreenMemoryQAComposer.composeEvidenceContext(
                 hits: refreshed,
                 entities: entityMatch.entities,
                 facts: relevantFacts,
                 queryTerms: contextTerms
             )
 
-            if !context.isEmpty {
-                let qaPrompt = ScreenMemoryQAComposer.qaPrompt(
-                    question: userQuestion,
-                    context: context,
-                    historyTurns: history
-                )
+            if !initialContext.isEmpty {
                 var answer = ""
+                var toolCallsExecuted = 0
                 var unavailableReason: String?
                 do {
-                    answer = try await IntelligenceBackendRouter.shared.complete(
-                        prompt: qaPrompt,
-                        systemInstructions: ScreenMemoryQAComposer.qaSystemInstructions
+                    let agentResult = try await ScreenMemoryAgenticRAG.run(
+                        question: userQuestion,
+                        initialHits: refreshed,
+                        entities: entityMatch.entities,
+                        facts: relevantFacts,
+                        queryTerms: contextTerms,
+                        historyTurns: history,
+                        sourceTypes: activeSourceTypes,
+                        maxToolRounds: 2
                     )
+                    answer = agentResult.answer
+                    toolCallsExecuted = agentResult.toolCallsExecuted
+                    if agentResult.refreshedHits.count > refreshed.count {
+                        refreshed = agentResult.refreshedHits
+                        hits = refreshed
+                    }
                 } catch {
                     unavailableReason = error.localizedDescription
                 }
+                let qaPrompt = ScreenMemoryQAComposer.qaPrompt(
+                    question: userQuestion,
+                    context: initialContext,
+                    historyTurns: history
+                )
                 if ScreenMemoryQAComposer.looksLikeTemplateLeak(answer)
                     || ScreenMemoryQAComposer.looksLikeRepetitionLoop(answer)
                     || ScreenMemoryQAComposer.looksLikeBareTitleOnly(answer, hits: refreshed) {
@@ -429,14 +458,14 @@ extension ScreenMemoryExplorerView {
                     )
                 }
                 let elapsedMs = Int(Date().timeIntervalSince(qaStartTime) * 1000)
-                AppLogger.shared.info("[ScreenMemoryQA] hits=\(refreshed.count) strongInit=\(strongInitialHits) expand=\(didLLMExpand) relaxed=\(usedRelaxed) fallback=\(usedFallback) notFound=\(validation?.notFound ?? false) bareTitle=\(isBareTitle) elapsedMs=\(elapsedMs)")
+                AppLogger.shared.info("[ScreenMemoryQA] hits=\(refreshed.count) strongInit=\(strongInitialHits) expand=\(didLLMExpand) tools=\(toolCallsExecuted) relaxed=\(usedRelaxed) fallback=\(usedFallback) notFound=\(validation?.notFound ?? false) bareTitle=\(isBareTitle) elapsedMs=\(elapsedMs)")
                 qaTurns.append(ScreenMemoryQATurn(
                     question: userQuestion,
                     effectiveSearchQuery: effectiveSearchQuery,
                     answer: finalAnswer,
                     usedRelaxedSearch: usedRelaxed,
                     matchedFactCount: relevantFacts.count,
-                    evidenceCount: min(refreshed.count, 6)
+                    evidenceCount: min(refreshed.count, 8)
                 ))
             } else {
                 let emptyAnswer = ScreenMemoryQAComposer.deterministicEvidenceFallbackAnswer(

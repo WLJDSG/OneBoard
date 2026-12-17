@@ -324,6 +324,7 @@ extension ScreenMemoryStore {
             var modelVectors: [String: [Float]] = [:]
             var frameModelSims: [String: Float] = [:]
             var semanticTopIDs: Set<String> = []
+            var semanticVectorRank: [String: Int] = [:]
             if let qv = queryModelVector, qv.count == ScreenMemorySemanticEmbedder.embeddingDim {
                 var topMatches: [(id: String, sim: Float)] = []
                 let rows = try Row.fetchCursor(
@@ -342,12 +343,11 @@ extension ScreenMemoryStore {
                         topMatches.append((fid, sim))
                     }
                 }
-                if topMatches.count > 40 {
-                    topMatches.sort { $0.sim > $1.sim }
-                    semanticTopIDs = Set(topMatches.prefix(40).map(\.id))
-                } else {
-                    semanticTopIDs = Set(topMatches.map(\.id))
+                topMatches.sort { $0.sim > $1.sim }
+                for (idx, item) in topMatches.prefix(60).enumerated() {
+                    semanticVectorRank[item.id] = idx + 1
                 }
+                semanticTopIDs = Set(topMatches.prefix(40).map(\.id))
             }
 
             // 解除 300 帧截断：把 FTS / 输入命中 / 实体命中 / 全库向量 Top-40 中超出最新 300 帧的历史记录与旧文件并入候选。
@@ -473,9 +473,20 @@ extension ScreenMemoryStore {
                     reason = "你输入过"
                     source = "input"
                 }
+                // 标准 RRF 融合（k=60）+ Top-Rank Bonus（借鉴 tobi/qmd：#1 +0.05, #2-3 +0.02），平衡 FTS5 与语义向量召回
+                var rrfScore = 0.0
                 if let r = ftsHit {
-                    score += 1.0 / Double(20 + r) * 30.0
+                    rrfScore += 1.0 / Double(60 + r)
+                    if r == 1 { rrfScore += 0.05 } else if r <= 3 { rrfScore += 0.02 }
                     if reason == "时间轴" { reason = "文字命中" }
+                }
+                if let vr = semanticVectorRank[frame.id] {
+                    rrfScore += 1.0 / Double(60 + vr)
+                    if vr == 1 { rrfScore += 0.05 } else if vr <= 3 { rrfScore += 0.02 }
+                    if reason == "时间轴" { reason = "语义命中" }
+                }
+                if rrfScore > 0 {
+                    score += rrfScore * 90.0
                 }
                 if directMatches.count > 0 {
                     score += Double(directMatches.count) * 0.8
@@ -662,10 +673,12 @@ extension ScreenMemoryStore {
                 return lhs.frame.capturedAt > rhs.frame.capturedAt
             }
 
-            // MMR 去冗余：同文件多分块、同屏幕会话、高度重叠文本分别精确折叠到对应的代表帧。
+            // MMR 去冗余：同文件最多保留 3 个高分分块（避免长文档只剩 1 块断章取义），同屏幕会话与高度重叠文本分别折叠。
             var result: [ScreenMemorySearchHit] = []
             var keptTokens: [Set<String>] = []
-            var keptFilePaths: [String: Int] = [:]
+            var keptFileFirstIdx: [String: Int] = [:]
+            var keptFileChunkCount: [String: Int] = [:]
+            let maxChunksPerFileInResult = 3
             func foldIntoResult(at targetIndex: Int, from duplicate: ScreenMemorySearchHit) {
                 result[targetIndex] = ScreenMemorySearchHit(
                     frame: result[targetIndex].frame,
@@ -681,7 +694,8 @@ extension ScreenMemoryStore {
             for hit in scored {
                 if hit.frame.sourceType == 1,
                    let path = hit.frame.urlOrPath?.lowercased(), !path.isEmpty,
-                   let existingIdx = keptFilePaths[path] {
+                   let existingIdx = keptFileFirstIdx[path],
+                   keptFileChunkCount[path, default: 0] >= maxChunksPerFileInResult {
                     foldIntoResult(at: existingIdx, from: hit)
                     continue
                 }
@@ -718,7 +732,10 @@ extension ScreenMemoryStore {
                 result.append(hit)
                 keptTokens.append(tokens)
                 if hit.frame.sourceType == 1, let path = hit.frame.urlOrPath?.lowercased(), !path.isEmpty {
-                    keptFilePaths[path] = newIndex
+                    if keptFileFirstIdx[path] == nil {
+                        keptFileFirstIdx[path] = newIndex
+                    }
+                    keptFileChunkCount[path, default: 0] += 1
                 }
                 if result.count >= limit { break }
             }

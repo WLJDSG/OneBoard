@@ -22,6 +22,10 @@ struct WebArchiveFrontmatter: Sendable, Equatable {
     let updatedAt: String?
     let images: Int
     let source: String
+    let author: String?
+    let publishedAt: String?
+    let excerpt: String?
+    let hasSnapshot: Bool
 
     init(
         title: String,
@@ -30,7 +34,11 @@ struct WebArchiveFrontmatter: Sendable, Equatable {
         archivedAt: String,
         updatedAt: String? = nil,
         images: Int,
-        source: String = "oneboard-web-archive"
+        source: String = "oneboard-web-archive",
+        author: String? = nil,
+        publishedAt: String? = nil,
+        excerpt: String? = nil,
+        hasSnapshot: Bool = false
     ) {
         self.title = title
         self.url = url
@@ -39,6 +47,10 @@ struct WebArchiveFrontmatter: Sendable, Equatable {
         self.updatedAt = updatedAt
         self.images = images
         self.source = source
+        self.author = author
+        self.publishedAt = publishedAt
+        self.excerpt = excerpt
+        self.hasSnapshot = hasSnapshot
     }
 }
 
@@ -49,10 +61,35 @@ struct WebArchiveResult: Sendable, Equatable {
     let domain: String
     let bundleURL: URL
     let indexFileURL: URL
+    let snapshotFileURL: URL?
     let wordCount: Int
     let imageCount: Int
     let channel: WebArchiveCaptureChannel
     let isUpdate: Bool
+
+    init(
+        title: String,
+        url: String,
+        domain: String,
+        bundleURL: URL,
+        indexFileURL: URL,
+        snapshotFileURL: URL? = nil,
+        wordCount: Int,
+        imageCount: Int,
+        channel: WebArchiveCaptureChannel,
+        isUpdate: Bool
+    ) {
+        self.title = title
+        self.url = url
+        self.domain = domain
+        self.bundleURL = bundleURL
+        self.indexFileURL = indexFileURL
+        self.snapshotFileURL = snapshotFileURL
+        self.wordCount = wordCount
+        self.imageCount = imageCount
+        self.channel = channel
+        self.isUpdate = isUpdate
+    }
 }
 
 /// 网页归档错误类型。
@@ -85,11 +122,12 @@ enum WebArchiveError: LocalizedError, Equatable {
     }
 }
 
-/// 网页去噪离线归档服务：三级采集、禁网 WKWebView 提取、配图本地化与本地知识库入库。
+/// 网页双轨离线归档服务：三级采集、禁网 WKWebView 提取、配图本地化、自包含 HTML 快照与本地知识库入库。
 final class WebArchiveService: @unchecked Sendable {
     static let shared = WebArchiveService()
 
     static let maxBodyBytes = 512_000
+    static let maxSnapshotBytes = 4 * 1024 * 1024
     static let maxImagesPerPage = 40
     static let maxSingleImageBytes = 10 * 1024 * 1024
     static let maxImageLongEdge: CGFloat = 1600
@@ -130,6 +168,11 @@ final class WebArchiveService: @unchecked Sendable {
         let normalizedRoot = root.path.hasSuffix("/") ? root.path : root.path + "/"
         let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
         return normalizedPath.hasPrefix(normalizedRoot)
+    }
+
+    static func snapshotFileURL(forIndexFileURL indexFileURL: URL) -> URL? {
+        let candidate = indexFileURL.deletingLastPathComponent().appendingPathComponent("snapshot.html")
+        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
     static func validateWritableDirectory(_ url: URL) throws {
@@ -204,7 +247,19 @@ final class WebArchiveService: @unchecked Sendable {
         if let updatedAt = fm.updatedAt, !updatedAt.isEmpty {
             lines.append("updated_at: \"\(escapeYAML(updatedAt))\"")
         }
+        if let author = fm.author, !author.isEmpty {
+            lines.append("author: \"\(escapeYAML(author))\"")
+        }
+        if let publishedAt = fm.publishedAt, !publishedAt.isEmpty {
+            lines.append("published_at: \"\(escapeYAML(publishedAt))\"")
+        }
+        if let excerpt = fm.excerpt, !excerpt.isEmpty {
+            lines.append("excerpt: \"\(escapeYAML(excerpt))\"")
+        }
         lines.append("images: \(fm.images)")
+        if fm.hasSnapshot {
+            lines.append("snapshot: \"snapshot.html\"")
+        }
         lines.append("source: \"\(escapeYAML(fm.source))\"")
         lines.append("---")
         return lines.joined(separator: "\n")
@@ -238,8 +293,23 @@ final class WebArchiveService: @unchecked Sendable {
             archivedAt: dict["archived_at"] ?? "",
             updatedAt: dict["updated_at"],
             images: Int(dict["images"] ?? "0") ?? 0,
-            source: dict["source"] ?? "oneboard-web-archive"
+            source: dict["source"] ?? "oneboard-web-archive",
+            author: dict["author"],
+            publishedAt: dict["published_at"],
+            excerpt: dict["excerpt"],
+            hasSnapshot: !(dict["snapshot"] ?? "").isEmpty
         )
+    }
+
+    static func stripFrontmatter(from markdown: String) -> String {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        guard normalized.hasPrefix("---\n") else { return normalized }
+        let bodyStart = normalized.index(normalized.startIndex, offsetBy: 4)
+        guard let endRange = normalized.range(of: "\n---", range: bodyStart..<normalized.endIndex) else {
+            return normalized
+        }
+        let afterFence = normalized[endRange.upperBound...]
+        return String(afterFence).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func escapeYAML(_ text: String) -> String {
@@ -279,7 +349,7 @@ final class WebArchiveService: @unchecked Sendable {
         )
     }
 
-    /// 对给定 HTML 与 URL 执行去噪、配图本地化、落盘并入库（供主流程与测试复用）。
+    /// 对给定 HTML 与 URL 执行去噪、配图本地化、双轨落盘（`index.md` + `snapshot.html`）并入库。
     func archiveHTML(
         _ html: String,
         urlString: String,
@@ -344,15 +414,46 @@ final class WebArchiveService: @unchecked Sendable {
         )
         markdownBody = imageResult.markdown
 
+        // 轨二：生成离线自包含原始快照 snapshot.html（复用已下载的本地 assets/，不重复占空间）
+        var snapshotURL: URL?
+        let snapshotHTML = Self.buildOfflineSnapshotHTML(
+            rawHTML: html,
+            pageURL: parsedURL,
+            title: finalTitle,
+            localizedImageMap: imageResult.urlMap
+        )
+        if !snapshotHTML.isEmpty {
+            let candidateSnapshotURL = bundleURL.appendingPathComponent("snapshot.html")
+            do {
+                try snapshotHTML.write(to: candidateSnapshotURL, atomically: true, encoding: .utf8)
+                snapshotURL = candidateSnapshotURL
+            } catch {
+                AppLogger.shared.info("[WebArchive] 写入离线快照 snapshot.html 失败: \(error.localizedDescription)")
+            }
+        }
+
+        // 轨一：写入去噪干净 Markdown（供知识库 FTS5/向量检索 + 纯净阅读）
         let frontmatter = WebArchiveFrontmatter(
             title: finalTitle,
             url: normalizedURL,
             domain: host,
             archivedAt: archivedAt,
             updatedAt: updatedAt,
-            images: imageResult.savedCount
+            images: imageResult.savedCount,
+            author: extracted.author.isEmpty ? nil : extracted.author,
+            publishedAt: extracted.publishedAt.isEmpty ? nil : extracted.publishedAt,
+            excerpt: extracted.excerpt.isEmpty ? nil : extracted.excerpt,
+            hasSnapshot: snapshotURL != nil
         )
-        let fullMarkdown = Self.buildFrontmatter(frontmatter) + "\n\n# \(finalTitle)\n\n" + markdownBody + "\n"
+        let normalizedBody = markdownBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleHeading = "# \(finalTitle)"
+        let bodyWithTitle: String
+        if normalizedBody == titleHeading || normalizedBody.hasPrefix(titleHeading + "\n") {
+            bodyWithTitle = normalizedBody
+        } else {
+            bodyWithTitle = titleHeading + "\n\n" + normalizedBody
+        }
+        let fullMarkdown = Self.buildFrontmatter(frontmatter) + "\n\n" + bodyWithTitle + "\n"
         let indexFileURL = bundleURL.appendingPathComponent("index.md")
         try fullMarkdown.write(to: indexFileURL, atomically: true, encoding: .utf8)
 
@@ -365,7 +466,7 @@ final class WebArchiveService: @unchecked Sendable {
         }
 
         let wordCount = extracted.textLength
-        AppLogger.shared.info("[WebArchive] 网页归档完成: \(finalTitle) (\(wordCount) 字, \(imageResult.savedCount) 图, channel=\(channel.rawValue))")
+        AppLogger.shared.info("[WebArchive] 网页双轨归档完成: \(finalTitle) (\(wordCount) 字, \(imageResult.savedCount) 图, snapshot=\(snapshotURL != nil), channel=\(channel.rawValue))")
 
         return WebArchiveResult(
             title: finalTitle,
@@ -373,6 +474,7 @@ final class WebArchiveService: @unchecked Sendable {
             domain: host,
             bundleURL: bundleURL,
             indexFileURL: indexFileURL,
+            snapshotFileURL: snapshotURL,
             wordCount: wordCount,
             imageCount: imageResult.savedCount,
             channel: channel,

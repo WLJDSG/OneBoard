@@ -2,6 +2,12 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.14] - 2026-12-18
+
+### 新增与优化
+- `本地知识库与屏幕记忆`（`com.oneboard.plugin.local-intelligence` v1.1.0）：文件监听与周期增量扫描独立于录屏采集启停，并修复批量待索引队列超过 16 项时丢弃剩余文件的问题；检索引入 RRF 融合并支持单文件保留最多 3 个最相关片段，接入本地精排器与最多 2 轮 Agentic RAG（换词重搜、大纲查看、按片段精读），问答上下文追加命中文档完整章节大纲以准确回答长文档跨章节问题
+- `本地知识库与屏幕记忆`（`com.oneboard.plugin.local-intelligence` v1.1.0）：离线网页归档升级为 `index.md`（含 `author`/`excerpt`/`snapshot` frontmatter 与干净正文）+ `snapshot.html` + `assets/` 双轨落盘，升级正文容器评分与元数据提取、懒加载图片/`srcset`/内联图本地化及 SPA 稳定性等待；新增内置双模离线阅读器（纯净阅读 / 原始快照切换、禁网加载本地快照、图片离线可见、正文外链交由默认浏览器打开），归档 HUD 预览与知识库卡片「离线版」统一接入；修复归档索引标题重复、原始快照因远程 `<base>` 导致本地图片裂图及宿主迁移占位冲突导致跳过建表的问题
+
 ## [1.0.13] - 2026-12-15
 
 ### 优化与修复
