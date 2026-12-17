@@ -29,11 +29,11 @@ if [ ! -d "$BUILD_DIR/checkouts" ] && [ -d "$REPO_DIR/OneBoard/.build/checkouts"
 fi
 
 echo "Building LocalIntelligence.bundle (${BUILD_ARCH})..."
-nice -n 10 swift build -c release -j 4 \
+nice -n 10 swift build -c release -j 4 --disable-sandbox \
     --package-path "$PLUGIN_DIR" \
     --scratch-path "$BUILD_DIR"
 
-BIN_DIR="$(swift build -c release --package-path "$PLUGIN_DIR" --scratch-path "$BUILD_DIR" --show-bin-path)"
+BIN_DIR="$(swift build -c release --disable-sandbox --package-path "$PLUGIN_DIR" --scratch-path "$BUILD_DIR" --show-bin-path)"
 DYLIB_PATH="$BIN_DIR/libLocalIntelligence.dylib"
 if [ ! -f "$DYLIB_PATH" ]; then
     echo "Error: missing built dylib at $DYLIB_PATH" >&2
