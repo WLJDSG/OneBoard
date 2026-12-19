@@ -129,6 +129,7 @@ final class TopAcrylicClipboardWindowManager {
             panel.makeKeyAndOrderFront(nil)
             return
         }
+        ClipboardPopoverHostController.shared.capturePasteTarget()
         onCloseCallback = onClose
 
         let vm = self.viewModel

@@ -256,7 +256,10 @@ extension ScreenMemoryExplorerView {
             }.value
             async let relevantFactsTask = ScreenMemoryStore.shared.searchRelevantFactsAsync(query: effectiveSearchQuery, limit: 6)
 
-            let (entityMatch, relevantFacts) = await (entityMatchTask, relevantFactsTask)
+            let (allEntities, allFacts) = await (entityMatchTask, relevantFactsTask)
+            // 全局事实和实体没有来源标记，不能作为限定来源问答的证据。
+            let entityMatch = activeSourceTypes == nil ? allEntities : (entities: [], frameIDs: Set<String>())
+            let relevantFacts = activeSourceTypes == nil ? allFacts : []
             lastMatchedEntities = entityMatch.entities
             deepStage = 2
 
@@ -289,7 +292,7 @@ extension ScreenMemoryExplorerView {
                 }
             }
 
-            if ScreenMemoryQAComposer.isDirectClipboardQuestion(userQuestion) {
+            if activeSourceTypes?.contains(2) != false, ScreenMemoryQAComposer.isDirectClipboardQuestion(userQuestion) {
                 let clipHits = (try? await ScreenMemoryStore.shared.searchAsync(
                     query: "",
                     limit: 6,
@@ -360,7 +363,7 @@ extension ScreenMemoryExplorerView {
             }
             expandedTerms = Array(merged.prefix(8))
 
-            let rawRefreshed = searchResult?.hits ?? hits
+            let rawRefreshed = (searchResult?.hits ?? []).filter { $0.matchReason != "暂无直接命中" }
             let usedRelaxed = searchResult?.usedRelaxed ?? false
             // 3. 本地精排（Position-Aware Blending + 本地相关性打分，无模型时自动回退 RRF 序）
             var refreshed = await ScreenMemoryReranker.shared.rerank(

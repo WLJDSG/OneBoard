@@ -214,17 +214,27 @@ extension ScreenMemoryFileIndexer {
             timeout: 10
         )
         guard !listResult.timedOut, listResult.exitCode == 0 else { return nil }
-        let slideEntries = listResult.stdoutString
-            .components(separatedBy: .newlines)
-            .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
-            .sorted()
-        guard !slideEntries.isEmpty else { return nil }
+        // unzip 按归档顺序输出，先对照目录分离页面，再按数字页码还原顺序。
+        let entries = listResult.stdoutString.components(separatedBy: .newlines)
+            .filter { $0.range(of: #"^ppt/slides/slide[0-9]+\.xml$"#, options: .regularExpression) != nil }
+        let ordered = entries.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(120)
+        guard !ordered.isEmpty else { return nil }
+        let selected = Set(ordered)
+        let archiveOrder = entries.filter { selected.contains($0) }
+        guard archiveOrder.count == selected.count else { return nil }
+        let result = ProcessRunner.run(executablePath: "/usr/bin/unzip",
+                                       arguments: ["-p", url.path] + Array(ordered), timeout: 10)
+        guard !result.timedOut, result.exitCode == 0 else { return nil }
+        let parts = result.stdoutString.components(separatedBy: "</p:sld>")
+        let byEntry = Dictionary(uniqueKeysWithValues: zip(archiveOrder, parts))
         var slidesText: [String] = []
         var totalChars = 0
-        for entry in slideEntries.prefix(120) {
-            guard let xml = unzipEntry(entry: entry, from: url) else { continue }
-            let paragraphs = xml.replacingOccurrences(of: "</a:p>", with: "\n")
-            let stripped = stripXMLTags(paragraphs)
+        for entry in ordered {
+            guard !Task.isCancelled else { return nil }
+            // 非标准命名空间的文件无法用 p:sld 分页，沿用单页解析。
+            let page = parts.count == archiveOrder.count + 1 ? byEntry[entry] : unzipEntry(entry: entry, from: url)
+            guard let page else { return nil }
+            let stripped = stripXMLTags(page.replacingOccurrences(of: "</a:p>", with: "\n"))
             if !stripped.isEmpty {
                 slidesText.append(stripped)
                 totalChars += stripped.count + 1

@@ -9,6 +9,7 @@ import SwiftUI
 public protocol OneBoardPluginHostContext: NSObjectProtocol {
     func localize(_ key: String) -> String
     func hasFullDiskAccess() -> Bool
+    @objc optional func allowsBackgroundImageAnalysis() -> Bool
     @MainActor func openFullDiskAccessSettings()
     func hasAccessibilityPermission() -> Bool
     @MainActor func promptAccessibilityPermission()

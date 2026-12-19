@@ -94,3 +94,20 @@ struct LaunchpadPagingPhysics: Sendable {
         return SettleDecision(targetPage: targetPage, initialVelocity: clampedVelocity)
     }
 }
+
+/// 没有 phase 的普通滚轮按格翻页，平滑鼠标短时间内的像素增量合并处理。
+struct LaunchpadWheelAccumulator {
+    private var sum: CGFloat = 0
+    private var last: TimeInterval = -.infinity
+
+    mutating func consume(dx: CGFloat, dy: CGFloat, precise: Bool, now: TimeInterval) -> CGFloat? {
+        let delta = abs(dx) >= abs(dy) ? dx : dy
+        guard delta != 0 else { return nil }
+        if now - last > 0.18 || sum.sign != delta.sign { sum = 0 }
+        last = now
+        sum += delta
+        guard !precise || abs(sum) >= 16 else { return nil }
+        defer { sum = 0 }
+        return sum
+    }
+}

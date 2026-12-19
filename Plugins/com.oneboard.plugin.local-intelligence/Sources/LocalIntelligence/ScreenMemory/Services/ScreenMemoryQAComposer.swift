@@ -181,7 +181,7 @@ enum ScreenMemoryQAComposer {
 
         // 保留检索真实相关性顺序，剔除「暂无直接命中」的低相关占位项
         let relevantHits = hits.filter { $0.matchReason != "暂无直接命中" }
-        let orderedHits = relevantHits.isEmpty ? Array(hits.prefix(3)) : relevantHits
+        let orderedHits = relevantHits
         let groups = groupBySession(orderedHits, maxGroups: 8)
         for (idx, group) in groups.enumerated() {
             if usedChars >= maxTotalChars { break }
@@ -258,9 +258,9 @@ enum ScreenMemoryQAComposer {
     ) -> String {
         var rules = """
         基于以下本机历史记忆（长期个人知识库、屏幕画面、电脑文件与剪贴板），回答用户问题。
-        先用 1 句直接回答问题；若需要展开步骤或原理，使用简洁 Markdown 要点（`- **重点**：说明`，最多 5 点）；最后一行以"来源："开头列出时间、应用或文件名。
+        开头写一句结论，省略回答标题；若需要展开步骤或原理，使用简洁 Markdown 要点（`- **重点**：说明`，最多 5 点）；最后一行以"来源："开头列出时间、应用或文件名。
         硬性规则：
-        1. 开头必须直接回答问题，不许只写来源或只写文件名；
+        1. 第一句给出结论，省略回答标题，不许只写来源或只写文件名；
         2. 所有人名、应用名、文件名、时间必须取自下方记录原文；记录里没有的禁止编造；
         3. 若本机记录只提到相关用法或片段而未完整解释所问原理，先说明本机记录里有什么，再另起一段写「**通用知识参考（非本机记录）**」补充准确解释；
         4. 不要多余套话、不要复述问题、同类功能合并概括、最多列 5 项；
@@ -505,7 +505,8 @@ enum ScreenMemoryQAComposer {
     }
 
     static func finalizeAnswer(_ raw: String) -> String? {
-        var answer = sanitizeRepetitiveAnswer(raw)
+        let body = ScreenMemoryTextIndex.removingAnswerHeading(raw)
+        var answer = sanitizeRepetitiveAnswer(body)
         guard !answer.isEmpty else { return nil }
         let validation = validateAnswer(answer)
         if validation.onlySources {

@@ -87,17 +87,11 @@ struct LauncherAndMenuBarPrototypeView: View {
                     HStack {
                         Text("全屏启动台（Launchpad）").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                         Spacer()
-                        Text("四指捏合手势 · 拼音模糊检索 · 文件夹展开")
+                        Text("空白处框选 · 拖至图标中心合并 · 实时让位 · 整组占一格")
                             .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
                     }
-                    HStack(spacing: 14) {
-                        launchpadIcon("Xcode", "hammer.fill", .blue)
-                        launchpadIcon("Cursor", "terminal.fill", .indigo)
-                        launchpadIcon("Chrome", "globe", .orange)
-                        launchpadIcon("Figma", "paintbrush.fill", .purple)
-                        launchpadIcon("微信", "message.fill", .green)
-                        launchpadIcon("开发文件夹", "folder.fill", .cyan)
-                    }
+                    PrototypeAppGrid()
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,11 +373,134 @@ struct LauncherAndMenuBarPrototypeView: View {
         }
     }
 
-    private func launchpadIcon(_ name: String, _ icon: String, _ color: Color) -> some View {
-        VStack(spacing: 5) {
-            SettingsBadgeIcon(symbol: icon, color: color, size: 38)
-            Text(name).font(.system(size: 11)).foregroundStyle(.white.opacity(0.88))
+}
+
+private struct PrototypeAppGrid: View {
+    private let apps: [(String, String, Color)] = [
+        ("Xcode", "hammer.fill", .blue), ("Cursor", "terminal.fill", .indigo),
+        ("Chrome", "globe", .orange), ("Figma", "paintbrush.fill", .purple),
+        ("微信", "message.fill", .green), ("开发文件夹", "folder.fill", .cyan),
+        ("日历", "calendar", .red), ("时钟", "clock", .gray),
+        ("笔记", "note.text", .orange), ("图书", "book", .blue)
+    ]
+    @State private var pages = [Array(0..<6), Array(6..<10)]
+    @State private var page = 0
+    @State private var folders: Set<Int> = [5]
+    @State private var selection: Set<Int> = [0, 1, 2]
+    @State private var marquee: CGRect?
+    @State private var gap = 0
+    @State private var merge: Int?
+    @State private var dragging: Int?
+    @State private var offset = CGSize.zero
+
+    var body: some View {
+        GeometryReader { proxy in
+            let stride = proxy.size.width / 6
+            let tiles = pages[page]
+            let remaining = tiles.filter { !selection.contains($0) }
+            ZStack(alignment: .topLeading) {
+                ForEach(tiles, id: \.self) { id in
+                    let app = folders.contains(id) ? apps[5] : apps[id]
+                    let moving = dragging == id
+                    let compact = remaining.firstIndex(of: id)
+                    let slot = dragging == nil || compact == nil ? (tiles.firstIndex(of: id) ?? 0)
+                        : ((compact ?? 0) + ((compact ?? 0) >= gap ? 1 : 0))
+                    let carried = dragging != nil && selection.contains(id)
+                    let companions = tiles.filter { selection.contains($0) && $0 != dragging }
+                    let rank = companions.firstIndex(of: id) ?? 0
+                    let side: CGFloat = rank == 0 ? -1 : 1
+                    let stacked = id == (dragging ?? 1) && selection.contains(id) && selection.count > 1
+                    VStack(spacing: 5) {
+                        ZStack {
+                            if stacked && dragging == nil {
+                                SettingsBadgeIcon(symbol: "hammer.fill", color: .blue, size: 34).rotationEffect(.degrees(-13)).offset(x: -13, y: -4)
+                                SettingsBadgeIcon(symbol: "globe", color: .orange, size: 34).rotationEffect(.degrees(13)).offset(x: 12, y: -3)
+                            }
+                            SettingsBadgeIcon(symbol: app.1, color: app.2, size: 38)
+                            if stacked {
+                                Text(String(selection.count)).font(.caption.bold()).foregroundStyle(.white).padding(4).background(.red, in: Circle()).offset(x: 23, y: -18)
+                            }
+                        }
+                        Text(app.0).font(.system(size: 11)).foregroundStyle(.white.opacity(0.88)).opacity(carried && !moving ? 0 : 1)
+                    }
+                    .frame(width: 76, height: 70)
+                    .background(selection.contains(id) && !carried ? Color.blue.opacity(0.32) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(merge == id ? 0.85 : 0), lineWidth: 2))
+                    .opacity(carried && !moving && rank > 1 ? 0 : 1)
+                    .rotationEffect(.degrees(carried && !moving ? side * 13 : 0))
+                    .position(x: (CGFloat(carried ? tiles.firstIndex(of: dragging ?? id) ?? slot : slot) + 0.5) * stride
+                              + (carried && !moving ? side * 13 : 0), y: carried && !moving ? 36 : 40)
+                    .offset(carried ? offset : .zero)
+                    .animation(.smooth(duration: 0.18), value: dragging)
+                    .animation(carried ? nil : .smooth(duration: 0.18), value: slot)
+                    .zIndex(moving ? 2 : carried ? 1 : 0)
+                }
+                if let marquee {
+                    Rectangle().fill(.blue.opacity(0.18)).overlay(Rectangle().stroke(.blue))
+                        .frame(width: marquee.width, height: marquee.height)
+                        .position(x: marquee.midX, y: marquee.midY)
+                }
+            }
+            .frame(width: proxy.size.width, height: 80)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 4).onChanged { value in
+                let start = value.startLocation
+                if dragging == nil && marquee == nil {
+                    let i = Int(start.x / stride)
+                    if tiles.indices.contains(i), abs(start.x - (CGFloat(i) + 0.5) * stride) < 38 {
+                        gap = min(i, tiles.count - (selection.contains(tiles[i]) ? selection.count : 1))
+                        dragging = tiles[i]
+                        if !selection.contains(tiles[i]) { selection = [tiles[i]] }
+                    } else {
+                        marquee = .zero
+                    }
+                }
+                if marquee != nil {
+                    let rect = CGRect(origin: start, size: value.translation).standardized
+                    marquee = rect
+                    selection = Set(tiles.enumerated().compactMap { i, id in
+                        let x = (CGFloat(i) + 0.5) * stride
+                        return !folders.contains(id) && rect.intersects(CGRect(x: x - 38, y: 5, width: 76, height: 70)) ? id : nil
+                    })
+                } else {
+                    offset = CGSize(width: value.translation.width, height: 0)
+                    let x = value.location.x / stride
+                    let slot = Int(floor(x))
+                    let index = slot > gap ? slot - 1 : slot
+                    if slot != gap, remaining.indices.contains(index),
+                       !folders.contains(dragging ?? -1), abs(x - CGFloat(slot) - 0.5) * stride < 19 {
+                        merge = remaining[index]
+                    } else {
+                        merge = nil
+                        gap = max(0, min(remaining.count, Int(x.rounded()) - (x > CGFloat(gap) + 0.5 ? 1 : 0)))
+                    }
+                }
+            }.onEnded { value in
+                if let dragging {
+                    let group = tiles.filter { selection.contains($0) }
+                    var rest = tiles.filter { !selection.contains($0) }
+                    if let merge, !folders.contains(dragging) {
+                        folders.insert(merge)
+                        selection = []
+                    } else {
+                        rest.insert(contentsOf: group, at: min(gap, rest.count))
+                    }
+                    merge = nil
+                    pages[page] = rest
+                }
+                offset = .zero
+                dragging = nil
+                marquee = nil
+            })
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 80)
+        .clipped()
+        HStack(spacing: 6) {
+            ForEach(pages.indices, id: \.self) { index in
+                Button { page = index; selection = [] } label: {
+                    Circle().fill(.white.opacity(page == index ? 1 : 0.4)).frame(width: 7, height: 7)
+                }.buttonStyle(.plain)
+            }
+        }.frame(maxWidth: .infinity)
     }
 }

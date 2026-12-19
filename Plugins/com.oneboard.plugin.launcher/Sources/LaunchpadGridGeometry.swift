@@ -215,3 +215,69 @@ struct LaunchpadGridGeometry: Equatable, Sendable {
         return (index: index, isInMergeZone: mergeFrame(at: index).contains(gridPoint))
     }
 }
+
+/// 单页拖动投影。拖起时移除整组选中项，在剩余图标之间只留一个空位。
+struct LaunchpadDragProjection {
+    let page: Int
+    private let remaining: [LaunchpadItem]
+    private let originalIndices: [Int]
+    private let ranks: [Int?]
+    private let capacity: Int
+    private(set) var gap: Int?
+    private(set) var moved = false
+
+    init(page: Int, items: [LaunchpadItem], draggedID: String, selection: Set<String>, capacity: Int) {
+        self.page = page
+        self.capacity = capacity
+        var ranks = [Int?](repeating: nil, count: items.count)
+        var indices: [Int] = []
+        var anchor: Int?
+        for (index, item) in items.enumerated() {
+            if item.id == draggedID { anchor = index }
+            if item.id == draggedID || selection.contains(item.id) { continue }
+            ranks[index] = indices.count
+            indices.append(index)
+        }
+        self.ranks = ranks
+        originalIndices = indices
+        remaining = indices.map { items[$0] }
+        gap = anchor.map { min($0, indices.count) }
+    }
+
+    func slot(for index: Int) -> Int? {
+        guard ranks.indices.contains(index), let rank = ranks[index] else { return nil }
+        return rank + (rank >= (gap ?? Int.max) ? 1 : 0)
+    }
+
+    func item(at slot: Int) -> LaunchpadItem? {
+        guard slot != gap else { return nil }
+        let rank = slot - (slot > (gap ?? Int.max) ? 1 : 0)
+        return remaining.indices.contains(rank) ? remaining[rank] : nil
+    }
+
+    func target(at point: CGPoint, geometry: LaunchpadGridGeometry, canMerge: Bool, hover: String?) -> LaunchpadDragTarget {
+        let count = min(capacity, remaining.count + (gap == nil ? 0 : 1))
+        let active = hover.flatMap { id in remaining.firstIndex { $0.id == id } }
+        return geometry.dragTarget(gridPoint: point, itemCount: count, draggedIndex: gap,
+            canMerge: canMerge, activeMergeIndex: active.flatMap { slot(for: originalIndices[$0]) },
+            isFolderAtIndex: { index in
+                if case .folder = item(at: index) { return true }
+                return false
+            })
+    }
+
+    mutating func shift(to index: Int) {
+        let next = min(max(0, index), remaining.count, capacity - 1)
+        guard gap != next else { return }
+        gap = next
+        moved = true
+    }
+
+    /// 批量移动沿用原始页边界，单项移动沿用移除后的插入位置。
+    func insertionIndex(batch: Bool) -> Int? {
+        guard let gap else { return remaining.isEmpty ? 0 : nil }
+        guard moved else { return nil }
+        if !batch { return gap }
+        return originalIndices.indices.contains(gap) ? originalIndices[gap] : ranks.count
+    }
+}

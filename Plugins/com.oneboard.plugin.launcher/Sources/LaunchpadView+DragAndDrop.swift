@@ -11,10 +11,13 @@ extension LaunchpadView {
         location: CGPoint,
         didReorderInitially: Bool
     ) {
-        guard didReorderInitially || (NSEvent.pressedMouseButtons & 1) != 0 else { return }
         dragCoordinator.cancelLanding()
+        dragCoordinator.mergeHighlightState.placement.reset()
         dragCoordinator.dragSessionID &+= 1
         let sessionID = dragCoordinator.dragSessionID
+        if !viewModel.selectedIDs.isEmpty && !viewModel.selectedIDs.contains(item.id) {
+            viewModel.selectedIDs = []
+        }
         viewModel.draggingItemID = item.id
 
         let geometry = currentGridGeometry
@@ -27,12 +30,12 @@ extension LaunchpadView {
         overlay.iconSize = iconSize
         overlay.tileSize = CGSize(width: geometry.tileWidth, height: geometry.tileHeight)
 
-        let currentPointer = dragCoordinator.currentWindowPointer() ?? location
+        let currentPointer = location
         if !didReorderInitially,
            let idx = viewModel.itemIndexOnCurrentPage(id: item.id) {
             let startCenter = geometry.rootPoint(fromGridPoint: geometry.tileCenter(at: idx), gridTopOffset: gridTopOffset)
-            let rawX = startCenter.x - currentPointer.x
-            let rawY = startCenter.y - currentPointer.y
+            let rawX = startCenter.x - startLocation.x
+            let rawY = startCenter.y - startLocation.y
             let maxX = geometry.tileWidth * 0.5
             let maxY = geometry.tileHeight * 0.5
             dragCoordinator.grabOffset = CGSize(
@@ -47,8 +50,21 @@ extension LaunchpadView {
             x: currentPointer.x + dragCoordinator.grabOffset.width,
             y: currentPointer.y + dragCoordinator.grabOffset.height
         )
+        overlay.flights = []
+        overlay.gathered = reduceMotion || didReorderInitially
+        if viewModel.selectedIDs.count > 1, viewModel.selectedIDs.contains(item.id) {
+            let page = viewModel.layoutState.pages[viewModel.currentPage]
+            for (index, member) in page.enumerated() where viewModel.selectedIDs.contains(member.id) {
+                let center = geometry.rootPoint(fromGridPoint: geometry.tileCenter(at: index), gridTopOffset: gridTopOffset)
+                let flight = LaunchpadStackFlight(id: member.id,
+                    icon: member.id == item.id ? props.icon : LaunchpadTileView.makeProps(viewModel: viewModel, item: member).icon,
+                    offset: LaunchpadStackFlight.offset(from: visualCenter, to: center))
+                if member.id == item.id { overlay.flights.insert(flight, at: 0) }
+                else { overlay.flights.append(flight) }
+            }
+        }
         overlay.location = visualCenter
-        overlay.scale = didReorderInitially ? 1.10 : 1.05
+        overlay.scale = didReorderInitially ? 1.10 : (overlay.flights.isEmpty ? 1.05 : 1)
         overlay.opacity = 1.0
         overlay.isDraggingOutsidePendingFolder = false
         overlay.isLandingIntoPendingFolder = false
@@ -60,6 +76,13 @@ extension LaunchpadView {
                 guard dragCoordinator.dragSessionID == sessionID,
                       !overlay.isLanding,
                       overlay.item?.id == item.id else { return }
+                if !overlay.flights.isEmpty {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
+                        overlay.gathered = true
+                        overlay.scale = 1.10
+                    }
+                    return
+                }
                 withAnimation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.88)) {
                     overlay.scale = 1.10
                     overlay.shadowOpacity = 0.36
@@ -109,6 +132,7 @@ extension LaunchpadView {
         dragCoordinator.dragSessionID &+= 1
         dragCoordinator.stopEventMonitor()
         dragCoordinator.cancelLanding()
+        dragCoordinator.mergeHighlightState.placement.reset()
         dragCoordinator.edgeFlipTask?.cancel()
         dragCoordinator.edgeFlipTask = nil
         dragCoordinator.edgeFlipDirection = 0
@@ -198,35 +222,19 @@ extension LaunchpadView {
         let currentItems = viewModel.layoutState.pages.indices.contains(viewModel.currentPage)
             ? viewModel.layoutState.pages[viewModel.currentPage]
             : []
-        let draggedIndex = currentItems.firstIndex(where: { $0.id == draggedItem.id })
-        let gridPoint = geometry.gridPoint(fromRootPoint: location, gridTopOffset: gridTopOffset)
-        let canMerge = draggedItem.id.hasPrefix("app:")
-        let activeMergeID = dragCoordinator.hoverMergeTargetID ?? dragCoordinator.mergeHighlightState.targetID
-        let activeMergeIndex = activeMergeID.flatMap { id in
-            currentItems.firstIndex(where: { $0.id == id })
+        let placement = dragCoordinator.mergeHighlightState.placement
+        if placement.projection?.page != viewModel.currentPage {
+            placement.projection = LaunchpadDragProjection(page: viewModel.currentPage,
+                items: currentItems, draggedID: draggedItem.id, selection: viewModel.selectedIDs,
+                capacity: viewModel.layoutState.itemsPerPage)
         }
-
-        let target = geometry.dragTarget(
-            gridPoint: gridPoint,
-            itemCount: currentItems.count,
-            draggedIndex: draggedIndex,
-            canMerge: canMerge,
-            activeMergeIndex: activeMergeIndex,
-            isFolderAtIndex: { idx in
-                guard currentItems.indices.contains(idx) else { return false }
-                if case .folder = currentItems[idx] { return true }
-                return false
-            }
-        )
-
+        guard var preview = placement.projection else { return }
+        let gridPoint = geometry.gridPoint(fromRootPoint: location, gridTopOffset: gridTopOffset)
+        let target = preview.target(at: gridPoint, geometry: geometry,
+            canMerge: draggedItem.id.hasPrefix("app:"), hover: dragCoordinator.hoverMergeTargetID)
         switch target {
         case .merge(let idx):
-            guard currentItems.indices.contains(idx) else {
-                cancelMergeDwell()
-                dragCoordinator.hoverMergeTargetID = nil
-                break
-            }
-            let targetID = currentItems[idx].id
+            guard let targetID = preview.item(at: idx)?.id else { return }
             if dragCoordinator.hoverMergeTargetID != targetID {
                 dragCoordinator.hoverMergeTargetID = targetID
                 dragCoordinator.mergeHighlightTask?.cancel()
@@ -243,31 +251,21 @@ extension LaunchpadView {
                 }
             }
             let anchor = geometry.rootPoint(fromGridPoint: geometry.iconCenter(at: idx), gridTopOffset: gridTopOffset)
-            startMergeDwellIfNeeded(for: targetID, draggedItem: draggedItem, anchor: anchor)
-
-        case .reorder(let targetIndex):
-            cancelMergeDwell()
-            dragCoordinator.hoverMergeTargetID = nil
-            let now = CFAbsoluteTimeGetCurrent()
-            if (now - dragCoordinator.lastReorderTime) > 0.035 {
-                if viewModel.moveItem(
-                    draggedID: draggedItem.id,
-                    toPage: viewModel.currentPage,
-                    index: targetIndex,
-                    persist: false
-                ) {
-                    dragCoordinator.lastReorderTime = now
-                    dragCoordinator.didReorderDuringDrag = true
-                }
+            if viewModel.selectedIDs.count < 2 {
+                startMergeDwellIfNeeded(for: targetID, draggedItem: draggedItem, anchor: anchor)
             }
 
-        case .overSelf, .none:
+        case .reorder, .overSelf, .none:
+            if case .reorder(let index) = target {
+                preview.shift(to: index)
+                if preview.gap != placement.projection?.gap { placement.projection = preview }
+            }
             cancelMergeDwell()
             dragCoordinator.hoverMergeTargetID = nil
         }
 
         let canCreateTrailingPage = viewModel.currentPage == viewModel.pageCount - 1
-            && currentItems.contains { $0.id != draggedItem.id }
+            && currentItems.contains { $0.id != draggedItem.id && !viewModel.selectedIDs.contains($0.id) }
         let desiredFlip: Int
         if location.x < 72 && viewModel.currentPage > 0 {
             desiredFlip = -1
@@ -292,19 +290,11 @@ extension LaunchpadView {
                         let latestItems = viewModel.layoutState.pages.indices.contains(viewModel.currentPage)
                             ? viewModel.layoutState.pages[viewModel.currentPage]
                             : []
-                        guard latestItems.contains(where: { $0.id != draggedItem.id }) else { return }
+                        guard latestItems.contains(where: { $0.id != draggedItem.id && !viewModel.selectedIDs.contains($0.id) }) else { return }
                         let createdPage = viewModel.appendEmptyPageForDrag()
                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
-                            _ = viewModel.moveItem(
-                                draggedID: draggedItem.id,
-                                toPage: createdPage,
-                                index: 0,
-                                persist: false
-                            )
                             viewModel.setPage(createdPage)
                         }
-                        dragCoordinator.didReorderDuringDrag = true
-                        dragCoordinator.lastReorderTime = CFAbsoluteTimeGetCurrent()
                     } else {
                         guard viewModel.layoutState.pages.indices.contains(nextPage) else { return }
                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
@@ -377,6 +367,7 @@ extension LaunchpadView {
         if viewModel.pendingFolderSession == nil,
            !dragCoordinator.overlayState.isLanding,
            dragCoordinator.overlayState.item != nil,
+           (dragCoordinator.overlayState.flights.isEmpty || dragCoordinator.overlayState.gathered),
            dragCoordinator.overlayState.scale != 1.10 {
             withAnimation(reduceMotion ? nil : .spring(response: 0.20, dampingFraction: 0.86)) {
                 dragCoordinator.overlayState.scale = 1.10
@@ -396,10 +387,12 @@ extension LaunchpadView {
         dragCoordinator.edgeFlipDirection = 0
         dragCoordinator.pendingOutsideCancelTask?.cancel()
         dragCoordinator.pendingOutsideCancelTask = nil
-        let mergeID = dragCoordinator.hoverMergeTargetID ?? dragCoordinator.mergeHighlightState.targetID
+        let placement = dragCoordinator.mergeHighlightState.placement
+        let preview = placement.projection
+        let highlighted = dragCoordinator.hoverMergeTargetID
         let wasDraggingOutsidePending = overlay.isDraggingOutsidePendingFolder
         let dropLocation = overlay.location
-        let shouldPersistReorder = dragCoordinator.didReorderDuringDrag
+        var shouldPersistReorder = dragCoordinator.didReorderDuringDrag
         cancelMergeDwell()
         dragCoordinator.hoverMergeTargetID = nil
         dragCoordinator.hasEnteredPendingFolderCard = false
@@ -408,6 +401,7 @@ extension LaunchpadView {
         dragCoordinator.didReorderDuringDrag = false
 
         if let pending = viewModel.pendingFolderSession {
+            placement.reset()
             let totalSlots = pending.previewFolder.appBundleIDs.count + 1
             let cardRect = LaunchpadFolderOverlayView.cardFrame(in: rootContainerSize, itemCount: totalSlots)
             let currentLoc = overlay.location ?? .zero
@@ -463,32 +457,15 @@ extension LaunchpadView {
             }
         }
 
-        let resolvedMergeID: String? = {
-            if let mergeID { return mergeID }
-            guard draggedItem.id.hasPrefix("app:"), let dropLocation else { return nil }
-            let geometry = currentGridGeometry
-            let gridPoint = geometry.gridPoint(fromRootPoint: dropLocation, gridTopOffset: gridTopOffset)
-            let currentItems = viewModel.layoutState.pages.indices.contains(viewModel.currentPage)
-                ? viewModel.layoutState.pages[viewModel.currentPage]
-                : []
-            for (idx, item) in currentItems.enumerated() where item.id != draggedItem.id {
-                switch item {
-                case .folder:
-                    if geometry.folderDropFrame(at: idx).contains(gridPoint) {
-                        return item.id
-                    }
-                case .app:
-                    if geometry.mergeFrame(at: idx).contains(gridPoint) {
-                        return item.id
-                    }
-                }
-            }
-            return nil
-        }()
-
-        if let mergeID = resolvedMergeID, draggedItem.id.hasPrefix("app:") {
-            if !reduceMotion, let targetIdx = viewModel.itemIndexOnCurrentPage(id: mergeID) {
-                let geometry = currentGridGeometry
+        // 预览和落点共用同一个投影，始终合并到光标下可见的那个应用。
+        let geometry = currentGridGeometry
+        let target = dropLocation.flatMap { location in
+            preview?.target(at: geometry.gridPoint(fromRootPoint: location, gridTopOffset: gridTopOffset),
+                geometry: geometry, canMerge: draggedItem.id.hasPrefix("app:"), hover: highlighted)
+        }
+        if case .merge(let targetIdx) = target, preview?.page == viewModel.currentPage,
+           let mergeID = preview?.item(at: targetIdx)?.id {
+            if !reduceMotion {
                 let targetCenter = geometry.rootPoint(
                     fromGridPoint: geometry.iconCenter(at: targetIdx),
                     gridTopOffset: gridTopOffset
@@ -501,6 +478,7 @@ extension LaunchpadView {
                     overlay.shadowOpacity = 0
                 }
                 dragCoordinator.scheduleLandingCompletion(after: 155_000_000) {
+                    placement.reset()
                     _ = withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         viewModel.mergeIntoFolder(draggedAppID: draggedItem.id, targetItemID: mergeID)
                     }
@@ -518,11 +496,20 @@ extension LaunchpadView {
                 overlay.opacity = 1.0
                 overlay.shadowOpacity = 0
                 viewModel.draggingItemID = nil
+                placement.reset()
                 viewModel.mergeIntoFolder(draggedAppID: draggedItem.id, targetItemID: mergeID)
             }
             return
         }
 
+        placement.reset()
+        if var preview, preview.page == viewModel.currentPage {
+            if case .reorder(let index) = target { preview.shift(to: index) }
+            if let index = preview.insertionIndex(batch: viewModel.selectedIDs.count > 1),
+               viewModel.moveItem(draggedID: draggedItem.id, toPage: preview.page, index: index, persist: false) {
+                shouldPersistReorder = true
+            }
+        }
         if shouldPersistReorder {
             viewModel.commitLayoutChanges()
         } else {
@@ -535,6 +522,31 @@ extension LaunchpadView {
                 fromGridPoint: geometry.tileCenter(at: targetIdx),
                 gridTopOffset: gridTopOffset
             )
+            if !reduceMotion && overlay.flights.count > 1 {
+                let session = dragCoordinator.dragSessionID
+                let anchor = geometry.tileCenter(at: targetIdx)
+                let page = viewModel.layoutState.pages[viewModel.currentPage]
+                let slots = Dictionary(uniqueKeysWithValues: page.enumerated().map { ($1.id, $0) })
+                overlay.isLanding = true
+                withAnimation(.smooth(duration: 0.18), completionCriteria: .logicallyComplete) {
+                    for index in overlay.flights.indices {
+                        guard let slot = slots[overlay.flights[index].id] else { continue }
+                        overlay.flights[index].offset = LaunchpadStackFlight.offset(
+                            from: anchor, to: geometry.tileCenter(at: slot))
+                    }
+                    overlay.location = targetCenter
+                    overlay.gathered = false
+                    overlay.scale = 1
+                    overlay.shadowOpacity = 0
+                } completion: {
+                    guard dragCoordinator.dragSessionID == session, overlay.isLanding else { return }
+                    overlay.isLanding = false
+                    overlay.item = nil
+                    overlay.location = nil
+                    viewModel.draggingItemID = nil
+                }
+                return
+            }
             if reduceMotion {
                 overlay.isLanding = false
                 overlay.item = nil

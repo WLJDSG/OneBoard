@@ -145,7 +145,14 @@ final class ClipboardListViewModel: ObservableObject {
                 await activateAndPasteAsync(into: app)
             }
         )
-        coordinator.paste(entry)
+        coordinator.paste(entry) { [repository] entry in
+            var resolved = entry
+            if entry.contentTypeEnum != .text || entry.plainText?.isEmpty != false {
+                resolved.data = await repository.resolveData(for: entry)
+                guard !resolved.data.isEmpty else { return nil }
+            }
+            return resolved
+        }
     }
 
     // MARK: - 粘贴
@@ -161,9 +168,10 @@ final class ClipboardListViewModel: ObservableObject {
         }
 
         let pasteboard = NSPasteboard.general
+        let hasText = contentType == .text && entry.plainText?.isEmpty == false
+        let resolvedData = hasText ? Data() : repository.resolveDataSync(for: entry)
+        guard hasText || !resolvedData.isEmpty else { return }
         pasteboard.clearContents()
-
-        let resolvedData = repository.resolveDataSync(for: entry)
 
         switch contentType {
         case .text:
@@ -171,19 +179,12 @@ final class ClipboardListViewModel: ObservableObject {
             if let text = entry.plainText, !text.isEmpty {
                 writeText = text
             } else if let decoded = String(data: resolvedData, encoding: .utf8), !decoded.isEmpty {
-                AppLogger.clipboard.info("[ViewModel] plainText 为空，从 data 解码: \(decoded.prefix(50))...")
                 writeText = decoded
             } else {
                 AppLogger.clipboard.warning("[ViewModel] ⚠️ 文本条目无内容可写入 (plainText为空, data无法解码)")
                 return
             }
             pasteboard.setString(writeText, forType: NSPasteboard.PasteboardType.string)
-            // 验证写入成功
-            if let written = pasteboard.string(forType: .string) {
-                AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(\(written.count)字符): \(written.prefix(80))")
-            } else {
-                AppLogger.clipboard.error("[ViewModel] ⚠️ 写入剪贴板后读回失败!")
-            }
         case .rtf:
             pasteboard.setData(resolvedData, forType: NSPasteboard.PasteboardType.rtf)
             // 同时写入纯文本，确保文本编辑器也能粘贴
@@ -199,7 +200,9 @@ final class ClipboardListViewModel: ObservableObject {
             }
             AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(resolvedData.count) bytes")
         case .image:
-            pasteboard.setData(resolvedData, forType: NSPasteboard.PasteboardType.png)
+            // 采集端保留原始 PNG 或 TIFF 数据，声明类型必须与字节一致。
+            let type: NSPasteboard.PasteboardType = resolvedData.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? .png : .tiff
+            pasteboard.setData(resolvedData, forType: type)
             AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(图片): \(resolvedData.count) bytes")
         case .fileURL:
             if let rawString = String(data: resolvedData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -246,73 +249,37 @@ final class ClipboardListViewModel: ObservableObject {
 
     /// 模拟 Cmd+V 按键（需要辅助功能权限）
     private func activateAndPasteAsync(into app: NSRunningApplication?) async {
-        await withCheckedContinuation { continuation in
-            activateAndPaste(into: app) {
-                continuation.resume()
-            }
-        }
-    }
-
-    private func activateAndPaste(into app: NSRunningApplication?, completion: @escaping () -> Void) {
-        guard let app else {
-            AppLogger.clipboard.warning("[ViewModel] ⚠️ 找不到目标应用，已只写入剪贴板")
-            completion()
-            return
-        }
-
-        app.activate()
-        waitForActivation(app, remainingAttempts: 8, completion: completion)
-    }
-
-    private func waitForActivation(_ app: NSRunningApplication, remainingAttempts: Int, completion: @escaping () -> Void) {
-        guard remainingAttempts > 0 else {
-            AppLogger.clipboard.warning("[ViewModel] ⚠️ 目标应用未及时激活，尝试发送粘贴快捷键")
-            simulatePaste(completion: completion)
-            return
-        }
-
-        if app.isActive {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self else {
-                    completion()
-                    return
-                }
-                self.simulatePaste(completion: completion)
-            }
-            return
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self else {
-                completion()
-                return
-            }
-            self.waitForActivation(app, remainingAttempts: remainingAttempts - 1, completion: completion)
-        }
-    }
-
-    private func simulatePaste(completion: @escaping () -> Void) {
-        // 检查辅助功能权限
+        guard let app, !app.isTerminated, NSPasteboard.general.types?.isEmpty == false else { return }
         guard PermissionManager.shared.hasAccessibilityPermission else {
-            AppLogger.clipboard.warning("[ViewModel] ⚠️ 缺少辅助功能权限，无法自动粘贴")
             PermissionManager.shared.promptAccessibilityPermission()
-            completion()
             return
         }
+        let change = NSPasteboard.general.changeCount
+        let pid = app.processIdentifier
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           front != pid && front != ownPID { return }
+        if !app.isActive { app.activate() }
 
-        let source = CGEventSource(stateID: CGEventSourceStateID.combinedSessionState)
-
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)  // V key
-        keyDown?.flags = CGEventFlags.maskCommand
-        keyDown?.post(tap: CGEventTapLocation.cghidEventTap)
-
-        // 短暂延迟后发送 keyUp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
-            keyUp?.flags = CGEventFlags.maskCommand
-            keyUp?.post(tap: CGEventTapLocation.cghidEventTap)
-            completion()
+        // 等焦点连续稳定且触发快捷键已松开。超时或切换到第三个应用时停止，避免误粘贴。
+        var stable = 0
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(35))
+            guard !Task.isCancelled, !app.isTerminated, NSPasteboard.general.changeCount == change else { return }
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if let front, front != ownPID && front != pid { return }
+            let held = NSEvent.modifierFlags.intersection([.option, .command, .control, .shift])
+            stable = app.isActive && front == pid && held.isEmpty ? stable + 1 : 0
+            guard stable >= 3 else { continue }
+            let source = CGEventSource(stateID: .combinedSessionState)
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else { return }
+            down.flags = .maskCommand
+            up.flags = .maskCommand
+            down.postToPid(pid)
+            up.postToPid(pid)
+            return
         }
+        AppLogger.clipboard.warning("等待粘贴目标就绪超时")
     }
-
-    }
+}

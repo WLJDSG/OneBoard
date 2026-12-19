@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 import Foundation
 import PDFKit
@@ -42,6 +43,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     static let directoriesDefaultsKey = "screenMemoryFileIndexDirectories"
     static let networkDirectoriesDefaultsKey = "screenMemoryFileIndexNetworkDirectories"
     static let lastScanAtDefaultsKey = "screenMemoryFileIndexLastScanAt"
+    private static let pptxRepairKey = "screenMemoryFileIndex.pptxPipeRepairV1"
     private static let pdfRescanV2DefaultsKey = "screenMemoryFileIndex.pdfRescanV2Done"
 
     /// 个人文档与笔记扩展名（默认索引范围）。
@@ -55,7 +57,8 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     ]
     /// 当前生效的可索引扩展名集合。
     static var activeSupportedExtensions: Set<String> {
-        includeCodeFiles ? documentExtensions.union(codeAndConfigExtensions) : documentExtensions
+        let documents = includeCodeFiles ? documentExtensions.union(codeAndConfigExtensions) : documentExtensions
+        return documents.union(ScreenMemoryImageIndex.extensions)
     }
     /// 兼容旧引用：返回当前生效的可索引扩展名集合。
     static var supportedExtensions: Set<String> { activeSupportedExtensions }
@@ -86,7 +89,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     /// 路径里出现这些系统/构建/依赖缓存标记（不区分大小写）才跳过，不拦截用户个人目录。
     static let excludedPathMarkers = [
-        "/library/", "/.git/", ".git/", "/node_modules/", "node_modules/", "/.trash/", "trash/",
+        "/99-系统管理/", "/library/", "/.git/", ".git/", "/node_modules/", "node_modules/", "/.trash/", "trash/",
         "/deriveddata/", "deriveddata/", "/.build/", ".build/", "/.build-work/", "/pods/", "pods/",
         "/__macosx/", "/.ssh/", "/.gnupg/", "/.aws/", "/.kube/", "/.npm/", "/.pnpm-store/",
         "/.cargo/", "/.rustup/", "/.pyenv/", "/.venv/", "/venv/", "/site-packages/",
@@ -273,12 +276,21 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     var store: ScreenMemoryStore { storeProvider() }
 
+    private let scanLock = NSLock()
+    let scanning = CurrentValueSubject<Bool, Never>(false)
+
     // MARK: - 扫描
 
     /// 增量扫描一轮，返回本次新写/更新的文件数。
     @discardableResult
     func scanIncremental(dirs: [URL]? = nil, limit: Int = 32, fullList: Bool = false) throws -> Int {
         guard Self.isEnabled else { return 0 }
+        // 自动扫描不堆积。显式请求和新加目录串行执行，避免同时解析同一份网络文档。
+        if fullList || dirs != nil { scanLock.lock() }
+        else if !scanLock.try() { return 0 }
+        defer { scanning.send(false); scanLock.unlock() }
+        guard Self.isEnabled else { return 0 }
+        scanning.send(true)
         var localRoots = dirs ?? Self.configuredDirectories
         if dirs == nil, let archiveDir = WebArchiveService.archiveDirectoryURL {
             let archivePath = archiveDir.standardizedFileURL.path
@@ -287,68 +299,123 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             }
         }
         let networkRoots = dirs == nil ? Self.networkDirectories : []
-        let onlineNetworkRoots = networkRoots.filter { Self.isNetworkDirectoryOnline($0) }
-        let offlineNetworkPrefixes = Set(networkRoots.filter { !Self.isNetworkDirectoryOnline($0) }.map(\.path))
-
-        // 本机目录在全主目录模式优先用 Spotlight 快速发现；网络存储卷不依赖 Spotlight，直接安全枚举。
-        // 若存在在线 NAS 目录，将网络候选交错排入前部，避免被海量本机候选挤占限额。
-        let useSpotlight = (dirs == nil && Self.scopeMode == .fullHome)
+        let useSpotlight = dirs == nil && Self.scopeMode == .fullHome
         let localCandidates = Self.collectCandidates(in: localRoots, preferSpotlight: useSpotlight)
-        var candidates: [URL] = []
-        if !onlineNetworkRoots.isEmpty {
-            let netCandidates = Self.collectCandidatesViaEnumerator(
-                in: onlineNetworkRoots,
-                maxCandidates: Self.maxNetworkCandidatesPerScan
-            )
-            var seen = Set<String>()
-            let maxPairs = max(localCandidates.count, netCandidates.count)
-            for idx in 0..<maxPairs {
-                if idx < netCandidates.count {
-                    let net = netCandidates[idx]
-                    if seen.insert(net.path).inserted { candidates.append(net) }
-                }
-                if idx < localCandidates.count {
-                    let loc = localCandidates[idx]
-                    if seen.insert(loc.path).inserted { candidates.append(loc) }
-                }
-            }
-        } else {
-            candidates = localCandidates
-        }
         var indexed = 0
+        var imageCount = 0
+        // 图片有独立的识别预算，先处理普通文档；重扫未变化的图片不占识别名额。
+        let imageLimit = fullList ? 96 : min(24, max(1, limit / 3))
+        var imageAttempts = 0
         var seenContentHashes: Set<String> = []
         let needPDFRescan = !UserDefaults.standard.bool(forKey: Self.pdfRescanV2DefaultsKey)
 
-        for file in candidates {
-            if indexed >= limit { break }
-            let path = file.path
-            guard !Self.shouldExcludeFile(url: file) else { continue }
-            let ext = file.pathExtension.lowercased()
-            let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-            guard mtime > 0 else { continue }
-            let forcePDFRescan = needPDFRescan && ext == "pdf" && ((try? store.fileChunkCount(path: path)) == 16)
-            if !forcePDFRescan, try store.fileFrameExists(path: path, modifiedAt: mtime) { continue }
-            guard let text = Self.extractText(from: file), !text.isEmpty else { continue }
-            if text.count >= 200 {
-                let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-                if !seenContentHashes.insert(hash).inserted { continue }
-            }
-            let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
-            let chunks = Self.chunkText(text, maxChunks: maxChunks)
-            try store.saveFileChunks(
-                path: path,
-                fileName: file.lastPathComponent,
-                modifiedAt: mtime,
-                chunks: chunks
-            )
-            indexed += 1
+        // 旧解压器可能只保存了部分页面。只记待修复的帧 ID，离线文件留到下一轮。
+        let defaults = UserDefaults.standard
+        var repairIDs = Set(defaults.stringArray(forKey: Self.pptxRepairKey) ?? [])
+        if dirs == nil && defaults.object(forKey: Self.pptxRepairKey) == nil {
+            repairIDs = try store.indexedPresentationIDs()
+            defaults.set(Array(repairIDs), forKey: Self.pptxRepairKey)
         }
+        @discardableResult
+        func indexBatch(_ batch: [URL], until end: Int, imageEnd: Int) throws -> [URL] {
+            guard !batch.isEmpty else { return [] }
+            let metadata = try store.indexedMetadata(paths: batch.map(\.path))
+            var candidates: [URL] = []
+            var images: [URL] = []
+            for file in batch {
+                if ScreenMemoryImageIndex.extensions.contains(file.pathExtension.lowercased()) {
+                    images.append(file)
+                } else {
+                    candidates.append(file)
+                }
+            }
+            var rest: [URL] = []
+            let repairPaths = Set(metadata.keys.filter { path in
+                !repairIDs.isEmpty && path.lowercased().hasSuffix(".pptx")
+                    && repairIDs.contains(ScreenMemoryStore.fileFrameID(path: path))
+            })
+            let worklist = repairPaths.isEmpty ? candidates :
+                candidates.filter { repairPaths.contains($0.path) } + candidates.filter { !repairPaths.contains($0.path) }
+            for (index, file) in worklist.enumerated() {
+                try Task.checkCancellation()
+                guard Self.isEnabled else { throw CancellationError() }
+                if indexed >= end { rest.append(contentsOf: worklist[index...]); break }
+                let path = file.path
+                guard !Self.isRuntimeLog(path), !Self.shouldExcludeFile(url: file) else { continue }
+                let ext = file.pathExtension.lowercased()
+                let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+                guard mtime > 0 else { continue }
+                if !repairPaths.contains(path), let previous = metadata[path], abs(previous.time - mtime) < 1,
+                   !(needPDFRescan && ext == "pdf" && previous.count == 16) { continue }
+                guard let text = Self.extractText(from: file), !text.isEmpty else { continue }
+                if text.count >= 200 {
+                    let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                    if !seenContentHashes.insert(hash).inserted { continue }
+                }
+                let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
+                let chunks = Self.chunkText(text, maxChunks: maxChunks)
+                guard !chunks.isEmpty, Self.isEnabled else { continue }
+                try store.saveFileChunks(
+                    path: path,
+                    fileName: file.lastPathComponent,
+                    modifiedAt: mtime,
+                    chunks: chunks
+                )
+                if repairPaths.contains(path) {
+                    repairIDs.remove(ScreenMemoryStore.fileFrameID(path: path))
+                    defaults.set(Array(repairIDs), forKey: Self.pptxRepairKey)
+                }
+                indexed += 1
+            }
+            for (index, file) in images.enumerated() {
+                if imageAttempts >= imageEnd {
+                    if imageEnd < imageLimit { rest.append(contentsOf: images[index...]) }
+                    break
+                }
+                try Task.checkCancellation()
+                guard canAnalyzeImages else { break }
+                let path = file.path
+                guard !Self.isRuntimeLog(path),
+                      let time = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970,
+                      metadata[path]?.time != time else { continue }
+                imageAttempts += 1
+                if try indexImage(file, modifiedAt: time) { imageCount += 1 }
+            }
+            return rest
+        }
+
+        // 本机先写入，给 NAS 留一半名额。网络目录边枚举边入库，不等所有共享目录返回。
+        let localLimit = networkRoots.isEmpty ? limit : limit / 2
+        let deferred = try indexBatch(localCandidates, until: localLimit, imageEnd: networkRoots.isEmpty ? imageLimit : imageLimit / 2)
+        let onlineNetworkRoots = networkRoots.filter { Self.isNetworkDirectoryOnline($0) }
+        let offlineNetworkPrefixes = Set(networkRoots.map(\.path)).subtracting(onlineNetworkRoots.map(\.path))
+        var validPaths = Set(localCandidates.map(\.path))
+        var batch: [URL] = []
+        let complete = try Self.enumerateCandidates(in: onlineNetworkRoots,
+            maxCandidates: Self.maxNetworkCandidatesPerScan) { url, _ in
+            guard validPaths.insert(url.path).inserted else { return true }
+            if imageAttempts >= imageLimit && ScreenMemoryImageIndex.extensions.contains(url.pathExtension.lowercased()) {
+                return fullList || indexed < limit
+            }
+            if indexed < limit {
+                batch.append(url)
+                if batch.count == 32 {
+                    try indexBatch(batch, until: limit, imageEnd: imageLimit)
+                    batch.removeAll(keepingCapacity: true)
+                }
+            }
+            return fullList || indexed < limit
+        }
+        try indexBatch(batch, until: limit, imageEnd: imageLimit)
+        try indexBatch(deferred, until: limit, imageEnd: imageLimit)
+        try Task.checkCancellation()
+        guard Self.isEnabled else { return indexed }
         if needPDFRescan && fullList {
             UserDefaults.standard.set(true, forKey: Self.pdfRescanV2DefaultsKey)
         }
 
-        if fullList {
-            let validPaths = Set(candidates.map(\.path))
+        // 被候选上限截断的清单不能用来推断文件已经删除。
+        if fullList && dirs == nil && complete && localCandidates.count < Self.maxCandidatesPerScan {
             var preserved = offlineNetworkPrefixes
             if let archivePath = WebArchiveService.archiveDirectoryURL?.standardizedFileURL.path {
                 preserved.insert(archivePath)
@@ -362,7 +429,38 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         if dirs == nil {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastScanAtDefaultsKey)
         }
-        return indexed
+        return indexed + imageCount
+    }
+
+    private let imageLock = NSLock()
+    private var canAnalyzeImages: Bool {
+        let process = ProcessInfo.processInfo
+        return Self.isEnabled && !Task.isCancelled && !process.isLowPowerModeEnabled
+            && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+            && (PluginHostBridge.context?.allowsBackgroundImageAnalysis?() ?? true)
+    }
+
+    /// 扫描、FSEvents 和 Finder 共用单通道，不在内存中排队保留解码图。
+    func indexImage(_ file: URL, modifiedAt: TimeInterval) throws -> Bool {
+        guard canAnalyzeImages, imageLock.try() else { return false }
+        defer { imageLock.unlock() }
+        return try autoreleasepool {
+            let path = file.path
+            guard !Self.shouldExcludeFile(url: file), !Self.isRuntimeLog(path),
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  values.ubiquitousItemDownloadingStatus != .notDownloaded,
+                  let size = values.fileSize, size > 0, size <= ScreenMemoryImageIndex.byteLimit,
+                  let fileHandle = try? FileHandle(forReadingFrom: file) else { return false }
+            defer { try? fileHandle.close() }
+            guard let data = try? fileHandle.read(upToCount: size + 1), data.count == size else { return false }
+            let digest = Data(SHA256.hash(data: data))
+            let existing = try store.indexedImageText(digest: digest)
+            guard let text = existing ?? (try? ScreenMemoryImageIndex.analyze(data)), canAnalyzeImages else { return false }
+            try store.saveFileChunks(path: path, fileName: file.lastPathComponent, modifiedAt: modifiedAt,
+                                     chunks: [text], imageDigest: digest)
+            return true
+        }
     }
 
     /// 索引单个指定文件（供 Finder 右键「加入本地知识库」直接入库）。
@@ -372,6 +470,9 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         let ext = file.pathExtension.lowercased()
         let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970
             ?? Date().timeIntervalSince1970
+        if ScreenMemoryImageIndex.extensions.contains(ext) {
+            return try indexImage(file.standardizedFileURL, modifiedAt: mtime)
+        }
         guard let text = Self.extractText(from: file), !text.isEmpty else { return false }
         let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
         let chunks = Self.chunkText(text, maxChunks: maxChunks)
@@ -461,7 +562,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     static func isExcludedPath(_ path: String) -> Bool {
         let lower = path.lowercased()
         if excludedPathMarkers.contains(where: { lower.contains($0) }) { return true }
-        let url = URL(fileURLWithPath: path)
+        let url = URL(fileURLWithPath: path, isDirectory: false)
         let fileName = url.lastPathComponent.lowercased()
         if fileName.hasPrefix(".") || excludedFileNames.contains(fileName) { return true }
         if excludedFileNameKeywords.contains(where: { fileName.contains($0) }) { return true }
@@ -474,11 +575,20 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         return false
     }
 
+    /// 自动任务跳过轮转日志，保留已存档记录和 Finder 手动导入能力。
+    static func isRuntimeLog(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return lower.contains("/logs/") || lower.contains("/log/") || lower.hasSuffix(".log.txt")
+            || (lower.hasSuffix(".txt") && lower.split(separator: "/").last?.contains(".debug") == true)
+    }
+
     /// 排除压缩前端产物、构建输出目录、Axure 原型机器脚本及日志文件。
     static func shouldExcludeFile(url: URL) -> Bool {
         let path = url.path
         if isExcludedPath(path) { return true }
         let lowerPath = path.lowercased()
+        if ScreenMemoryImageIndex.extensions.contains(url.pathExtension.lowercased()),
+           [".xcassets/", ".imageset/", ".appiconset/", "/.thumbnails/", "/thumbnails/", "/__snapshots__/"].contains(where: lowerPath.contains) { return true }
         let fileName = url.lastPathComponent.lowercased()
         let ext = url.pathExtension.lowercased()
         if ext == "log" { return true }
@@ -565,7 +675,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     /// Spotlight 快速发现：按扩展名在主目录下查近期文档，毫秒级、避免全盘递归。
     private static func collectCandidatesViaSpotlight(in roots: [URL]) -> [URL]? {
         guard FileManager.default.fileExists(atPath: "/usr/bin/mdfind") else { return nil }
-        let allowed = activeSupportedExtensions
+        let allowed = activeSupportedExtensions.subtracting(ScreenMemoryImageIndex.extensions)
         let extExpr = allowed.sorted().map { "kMDItemFSName == '*.\($0)'c" }.joined(separator: " || ")
         var found: [(url: URL, mtime: Date)] = []
         var seen = Set<String>()
@@ -599,35 +709,54 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     private static func collectCandidatesViaEnumerator(in roots: [URL], maxCandidates: Int = maxCandidatesPerScan) -> [URL] {
         var found: [(url: URL, mtime: Date)] = []
+        _ = enumerateCandidates(in: roots, maxCandidates: maxCandidates) { url, time in
+            found.append((url, time))
+            return true
+        }
+        return found.sorted { $0.mtime > $1.mtime }.map(\.url)
+    }
+
+    private static func enumerateCandidates(in roots: [URL], maxCandidates: Int,
+        visit: (URL, Date) throws -> Bool) rethrows -> Bool {
+        var count = 0
+        var images = 0
+        var complete = true
         let allowed = activeSupportedExtensions
         for root in roots {
-            guard FileManager.default.fileExists(atPath: root.path) else { continue }
+            guard FileManager.default.fileExists(atPath: root.path) else { complete = false; continue }
             let enumerator = FileManager.default.enumerator(
                 at: root,
                 includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                errorHandler: { _, _ in complete = false; return true }
             )
-            while let item = enumerator?.nextObject() as? URL {
-                if found.count >= maxCandidates { break }
-                let path = item.path
-                let lower = path.lowercased()
+            guard let enumerator else { complete = false; continue }
+            while let item = enumerator.nextObject() as? URL {
+                if count >= maxCandidates || Task.isCancelled { return false }
                 let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
                 if values?.isDirectory == true {
+                    let lower = item.path.lowercased() + "/"
                     let dirName = item.lastPathComponent.lowercased()
                     if excludedFolderNames.contains(dirName)
-                        || excludedPathMarkers.contains(where: { (lower + "/").contains($0) }) {
-                        enumerator?.skipDescendants()
+                        || excludedPathMarkers.contains(where: { lower.contains($0) }) {
+                        enumerator.skipDescendants()
                     }
                     continue
                 }
-                if shouldExcludeFile(url: item) { continue }
-                guard allowed.contains(item.pathExtension.lowercased()) else { continue }
+                let ext = item.pathExtension.lowercased()
+                guard allowed.contains(ext) else { continue }
+                let image = ScreenMemoryImageIndex.extensions.contains(ext)
+                if image && images >= maxCandidates { complete = false; continue }
                 let size = UInt64(values?.fileSize ?? 0)
-                guard size > 0, size <= maxFileSizeBytes else { continue }
-                found.append((item, values?.contentModificationDate ?? .distantPast))
+                guard size > 0, size <= maxFileSizeBytes, !shouldExcludeFile(url: item) else { continue }
+                if image {
+                    guard size <= ScreenMemoryImageIndex.byteLimit else { continue }
+                    images += 1
+                } else { count += 1 }
+                if try !visit(item, values?.contentModificationDate ?? .distantPast) { return false }
             }
         }
-        return found.sorted { $0.mtime > $1.mtime }.map(\.url)
+        return complete
     }
 
     // MARK: - 热点目录监听状态

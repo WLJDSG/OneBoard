@@ -519,3 +519,85 @@ extension CommandPaletteProviders {
     }
 
 }
+
+// macOS 面板使用固定的系统扩展标识，查询文本不参与构造 URL。
+extension CommandPaletteProviders {
+    private struct Pane {
+        let name: String
+        let identifier: String
+        let entries: [SearchIndexEntry]
+
+        init(_ name: String, _ english: String, _ identifier: String, _ aliases: [String] = []) {
+            self.name = name
+            self.identifier = identifier
+            entries = ([name, english] + aliases).map(SearchIndexEntry.init(text:))
+        }
+    }
+
+    private static let panes = [
+        Pane("蓝牙", "Bluetooth", "com.apple.BluetoothSettings"),
+        Pane("Wi-Fi", "Wi-Fi", "com.apple.wifi-settings-extension", ["wifi", "无线局域网", "无线网络"]),
+        Pane("网络", "Network", "com.apple.Network-Settings.extension", ["以太网", "DNS"]),
+        Pane("显示器", "Displays", "com.apple.Displays-Settings.extension", ["屏幕分辨率", "亮度", "刷新率"]),
+        Pane("声音", "Sound", "com.apple.Sound-Settings.extension", ["音量", "音频输出"]),
+        Pane("键盘", "Keyboard", "com.apple.Keyboard-Settings.extension", ["输入法", "快捷键"]),
+        Pane("鼠标", "Mouse", "com.apple.Mouse-Settings.extension"),
+        Pane("触控板", "Trackpad", "com.apple.Trackpad-Settings.extension", ["触摸板", "手势"]),
+        Pane("隐私与安全性", "Privacy & Security", "com.apple.settings.PrivacySecurity.extension", ["权限", "安全性"]),
+        Pane("辅助功能", "Accessibility", "com.apple.Accessibility-Settings.extension"),
+        Pane("通知", "Notifications", "com.apple.Notifications-Settings.extension"),
+        Pane("专注模式", "Focus", "com.apple.Focus-Settings.extension", ["勿扰"]),
+        Pane("屏幕使用时间", "Screen Time", "com.apple.Screen-Time-Settings.extension"),
+        Pane("外观", "Appearance", "com.apple.Appearance-Settings.extension", ["深色模式", "暗黑模式"]),
+        Pane("桌面与程序坞", "Desktop & Dock", "com.apple.Desktop-Settings.extension", ["dock", "台前调度"]),
+        Pane("墙纸", "Wallpaper", "com.apple.Wallpaper-Settings.extension", ["壁纸"]),
+        Pane("锁定屏幕", "Lock Screen", "com.apple.Lock-Screen-Settings.extension", ["锁屏"]),
+        Pane("电池", "Battery", "com.apple.Battery-Settings.extension", ["电源", "低电量"]),
+        Pane("通用", "General", "com.apple.systempreferences.GeneralSettings"),
+        Pane("关于本机", "About", "com.apple.SystemProfiler.AboutExtension", ["关于这台电脑"]),
+        Pane("软件更新", "Software Update", "com.apple.Software-Update-Settings.extension", ["系统更新"]),
+        Pane("储存空间", "Storage", "com.apple.settings.Storage", ["存储空间", "磁盘空间"]),
+        Pane("登录项与扩展", "Login Items & Extensions", "com.apple.LoginItems-Settings.extension", ["开机启动", "启动项"]),
+        Pane("日期与时间", "Date & Time", "com.apple.Date-Time-Settings.extension", ["时区"]),
+        Pane("语言与地区", "Language & Region", "com.apple.Localization-Settings.extension"),
+        Pane("隔空投送与接力", "AirDrop & Handoff", "com.apple.AirDrop-Handoff-Settings.extension"),
+        Pane("共享", "Sharing", "com.apple.Sharing-Settings.extension", ["文件共享", "屏幕共享"]),
+        Pane("时间机器", "Time Machine", "com.apple.Time-Machine-Settings.extension", ["时间机器备份"]),
+        Pane("用户与群组", "Users & Groups", "com.apple.Users-Groups-Settings.extension", ["用户和群组"]),
+        Pane("打印机与扫描仪", "Printers & Scanners", "com.apple.Print-Scan-Settings.extension"),
+        Pane("聚焦", "Spotlight", "com.apple.Spotlight-Settings.extension"),
+        Pane("触控 ID 与密码", "Touch ID & Password", "com.apple.Touch-ID-Settings.extension", ["指纹"]),
+        Pane("互联网账户", "Internet Accounts", "com.apple.Internet-Accounts-Settings.extension"),
+    ]
+
+    static func systemSettingsItems(query: String, dismissPalette: @escaping @MainActor () -> Void) -> [CommandPaletteItem] {
+        var term = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["系统设置", "system settings"] where term.hasPrefix(prefix) {
+            term = term.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        // 单字母会命中过多拼音首字母。系统设置本身由应用索引提供。
+        guard !term.isEmpty, term.count > 1 || !term.utf8.allSatisfy({ $0 < 128 }) else { return [] }
+        return panes.compactMap { pane -> CommandPaletteItem? in
+            let score = FuzzyPinyinMatcher.matchScore(query: term, against: pane.entries)
+            guard score >= 84, let url = URL(string: "x-apple.systempreferences:" + pane.identifier) else { return nil }
+            return CommandPaletteItem(
+                id: "system-settings:" + pane.identifier,
+                kind: .oneboardAction,
+                title: L10n.tr(pane.name),
+                subtitle: "",
+                badge: L10n.tr("系统设置"),
+                icon: .symbol(name: "gearshape.fill", colorHex: 0x758294),
+                score: score == 120 ? 155 : score,
+                fileURL: nil,
+                execute: {
+                    dismissPalette()
+                    if !NSWorkspace.shared.open(url),
+                       let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                        NSWorkspace.shared.open(app)
+                    }
+                }
+            )
+        }
+    }
+}

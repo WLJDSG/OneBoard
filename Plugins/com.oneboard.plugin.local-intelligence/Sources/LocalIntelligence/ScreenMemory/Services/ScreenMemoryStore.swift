@@ -177,14 +177,16 @@ final class ScreenMemoryStore: @unchecked Sendable {
             """)
     }
 
-    nonisolated static func upsertFTSStatic(_ db: Database, frame: ScreenMemoryFrameRecord, summary: String?, expandedTags: String?) throws {
+    nonisolated static func upsertFTSStatic(_ db: Database, frame: ScreenMemoryFrameRecord, summary: String?, expandedTags: String?, replacing: Bool = true) throws {
         // urlOrPath 参与索引（percent 解码后进 bigram 词表）：文件名是最强检索信号，
         // 搜「季度预算.xlsx」应直接命中对应帧。
         let urlText = (frame.urlOrPath?.removingPercentEncoding ?? frame.urlOrPath) ?? ""
         let combined = [frame.appName, frame.windowTitle, frame.ocrText ?? "", summary ?? "", expandedTags ?? "", frame.inputText ?? "", urlText]
             .joined(separator: " ")
         let searchTokens = ScreenMemoryTextIndex.tokens(for: combined).joined(separator: " ")
-        try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [frame.id])
+        if replacing {
+            try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [frame.id])
+        }
         try db.execute(
             sql: """
                 INSERT INTO screen_memory_fts(frameId, appName, windowTitle, ocrText, dominantColors, sessionSummary, expandedTags, inputText, searchTokens)
@@ -405,6 +407,9 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 SELECT f.id, f.appName, f.windowTitle, f.ocrText, f.inputText, f.urlOrPath
                 FROM screen_memory_frames f
                 WHERE f.ocrStatus = 1
+                  AND (f.sourceType != 1 OR (f.urlOrPath NOT LIKE '%/logs/%'
+                       AND f.urlOrPath NOT LIKE '%/log/%' AND f.urlOrPath NOT LIKE '%.debug%.txt'
+                       AND f.urlOrPath NOT LIKE '%.log.txt'))
                   AND f.id NOT IN (SELECT frameId FROM screen_memory_vectors WHERE modelTag = ?)
                 ORDER BY CASE WHEN f.sourceType = 1 THEN 0 ELSE 1 END ASC, f.capturedAt DESC
                 LIMIT ?

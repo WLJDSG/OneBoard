@@ -3,10 +3,19 @@ import SwiftUI
 
 
 @MainActor
+final class LaunchpadDragState: ObservableObject {
+    @Published var id: String?
+}
+
+@MainActor
 final class LaunchpadDragOverlayState: ObservableObject {
-    @Published var item: LaunchpadItem?
+    @Published var item: LaunchpadItem? {
+        didSet { if item == nil { flights = [] } }
+    }
     @Published var location: CGPoint?
     var title: String = ""
+    var flights: [LaunchpadStackFlight] = []
+    @Published var gathered = false
     var icon: NSImage?
     var folderPreviewIcons: [NSImage] = []
     @Published var iconSize: CGFloat = 72
@@ -22,6 +31,16 @@ final class LaunchpadDragOverlayState: ObservableObject {
 @MainActor
 final class LaunchpadMergeHighlightState: ObservableObject {
     @Published var targetID: String?
+    let placement = LaunchpadPlacementState()
+}
+
+@MainActor
+final class LaunchpadPlacementState: ObservableObject {
+    @Published var projection: LaunchpadDragProjection?
+
+    func reset() {
+        if projection != nil { projection = nil }
+    }
 }
 
 @MainActor
@@ -51,17 +70,6 @@ final class LaunchpadDragCoordinator: ObservableObject {
         }
     }
 
-    func currentWindowPointer() -> CGPoint? {
-        guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.level == .screenSaver }) else {
-            return nil
-        }
-        let screenLoc = NSEvent.mouseLocation
-        return CGPoint(
-            x: screenLoc.x - window.frame.minX,
-            y: window.frame.maxY - screenLoc.y
-        )
-    }
-
     func startEventMonitor(
         onMoved: @escaping @MainActor (CGPoint) -> Void,
         onEnded: @escaping @MainActor () -> Void
@@ -69,17 +77,16 @@ final class LaunchpadDragCoordinator: ObservableObject {
         stopEventMonitor()
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .mouseMoved]) { event in
             MainActor.assumeIsolated {
-                if event.type == .leftMouseUp || (NSEvent.pressedMouseButtons & 1) == 0 {
+                if event.type == .leftMouseUp || (event.type == .mouseMoved && (NSEvent.pressedMouseButtons & 1) == 0) {
+                    if event.type == .leftMouseUp, let window = event.window {
+                        onMoved(CGPoint(x: event.locationInWindow.x, y: window.frame.height - event.locationInWindow.y))
+                    }
                     onEnded()
                     return
                 }
-                if let window = event.window ?? NSApp.keyWindow {
-                    let screenLoc = NSEvent.mouseLocation
-                    let point = CGPoint(
-                        x: screenLoc.x - window.frame.minX,
-                        y: window.frame.maxY - screenLoc.y
-                    )
-                    onMoved(point)
+                if event.type == .leftMouseDragged, let window = event.window {
+                    let point = event.locationInWindow
+                    onMoved(CGPoint(x: point.x, y: window.frame.height - point.y))
                 }
             }
             return event
@@ -204,26 +211,80 @@ struct LaunchpadDragPreviewTile: View, Equatable {
     }
 }
 
+/// 起点和终点都以抓住的格子为原点。鼠标只移动外层，内层按应用 ID 插值。
+struct LaunchpadStackFlight: Identifiable {
+    let id: String
+    let icon: NSImage?
+    var offset: CGSize
+
+    static func offset(from anchor: CGPoint, to center: CGPoint) -> CGSize {
+        CGSize(width: center.x - anchor.x, height: center.y - anchor.y)
+    }
+}
+
+private struct LaunchpadStackView: View {
+    let flights: [LaunchpadStackFlight]
+    let gathered: Bool
+    let iconSize: CGFloat
+    let tileSize: CGSize
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(flights.enumerated()), id: \.element.id) { rank, flight in
+                let side: CGFloat = rank == 1 ? -1 : rank == 2 ? 1 : 0
+                let fan = CGSize(width: side * iconSize * 0.33, height: -abs(side) * iconSize * 0.13)
+                Group {
+                    if let icon = flight.icon {
+                        Image(nsImage: icon).resizable()
+                    } else {
+                        RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.15))
+                    }
+                }
+                .frame(width: iconSize, height: iconSize)
+                .scaleEffect(1.07)
+                .rotationEffect(.degrees(gathered ? side * 15 : 0))
+                .opacity(gathered && rank > 2 ? 0 : 1)
+                .offset(y: -14)
+                .offset(gathered ? fan : flight.offset)
+                .zIndex(-Double(rank))
+            }
+        }
+        .frame(width: tileSize.width, height: tileSize.height)
+        .overlay(alignment: .top) {
+            Text(String(flights.count))
+                .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 26, height: 26).background(.red, in: Circle())
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .offset(x: iconSize * 0.54, y: -8)
+                .opacity(gathered ? 1 : 0)
+        }
+    }
+}
+
 struct LaunchpadDragOverlayView: View {
-    let viewModel: LaunchpadViewModel
     @ObservedObject var state: LaunchpadDragOverlayState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var dragState: LaunchpadDragState
+    let onCancel: () -> Void
 
     var body: some View {
         if let item = state.item, let loc = state.location {
-            LaunchpadDragPreviewTile(
-                item: item,
-                title: state.title,
-                icon: state.icon,
-                folderPreviewIcons: state.folderPreviewIcons,
-                iconSize: state.iconSize
-            )
-            .equatable()
-            .drawingGroup()
-            .frame(width: state.tileSize.width, height: state.tileSize.height)
+            Group {
+                if state.flights.count > 1 {
+                    LaunchpadStackView(flights: state.flights, gathered: state.gathered,
+                                       iconSize: state.iconSize, tileSize: state.tileSize)
+                } else {
+                    LaunchpadDragPreviewTile(item: item, title: state.title, icon: state.icon,
+                        folderPreviewIcons: state.folderPreviewIcons, iconSize: state.iconSize)
+                        .equatable()
+                        .frame(width: state.tileSize.width, height: state.tileSize.height)
+                        .shadow(color: .black.opacity(state.shadowOpacity), radius: 14, y: 6)
+                }
+            }
             .scaleEffect(state.scale)
             .opacity(state.opacity)
-            .shadow(color: .black.opacity(state.shadowOpacity), radius: 14, y: 6)
+            .onChange(of: dragState.id) { _, id in
+                if id == nil && !state.isLanding { onCancel() }
+            }
             .position(loc)
             .allowsHitTesting(false)
         }

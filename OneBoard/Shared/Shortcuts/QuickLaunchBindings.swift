@@ -605,8 +605,10 @@ enum QuickLaunchBindings {
         }
         guard !handlersRegistered else { return }
         handlersRegistered = true
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { event in
-            handleSecureInputEvent(event, bindings: load()) { binding in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown]) { event in
+            OptionHoldBindingsPanel.shared.observeLocalKey(event)
+            if event.type == .keyUp { return event }
+            return handleSecureInputEvent(event, bindings: load()) { binding in
                 Task { @MainActor in run(binding) }
             }
         }

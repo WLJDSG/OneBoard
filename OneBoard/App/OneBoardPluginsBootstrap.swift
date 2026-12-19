@@ -158,6 +158,12 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
         L10n.tr(key)
     }
 
+    func allowsBackgroundImageAnalysis() -> Bool {
+        let resources = ResourceManager.shared
+        return !resources.power.isLowPowerMode && resources.memory.pressureLevel == .normal
+            && resources.taskScheduler.pendingCount < resources.taskScheduler.capacity
+    }
+
     func hasFullDiskAccess() -> Bool {
         OneBoardModuleHooks.hasFullDiskAccessPermission()
     }

@@ -173,9 +173,10 @@ extension ScreenMemoryFileIndexer {
             let allowed = Self.activeSupportedExtensions
             for path in paths {
                 let url = URL(fileURLWithPath: path)
-                guard !Self.shouldExcludeFile(url: url) else { continue }
+                guard !Self.isRuntimeLog(path), !Self.shouldExcludeFile(url: url) else { continue }
                 let ext = url.pathExtension.lowercased()
                 guard allowed.contains(ext) else { continue }
+                if self.pendingWatchPaths.count >= 512 { break }
                 self.pendingWatchPaths.insert(path)
             }
             guard !self.pendingWatchPaths.isEmpty else { return }
@@ -208,6 +209,10 @@ extension ScreenMemoryFileIndexer {
                   let size = values.fileSize, UInt64(size) > 0, UInt64(size) <= Self.maxFileSizeBytes,
                   let mtime = values.contentModificationDate?.timeIntervalSince1970, mtime > 0 else { continue }
             if (try? store.fileFrameExists(path: path, modifiedAt: mtime)) == true { continue }
+            if ScreenMemoryImageIndex.extensions.contains(url.pathExtension.lowercased()) {
+                _ = try? indexImage(url, modifiedAt: mtime)
+                continue
+            }
             guard let text = Self.extractText(from: url), !text.isEmpty else { continue }
             let ext = url.pathExtension.lowercased()
             let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile

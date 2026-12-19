@@ -160,10 +160,6 @@ enum ProcessRunner {
         currentDirectoryURL: URL? = nil,
         timeout: TimeInterval = 30
     ) -> ProcessRunResult {
-        if environment == nil, currentDirectoryURL == nil {
-            let res = PluginProcessRunner.run(executablePath: executablePath, arguments: arguments, timeout: timeout)
-            return ProcessRunResult(exitCode: res.exitCode, stdoutData: res.stdoutData, stderrData: res.stderrData, timedOut: false)
-        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
@@ -174,39 +170,53 @@ enum ProcessRunner {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
             return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(error.localizedDescription.utf8), timedOut: false)
         }
 
-        final class Box: @unchecked Sendable { var data = Data() }
-        let outBox = Box()
-        let errBox = Box()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        // 两条管道必须在子进程运行期间排空。每个缓冲区只有一个写入者，等待读完后再取值。
+        final class Buffer: @unchecked Sendable {
+            var data = Data()
+            var failed = false
+
+            func drain(_ pipe: Pipe, limit: Int, group: DispatchGroup) {
+                DispatchQueue.global(qos: .utility).async(group: group) { [self] in
+                    let handle = pipe.fileHandleForReading
+                    defer { try? handle.close() }
+                    do {
+                        while let bytes = try handle.read(upToCount: 64 * 1024), !bytes.isEmpty {
+                            guard data.count + bytes.count <= limit else {
+                                failed = true
+                                return
+                            }
+                            data.append(bytes)
+                        }
+                    } catch { failed = true }
+                }
+            }
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
+        let out = Buffer(), err = Buffer()
+        let readers = DispatchGroup()
+        out.drain(stdoutPipe, limit: 32 * 1024 * 1024, group: readers)
+        err.drain(stderrPipe, limit: 1024 * 1024, group: readers)
+        let deadline = DispatchTime.now() + timeout
+        if exited.wait(timeout: deadline) == .timedOut {
+            if process.isRunning { process.terminate() }
+            if exited.wait(timeout: .now() + 0.2) == .timedOut && process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+            return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(), timedOut: true)
         }
-        if process.isRunning {
-            process.terminate()
-            Thread.sleep(forTimeInterval: 0.1)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            return ProcessRunResult(exitCode: -1, stdoutData: outBox.data, stderrData: errBox.data, timedOut: true)
+        guard readers.wait(timeout: deadline) == .success else {
+            return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(), timedOut: true)
         }
-        _ = group.wait(timeout: .now() + 2.0)
-        return ProcessRunResult(exitCode: process.terminationStatus, stdoutData: outBox.data, stderrData: errBox.data, timedOut: false)
+        return ProcessRunResult(exitCode: out.failed || err.failed ? -1 : process.terminationStatus,
+                                stdoutData: out.data, stderrData: err.data, timedOut: false)
     }
 }
 
@@ -272,6 +282,7 @@ final class DatabaseManager: @unchecked Sendable {
                 ("v20_screen_memory_multi_source", { db in try ScreenMemoryStore.migrateV20(db) }),
                 ("v21_screen_memory_knowledge_base", { db in try ScreenMemoryStore.migrateV21(db) }),
                 ("v22_screen_memory_file_index", { db in try ScreenMemoryStore.migrateV22(db) }),
+                ("v23_screen_memory_image_fingerprints", { db in try ScreenMemoryStore.migrateV23(db) }),
             ]
             try pool.write { db in
                 try db.execute(sql: """

@@ -36,6 +36,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
     @Published private(set) var memoryPressureCritical = false
 
     private var checkTimer: Timer?
+    private var isDistilling = false
     private var activeBatchTask: Task<Void, Never>?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
@@ -143,6 +144,21 @@ final class IdleIntelligenceScheduler: ObservableObject {
 
             var processed = 0
             let batchStart = Date()
+
+            // 优先提炼个人知识：从近期会话摘要 + 核心文档沉淀长期个人事实（每小时自动一轮，或手动触发立即执行）
+            let lastDistillTS = UserDefaults.standard.double(forKey: Self.lastKnowledgeDistillAtKey)
+            let interval = UserDefaults.standard.bool(forKey: Self.lastDistillEmptyKey) ? 300.0 : 3600.0
+            let shouldDistill = ignoreIdleCheck || (Date().timeIntervalSince1970 - lastDistillTS >= interval)
+            if shouldDistill && !Task.isCancelled && Date().timeIntervalSince(batchStart) <= 300 {
+                let distilledCount = await self.distillKnowledgeFacts(isBackgroundIdle: !ignoreIdleCheck)
+                processed += distilledCount
+                if !Task.isCancelled {
+                    UserDefaults.standard.set(distilledCount == 0, forKey: Self.lastDistillEmptyKey)
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastKnowledgeDistillAtKey)
+                }
+            }
+
+            guard !Task.isCancelled else { return }
 
             // -1. 语义模型向量回填（仅在用户已确认下载模型时执行；首次安装绝不静默下载，未下载前自动降级为 FTS5 + 实体规则直答）：
             //     插电且温控正常时放宽到 96 条/轮加速全盘文件向量化，否则 8 条/轮；低电量跳过。
@@ -282,15 +298,6 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 }
             }
 
-            // 3. L3 个人知识库提炼：从近期会话摘要 + 核心文档沉淀长期个人事实（每小时自动一轮，或手动触发立即执行）
-            let lastDistillTS = UserDefaults.standard.double(forKey: Self.lastKnowledgeDistillAtKey)
-            let shouldDistill = ignoreIdleCheck || (Date().timeIntervalSince1970 - lastDistillTS >= 3600)
-            if shouldDistill && !Task.isCancelled && Date().timeIntervalSince(batchStart) <= 300 {
-                let distilledCount = await self.distillKnowledgeFacts(isBackgroundIdle: !ignoreIdleCheck)
-                processed += distilledCount
-                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastKnowledgeDistillAtKey)
-            }
-
             await MainActor.run {
                 if processed > 0 {
                     self.lastProcessedCount = processed
@@ -300,17 +307,22 @@ final class IdleIntelligenceScheduler: ObservableObject {
         }
     }
 
+    private static let lastDistillEmptyKey = "idleIntelligence.lastDistillEmpty"
     static let lastKnowledgeDistillAtKey = "idleIntelligence.lastKnowledgeDistillAt"
 
     /// 供「知识库」标签页一键手动触发知识提炼。
     func distillKnowledgeNow() async -> Int {
         let count = await distillKnowledgeFacts(isBackgroundIdle: false)
+        UserDefaults.standard.set(count == 0, forKey: Self.lastDistillEmptyKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastKnowledgeDistillAtKey)
         return count
     }
 
     /// 从近期已分析会话与已索引核心文件提炼 L3 长期事实（带入已有事实支持冲突覆写/淘汰；模型不可用时降级为规则提炼）。
     private func distillKnowledgeFacts(isBackgroundIdle: Bool) async -> Int {
+        guard !isDistilling else { return 0 }
+        isDistilling = true
+        defer { isDistilling = false }
         let since = Date().timeIntervalSince1970 - 14 * 86_400
         let (sessions, files, recentPersons, existingFacts) = await Task.detached(priority: .utility) {
             try? ScreenMemoryStore.shared.pruneNonPersonContacts()
@@ -331,15 +343,16 @@ final class IdleIntelligenceScheduler: ObservableObject {
         guard !sessions.isEmpty || !files.isEmpty || !recentPersons.isEmpty else { return 0 }
 
         var materialLines: [String] = []
+        for f in files.prefix(6) {
+            let path = f.urlOrPath ?? f.windowTitle
+            let preview = String((f.ocrText ?? "").prefix(240)).replacingOccurrences(of: "\n", with: " ")
+            materialLines.append("[文件:\(path)] \(f.windowTitle)：\(preview)")
+        }
+
         for s in sessions.prefix(24) {
             if let summary = s.summary, !summary.isEmpty {
                 materialLines.append("[会话:\(s.id)] \(s.appName) - \(s.windowTitle)：\(summary)")
             }
-        }
-        for f in files.prefix(16) {
-            let path = f.urlOrPath ?? f.windowTitle
-            let preview = String((f.ocrText ?? "").prefix(320)).replacingOccurrences(of: "\n", with: " ")
-            materialLines.append("[文件:\(path)] \(f.windowTitle)：\(preview)")
         }
 
         let existingLines = existingFacts.prefix(20).map { item in
@@ -396,56 +409,79 @@ final class IdleIntelligenceScheduler: ObservableObject {
             }
         }
 
-        if saved == 0 {
-            saved = await Task.detached(priority: .utility) {
-                var count = 0
-                for file in files.prefix(8) {
-                    let path = file.urlOrPath ?? file.windowTitle
-                    guard let factText = Self.fallbackDocumentFact(from: file) else { continue }
-                    let subject = Self.fallbackDocumentSubject(from: file)
-                    if (try? ScreenMemoryStore.shared.upsertFact(
-                        category: .docKnowledge,
-                        subject: subject,
-                        fact: factText,
-                        sourceType: "file",
-                        sourceRefs: [path],
-                        confidence: 0.72
-                    )) != nil {
-                        count += 1
-                    }
+        guard !Task.isCancelled else { return saved }
+        let needsSessionFallback = saved == 0
+        saved += await Task.detached(priority: .utility) {
+            var count = Self.saveDocumentExcerpts(files)
+            guard needsSessionFallback else { return count }
+            for session in sessions.prefix(4) where count < 8 {
+                guard let summary = session.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      summary.count >= 12 else { continue }
+                let subject = session.appName.isEmpty ? session.windowTitle : session.appName
+                guard !subject.isEmpty else { continue }
+                if (try? ScreenMemoryStore.shared.upsertFact(
+                    category: .project,
+                    subject: subject,
+                    fact: String(summary.prefix(90)),
+                    sourceType: "session",
+                    sourceRefs: [session.windowTitle],
+                    confidence: 0.68
+                )) != nil {
+                    count += 1
                 }
-                for session in sessions.prefix(4) where count < 8 {
-                    guard let summary = session.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          summary.count >= 12 else { continue }
-                    let subject = session.appName.isEmpty ? session.windowTitle : session.appName
-                    guard !subject.isEmpty else { continue }
-                    if (try? ScreenMemoryStore.shared.upsertFact(
-                        category: .project,
-                        subject: subject,
-                        fact: String(summary.prefix(90)),
-                        sourceType: "session",
-                        sourceRefs: [session.windowTitle],
-                        confidence: 0.68
-                    )) != nil {
-                        count += 1
-                    }
+            }
+            for person in recentPersons where !ScreenMemoryEntityExtractor.isLikelyNonPersonName(person.value) {
+                if (try? ScreenMemoryStore.shared.upsertFact(
+                    category: .person,
+                    subject: person.value,
+                    fact: "近期经常联系或沟通的对象",
+                    sourceType: "session",
+                    sourceRefs: [],
+                    confidence: 0.65
+                )) != nil {
+                    count += 1
                 }
-                for person in recentPersons where !ScreenMemoryEntityExtractor.isLikelyNonPersonName(person.value) {
-                    if (try? ScreenMemoryStore.shared.upsertFact(
-                        category: .person,
-                        subject: person.value,
-                        fact: "近期经常联系或沟通的对象",
-                        sourceType: "session",
-                        sourceRefs: [],
-                        confidence: 0.65
-                    )) != nil {
-                        count += 1
-                    }
-                }
-                return count
-            }.value
-        }
+            }
+            return count
+        }.value
         return saved
+    }
+
+    /// 手动扫描完成后可先提取可核对的文档原文，无需等待空闲模型或向量回填。
+    func collectScannedDocuments() async -> Int {
+        guard isEnabled, !isRunningBatch, !isDistilling, ScreenMemoryFileIndexer.isEnabled else { return 0 }
+        isDistilling = true
+        defer { isDistilling = false }
+        return await Task.detached(priority: .utility) {
+            let store = ScreenMemoryStore.shared
+            guard let covered = try? store.distilledSourcePaths(),
+                  let files = try? store.recentFileFramesForDistillation(limit: 24, excludingPaths: covered)
+            else { return 0 }
+            return Self.saveDocumentExcerpts(files)
+        }.value
+    }
+
+    private nonisolated static func saveDocumentExcerpts(_ files: [ScreenMemoryFrameRecord]) -> Int {
+        let covered = (try? ScreenMemoryStore.shared.distilledSourcePaths()) ?? []
+        var count = 0
+        for file in files {
+            if count >= 8 { break }
+            let path = file.urlOrPath ?? file.windowTitle
+            guard !covered.contains(path),
+                  let factText = Self.fallbackDocumentFact(from: file) else { continue }
+            let subject = Self.fallbackDocumentSubject(from: file)
+            if (try? ScreenMemoryStore.shared.upsertFact(
+                category: .docKnowledge,
+                subject: subject,
+                fact: factText,
+                sourceType: "file",
+                sourceRefs: [path],
+                confidence: 0.72
+            )) != nil {
+                count += 1
+            }
+        }
+        return count
     }
 
     private nonisolated static func fallbackDocumentSubject(from frame: ScreenMemoryFrameRecord) -> String {
@@ -476,7 +512,9 @@ final class IdleIntelligenceScheduler: ObservableObject {
         let joined = lines.prefix(3).joined(separator: " ")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard joined.count >= 8 else { return nil }
+        guard joined.count >= 20, joined.contains(where: { $0.isLetter }),
+              !joined.hasPrefix("{"), !joined.hasPrefix("<?"), !joined.hasPrefix("import "),
+              !joined.hasPrefix("!["), !joined.hasPrefix("|") else { return nil }
         return String(joined.prefix(100))
     }
 

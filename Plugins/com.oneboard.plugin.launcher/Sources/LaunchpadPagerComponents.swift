@@ -3,7 +3,6 @@ import SwiftUI
 
 
 struct LaunchpadBackdropLayer: View {
-    @ObservedObject var motion: LaunchpadMotionState
     let onTap: () -> Void
 
     var body: some View {
@@ -19,7 +18,6 @@ struct LaunchpadBackdropLayer: View {
         .ignoresSafeArea()
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .opacity(Double(motion.presentationProgress))
     }
 }
 
@@ -46,11 +44,10 @@ struct LaunchpadMainContentWrapper<Content: View>: View {
         let presentationScale: CGFloat = reduceMotion ? 1.0 : (1.12 - 0.12 * motion.presentationProgress)
         let folderScale: CGFloat = reduceMotion ? 1.0 : (1.0 - 0.08 * effectiveFolderProgress)
         let folderFade: Double = 1.0 - 0.86 * Double(effectiveFolderProgress)
-        let combinedOpacity = Double(motion.presentationProgress) * folderFade
 
         content
             .scaleEffect(presentationScale * folderScale)
-            .opacity(combinedOpacity)
+            .opacity(folderFade)
     }
 }
 
@@ -95,9 +92,10 @@ struct LaunchpadPagerView: View {
                         LaunchpadPageGridView(
                             viewModel: viewModel,
                             mergeHighlightState: mergeHighlightState,
+                            page: pageIndex,
                             items: pages[pageIndex],
                             geometry: geometry,
-                            canDrag: canDrag,
+                            canDrag: canDrag && pageIndex == viewModel.currentPage,
                             onBeginDrag: onBeginDrag,
                             onFinishDrag: onFinishDrag,
                             onOpenFolder: onOpenFolder
@@ -114,10 +112,65 @@ struct LaunchpadPagerView: View {
     }
 }
 
+/// 选框位置仅在背景层更新，跨过图标边界时才通知网格。
+private struct LaunchpadSelectionBackground: View {
+    let viewModel: LaunchpadViewModel
+    let geometry: LaunchpadGridGeometry
+    @GestureState private var marquee: CGRect?
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .overlay(alignment: .topLeading) {
+                if let marquee {
+                    Rectangle().fill(Color.accentColor.opacity(0.18))
+                        .overlay(Rectangle().strokeBorder(Color.accentColor, lineWidth: 1))
+                        .frame(width: marquee.width, height: marquee.height)
+                        .offset(x: marquee.minX, y: marquee.minY)
+                        .allowsHitTesting(false)
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 5)
+                .updating($marquee) { drag, rect, _ in
+                    rect = CGRect(origin: drag.startLocation, size: drag.translation).standardized
+                }
+                .onChanged { drag in
+                    guard viewModel.draggingItemID == nil else { return }
+                    let rect = CGRect(origin: drag.startLocation, size: drag.translation).standardized
+                    viewModel.selectApps(in: rect, geometry: geometry)
+                }
+            )
+    }
+}
+
+/// 仅位置层订阅让位变化，图标、文件夹缩略图和手势保持原来的视图身份。
+private struct LaunchpadTilePlacement: ViewModifier {
+    @ObservedObject var state: LaunchpadPlacementState
+    @ObservedObject var dragState: LaunchpadDragState
+    let id: String
+    let selected: Bool
+    let page: Int
+    let index: Int
+    let geometry: LaunchpadGridGeometry
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let isBeingDragged = dragState.id == id || (selected && dragState.id != nil)
+        let preview = state.projection
+        let slot = preview?.page == page ? (preview?.slot(for: index) ?? index) : index
+        content
+            .opacity(!isBeingDragged && slot < geometry.rows * geometry.columns ? 1 : 0)
+            .allowsHitTesting(!isBeingDragged)
+            .position(geometry.tileCenter(at: slot))
+            .animation(reduceMotion || isBeingDragged ? nil : .smooth(duration: 0.18), value: slot)
+    }
+}
+
 struct LaunchpadPageGridView: View {
     @ObservedObject var viewModel: LaunchpadViewModel
     @ObservedObject var mergeHighlightState: LaunchpadMergeHighlightState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let page: Int
     let items: [LaunchpadItem]
     let geometry: LaunchpadGridGeometry
     let canDrag: Bool
@@ -127,11 +180,11 @@ struct LaunchpadPageGridView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear
+            LaunchpadSelectionBackground(viewModel: viewModel, geometry: geometry)
+                .allowsHitTesting(canDrag)
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                let isBeingDragged = viewModel.draggingItemID == item.id
+                let selected = viewModel.selectedIDs.contains(item.id)
                 let isMergeLit = mergeHighlightState.targetID == item.id
-                let centerInGrid = geometry.tileCenter(at: index)
                 let props = LaunchpadTileView.makeProps(viewModel: viewModel, item: item)
 
                 LaunchpadTileView(
@@ -141,7 +194,7 @@ struct LaunchpadPageGridView: View {
                     icon: props.icon,
                     folderPreviewIcons: props.folderPreviewIcons,
                     iconSize: geometry.iconSize,
-                    isSelected: viewModel.selectedItemID == item.id,
+                    isSelected: selected || viewModel.selectedItemID == item.id,
                     isMergeHighlighted: isMergeLit,
                     onOpenFolder: onOpenFolder
                 )
@@ -149,29 +202,19 @@ struct LaunchpadPageGridView: View {
                 .frame(width: geometry.tileWidth, height: geometry.tileHeight)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.35)
-                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("launchpadRoot")))
-                        .onChanged { value in
-                            guard canDrag else { return }
-                            if case .second(true, let drag) = value {
-                                if viewModel.draggingItemID == nil {
-                                    onBeginDrag(
-                                        item,
-                                        drag?.startLocation ?? centerInGrid,
-                                        drag?.location ?? centerInGrid
-                                    )
-                                }
-                            }
+                    DragGesture(minimumDistance: 6, coordinateSpace: .named("launchpadRoot"))
+                        .onChanged { drag in
+                            guard canDrag, viewModel.draggingItemID == nil else { return }
+                            onBeginDrag(item, drag.startLocation, drag.location)
                         }
                         .onEnded { _ in
                             guard viewModel.draggingItemID == item.id else { return }
                             onFinishDrag(item)
                         }
                 )
-                .opacity(isBeingDragged ? 0 : 1)
-                .allowsHitTesting(!isBeingDragged)
-                .position(centerInGrid)
-                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: index)
+                .modifier(LaunchpadTilePlacement(state: mergeHighlightState.placement,
+                    dragState: viewModel.dragState, id: item.id, selected: selected,
+                    page: page, index: index, geometry: geometry, reduceMotion: reduceMotion))
             }
         }
         .frame(width: geometry.containerSize.width, height: geometry.containerSize.height)

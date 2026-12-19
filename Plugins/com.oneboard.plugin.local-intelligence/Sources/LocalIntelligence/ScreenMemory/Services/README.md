@@ -10,6 +10,7 @@ com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Se
 - `ScreenMemoryFileIndexer+HotspotWatcher.swift`
 - `ScreenMemoryFileIndexer+TextExtraction.swift`
 - `ScreenMemoryFileIndexer.swift`
+- `ScreenMemoryImageIndex.swift`：本机图片缩略解码、中英文 OCR 和画面分类。
 - `ScreenMemoryFileVault.swift`
 - `ScreenMemoryQAComposer.swift`
 - `ScreenMemoryQueryExpansion.swift`

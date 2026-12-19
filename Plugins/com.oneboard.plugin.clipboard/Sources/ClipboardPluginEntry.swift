@@ -6,16 +6,17 @@ final class ClipboardPopoverHostController {
     static let shared = ClipboardPopoverHostController()
     private var panel: PluginFloatingPanel?
     private(set) var lastExternalApplication: NSRunningApplication?
+    @MainActor private(set) var localTarget: ClipboardLocalPasteTarget?
 
-    private init() {
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-            self?.lastExternalApplication = app
+    @MainActor
+    func capturePasteTarget() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            lastExternalApplication = front
+            localTarget = nil
+        } else {
+            lastExternalApplication = nil
+            localTarget = ClipboardLocalPasteTarget(window: NSApp.keyWindow)
         }
     }
 
@@ -36,6 +37,7 @@ final class ClipboardPopoverHostController {
 
     @MainActor
     func openPopover(initialTemplates: Bool = false) {
+        capturePasteTarget()
         let rootView = ClipboardPopoverHostView(initialTemplates: initialTemplates)
         let hosting = NSHostingView(rootView: rootView)
         hosting.frame = NSRect(x: 0, y: 0, width: 920, height: 680)
@@ -232,6 +234,7 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
             }
             let vm = ClipboardListViewModel()
             if action == "pasteEntry" {
+                ClipboardPopoverHostController.shared.capturePasteTarget()
                 vm.selectAndPaste(entry)
             } else {
                 vm.copy(entry)

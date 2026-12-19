@@ -749,10 +749,7 @@ enum ScreenMemoryVisionOCR {
     static func recognizeText(in image: NSImage) async throws -> String {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
         return try await Task.detached(priority: .utility) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.usesLanguageCorrection = true
+            let request = ScreenMemoryImageIndex.textRequest()
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             try handler.perform([request])
             return (request.results ?? [])

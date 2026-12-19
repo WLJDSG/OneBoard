@@ -378,6 +378,7 @@ final class CommandPaletteProviders {
         // 3. 本机应用（使用原生图标，不展示运行状态）
         let appItems = buildAppItems(query: trimmed, usage: usage, dismissPalette: dismissPalette)
         items.append(contentsOf: appItems)
+        items.append(contentsOf: Self.systemSettingsItems(query: trimmed, dismissPalette: dismissPalette))
 
         // 4. OneBoard 工具动作与已安装外部插件命令
         items.append(contentsOf: buildOneBoardActionItems(query: trimmed, usage: usage, dismissPalette: dismissPalette, openLaunchpad: openLaunchpad))

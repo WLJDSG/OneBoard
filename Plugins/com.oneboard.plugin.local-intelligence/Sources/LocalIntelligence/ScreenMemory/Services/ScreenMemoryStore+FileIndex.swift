@@ -5,11 +5,65 @@ import Foundation
 extension ScreenMemoryStore {
     // MARK: - 文件索引（sourceType=1，支持长文档分块）
 
+    // 指纹与文件首帧同生共灭，不另存原图、OCR 正文或缩略图。
+    static func migrateV23(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS screen_memory_image_fingerprints (
+                frameId TEXT PRIMARY KEY NOT NULL REFERENCES screen_memory_frames(id) ON DELETE CASCADE,
+                digest BLOB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_image_fingerprints_digest ON screen_memory_image_fingerprints(digest);
+            """)
+    }
+
+    func indexedImageText(digest: Data) throws -> String? {
+        try dbProvider().read { db in
+            try String.fetchOne(db, sql: """
+                SELECT f.ocrText FROM screen_memory_image_fingerprints i
+                JOIN screen_memory_frames f ON f.id = i.frameId
+                WHERE i.digest = ? AND f.sourceType = 1 AND f.isEncrypted = 0 LIMIT 1
+                """, arguments: [digest])
+        }
+    }
+
     /// 文件路径 → 确定性帧 ID（chunk 0 保持原有 `file-<md5>` 稳定 ID，后续块追加 `#N`）。
     static func fileFrameID(path: String, chunkIndex: Int = 0) -> String {
         let digest = Insecure.MD5.hash(data: Data(path.utf8))
         let base = "file-" + digest.map { String(format: "%02x", $0) }.joined()
         return chunkIndex == 0 ? base : "\(base)#\(chunkIndex)"
+    }
+
+    func indexedPresentationIDs() throws -> Set<String> {
+        let writer = try dbProvider()
+        return try writer.read { db in
+            Set(try String.fetchAll(db, sql: """
+                SELECT id FROM screen_memory_frames WHERE sourceType = 1
+                  AND urlOrPath LIKE '%.pptx' AND id NOT LIKE '%#%' LIMIT 40000
+                """))
+        }
+    }
+
+    /// 只读取本轮候选的时间与分块数，每批复用路径索引，避免逐文件打开读事务。
+    func indexedMetadata(paths: [String]) throws -> [String: (time: Double, count: Int)] {
+        let writer = try dbProvider()
+        return try writer.read { db in
+            var result: [String: (time: Double, count: Int)] = [:]
+            for start in stride(from: 0, to: paths.count, by: 400) {
+                try Task.checkCancellation()
+                let batch = paths[start...].prefix(400)
+                let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT urlOrPath, MAX(capturedAt) AS modified, COUNT(*) AS chunks
+                    FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath IN (\(placeholders))
+                    GROUP BY urlOrPath
+                    """, arguments: StatementArguments(Array(batch)))
+                for row in rows {
+                    let path: String = row["urlOrPath"]
+                    result[path] = (row["modified"], row["chunks"])
+                }
+            }
+            return result
+        }
     }
 
     /// 该路径是否已按当前 mtime 索引过（未变化直接跳过）。
@@ -106,22 +160,23 @@ extension ScreenMemoryStore {
     }
 
     /// 写入/更新文件分块索引条目（sourceType=1，无图片，ocrStatus 直接 1 免 OCR 队列）。
-    func saveFileChunks(path: String, fileName: String, modifiedAt: TimeInterval, chunks: [String]) throws {
+    func saveFileChunks(path: String, fileName: String, modifiedAt: TimeInterval, chunks: [String], imageDigest: Data? = nil) throws {
         let validChunks = chunks.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !validChunks.isEmpty else { return }
         let writer = try dbProvider()
         try writer.write { db in
-            let existingRows = try Row.fetchAll(
-                db,
+            // frameId 在 FTS5 中未建立普通索引。一个文档的旧片段只扫描一次。
+            let oldIDs = try String.fetchAll(db,
                 sql: "SELECT id FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?",
-                arguments: [path]
-            )
-            for row in existingRows {
-                guard let oldID: String = row["id"] else { continue }
-                try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [oldID])
-                try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId = ?", arguments: [oldID])
-                try db.execute(sql: "DELETE FROM memory_entities WHERE frameId = ?", arguments: [oldID])
-                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE id = ?", arguments: [oldID])
+                arguments: [path])
+            if !oldIDs.isEmpty {
+                let placeholders = Array(repeating: "?", count: oldIDs.count).joined(separator: ",")
+                for table in ["screen_memory_fts", "screen_memory_vectors", "memory_entities"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE frameId IN (\(placeholders))",
+                                   arguments: StatementArguments(oldIDs))
+                }
+                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?",
+                               arguments: [path])
             }
 
             let totalChunks = validChunks.count
@@ -148,8 +203,12 @@ extension ScreenMemoryStore {
                     sourceType: 1
                 )
                 try frame.insert(db)
-                try Self.upsertFTSStatic(db, frame: frame, summary: nil, expandedTags: nil)
+                try Self.upsertFTSStatic(db, frame: frame, summary: nil, expandedTags: nil, replacing: false)
                 if index == 0 {
+                    if let imageDigest {
+                        try db.execute(sql: "INSERT OR REPLACE INTO screen_memory_image_fingerprints(frameId, digest) VALUES (?, ?)",
+                                       arguments: [id, imageDigest])
+                    }
                     let entities = ScreenMemoryEntityExtractor.extract(appName: "文件", windowTitle: fileName, urlOrPath: path)
                     if !entities.isEmpty {
                         let now = Date().timeIntervalSince1970
@@ -166,57 +225,56 @@ extension ScreenMemoryStore {
         Self.notifyChange()
     }
 
-    /// 删除已不存在于磁盘的文件索引条目（全量清单扫描轮调用）。
-    /// `preservingPrefixes` 用于保护暂时断开连接的 NAS / 网络存储目录，避免离线时误删已有索引。
-    func pruneFileIndex(validPaths: Set<String>, preservingPrefixes: Set<String> = []) throws -> Int {
-        let normalizedPrefixes = preservingPrefixes.map { $0.hasSuffix("/") ? $0 : ($0 + "/") }
+    /// 按路径判定一次，分批清理关联数据，避免每个片段都全扫 FTS。
+    private func pruneFileFrames(where shouldRemove: (String) -> Bool) throws -> Int {
         let writer = try dbProvider()
-        return try writer.write { db -> Int in
-            let rows = try Row.fetchAll(
-                db,
-                sql: "SELECT id, urlOrPath FROM screen_memory_frames WHERE sourceType = 1"
-            )
-            var removed = 0
+        let removed = try writer.write { db -> Int in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT urlOrPath, id FROM screen_memory_frames
+                WHERE sourceType = 1 AND urlOrPath IS NOT NULL ORDER BY urlOrPath
+                """)
+            var previous: String?
+            var remove = false
+            var ids: [String] = []
             for row in rows {
-                guard let id: String = row["id"], let path: String = row["urlOrPath"] else { continue }
-                if validPaths.contains(path) { continue }
-                if normalizedPrefixes.contains(where: { path.hasPrefix($0) || path + "/" == $0 }) { continue }
-                try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM memory_entities WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE id = ?", arguments: [id])
-                removed += 1
+                let path: String = row["urlOrPath"]
+                if path != previous {
+                    previous = path
+                    remove = shouldRemove(path)
+                }
+                if remove { ids.append(row["id"]) }
             }
-            return removed
-        }
-    }
-
-    /// 清理历史已入库但不再符合当前索引规则的文件帧（如压缩 JS、日志、敏感恢复码、关闭源码开关后的代码文件）。
-    @discardableResult
-    func pruneExcludedFileFrames(includeCodeFiles: Bool, documentExtensions: Set<String>) throws -> Int {
-        let writer = try dbProvider()
-        var removed = 0
-        try writer.write { db in
-            let rows = try Row.fetchAll(
-                db,
-                sql: "SELECT id, urlOrPath FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath IS NOT NULL"
-            )
-            for row in rows {
-                guard let id: String = row["id"], let path: String = row["urlOrPath"] else { continue }
-                let url = URL(fileURLWithPath: path)
-                let ext = url.pathExtension.lowercased()
-                let shouldRemove = ScreenMemoryFileIndexer.shouldExcludeFile(url: url)
-                    || (!includeCodeFiles && !documentExtensions.contains(ext))
-                guard shouldRemove else { continue }
-                try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM memory_entities WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE id = ?", arguments: [id])
-                removed += 1
+            for start in stride(from: 0, to: ids.count, by: 400) {
+                let batch = Array(ids[start...].prefix(400))
+                let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+                for table in ["screen_memory_fts", "screen_memory_vectors", "memory_entities", "screen_memory_frames"] {
+                    let key = table == "screen_memory_frames" ? "id" : "frameId"
+                    try db.execute(sql: "DELETE FROM \(table) WHERE \(key) IN (\(placeholders))",
+                                   arguments: StatementArguments(batch))
+                }
             }
+            return ids.count
         }
         if removed > 0 { Self.notifyChange() }
         return removed
+    }
+
+    @discardableResult
+    func pruneFileIndex(validPaths: Set<String>, preservingPrefixes: Set<String> = []) throws -> Int {
+        let prefixes = preservingPrefixes.map { $0.hasSuffix("/") ? $0 : ($0 + "/") }
+        return try pruneFileFrames { path in
+            !validPaths.contains(path) && !prefixes.contains { path.hasPrefix($0) || path + "/" == $0 }
+        }
+    }
+
+    @discardableResult
+    func pruneExcludedFileFrames(includeCodeFiles: Bool, documentExtensions: Set<String>) throws -> Int {
+        try pruneFileFrames { path in
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            let ext = url.pathExtension.lowercased()
+            return ScreenMemoryFileIndexer.shouldExcludeFile(url: url)
+                || (!includeCodeFiles && !documentExtensions.contains(ext) && !ScreenMemoryImageIndex.extensions.contains(ext))
+        }
     }
 
     /// 清理孤儿语义向量（对应帧已被删除或清理）。
@@ -251,7 +309,7 @@ extension ScreenMemoryStore {
                 let chunks: Int = row["chunks"] ?? 1
                 let at: Double = row["latestAt"] ?? 0
                 summary.totalChunks += chunks
-                let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+                let ext = URL(fileURLWithPath: path, isDirectory: false).pathExtension.lowercased()
                 if !ext.isEmpty { extMap[ext, default: 0] += 1 }
                 if at > (latest ?? 0) { latest = at }
             }
@@ -390,11 +448,11 @@ extension ScreenMemoryStore {
             let candidates = try ScreenMemoryFrameRecord
                 .filter(Column("sourceType") == 1 && !Column("id").like("%#%"))
                 .order(Column("capturedAt").desc)
-                .limit(max(limit * 12, 120))
-                .fetchAll(db)
+                .fetchCursor(db)
             var filtered: [ScreenMemoryFrameRecord] = []
-            for frame in candidates {
-                guard let path = frame.urlOrPath else { continue }
+            while filtered.count < limit, let frame = try candidates.next() {
+                guard let path = frame.urlOrPath, !ScreenMemoryFileIndexer.isRuntimeLog(path),
+                      let text = frame.ocrText, text.count >= 20 else { continue }
                 let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
                 if excludingPaths.contains(standardizedPath) || excludingPaths.contains(path) {
                     continue
@@ -409,7 +467,6 @@ extension ScreenMemoryStore {
                     continue
                 }
                 filtered.append(frame)
-                if filtered.count >= limit { break }
             }
             return filtered
         }

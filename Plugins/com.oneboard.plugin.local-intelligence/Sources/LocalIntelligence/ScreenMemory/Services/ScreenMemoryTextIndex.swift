@@ -4,6 +4,12 @@ import NaturalLanguage
 /// 屏幕记忆文本索引工具：中文 bigram 切分 + 口语词过滤 + 重叠度计算。
 /// 检索召回与采集去重共用同一套规则，保证「写入时怎么切、查询时就怎么切」。
 enum ScreenMemoryTextIndex {
+    static func removingAnswerHeading(_ raw: String) -> String {
+        raw.replacingOccurrences(
+            of: #"^\s*(?:#{1,6}\s*)?(?:\*\*)?直接回答(?:\*\*)?[ \t]*[：:](?:\*\*)?\s*"#,
+            with: "", options: .regularExpression)
+    }
+
 
     /// 口语/停用词：这些词不进检索索引，否则会掩盖真正的关键词。
     static let stopWords: Set<String> = [
@@ -230,6 +236,16 @@ enum ScreenMemoryTextIndex {
 
         let window = lines[startIdx...endIdx].joined(separator: "\n")
         if window.count <= maxChars { return window }
-        return String(window.prefix(maxChars))
+        guard maxChars > 0 else { return nil }
+        guard let bestIdx else { return String(window.prefix(maxChars)) }
+        // 命中前的长行和单行长段落都可能耗尽预算，围绕最佳行内最长命中词截取。
+        let line = lines[bestIdx]
+        let offset = normalizedTokens.sorted {
+            $0.count == $1.count ? $0 < $1 : $0.count > $1.count
+        }.lazy.compactMap { line.range(of: $0, options: .caseInsensitive)?.lowerBound }.first ?? line.startIndex
+        let preceding = lines[startIdx..<bestIdx].reduce(0) { $0 + $1.count + 1 }
+        let anchor = preceding + line.distance(from: line.startIndex, to: offset)
+        let start = min(window.count - maxChars, max(0, anchor - maxChars / 3))
+        return String(window.dropFirst(start).prefix(maxChars))
     }
 }

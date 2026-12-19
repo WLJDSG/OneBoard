@@ -64,9 +64,14 @@ extension ScreenMemoryExplorerView {
                         statusBanner = L10n.tr("正在增量扫描本机文档…")
                         Task {
                             let added = await ScreenMemoryFileIndexer.shared.scanNowAsync(limit: 2000, fullList: true)
+                            let collected = await IdleIntelligenceScheduler.shared.collectScannedDocuments()
                             await refreshFileIndexState()
+                            if collected > 0 { await refreshFacts() }
                             isScanningFiles = false
                             statusBanner = L10n.format("扫描完成，新增或更新 %@ 份文件", String(added))
+                            if collected > 0 {
+                                statusBanner = [statusBanner ?? "", L10n.format("已更新 %@ 条个人知识", String(collected))].joined(separator: " · ")
+                            }
                         }
                     } label: {
                         Text(isScanningFiles ? L10n.tr("扫描中…") : L10n.tr("立即增量扫描"))
@@ -99,7 +104,7 @@ extension ScreenMemoryExplorerView {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             Button(L10n.tr("+ 添加扫描目录")) {
-                                showingCustomDirPicker = true
+                                chooseIndexDirectories(network: false)
                             }
                             .buttonStyle(SettingsActionStyle())
                             .controlSize(.small)
@@ -158,38 +163,10 @@ extension ScreenMemoryExplorerView {
                                 .help(dir.path)
                             }
 
-                            let quickVolumes = mountedNASVolumes.filter { vol in
-                                !networkDirectories.contains(where: { $0.standardizedFileURL.path == vol.standardizedFileURL.path })
-                            }
-                            ForEach(quickVolumes, id: \.path) { vol in
-                                Button {
-                                    var dirs = ScreenMemoryFileIndexer.networkDirectories
-                                    dirs.append(vol)
-                                    ScreenMemoryFileIndexer.networkDirectories = dirs
-                                    networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                                    refreshNASOnlineStatus()
-                                    statusBanner = L10n.format("已添加挂载卷 %@，正在后台扫描 NAS 文档…", vol.lastPathComponent)
-                                    Task.detached(priority: .utility) {
-                                        _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: [vol], limit: 64)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "externaldrive.connected.to.line.below")
-                                            .font(.system(size: 9.5))
-                                        Text(L10n.format("+ %@", vol.lastPathComponent))
-                                            .font(.system(size: 11, weight: .medium))
-                                    }
-                                    .foregroundStyle(SettingsPalette.accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
                         }
                     }
                     Button(L10n.tr("+ 添加目录")) {
-                        showingNetworkDirPicker = true
+                        chooseIndexDirectories(network: true)
                     }
                     .buttonStyle(SettingsActionStyle())
                     .controlSize(.small)
@@ -199,7 +176,9 @@ extension ScreenMemoryExplorerView {
                     badgePill(L10n.format("已索引 %@ 份文件", String(fileSummary.totalFiles)), color: SettingsPalette.accent)
                     badgePill(L10n.format("共 %@ 个文本片段", String(fileSummary.totalChunks)), color: .green)
                     Spacer()
-                    if let lastScan = ScreenMemoryFileIndexer.lastScanAt {
+                    if fileScanActive {
+                        Text(L10n.tr("扫描中…")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    } else if let lastScan = ScreenMemoryFileIndexer.lastScanAt {
                         Text(L10n.format("上次扫描 %@", lastScan.formatted(date: .abbreviated, time: .shortened)))
                             .font(.system(size: 10.5)).foregroundStyle(.secondary)
                             .fixedSize()
@@ -317,6 +296,35 @@ extension ScreenMemoryExplorerView {
     }
 
 
+    private func chooseIndexDirectories(network: Bool) {
+        NativeDirectoryPanel.present(
+            title: network ? L10n.tr("选择 NAS / 网络目录") : L10n.tr("选择本机扫描目录"),
+            allowsMultipleSelection: true,
+            initialDirectory: network ? URL(fileURLWithPath: "/Volumes", isDirectory: true) : nil
+        ) { urls in
+            var dirs = network ? ScreenMemoryFileIndexer.networkDirectories : ScreenMemoryFileIndexer.customDirectories
+            var paths = Set(dirs.map { $0.standardizedFileURL.path })
+            let added = urls.filter { paths.insert($0.standardizedFileURL.path).inserted }
+            guard !added.isEmpty else { return }
+            dirs.append(contentsOf: added)
+            if network {
+                ScreenMemoryFileIndexer.networkDirectories = dirs
+                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
+                refreshNASOnlineStatus()
+                statusBanner = L10n.tr("已添加网络存储目录，正在后台扫描 NAS 文档…")
+            } else {
+                ScreenMemoryFileIndexer.customDirectories = dirs
+                customDirectories = dirs
+            }
+            Task {
+                _ = await Task.detached(priority: .utility) {
+                    try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: added, limit: 64)
+                }.value
+                await refreshFileIndexState()
+            }
+        }
+    }
+
     func refreshFileIndexState() async {
         if !hasLoadedIndexedFiles {
             isLoadingIndexedFiles = true
@@ -327,14 +335,10 @@ extension ScreenMemoryExplorerView {
         async let summaryTask = ScreenMemoryStore.shared.indexedFilesSummaryAsync()
         async let listTask = ScreenMemoryStore.shared.listIndexedFilesAsync(query: fileSearchQuery, limit: requestLimit + 1)
         async let envTask = Task.detached(priority: .userInitiated) {
-            (
-                ScreenMemoryFileIndexer.mountedNetworkVolumes(),
-                ScreenMemoryFileIndexer.hasProtectedFoldersAccess()
-            )
+            ScreenMemoryFileIndexer.hasProtectedFoldersAccess()
         }.value
         let (s, list, env) = await (summaryTask, listTask, envTask)
-        mountedNASVolumes = env.0
-        hasProtectedFoldersAccess = env.1
+        hasProtectedFoldersAccess = env
         fileSummary = s
         indexedFilesHasMore = list.count > requestLimit
         indexedFiles = Array(list.prefix(requestLimit))
@@ -379,7 +383,6 @@ extension ScreenMemoryExplorerView {
                         ScreenMemoryFileIndexer.networkDirectories = dirs
                     }
                     networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                    mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
                     refreshNASOnlineStatus()
                     networkPathInput = ""
                     showNetworkPathInput = false

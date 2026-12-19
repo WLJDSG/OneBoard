@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class ClipboardPasteCoordinator {
+    private static var pendingPaste: Task<Void, Never>?
     private let monitor: PasteboardMonitor
     private let pasteboardWriter: (ClipboardEntry) -> Void
     private let targetAppProvider: () -> NSRunningApplication?
@@ -14,7 +15,10 @@ final class ClipboardPasteCoordinator {
         pasteboardWriter: @escaping (ClipboardEntry) -> Void,
         targetAppProvider: @escaping () -> NSRunningApplication? = { ClipboardPopoverHostController.shared.lastExternalApplication },
         closeClipboardWindow: @escaping @MainActor () -> Void = { ClipboardPopoverHostController.shared.closeAll() },
-        localPasteActionProvider: @escaping @MainActor () -> (() -> Void)? = { nil },
+        localPasteActionProvider: @escaping @MainActor () -> (() -> Void)? = {
+            guard let target = ClipboardPopoverHostController.shared.localTarget else { return nil }
+            return { _ = target.paste() }
+        },
         pasteAction: @escaping (NSRunningApplication?) async -> Void
     ) {
         self.monitor = monitor
@@ -25,18 +29,22 @@ final class ClipboardPasteCoordinator {
         self.localPasteActionProvider = localPasteActionProvider
     }
 
-    func paste(_ entry: ClipboardEntry) {
-        Task { @MainActor in
+    func paste(_ entry: ClipboardEntry, resolve: @escaping @MainActor (ClipboardEntry) async -> ClipboardEntry? = { $0 }) {
+        // 顶部面板可能在回调返回时立即关闭，必须同步固定目标。
+        let previousApp = targetAppProvider()
+        let localPaste = localPasteActionProvider()
+        let originalChange = NSPasteboard.general.changeCount
+        Self.pendingPaste?.cancel()
+        Self.pendingPaste = Task { @MainActor in
+            guard let resolved = await resolve(entry), !Task.isCancelled,
+                  NSPasteboard.general.changeCount == originalChange else { return }
             await monitor.performIgnoringChanges {
-                pasteboardWriter(entry)
-                let previousApp = targetAppProvider()
-                let localPaste = localPasteActionProvider()
+                pasteboardWriter(resolved)
                 closeClipboardWindow()
                 if let localPaste {
                     localPaste()
                     return
                 }
-                try? await Task.sleep(nanoseconds: 120_000_000)
                 await pasteAction(previousApp)
             }
         }

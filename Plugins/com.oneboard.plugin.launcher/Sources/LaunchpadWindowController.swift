@@ -25,6 +25,8 @@ final class LaunchpadWindowController {
     private var scrollMonitor: Any?
     private var globalMouseMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private var wheel = LaunchpadWheelAccumulator()
+    private var folderWheel = LaunchpadWheelAccumulator()
     private var scrollCooldown: TimeInterval = 0
     private var hideTask: Task<Void, Never>?
     private var wallpaperTask: Task<Void, Never>?
@@ -32,6 +34,8 @@ final class LaunchpadWindowController {
     private var cachedWallpaperCGImage: CGImage?
     private var interactiveActivity: NSObjectProtocol?
     private var isLogicallyOpen = false
+    private var lastPinchFrame: TimeInterval = 0
+    private var latestPinchProgress: CGFloat = 0
     private var interactivePinchOpening: Bool?
     private var pagingPhysics = LaunchpadPagingPhysics()
     private var rawDragOffsetX: CGFloat = 0
@@ -161,6 +165,7 @@ final class LaunchpadWindowController {
 
     func handleInteractivePinchChanged(ratio: CGFloat, velocity _: CGFloat) {
         if interactivePinchOpening == nil {
+            lastPinchFrame = 0
             if !isLogicallyOpen && ratio < 0.97 {
                 guard LauncherCoordinator.shared.isLaunchpadEnabled else { return }
                 CommandPaletteWindowController.shared.hide()
@@ -174,7 +179,7 @@ final class LaunchpadWindowController {
                 if !window.isVisible {
                     viewModel.prepareForDisplay()
                     viewModel.motion.presentationProgress = 0
-                    window.setFrame(targetScreen.frame, display: true)
+                    if window.frame != targetScreen.frame { window.setFrame(targetScreen.frame, display: false) }
                     NSApp.activate(ignoringOtherApps: true)
                     window.alphaValue = 0
                     window.makeKeyAndOrderFront(nil)
@@ -196,6 +201,12 @@ final class LaunchpadWindowController {
             rawProgress = 1.0 - (ratio - 1.0) / 0.34
         }
         let progress = min(1, max(0, rawProgress))
+        latestPinchProgress = progress
+        let now = ProcessInfo.processInfo.systemUptime
+        let fps = max(60, window?.screen?.maximumFramesPerSecond ?? 60)
+        guard progress != viewModel.motion.presentationProgress,
+              now - lastPinchFrame >= 0.95 / Double(fps) || progress == 0 || progress == 1 else { return }
+        lastPinchFrame = now
         viewModel.motion.presentationProgress = progress
         window?.alphaValue = progress
     }
@@ -205,7 +216,7 @@ final class LaunchpadWindowController {
         interactivePinchOpening = nil
         viewModel.motion.isInteractivePinching = false
 
-        let progress = viewModel.motion.presentationProgress
+        let progress = latestPinchProgress
         if opening {
             let shouldOpen = progress > 0.32 || velocity < -0.75
             if shouldOpen {
@@ -307,6 +318,8 @@ final class LaunchpadWindowController {
             case 53: // Esc
                 if self.viewModel.openedFolderID != nil {
                     self.viewModel.requestCloseFolder()
+                } else if !self.viewModel.selectedIDs.isEmpty && self.viewModel.draggingItemID == nil {
+                    self.viewModel.selectedIDs = []
                 } else {
                     self.hide()
                 }
@@ -333,9 +346,23 @@ final class LaunchpadWindowController {
             }
         }
 
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe]) { [weak self] event in
             guard let self, self.isVisible,
                   self.viewModel.draggingItemID == nil else { return event }
+
+            if event.type == .swipe {
+                guard event.deltaX != 0, self.viewModel.searchQuery.isEmpty,
+                      self.viewModel.pendingFolderSession == nil else { return event }
+                let step = event.deltaX < 0 ? 1 : -1
+                withAnimation(.easeOut(duration: 0.22)) {
+                    if self.viewModel.openedFolderID != nil {
+                        self.viewModel.setFolderPage(self.viewModel.folderCurrentPage + step)
+                    } else {
+                        self.viewModel.setPage(self.viewModel.currentPage + step)
+                    }
+                }
+                return nil
+            }
 
             if self.viewModel.openedFolderID != nil {
                 guard self.viewModel.pendingFolderSession == nil,
@@ -396,10 +423,8 @@ final class LaunchpadWindowController {
             let now = CFAbsoluteTimeGetCurrent()
             guard now - self.scrollCooldown > 0.30 else { return event }
 
-            let dx = event.scrollingDeltaX
-            let dy = event.scrollingDeltaY
-            let delta = abs(dx) >= abs(dy) ? dx : dy
-            guard abs(delta) > 16 else { return event }
+            guard let delta = self.wheel.consume(dx: Self.horizontalDelta(event), dy: event.scrollingDeltaY,
+                precise: event.hasPreciseScrollingDeltas, now: now) else { return nil }
 
             self.scrollCooldown = now
             self.rawDragOffsetX = 0
@@ -455,6 +480,16 @@ final class LaunchpadWindowController {
         }
     }
 
+    // 部分鼠标驱动只写入横向轴的行增量。
+    private static func horizontalDelta(_ event: NSEvent) -> CGFloat {
+        if event.scrollingDeltaX != 0 { return event.scrollingDeltaX }
+        guard event.scrollingDeltaY == 0, let cg = event.cgEvent else { return 0 }
+        let points = cg.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+        if points != 0 { return CGFloat(points) }
+        let lines = cg.getDoubleValueField(.scrollWheelEventDeltaAxis2)
+        return lines == 0 ? event.deltaX : CGFloat(lines * 16)
+    }
+
     private func handleFolderScrollEvent(_ event: NSEvent) -> NSEvent? {
         let pageWidth: CGFloat = LaunchpadFolderOverlayView.cardWidth
 
@@ -503,10 +538,8 @@ final class LaunchpadWindowController {
         let now = CFAbsoluteTimeGetCurrent()
         guard now - scrollCooldown > 0.30 else { return nil }
 
-        let dx = event.scrollingDeltaX
-        let dy = event.scrollingDeltaY
-        let delta = abs(dx) >= abs(dy) ? dx : dy
-        guard abs(delta) > 16 else { return nil }
+        guard let delta = folderWheel.consume(dx: Self.horizontalDelta(event), dy: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas, now: now) else { return nil }
 
         scrollCooldown = now
         folderRawDragOffsetX = 0
@@ -538,21 +571,21 @@ final class LaunchpadWindowController {
 
     private func refreshWallpaperBackdropIfNeeded(for screen: NSScreen) {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return }
-        let modifiedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        let key = LaunchpadWallpaperCacheKey(path: url.path, modifiedAt: modifiedAt)
-        if cachedWallpaperKey == key, let cachedWallpaperCGImage {
-            if backdropLayer?.contents == nil {
-                backdropLayer?.contents = cachedWallpaperCGImage
-            }
-            return
-        }
-
         wallpaperTask?.cancel()
         wallpaperTask = Task { @MainActor [weak self] in
+            let modifiedAt = await Task.detached(priority: .utility) {
+                (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            let key = LaunchpadWallpaperCacheKey(path: url.path, modifiedAt: modifiedAt)
+            if self.cachedWallpaperKey == key, let cached = self.cachedWallpaperCGImage {
+                if self.backdropLayer?.contents == nil { self.backdropLayer?.contents = cached }
+                return
+            }
             let blurred = await Task.detached(priority: .userInitiated) {
                 Self.makeBlurredWallpaper(from: url)
             }.value
-            guard !Task.isCancelled, let self, let blurred else { return }
+            guard !Task.isCancelled, let blurred else { return }
             self.cachedWallpaperKey = key
             self.cachedWallpaperCGImage = blurred
             self.backdropLayer?.contents = blurred

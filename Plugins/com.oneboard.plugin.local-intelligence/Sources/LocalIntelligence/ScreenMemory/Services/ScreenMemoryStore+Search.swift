@@ -242,6 +242,14 @@ extension ScreenMemoryStore {
             // bigram FTS 召回：查询词用统一分词器切分，命中 searchTokens 列。
             // ORDER BY rank 让 SQLite FTS5 的 bm25 排序生效（rank 升序 = 相关性最高在前），
             // 否则行序是写入序，ftsRank 分数会失真。
+            // 先限定来源，再取 Top-K，避免屏幕记录挤掉历史文档。来源仅来自整数枚举。
+            let sourceClause: String
+            if let sourceTypes, !sourceTypes.isEmpty {
+                let ids = sourceTypes.sorted().map(String.init).joined(separator: ",")
+                sourceClause = " AND frameId IN (SELECT id FROM screen_memory_frames WHERE sourceType IN (\(ids)))"
+            } else {
+                sourceClause = ""
+            }
             var ftsRank: [String: Int] = [:]
             var inputHitFrames: Set<String> = []
             // 1. 精准 AND 合取召回：只要核心词 >= 2（含中英混排，如 ["hashmap", "原理"]），始终优先执行。
@@ -250,7 +258,7 @@ extension ScreenMemoryStore {
                 if focused.count >= 2, let andExpr = ScreenMemoryTextIndex.ftsAndExpression(for: focused) {
                     let andRows = try Row.fetchAll(
                         db,
-                        sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 80",
+                        sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ?\(sourceClause) ORDER BY rank LIMIT 80",
                         arguments: [andExpr]
                     )
                     for (idx, row) in andRows.enumerated() {
@@ -265,7 +273,7 @@ extension ScreenMemoryStore {
                 let baseRank = ftsRank.count
                 let subjRows = try Row.fetchAll(
                     db,
-                    sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 100",
+                    sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ?\(sourceClause) ORDER BY rank LIMIT 100",
                     arguments: [subjExpr]
                 )
                 for (idx, row) in subjRows.enumerated() {
@@ -279,7 +287,7 @@ extension ScreenMemoryStore {
                 let baseRank = ftsRank.count
                 let rows = try Row.fetchAll(
                     db,
-                    sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ? ORDER BY rank LIMIT 160",
+                    sql: "SELECT frameId FROM screen_memory_fts WHERE screen_memory_fts MATCH ?\(sourceClause) ORDER BY rank LIMIT 160",
                     arguments: [ftsExpr]
                 )
                 for (idx, row) in rows.enumerated() {
@@ -287,10 +295,23 @@ extension ScreenMemoryStore {
                         ftsRank[fid] = baseRank + idx + 1
                     }
                 }
+                // “全部”也给文档保留独立候选，避免大量相似截图占满全局排名。
+                if sourceTypes == nil, let documentExpr = ScreenMemoryTextIndex.ftsExpression(for: Array(queryTokens)) {
+                    let documentIDs = try String.fetchAll(db, sql: """
+                        SELECT frameId FROM screen_memory_fts
+                        WHERE screen_memory_fts MATCH ?
+                        AND frameId IN (SELECT id FROM screen_memory_frames WHERE sourceType = 1)
+                        ORDER BY rank LIMIT 40
+                        """, arguments: [documentExpr])
+                    let offset = ftsRank.count
+                    for (index, id) in documentIDs.enumerated() where ftsRank[id] == nil {
+                        ftsRank[id] = offset + index + 1
+                    }
+                }
                 // 用户亲手输入的文字单独召回（权重更高）。
                 let inputRows = try Row.fetchAll(
                     db,
-                    sql: "SELECT frameId FROM screen_memory_fts WHERE inputText MATCH ? ORDER BY rank LIMIT 80",
+                    sql: "SELECT frameId FROM screen_memory_fts WHERE inputText MATCH ?\(sourceClause) ORDER BY rank LIMIT 80",
                     arguments: [ftsExpr]
                 )
                 for row in inputRows {
@@ -321,7 +342,6 @@ extension ScreenMemoryStore {
             var candidates = try applyFilters(ScreenMemoryFrameRecord.order(Column("capturedAt").desc)).limit(300).fetchAll(db)
             // Tier 1 全库 Top-K 语义向量召回：突破「仅最新 300 帧」限制，让历史文档也能凭语义命中。
             let semanticThreshold = relaxedThresholds ? 0.30 : 0.42
-            var modelVectors: [String: [Float]] = [:]
             var frameModelSims: [String: Float] = [:]
             var semanticTopIDs: Set<String> = []
             var semanticVectorRank: [String: Int] = [:]
@@ -329,7 +349,7 @@ extension ScreenMemoryStore {
                 var topMatches: [(id: String, sim: Float)] = []
                 let rows = try Row.fetchCursor(
                     db,
-                    sql: "SELECT frameId, vector FROM screen_memory_vectors WHERE modelTag = ?",
+                    sql: "SELECT frameId, vector FROM screen_memory_vectors WHERE modelTag = ?\(sourceClause)",
                     arguments: [ScreenMemorySemanticEmbedder.modelTag]
                 )
                 while let row = try rows.next() {
@@ -337,7 +357,6 @@ extension ScreenMemoryStore {
                           let blob: Data = row["vector"],
                           let vec = ScreenMemoryVectorCodec.decode(blob) else { continue }
                     let sim = ScreenMemoryVectorCodec.cosine(qv, vec)
-                    modelVectors[fid] = vec
                     frameModelSims[fid] = sim
                     if sim >= Float(semanticThreshold) {
                         topMatches.append((fid, sim))
@@ -368,6 +387,7 @@ extension ScreenMemoryStore {
                 if !filtered.isEmpty { candidates = filtered }
             }
 
+            candidates.removeAll { $0.sourceType == 1 && ScreenMemoryFileIndexer.isRuntimeLog($0.urlOrPath ?? "") }
             let sessionIDs = Set(candidates.compactMap(\.sessionId))
             var sessionMap: [String: ScreenMemorySessionRecord] = [:]
             if !sessionIDs.isEmpty {

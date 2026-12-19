@@ -283,13 +283,19 @@ struct LocalKnowledgeBasePrototypeView: View {
                     directoryChip("~/Desktop", active: true)
                     directoryChip("/Volumes/NAS-Docs", active: true)
                     Spacer()
-                    Button("+ 添加目录") {}
+                    Button("+ 添加目录") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false
+                        panel.canChooseDirectories = true
+                        panel.allowsMultipleSelection = true
+                        panel.begin { _ in }
+                    }.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                 }
             } header: { Text("本机与 NAS 文件索引") }
 
             Section {
-                LabeledContent("支持格式") { Text("34 种文本 / 文档 / 代码格式 · 单文件上限 100 MB") }
-                LabeledContent("已索引文档") { Text("842 份 · 最近增量同步 3 分钟前") }
+                LabeledContent("支持格式") { Text("文档、代码及 PNG、JPEG、HEIC、WebP 图片") }
+                LabeledContent("已索引文档") { Text("842 份 · 扫描中…") }
             } header: { Text("索引状态") }
         }
     }

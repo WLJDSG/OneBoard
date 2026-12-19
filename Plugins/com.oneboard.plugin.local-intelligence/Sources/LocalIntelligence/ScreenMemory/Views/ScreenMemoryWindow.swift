@@ -164,14 +164,12 @@ struct ScreenMemoryExplorerView: View {
     @State var isLoadingIndexedFiles = false
     @State var hasLoadedIndexedFiles = false
     @State var isScanningFiles = false
-    @State var showingCustomDirPicker = false
-    @State var showingNetworkDirPicker = false
+    @State var fileScanActive = false
     @AppStorage(ScreenMemoryFileIndexer.enabledDefaultsKey) var fileIndexEnabled = true
     @AppStorage(ScreenMemoryFileIndexer.includeCodeFilesDefaultsKey) var fileIndexIncludeCode = false
     @AppStorage(ScreenMemoryFileIndexer.scopeModeDefaultsKey) var fileIndexScopeRaw = ScreenMemoryFileIndexScopeMode.fullHome.rawValue
     @State var customDirectories: [URL] = ScreenMemoryFileIndexer.customDirectories
     @State var networkDirectories: [URL] = ScreenMemoryFileIndexer.networkDirectories
-    @State var mountedNASVolumes: [URL] = ScreenMemoryFileIndexer.mountedNetworkVolumes()
     @State var nasOnlineByPath: [String: Bool] = [:]
     @State var showNetworkPathInput = false
     @State var networkPathInput = ""
@@ -307,7 +305,11 @@ struct ScreenMemoryExplorerView: View {
             }
         }
         .onDisappear { searchDebounceTask?.cancel() }
-        .onReceive(NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)) { _ in
+        .onReceive(ScreenMemoryFileIndexer.shared.scanning.receive(on: RunLoop.main)) { active in
+            fileScanActive = active
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)
+            .throttle(for: .milliseconds(750), scheduler: RunLoop.main, latest: true)) { _ in
             Task {
                 if selectedTab == .knowledge { await refreshFacts() }
                 if selectedTab == .files { await refreshFileIndexState() }
@@ -342,43 +344,6 @@ struct ScreenMemoryExplorerView: View {
                 await refreshIndexedFilesListOnly()
             }
         }
-        .sheet(isPresented: $showingCustomDirPicker) {
-            DirectoryBrowserSheet(
-                title: L10n.tr("选择本机扫描目录"),
-                initiallySelectedPaths: Set(customDirectories.map { $0.standardizedFileURL.path })
-            ) { urls in
-                var dirs = ScreenMemoryFileIndexer.customDirectories
-                for url in urls where !dirs.contains(url) {
-                    dirs.append(url)
-                }
-                ScreenMemoryFileIndexer.customDirectories = dirs
-                customDirectories = dirs
-                Task.detached(priority: .utility) {
-                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-                }
-            }
-        }
-        .sheet(isPresented: $showingNetworkDirPicker) {
-            DirectoryBrowserSheet(
-                title: L10n.tr("选择 NAS / 网络目录"),
-                initialDirectory: URL(fileURLWithPath: "/Volumes", isDirectory: true),
-                initiallySelectedPaths: Set(networkDirectories.map { $0.standardizedFileURL.path }),
-                showLocalQuickLocations: false
-            ) { urls in
-                var dirs = ScreenMemoryFileIndexer.networkDirectories
-                for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
-                    dirs.append(url)
-                }
-                ScreenMemoryFileIndexer.networkDirectories = dirs
-                networkDirectories = ScreenMemoryFileIndexer.networkDirectories
-                mountedNASVolumes = ScreenMemoryFileIndexer.mountedNetworkVolumes()
-                refreshNASOnlineStatus()
-                statusBanner = L10n.tr("已添加网络存储目录，正在后台扫描 NAS 文档…")
-                Task.detached(priority: .utility) {
-                    _ = try? ScreenMemoryFileIndexer.shared.scanIncremental(dirs: urls, limit: 64)
-                }
-            }
-        }
     }
 
     // MARK: - 顶部标题与分段导航
@@ -402,10 +367,11 @@ struct ScreenMemoryExplorerView: View {
                     .font(.system(size: 14.5, weight: .bold))
             }
             .fixedSize()
+            .frame(minWidth: 112, alignment: .leading)
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 ForEach(ScreenMemoryWindowTab.allCases) { tab in
                     let active = selectedTab == tab
                     Button {
@@ -415,7 +381,7 @@ struct ScreenMemoryExplorerView: View {
                             Image(systemName: tab.symbol)
                                 .font(.system(size: 10.5, weight: .semibold))
                             Text(L10n.tr(tab.title))
-                                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 10)
@@ -426,11 +392,16 @@ struct ScreenMemoryExplorerView: View {
                                 .fill(active ? SettingsPalette.surface : Color.clear)
                                 .shadow(color: active ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
                         )
+                        // 把边缘和分段间距分给按钮，避免透明区域落到窗口拖动层。
+                        .padding(.leading, tab == .qa ? 3 : 1)
+                        .padding(.trailing, tab == .files ? 3 : 1)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
-            .padding(3)
             .background(
                 SettingsPalette.hover.opacity(0.75),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -438,6 +409,7 @@ struct ScreenMemoryExplorerView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(SettingsPalette.border, lineWidth: 1)
+                    .allowsHitTesting(false)
             )
             .fixedSize(horizontal: true, vertical: false)
 

@@ -18,12 +18,10 @@ public struct LocalIntelligenceSettingsView: View {
     @State private var pendingCaptureAfterAuth = false
     @State private var customDirectories: [URL] = []
     @State private var networkDirectories: [URL] = []
-    @State private var mountedNASVolumes: [URL] = []
     @State private var nasOnlineByPath: [String: Bool] = [:]
     @State private var customBlacklist: [String] = []
     @State private var showingDownloadConfirm = false
     @State private var showingBlacklistPicker = false
-    @State private var activeOpenPanel: NSOpenPanel?
 
     public init() {
         let bridge = LocalIntelligenceHostBridge.shared
@@ -207,36 +205,6 @@ public struct LocalIntelligenceSettingsView: View {
                             .controlSize(.small)
                         }
 
-                        let unaddedMounted = mountedNASVolumes.filter { vol in
-                            !networkDirectories.contains(where: { $0.standardizedFileURL.path == vol.standardizedFileURL.path })
-                        }
-                        if !unaddedMounted.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    Text(L10n.tr("已发现挂载卷："))
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                    ForEach(unaddedMounted, id: \.path) { vol in
-                                        Button {
-                                            addNetworkDirectory(vol)
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "externaldrive.connected.to.line.below")
-                                                    .font(.system(size: 10))
-                                                Text(L10n.format("+ %@", vol.lastPathComponent))
-                                                    .font(.system(size: 11, weight: .medium))
-                                            }
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
-                                            .foregroundStyle(SettingsPalette.accent)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-
                         if !networkDirectories.isEmpty {
                             VStack(spacing: 6) {
                                 ForEach(networkDirectories, id: \.path) { dir in
@@ -345,7 +313,6 @@ public struct LocalIntelligenceSettingsView: View {
             modelManager.refreshStatus()
             customDirectories = hostBridge.getCustomDirectories()
             networkDirectories = hostBridge.getNetworkDirectories()
-            mountedNASVolumes = hostBridge.mountedNetworkVolumes()
             refreshNASOnlineStatus()
             loadCustomBlacklist()
             Task { await backendRouter.refreshLocalServiceStatus() }
@@ -643,46 +610,11 @@ public struct LocalIntelligenceSettingsView: View {
         NSWorkspace.shared.activateFileViewerSelecting([dir])
     }
 
-    private func presentNativeDirectoryPanel(
-        title: String,
-        allowsMultipleSelection: Bool,
-        initialDirectory: URL? = nil,
-        completion: @escaping @MainActor ([URL]) -> Void
-    ) {
-        if let existing = activeOpenPanel {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
-            return
-        }
-        let panel = NSOpenPanel()
-        panel.title = title
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = allowsMultipleSelection
-        panel.prompt = L10n.tr("选择")
-        if let initialDirectory {
-            panel.directoryURL = initialDirectory
-        }
-        let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow
-        activeOpenPanel = panel
-        NSApp.activate(ignoringOtherApps: true)
-        panel.begin { response in
-            let selected = response == .OK ? panel.urls : []
-            Task { @MainActor in
-                activeOpenPanel = nil
-                hostWindow?.makeKeyAndOrderFront(nil)
-                guard !selected.isEmpty else { return }
-                completion(selected)
-            }
-        }
-    }
-
     private func chooseWebArchiveDirectory() {
         let initial = webArchiveDirPath.isEmpty
             ? FileManager.default.homeDirectoryForCurrentUser
             : URL(fileURLWithPath: webArchiveDirPath, isDirectory: true)
-        presentNativeDirectoryPanel(
+        NativeDirectoryPanel.present(
             title: L10n.tr("选择网页离线归档目录"),
             allowsMultipleSelection: false,
             initialDirectory: initial
@@ -694,7 +626,7 @@ public struct LocalIntelligenceSettingsView: View {
     }
 
     private func chooseCustomScanDirectories() {
-        presentNativeDirectoryPanel(
+        NativeDirectoryPanel.present(
             title: L10n.tr("选择本机扫描目录"),
             allowsMultipleSelection: true,
             initialDirectory: FileManager.default.homeDirectoryForCurrentUser
@@ -710,12 +642,10 @@ public struct LocalIntelligenceSettingsView: View {
     }
 
     private func chooseNetworkDirectories() {
-        let initialNASDir = hostBridge.mountedNetworkVolumes().first
-            ?? URL(fileURLWithPath: "/Network", isDirectory: true)
-        presentNativeDirectoryPanel(
+        NativeDirectoryPanel.present(
             title: L10n.tr("选择 NAS / 网络目录"),
             allowsMultipleSelection: true,
-            initialDirectory: initialNASDir
+            initialDirectory: URL(fileURLWithPath: "/Volumes", isDirectory: true)
         ) { urls in
             var dirs = hostBridge.getNetworkDirectories()
             for url in urls where !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
@@ -723,7 +653,6 @@ public struct LocalIntelligenceSettingsView: View {
             }
             hostBridge.setNetworkDirectories(dirs)
             networkDirectories = hostBridge.getNetworkDirectories()
-            mountedNASVolumes = hostBridge.mountedNetworkVolumes()
             refreshNASOnlineStatus()
             hostBridge.triggerIncrementalScan(urls, 64)
         }
@@ -741,17 +670,6 @@ public struct LocalIntelligenceSettingsView: View {
             let finalResult = result
             Task { @MainActor in self.nasOnlineByPath = finalResult }
         }
-    }
-
-    private func addNetworkDirectory(_ url: URL) {
-        var dirs = hostBridge.getNetworkDirectories()
-        if !dirs.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
-            dirs.append(url)
-            hostBridge.setNetworkDirectories(dirs)
-            networkDirectories = hostBridge.getNetworkDirectories()
-        }
-        refreshNASOnlineStatus()
-        hostBridge.triggerIncrementalScan([url], 64)
     }
 
     private func removeNetworkDirectory(_ url: URL) {

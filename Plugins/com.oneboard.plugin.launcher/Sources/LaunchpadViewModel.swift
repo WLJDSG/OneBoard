@@ -31,7 +31,13 @@ final class LaunchpadViewModel: ObservableObject {
     @Published var pendingFolderSession: LaunchpadPendingFolderSession?
     @Published var isClosingFolder = false
     @Published var folderSourceAnchor: CGPoint?
-    @Published var draggingItemID: String?
+    // 拖动的开始和结束只刷新位置层，避免整页重建图标与手势。
+    let dragState = LaunchpadDragState()
+    var draggingItemID: String? {
+        get { dragState.id }
+        set { dragState.id = newValue }
+    }
+    @Published var selectedIDs = Set<String>()
     @Published var selectedItemID: String?
     @Published var selectedFolderAppBundleID: String?
     @Published private(set) var focusSearchTrigger = UUID()
@@ -151,6 +157,7 @@ final class LaunchpadViewModel: ObservableObject {
         isClosingFolder = false
         folderSourceAnchor = nil
         draggingItemID = nil
+        selectedIDs = []
         selectedItemID = nil
         selectedFolderAppBundleID = nil
         motion.pageOffsetX = 0
@@ -172,6 +179,7 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func openFolder(_ folder: LaunchpadFolder, anchor: CGPoint? = nil) {
+        if !selectedIDs.isEmpty { selectedIDs = [] }
         folderOpenTask?.cancel()
         folderOpenTask = nil
         folderCloseTask?.cancel()
@@ -364,6 +372,15 @@ final class LaunchpadViewModel: ObservableObject {
         currentPageItems.firstIndex(where: { $0.id == id })
     }
 
+    func selectApps(in rect: CGRect, geometry: LaunchpadGridGeometry) {
+        let ids = Set(currentPageItems.enumerated().compactMap { index, item -> String? in
+            guard case .app = item, rect.intersects(geometry.tileFrame(at: index)) else { return nil }
+            return item.id
+        })
+        if selectedItemID != nil { selectedItemID = nil }
+        if selectedIDs != ids { selectedIDs = ids }
+    }
+
     func requestSearchFocus() {
         focusSearchTrigger = UUID()
     }
@@ -373,6 +390,7 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func syncSelectionForSearchQuery() {
+        if !selectedIDs.isEmpty { selectedIDs = [] }
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             selectedItemID = filteredApps.first.map { "app:\($0.bundleID)" }
@@ -523,7 +541,10 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func setPage(_ page: Int) {
-        currentPage = min(max(0, page), pageCount - 1)
+        let next = min(max(0, page), pageCount - 1)
+        guard next != currentPage else { return }
+        if draggingItemID == nil, !selectedIDs.isEmpty { selectedIDs = [] }
+        currentPage = next
     }
 
     func setFolderPage(_ page: Int) {
@@ -555,6 +576,7 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func hideApp(bundleID: String) {
+        selectedIDs = []
         layoutState.hiddenBundleIDs.insert(bundleID)
         removeAppFromPages(bundleID: bundleID)
         persistLayout()
@@ -606,26 +628,42 @@ final class LaunchpadViewModel: ObservableObject {
 
     @discardableResult
     func moveItem(draggedID: String, toPage targetPage: Int, index targetIndex: Int, persist: Bool = true) -> Bool {
-        guard let sourceLoc = findItemLocation(id: draggedID),
-              layoutState.pages.indices.contains(targetPage) else {
-            return false
-        }
+        guard layoutState.pages.indices.contains(targetPage) else { return false }
+        let local = layoutState.pages[targetPage].firstIndex { $0.id == draggedID }
+        guard let source = local.map({ (page: targetPage, index: $0) }) ?? findItemLocation(id: draggedID) else { return false }
 
-        if sourceLoc.page == targetPage {
-            let maxIndex = max(0, layoutState.pages[targetPage].count - 1)
-            let clampedTarget = min(max(0, targetIndex), maxIndex)
-            guard clampedTarget != sourceLoc.index else { return false }
-            let item = layoutState.pages[targetPage].remove(at: sourceLoc.index)
-            layoutState.pages[targetPage].insert(item, at: clampedTarget)
+        // 在局部副本上一次完成移动，避免发布缺少拖动项的中间布局。
+        var pages = layoutState.pages
+        if selectedIDs.count > 1 && selectedIDs.contains(draggedID) {
+            let group = pages[source.page].filter { selectedIDs.contains($0.id) }
+            guard group.count == selectedIDs.count, group.count <= layoutState.itemsPerPage else { return false }
+            // 框选只占一个落点，插入位置仅计算该点之前未被带走的图标。
+            let removedBefore = pages[targetPage].prefix(max(0, targetIndex)).filter { selectedIDs.contains($0.id) }.count
+            pages[source.page].removeAll { selectedIDs.contains($0.id) }
+            let last = min(pages[targetPage].count, layoutState.itemsPerPage - group.count)
+            let insertion = min(last, max(0, targetIndex - removedBefore))
+            pages[targetPage].insert(contentsOf: group, at: insertion)
+            guard pages != layoutState.pages else { return false }
         } else {
-            let item = layoutState.pages[sourceLoc.page].remove(at: sourceLoc.index)
-            let clampedTarget = min(max(0, targetIndex), layoutState.pages[targetPage].count)
-            layoutState.pages[targetPage].insert(item, at: clampedTarget)
-            rebalancePagesAfterEdit()
-            if let updatedLoc = findItemLocation(id: draggedID) {
-                currentPage = updatedLoc.page
+            let limit = pages[targetPage].count - (source.page == targetPage ? 1 : 0)
+            let insertion = min(max(0, targetIndex), limit)
+            guard source.page != targetPage || insertion != source.index else { return false }
+            let item = pages[source.page].remove(at: source.index)
+            pages[targetPage].insert(item, at: insertion)
+        }
+        if source.page != targetPage {
+            let capacity = layoutState.itemsPerPage
+            var index = targetPage
+            while pages[index].count > capacity {
+                let overflow = Array(pages[index].dropFirst(capacity))
+                pages[index].removeLast(overflow.count)
+                index += 1
+                if index == pages.count { pages.append([]) }
+                pages[index].insert(contentsOf: overflow, at: 0)
             }
         }
+        layoutState.pages = pages
+        if currentPage != targetPage { currentPage = targetPage }
 
         if persist {
             persistLayout()
@@ -659,7 +697,9 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func pruneEmptyPages() {
+        let removedBefore = layoutState.pages.prefix(currentPage).filter(\.isEmpty).count
         var pages = layoutState.pages.filter { !$0.isEmpty }
+        if removedBefore > 0 { currentPage -= removedBefore }
         if pages.isEmpty {
             pages = [[]]
         }
@@ -672,42 +712,36 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     @discardableResult
-    func mergeIntoFolder(draggedAppID: String, targetItemID: String, preferredFolderID: UUID? = nil) -> LaunchpadFolder? {
-        guard draggedAppID != targetItemID,
-              draggedAppID.hasPrefix("app:") else { return nil }
-        let draggedBundleID = String(draggedAppID.dropFirst(4))
+    func mergeIntoFolder(draggedAppID: String, targetItemID: String,
+                         preferredFolderID: UUID? = nil, persist: Bool = true) -> LaunchpadFolder? {
+        let ids: Set<String> = selectedIDs.contains(draggedAppID) ? selectedIDs : [draggedAppID]
+        guard !ids.contains(targetItemID), let source = findItemLocation(id: draggedAppID),
+              let target = findItemLocation(id: targetItemID) else { return nil }
 
-        guard let sourceLoc = findItemLocation(id: draggedAppID),
-              let targetLoc = findItemLocation(id: targetItemID) else { return nil }
-
-        let resultFolder: LaunchpadFolder
-        let targetItem = layoutState.pages[targetLoc.page][targetLoc.index]
-        switch targetItem {
-        case .app(let targetBundleID):
-            let folder = LaunchpadFolder(
-                id: preferredFolderID ?? UUID(),
-                name: L10n.tr("新建文件夹"),
-                appBundleIDs: [targetBundleID, draggedBundleID]
-            )
-            layoutState.pages[targetLoc.page][targetLoc.index] = .folder(folder)
-            if sourceLoc.page == targetLoc.page {
-                let adjustedIndex = sourceLoc.index > targetLoc.index ? sourceLoc.index : sourceLoc.index
-                layoutState.pages[sourceLoc.page].remove(at: adjustedIndex)
-            } else {
-                layoutState.pages[sourceLoc.page].remove(at: sourceLoc.index)
-            }
-            resultFolder = folder
-        case .folder(var folder):
-            guard !folder.appBundleIDs.contains(draggedBundleID) else { return nil }
-            folder.appBundleIDs.append(draggedBundleID)
-            layoutState.pages[targetLoc.page][targetLoc.index] = .folder(folder)
-            layoutState.pages[sourceLoc.page].remove(at: sourceLoc.index)
-            resultFolder = folder
+        var pages = layoutState.pages
+        let apps = pages[source.page].compactMap { item -> String? in
+            guard ids.contains(item.id), case .app(let bundleID) = item else { return nil }
+            return bundleID
         }
-
-        rebalancePagesAfterEdit()
-        persistLayout()
-        return resultFolder
+        guard apps.count == ids.count else { return nil }
+        var folder: LaunchpadFolder
+        switch pages[target.page][target.index] {
+        case .app(let bundleID):
+            folder = LaunchpadFolder(id: preferredFolderID ?? UUID(), name: L10n.tr("新建文件夹"),
+                                     appBundleIDs: [bundleID])
+        case .folder(let existing):
+            folder = existing
+        }
+        guard Set(apps).isDisjoint(with: folder.appBundleIDs) else { return nil }
+        folder.appBundleIDs.append(contentsOf: apps)
+        pages[target.page][target.index] = .folder(folder)
+        pages[source.page].removeAll { ids.contains($0.id) }
+        let destination = pages.prefix(target.page).filter { !$0.isEmpty }.count
+        layoutState.pages = pages.filter { !$0.isEmpty }
+        if currentPage != destination { currentPage = destination }
+        if !selectedIDs.isEmpty { selectedIDs = [] }
+        if persist { persistLayout() }
+        return folder
     }
 
     func moveAppOutOfFolder(bundleID: String, folderID: UUID, persist: Bool = true) {

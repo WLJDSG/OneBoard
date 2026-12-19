@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsWindowPrototypeView: View {
     @ObservedObject var state: PrototypeState
     @Namespace private var sidebarNamespace
+    @State private var previewHoldPanel = false
+    @State private var holdKey = PhysicalHoldKey(58)?.label ?? "⌥"
 
     var body: some View {
         HStack(spacing: 0) {
@@ -83,6 +85,24 @@ struct SettingsWindowPrototypeView: View {
                         .font(.system(size: 24, weight: .semibold))
                     Spacer()
                     if state.selectedSettingsTab == .hotkeys {
+                        Button("预览绑定窗口") { previewHoldPanel = true }
+                            .sheet(isPresented: $previewHoldPanel) {
+                                VStack(spacing: 16) {
+                                    HStack {
+                                        Label("快捷键", systemImage: "keyboard").font(.headline)
+                                        Spacer()
+                                        Text(holdKey.hasPrefix("鼠标") ? "松开后可点击，点外部或按 Esc 关闭" : "松开 \(holdKey) 关闭").font(.caption).foregroundStyle(.secondary)
+                                        Button("关闭") { previewHoldPanel = false }.keyboardShortcut(.cancelAction)
+                                    }
+                                    Text("左键执行，右键修改或解除绑定，点击未绑定键位添加绑定")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                    keyboardGrid(overlay: true)
+                                }
+                                .padding(20).frame(width: 920)
+                                .sheet(isPresented: Binding(get: { state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
+                                    if let key = state.editingKeycap { keycapBindingSheet(for: key) }
+                                }
+                            }
                         Toggle("模拟安全输入锁定", isOn: $state.secureInputLocked)
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -159,7 +179,7 @@ struct SettingsWindowPrototypeView: View {
         .overlay {
             showcaseOverlayView
         }
-        .sheet(isPresented: Binding(get: { state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
+        .sheet(isPresented: Binding(get: { !previewHoldPanel && state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
             if let key = state.editingKeycap {
                 ProtoQuickLaunchBindingSheet(state: state, keyLabel: key, initialTab: "网页") {
                     state.editingKeycap = nil
@@ -1397,15 +1417,6 @@ struct SettingsWindowPrototypeView: View {
     // MARK: - 1:1 还原真实「设置 → 快捷键」+ 模块七增量改造
 
     private var hotkeysPage: some View {
-        let keyboardRows: [[String]] = [
-            (1...12).map { "F\($0)" },
-            Array("1234567890").map(String.init),
-            Array("QWERTYUIOP").map(String.init),
-            Array("ASDFGHJKL").map(String.init),
-            Array("ZXCVBNM").map(String.init),
-            ["Space"],
-        ]
-
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // 新增 1：安全输入锁定提示条
@@ -1434,8 +1445,9 @@ struct SettingsWindowPrototypeView: View {
                 SettingsCard {
                     VStack(spacing: 14) {
                         HStack(alignment: .center, spacing: 12) {
-                            Text("点击键位配置快捷键")
-                                .font(.system(size: 13.5, weight: .semibold))
+                            Label("绑定窗口", systemImage: "keyboard").font(.system(size: 13, weight: .medium))
+                            PrototypeHoldRecorder(key: $holdKey)
+                                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                             Spacer()
                             HStack(spacing: 8) {
                                 Text("触发修饰键")
@@ -1447,33 +1459,11 @@ struct SettingsWindowPrototypeView: View {
                                     compact: true
                                 )
                             }
-                        }
+                        }.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                         Divider().opacity(0.45)
 
-                        VStack(spacing: 6) {
-                            ForEach(0..<keyboardRows.count, id: \.self) { row in
-                                let isFunctionRow = row == 0
-                                let isSpaceRow = keyboardRows[row] == ["Space"]
-                                HStack(spacing: 5) {
-                                    ForEach(keyboardRows[row], id: \.self) { key in
-                                        Button {
-                                            state.editingKeycap = key
-                                        } label: {
-                                            keycapView(
-                                                key: key,
-                                                binding: state.keyBindings[key],
-                                                modifier: state.modifierPreset.rawValue,
-                                                compact: isFunctionRow,
-                                                isSpace: isSpaceRow
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.horizontal, isFunctionRow ? 0 : (isSpaceRow ? 140 : CGFloat(row - 1) * 14))
-                            }
-                        }
+                        keyboardGrid(overlay: false)
                     }
                     .padding(18)
                 }
@@ -1482,6 +1472,51 @@ struct SettingsWindowPrototypeView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private func keyboardGrid(overlay: Bool) -> some View {
+        let keyboardRows: [[String]] = [
+            (1...12).map { "F\($0)" },
+            Array("1234567890").map(String.init),
+            Array("QWERTYUIOP").map(String.init),
+            Array("ASDFGHJKL").map(String.init),
+            Array("ZXCVBNM").map(String.init),
+            ["Space"],
+        ]
+
+        return VStack(spacing: 6) {
+            ForEach(0..<keyboardRows.count, id: \.self) { row in
+                let isFunctionRow = row == 0
+                let isSpaceRow = keyboardRows[row] == ["Space"]
+                HStack(spacing: 5) {
+                    ForEach(keyboardRows[row], id: \.self) { key in
+                        Button {
+                            if overlay && state.keyBindings[key] != nil {
+                                previewHoldPanel = false
+                            } else {
+                                state.editingKeycap = key
+                            }
+                        } label: {
+                            keycapView(
+                                key: key,
+                                binding: state.keyBindings[key],
+                                modifier: state.modifierPreset.rawValue,
+                                compact: isFunctionRow,
+                                isSpace: isSpaceRow
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if overlay && state.keyBindings[key] != nil {
+                                Button("修改绑定") { state.editingKeycap = key }
+                                Button("解除绑定") { state.keyBindings.removeValue(forKey: key) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, isFunctionRow ? 0 : (isSpaceRow ? 140 : CGFloat(row - 1) * 14))
+            }
+        }
     }
 
     private func keycapView(
@@ -3513,5 +3548,82 @@ private struct ProtoICloudConflictSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(SettingsPalette.border))
+    }
+}
+
+
+private struct PrototypeHoldRecorder: View {
+    @Binding var key: String
+    @State private var monitor: Any?
+    @State private var feedbackMonitor: Any?
+    @State private var pressed = false
+    private var recording: Bool {
+        monitor != nil
+    }
+
+    var body: some View {
+        let mouse = key.hasPrefix("鼠标")
+        let matched = !recording && mouse && pressed
+        HStack(spacing: 8) {
+            Button(action: start) {
+                HStack(spacing: 6) {
+                    Image(systemName: recording ? "keyboard" : (matched ? "checkmark.circle.fill" : "pencil"))
+                    Text(recording ? "请按键盘按键或鼠标中键、侧键" : (mouse ? key : "长按「\(key)」1 秒"))
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(matched ? Color.white : SettingsPalette.accent)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(SettingsPalette.accent.opacity(matched ? 1 : 0.09), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsPalette.accent.opacity(recording ? 0.6 : 0)))
+                .animation(matched ? nil : .easeOut(duration: 0.35), value: matched)
+            }.buttonStyle(.plain)
+            if recording {
+                Text("Esc 取消").font(.caption).foregroundStyle(.secondary)
+            } else if mouse {
+                Text("轻按确认，长按 1 秒打开").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            guard feedbackMonitor == nil else { return }
+            feedbackMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { event in
+                let name = event.buttonNumber == 2 ? "鼠标中键" : "鼠标侧键 \(event.buttonNumber - 2)"
+                if name == key { pressed = event.type == .otherMouseDown }
+                return event
+            }
+        }
+        .onDisappear {
+            stop()
+            if let feedbackMonitor { NSEvent.removeMonitor(feedbackMonitor) }
+            feedbackMonitor = nil
+            pressed = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .otherMouseDown, .leftMouseDown, .rightMouseDown]) { event in
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown:
+                stop()
+                return event
+            case .otherMouseDown:
+                key = event.buttonNumber == 2 ? "鼠标中键" : "鼠标侧键 \(event.buttonNumber - 2)"
+            case .flagsChanged, .keyDown:
+                if event.keyCode == 53 { stop(); return nil }
+                guard let physical = PhysicalHoldKey.pressed(in: event) else {
+                    return event.type == .flagsChanged ? event : nil
+                }
+                key = physical.label
+            default: return event
+            }
+            stop()
+            return nil
+        }
     }
 }

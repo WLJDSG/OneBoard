@@ -162,10 +162,17 @@ enum ScreenMemoryAgenticRAG {
             case "screen": resolvedSourceTypes = [0, 2]
             default: resolvedSourceTypes = defaultSourceTypes
             }
+            let scope: Set<Int>?
+            if let allowed = defaultSourceTypes, let requested = resolvedSourceTypes {
+                scope = allowed.intersection(requested)
+                guard scope?.isEmpty == false else { return "当前来源没有匹配记录。" }
+            } else {
+                scope = resolvedSourceTypes
+            }
             let newHits = (try? await ScreenMemoryStore.shared.searchAsync(
                 query: q,
                 limit: 10,
-                sourceTypes: resolvedSourceTypes
+                sourceTypes: scope
             )) ?? []
             let valid = newHits.filter { $0.matchReason != "暂无直接命中" }
             if valid.isEmpty {

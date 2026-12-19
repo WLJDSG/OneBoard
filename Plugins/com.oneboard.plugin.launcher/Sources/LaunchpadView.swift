@@ -13,7 +13,7 @@ struct LaunchpadView: View {
 
     var body: some View {
         ZStack {
-            LaunchpadBackdropLayer(motion: viewModel.motion) {
+            LaunchpadBackdropLayer {
                 if viewModel.openedFolderID != nil {
                     viewModel.requestCloseFolder()
                 } else {
@@ -76,7 +76,8 @@ struct LaunchpadView: View {
                 .zIndex(10)
             }
 
-            LaunchpadDragOverlayView(viewModel: viewModel, state: dragCoordinator.overlayState)
+            LaunchpadDragOverlayView(state: dragCoordinator.overlayState,
+                                     dragState: viewModel.dragState, onCancel: cancelActiveDrag)
                 .zIndex(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,11 +110,6 @@ struct LaunchpadView: View {
         }
         .onChange(of: viewModel.searchQuery) { _, _ in
             viewModel.syncSelectionForSearchQuery()
-        }
-        .onChange(of: viewModel.draggingItemID) { _, newValue in
-            if newValue == nil && dragCoordinator.overlayState.item != nil && !dragCoordinator.overlayState.isLanding {
-                cancelActiveDrag()
-            }
         }
         .onDisappear {
             cancelActiveDrag()
@@ -230,7 +226,8 @@ struct LaunchpadView: View {
                             openFolderFromGrid(folder)
                         },
                         onTapBackground: {
-                            viewModel.onDismiss?()
+                            if viewModel.selectedIDs.isEmpty { viewModel.onDismiss?() }
+                            else { viewModel.selectedIDs = [] }
                         }
                     )
                 }
