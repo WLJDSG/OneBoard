@@ -29,7 +29,7 @@ final class TranslationPanelViewModel: ObservableObject {
         activeTranslation?.cancel(); activeTranslation = nil
         translationRequestID += 1
         pendingAppleRequest = nil
-        appleTranslationConfiguration = nil
+        // 保留配置的失效计数，避免连续编辑时 SwiftUI 忽略下一次同语言请求。
         isTranslating = false
     }
     private var pendingAppleRequest: TranslationRequestSnapshot?
@@ -75,7 +75,17 @@ final class TranslationPanelViewModel: ObservableObject {
     func editSourceText(_ text: String) {
         guard text != sourceText else { return }
         sourceText = text
-        scheduleTranslation(after: 600)
+        switch translationServiceType {
+        case .apple: scheduleTranslation(after: 150)
+        case .google: scheduleTranslation(after: 600)
+        case .deepSeek: scheduleTranslation(after: 800)
+        }
+    }
+
+    func pastedSourceText(_ text: String) {
+        sourceText = text
+        scheduledTranslation?.cancel()
+        scheduleTranslation(after: 0)
     }
 
     func selectSourceLanguage(_ language: TranslationLanguage) {
@@ -95,7 +105,9 @@ final class TranslationPanelViewModel: ObservableObject {
         errorMessage = nil
         guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         scheduledTranslation = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return }
+            if milliseconds > 0 {
+                do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return }
+            }
             guard let self, !Task.isCancelled else { return }
             self.scheduledTranslation = nil
             await self.translate()
@@ -103,6 +115,7 @@ final class TranslationPanelViewModel: ObservableObject {
     }
 
     func translate() async {
+        guard !isTranslating else { return }
         scheduledTranslation?.cancel()
         scheduledTranslation = nil
         activeTranslation?.cancel(); activeTranslation = nil
@@ -237,6 +250,7 @@ final class TranslationPanelViewModel: ObservableObject {
     }
 
     func selectProvider(_ id: String) async {
+        guard selectedProviderID != id || translationServiceType != .deepSeek else { return }
         selectedProviderID = id
         translationServiceType = .deepSeek
         translationRequestID += 1

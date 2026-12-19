@@ -65,7 +65,6 @@ struct TranslationPanelView: View {
                 ],
                 compact: true
             )
-            .disabled(viewModel.isTranslating)
 
             FeaturePanelIconButton(icon: "xmark", title: L10n.tr("关闭"), action: onClose)
         }

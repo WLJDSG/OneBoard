@@ -2,6 +2,13 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.18] - 2026-12-19
+
+### 截图、OCR、翻译与录屏（`com.oneboard.plugin.screenshot` v1.0.8）
+
+- 修复 Apple 翻译连续编辑时卡在「正在翻译」的问题。停止输入后，Apple、Google、AI 分别等待 0.15、0.6、0.8 秒再翻译，粘贴、划词和手动翻译立即提交。
+- Google 翻译短时复用相同译文，遇到限流会暂停请求，可直接切换到 Apple 翻译。
+
 ## [1.0.17] - 2026-12-19
 
 ### 新增与优化

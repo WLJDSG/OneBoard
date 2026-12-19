@@ -2,6 +2,26 @@ import AppKit
 import SwiftUI
 
 private final class TranslationPanel: NSPanel {
+    weak var translationModel: TranslationPanelViewModel?
+    private weak var pasteEditor: NSTextView?
+    private var textBeforePaste: String?
+
+    // 保留 AppKit 的原生粘贴、选区和撤销行为，只加速本面板实际发生的粘贴。
+    @objc func beginPaste(_ notification: Notification) {
+        guard let item = notification.userInfo?["MenuItem"] as? NSMenuItem,
+              item.action == #selector(NSText.paste(_:)) || item.action == #selector(NSTextView.pasteAsPlainText(_:)),
+              let editor = firstResponder as? NSTextView, editor.isEditable,
+              (item.target === editor || (item.target == nil && isKeyWindow)) else { return }
+        pasteEditor = editor
+        textBeforePaste = editor.string
+    }
+
+    @objc func finishPaste(_ notification: Notification) {
+        defer { pasteEditor = nil; textBeforePaste = nil }
+        guard let editor = pasteEditor, editor.window === self, editor.string != textBeforePaste else { return }
+        translationModel?.pastedSourceText(editor.string)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
@@ -62,6 +82,11 @@ final class TranslationPanelWindowManager {
             backing: .buffered,
             defer: false
         )
+        panel.translationModel = viewModel
+        NotificationCenter.default.addObserver(panel, selector: #selector(TranslationPanel.beginPaste(_:)),
+                                               name: NSMenu.willSendActionNotification, object: nil)
+        NotificationCenter.default.addObserver(panel, selector: #selector(TranslationPanel.finishPaste(_:)),
+                                               name: NSMenu.didSendActionNotification, object: nil)
         panel.title = L10n.tr("翻译")
         panel.minSize = NSSize(width: 520, height: 540)
         panel.maxSize = NSSize(width: 560, height: 800)
