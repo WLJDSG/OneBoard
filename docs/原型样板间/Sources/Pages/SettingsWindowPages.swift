@@ -5,6 +5,51 @@ struct SettingsWindowPrototypeView: View {
     @ObservedObject var state: PrototypeState
     @Namespace private var sidebarNamespace
     @State private var previewHoldPanel = false
+    @State private var defaultList = "系统默认"
+    @State private var excludedLists: Set<String> = []
+    private let reminderLists = ["提醒", "年度计划", "工作", "家庭", "旅行", "购物", "阅读", "学习"]
+
+    private var reminderGroups: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("同步分组")
+                Spacer()
+                if !excludedLists.isEmpty {
+                    Button("全部列表") { excludedLists.removeAll() }
+                        .buttonStyle(.borderless)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(reminderLists, id: \.self) { name in
+                    let selected = !excludedLists.contains(name)
+                    Button {
+                        if !selected {
+                            excludedLists.remove(name)
+                        } else if excludedLists.count < reminderLists.count - 1 {
+                            excludedLists.insert(name)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.blue).frame(width: 8, height: 8)
+                            Text(name).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected ? Color.blue : Color.secondary)
+                        }
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(selected ? Color.blue.opacity(0.08) : Color.secondary.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @FocusState private var installedSearchFocused: Bool
     @State private var holdKey = PhysicalHoldKey(58)?.label ?? "⌥"
 
     var body: some View {
@@ -771,7 +816,6 @@ struct SettingsWindowPrototypeView: View {
                 } header: { Text("文字识别") }
             }
         case .schedule:
-            // 1:1 还原真实 ScheduleSettingsView.swift
             SettingsForm {
                 Section {
                     SettingsSegmentedPicker(
@@ -797,6 +841,15 @@ struct SettingsWindowPrototypeView: View {
                     )
                     Toggle("到期提醒通知", isOn: $state.todoNotifyEnabled)
                     Toggle("同步系统提醒事项", isOn: $state.todoSyncReminders)
+                    if state.todoSyncReminders {
+                        SettingsDropdownPicker(
+                            title: "默认新建列表",
+                            selection: $defaultList,
+                            options: (["系统默认"] + reminderLists).map { SettingsPickerOption($0, $0) }
+                        )
+                        reminderGroups
+                            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    }
                 } header: { Text("待办") }
             }
         case .files, .contextMenu:
@@ -828,12 +881,6 @@ struct SettingsWindowPrototypeView: View {
                     Toggle("启用全屏启动台", isOn: $state.launchpadEnabled)
                     if state.launchpadEnabled {
                         Toggle("触控板四指 / 五指捏合打开", isOn: $state.pinchEnabled)
-                        SettingsSegmentedPicker(
-                            title: "网格密度",
-                            selection: $state.gridPreset,
-                            options: ["宽松 6×4", "标准 7×5", "紧凑 8×6"].map { SettingsPickerOption($0, $0) },
-                            compact: true
-                        )
                     }
                 } header: { Text("全屏启动台") }
 
@@ -1014,6 +1061,12 @@ struct SettingsWindowPrototypeView: View {
             SettingsForm {
                 Section {
                     Toggle("开启回想与本地知识库", isOn: $state.kbRecordingEnabled)
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("18 条知识 · 4534 份文件 · 语义索引中 7%")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                     SettingsDropdownPicker(
                         title: "推理方式",
                         selection: $state.kbEngineMode,
@@ -1159,6 +1212,20 @@ struct SettingsWindowPrototypeView: View {
                     LabeledContent("辅助功能") { Text("已授权").foregroundStyle(.green) }
                     LabeledContent("屏幕录制") { Text("已授权").foregroundStyle(.green) }
                     LabeledContent("通知与日历") { Text("已授权").foregroundStyle(.green) }
+                    HStack(spacing: 10) {
+                        SettingsBadgeIcon(symbol: "location.fill", color: SettingsPalette.accent, size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("定位服务").fontWeight(.medium)
+                            Text("日历天气 · 自动识别所在城市").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(state.weatherLocationGranted ? "已授权" : "未请求")
+                            .foregroundStyle(state.weatherLocationGranted ? Color.green : Color.secondary)
+                        if !state.weatherLocationGranted {
+                            Button("申请授权") { state.weatherLocationGranted = true }
+                                .buttonStyle(SettingsActionStyle())
+                        }
+                    }.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                     LabeledContent("文件夹快速查看扩展") { Text("由 macOS 系统设置管理").foregroundStyle(.secondary) }
                     LabeledContent("输入监控") { Text("不需要（严格遵守零输入监控红线）").foregroundStyle(.secondary) }
                 } header: { Text("系统权限与扩展") }
@@ -1680,13 +1747,60 @@ struct SettingsWindowPrototypeView: View {
         }
     }
 
+    private var installedPluginSearch: some View {
+        HStack(spacing: 6) {
+            Button { installedSearchFocused = true } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .help("搜索已安装插件")
+            TextField("搜索已安装插件", text: $state.installedPluginQuery)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+                .focused($installedSearchFocused)
+                .onExitCommand {
+                    if state.installedPluginQuery.isEmpty {
+                        installedSearchFocused = false
+                    } else {
+                        state.installedPluginQuery = ""
+                    }
+                }
+            if !state.installedPluginQuery.isEmpty {
+                Button {
+                    state.installedPluginQuery = ""
+                    installedSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .help("清除搜索")
+            } else if !installedSearchFocused {
+                Text("⌘F").font(.system(size: 11))
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 11)
+        .frame(width: 180, height: 30)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .overlay(Capsule().strokeBorder(installedSearchFocused ? SettingsPalette.accent : .clear))
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
     private var pluginsInstalledView: some View {
         let allInstalled = state.pluginItems.filter(\.isInstalled)
         let enabledCount = allInstalled.filter(\.isEnabled).count
         let totalMB = allInstalled.reduce(0.0) { $0 + $1.sizeMB }
         let updatableCount = allInstalled.filter { $0.latestVersion != nil }.count
 
-        let filteredInstalled = allInstalled.filter { item in
+        let query = state.installedPluginQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = allInstalled.filter { item in
+            query.isEmpty || item.name.localizedCaseInsensitiveContains(query)
+                || item.summary.localizedCaseInsensitiveContains(query)
+                || item.category.localizedCaseInsensitiveContains(query)
+                || item.id.localizedCaseInsensitiveContains(query)
+        }
+        let filteredInstalled = matches.filter { item in
             switch state.pluginInstalledFilter {
             case "官方": return item.isOfficial
             case "三方": return !item.isOfficial
@@ -1697,10 +1811,14 @@ struct SettingsWindowPrototypeView: View {
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Text("已安装 \(allInstalled.count) 个 · 已启用 \(enabledCount) 个 · 占用 \(String(format: "%.1f MB", totalMB))")
+                Text(query.isEmpty && state.pluginInstalledFilter == "全部"
+                     ? "已安装 \(allInstalled.count) 个 · 已启用 \(enabledCount) 个 · 占用 \(String(format: "%.1f MB", totalMB))"
+                     : "显示 \(filteredInstalled.count) 个 · 共安装 \(allInstalled.count) 个")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
+                installedPluginSearch
                 HStack(spacing: 4) {
                     ForEach(["全部", "官方", "三方"], id: \.self) { filter in
                         let active = state.pluginInstalledFilter == filter
@@ -1736,15 +1854,29 @@ struct SettingsWindowPrototypeView: View {
             if filteredInstalled.isEmpty {
                 SettingsCard {
                     HStack {
-                        Text("当前筛选下暂无已安装插件")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("前往插件市场") { state.pluginSectionTab = .market }
-                            .buttonStyle(SettingsActionStyle(prominent: true))
+                        if allInstalled.isEmpty {
+                            Text("还没有安装插件")
+                            Spacer()
+                            Button("前往插件市场") { state.pluginSectionTab = .market }
+                        } else if !matches.isEmpty {
+                            Text(query.isEmpty ? "此来源还没有已安装插件" : "其他来源有 \(matches.count) 个匹配的插件")
+                            Spacer()
+                            Button("显示全部来源") { state.pluginInstalledFilter = "全部" }
+                        } else {
+                            Text("已安装的插件中没有匹配项")
+                            Spacer()
+                            Button("清除搜索") {
+                                state.installedPluginQuery = ""
+                                installedSearchFocused = true
+                            }
+                        }
                     }
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(SettingsActionStyle(prominent: true))
                     .padding(18)
                 }
+                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             } else {
                 ForEach(categoryOrder, id: \.self) { category in
                     let group = filteredInstalled.filter { $0.category == category }
@@ -1770,7 +1902,7 @@ struct SettingsWindowPrototypeView: View {
                 }
             }
 
-            if state.pluginInstalledFilter != "三方" {
+            if query.isEmpty && state.pluginInstalledFilter != "三方" {
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 0) {
                         Button {

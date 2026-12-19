@@ -2,16 +2,13 @@ import Foundation
 
 /// 读写 AGY CLI 在 macOS 登录钥匙串中的 OAuth token。
 ///
-/// 背景：AGY CLI（`agy`）把登录态存在系统 login keychain 的一个全局
-/// generic password item（`service=gemini`, `account=antigravity`），值为
-/// `go-keyring-base64:<base64(JSON)>`，JSON 内含 `token.access_token`、
-/// `token.refresh_token`、`id_token_email` 等。CLI 没有指定账号的参数，
-/// 因此"切换登录账号"和"按账号读取额度"都必须通过覆写这个 item 实现。
-///
-/// 由于该 item 是全局单例，所有覆写/读取必须串行——本类型用递归锁把
-/// "覆写 → 执行 CLI → 回读刷新后的 token → 还原"作为一个原子临界区。
+/// agy 1.6.1 的 login 可写入 antigravity-unified，而 login --status 与 usage
+/// 仍使用 antigravity。两者内容均为 go-keyring-base64 包裹的 JSON。
+/// 登录期间由 AntigravityCLIExecutionGate 串行比较前后快照，日常查询只操作活动项。
 protocol AntigravityKeychainTokenStoring {
     func currentToken() throws -> String?
+    func unifiedToken() throws -> String?
+    func applyUnifiedToken(_ token: String?) throws
     func applyToken(_ token: String?) throws
     func email(from token: String) -> String?
     func performSerialized<T>(_ body: () throws -> T) throws -> T
@@ -20,6 +17,7 @@ protocol AntigravityKeychainTokenStoring {
 struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
     private static let service = "gemini"
     private static let account = "antigravity"
+    private static let unifiedAccount = "antigravity-unified"
     private static let tokenPrefix = "go-keyring-base64:"
     private static let recursiveLock = NSRecursiveLock()
 
@@ -43,6 +41,10 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
                     arguments: arguments,
                     timeout: 10
                 )
+                // security 的 44 表示没有已存条目，首次登录仍可继续。其他错误不能当作空凭据。
+                if !result.timedOut, result.exitCode == 44, arguments.first == "find-generic-password" {
+                    return Data()
+                }
                 guard !result.timedOut, result.exitCode == 0 else {
                     throw AntigravityCLIError.commandFailed(
                         L10n.format("钥匙串操作失败（exit %@）", String(result.exitCode))
@@ -53,18 +55,24 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
         }
     }
 
-    func currentToken() throws -> String? {
-        let data = try run(["find-generic-password", "-w", "-s", Self.service, "-a", Self.account, keychainPath])
+    func currentToken() throws -> String? { try read(account: Self.account) }
+    func unifiedToken() throws -> String? { try read(account: Self.unifiedAccount) }
+
+    private func read(account: String) throws -> String? {
+        let data = try run(["find-generic-password", "-w", "-s", Self.service, "-a", account, keychainPath])
         let token = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return token?.isEmpty == false ? token : nil
     }
 
-    func applyToken(_ token: String?) throws {
+    func applyToken(_ token: String?) throws { try write(token, account: Self.account) }
+    func applyUnifiedToken(_ token: String?) throws { try write(token, account: Self.unifiedAccount) }
+
+    private func write(_ token: String?, account: String) throws {
         if let token, !token.isEmpty {
-            _ = try run(["add-generic-password", "-U", "-a", Self.account, "-s", Self.service, "-w", token, keychainPath])
+            _ = try run(["add-generic-password", "-U", "-a", account, "-s", Self.service, "-w", token, keychainPath])
         } else {
-            _ = try run(["delete-generic-password", "-s", Self.service, "-a", Self.account, keychainPath])
+            _ = try run(["delete-generic-password", "-s", Self.service, "-a", account, keychainPath])
         }
     }
 

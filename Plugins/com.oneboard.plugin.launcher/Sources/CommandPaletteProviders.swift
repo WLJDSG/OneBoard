@@ -1,26 +1,9 @@
 import AppKit
 import Foundation
 
-/// 聚合命令面板的所有数据源：内联工具、待办快建、本机应用、OneBoard 动作、剪贴板、AI 账号、网关与自然文本兜底动作。
+/// 聚合命令面板的所有数据源：内联工具、待办快建、本机应用、OneBoard 动作、AI 账号、网关与自然文本兜底动作。
 @MainActor
 final class CommandPaletteProviders {
-    struct IndexedClipboardItem {
-        let id: Int64
-        let isImage: Bool
-        let preview: String
-        let singleLine: String
-        let searchEntry: SearchIndexEntry
-    }
-
-    struct IndexedTemplateItem {
-        let id: String
-        let title: String
-        let content: String
-        let singleLineContent: String
-        let titleEntry: SearchIndexEntry
-        let contentEntry: SearchIndexEntry
-    }
-
     struct IndexedToolItem {
         let id: String
         let title: String
@@ -31,10 +14,7 @@ final class CommandPaletteProviders {
 
     let appIndex: InstalledAppIndex
     let store: LauncherStore
-    var cachedClipboardItems: [IndexedClipboardItem] = []
-    var cachedTemplateItems: [IndexedTemplateItem] = []
     var cachedToolItems: [IndexedToolItem] = []
-    var lastClipboardRefresh: Date = .distantPast
     var screenMemoryAppIcons: [String: NSImage] = [:]
 
     init(
@@ -58,64 +38,8 @@ final class CommandPaletteProviders {
         }
     }
 
-    func refreshVolatileCachesIfNeeded() async {
-        guard Date().timeIntervalSince(lastClipboardRefresh) > 1.5 else { return }
-        lastClipboardRefresh = Date()
-        let clipRaw = InstalledPluginStore.shared.performAction(
-            forPluginID: OneBoardPluginID.clipboard,
-            action: "search",
-            payloadJSON: "{\"query\":\"\",\"limit\":40}"
-        )
-        let tplRaw = InstalledPluginStore.shared.performAction(
-            forPluginID: OneBoardPluginID.clipboard,
-            action: "listTemplates"
-        )
-
-        let (indexedEntries, indexedTemplates) = await Task.detached(priority: .utility) {
-            var entries: [IndexedClipboardItem] = []
-            if let data = clipRaw?.data(using: .utf8),
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let items = root["items"] as? [[String: Any]] {
-                for item in items {
-                    let id = (item["id"] as? NSNumber)?.int64Value ?? 0
-                    let contentType = item["contentType"] as? String ?? "text"
-                    let plainText = item["plainText"] as? String ?? ""
-                    let ocrText = item["ocrText"] as? String ?? ""
-                    let preview = (plainText.isEmpty ? ocrText : plainText).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !preview.isEmpty else { continue }
-                    let singleLine = preview.replacingOccurrences(of: "\n", with: " ")
-                    entries.append(IndexedClipboardItem(
-                        id: id,
-                        isImage: contentType == "image",
-                        preview: preview,
-                        singleLine: singleLine,
-                        searchEntry: SearchIndexEntry(text: preview)
-                    ))
-                }
-            }
-            var templates: [IndexedTemplateItem] = []
-            if let data = tplRaw?.data(using: .utf8),
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let items = root["items"] as? [[String: Any]] {
-                for item in items {
-                    let id = item["id"] as? String ?? UUID().uuidString
-                    let title = item["title"] as? String ?? ""
-                    let content = item["content"] as? String ?? ""
-                    templates.append(IndexedTemplateItem(
-                        id: id,
-                        title: title,
-                        content: content,
-                        singleLineContent: content.replacingOccurrences(of: "\n", with: " "),
-                        titleEntry: SearchIndexEntry(text: title),
-                        contentEntry: SearchIndexEntry(text: content)
-                    ))
-                }
-            }
-            return (entries, templates)
-        }.value
-
-        cachedClipboardItems = indexedEntries
-        cachedTemplateItems = indexedTemplates
+    static func isStepGuideQuery(_ query: String) -> Bool {
+        query.lowercased().hasPrefix("step") || query.contains("步骤") || query.contains("操作指南")
     }
 
     func search(
@@ -259,21 +183,25 @@ final class CommandPaletteProviders {
                 }
             ))
         }
-        if plugins.isEnabled(OneBoardPluginID.screenshot), trimmed.lowercased().hasPrefix("step") || trimmed.contains("步骤") {
+        // 旧版截图插件只有开始动作，无法停止录制。确认支持完整流程后才展示命令。
+        if Self.isStepGuideQuery(trimmed), plugins.isEnabled(OneBoardPluginID.screenshot),
+           let state = InstalledPluginStore.shared.performAction(
+               forPluginID: OneBoardPluginID.screenshot, action: "isStepGuideRecording"
+           ), let recording = Bool(state) {
             items.append(CommandPaletteItem(
                 id: "stepGuide.toggle",
                 kind: .oneboardAction,
-                title: L10n.tr("开始录制带标注的操作步骤指南"),
+                title: recording ? L10n.tr("停止步骤指南录制并编辑导出") : L10n.tr("开始录制带标注的操作步骤指南"),
                 subtitle: L10n.tr("自动捕获点击与控件名称，一键导出 Markdown / 图文 PDF"),
                 badge: L10n.tr("步骤指南"),
-                icon: .symbol(name: "list.number", colorHex: 0x2563EB),
+                icon: .symbol(name: "list.number", colorHex: recording ? 0xDC2626 : 0x2563EB),
                 score: 985,
                 fileURL: nil,
                 execute: {
                     dismissPalette()
                     _ = InstalledPluginStore.shared.performAction(
                         forPluginID: OneBoardPluginID.screenshot,
-                        action: "startStepGuide"
+                        action: recording ? "stopStepGuideAndOpenEditor" : "startStepGuide"
                     )
                 }
             ))

@@ -117,10 +117,8 @@ final class FileShelfHostingView<Content: View>: NSHostingView<Content> {
             guard !view.isHidden else { return nil }
             if view is FileDropTarget.Destination || view is FileDragSource.Source || view is FirstMouseClickTarget.Receiver {
                 let local = view.convert(point, from: superview ?? self)
-                if view is FileDragSource.Source || view is FirstMouseClickTarget.Receiver, !view.visibleRect.isEmpty {
-                    return view.visibleRect.contains(local) ? view : nil
-                }
-                return view.bounds.contains(local) ? view : nil
+                // SwiftUI 滚动容器的 visibleRect 可能覆盖整行，关闭按钮只能接收自身范围内的点击。
+                return view.bounds.contains(local) && view.visibleRect.contains(local) ? view : nil
             }
             return view.subviews.reversed().lazy.compactMap { receiver(in: $0) }.first
         }

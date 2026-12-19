@@ -146,11 +146,24 @@ enum ScreenMemoryTextIndex {
 
     /// 两段文本的 token Overlap 重叠度（用于采集去重与事实合并）。
     static func overlap(_ lhs: String, _ rhs: String) -> Double {
-        let a = Set(tokens(for: lhs))
-        let b = Set(tokens(for: rhs))
+        overlap(Set(tokens(for: lhs)), Set(tokens(for: rhs)))
+    }
+
+    private static func overlap(_ a: Set<String>, _ b: Set<String>) -> Double {
         guard !a.isEmpty, !b.isEmpty else { return 0 }
-        let intersection = a.intersection(b).count
+        let (smaller, larger) = a.count <= b.count ? (a, b) : (b, a)
+        let intersection = smaller.reduce(into: 0) { count, token in
+            if larger.contains(token) { count += 1 }
+        }
         return Double(intersection) / Double(min(a.count, b.count))
+    }
+
+    /// 当前帧只切一次词。逐个比较历史帧，命中后即停，不跨帧缓存识别内容。
+    static func isRedundant(_ text: String, in recent: [String]) -> Bool {
+        guard !recent.isEmpty else { return false }
+        let current = Set(tokens(for: text))
+        guard !current.isEmpty else { return false }
+        return recent.contains { overlap(Set(tokens(for: $0)), current) > 0.8 }
     }
 
     /// 两集合的真 Jaccard 相似度（|A ∩ B| / |A ∪ B|），用于检索 MMR 去冗余，防止短文本吞噬长文档。

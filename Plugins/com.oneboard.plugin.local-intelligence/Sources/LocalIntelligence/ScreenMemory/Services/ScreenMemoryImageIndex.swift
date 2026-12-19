@@ -17,6 +17,13 @@ enum ScreenMemoryImageIndex {
         return request
     }
 
+    /// 屏幕记忆使用原尺寸像素和相同的中英文字识别配置，不做文件图片的缩放或场景分类。
+    static func recognizeFrame(_ image: CGImage) throws -> String {
+        let request = textRequest()
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
     static func analyze(_ data: Data) throws -> String? {
         guard !data.isEmpty, data.count <= byteLimit,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),

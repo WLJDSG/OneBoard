@@ -224,21 +224,10 @@ extension ScreenMemoryStore {
 
     func deleteFileIndex(path: String) throws {
         let writer = try dbProvider()
-        try writer.write { db in
-            let rows = try Row.fetchAll(
-                db,
-                sql: "SELECT id FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?",
-                arguments: [path]
-            )
-            for row in rows {
-                guard let id: String = row["id"] else { continue }
-                try db.execute(sql: "DELETE FROM screen_memory_fts WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_vectors WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM memory_entities WHERE frameId = ?", arguments: [id])
-                try db.execute(sql: "DELETE FROM screen_memory_frames WHERE id = ?", arguments: [id])
-            }
+        let removed = try writer.write { db in
+            try Self.deleteFileFrames(db, paths: [path])
         }
-        Self.notifyChange()
+        if removed > 0 { Self.notifyChange() }
     }
 
     func deleteFileIndexAsync(path: String) async throws {

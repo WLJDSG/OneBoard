@@ -5,6 +5,20 @@ struct ScheduleWidgetRecordingPrototypeView: View {
     @ObservedObject var state: PrototypeState
 
     var body: some View {
+        if ["weather", "weatherDetail", "weatherCity", "weatherAutomatic", "weatherLoading"].contains(state.showcaseOverlay) {
+            CalendarWeatherPreview(state: state)
+        } else if state.showcaseOverlay == "widgets" {
+            DesktopWidgetsPage(state: state)
+        } else if state.showcaseOverlay == "annotations" {
+            AnnotationControlsPreview(state: state)
+        } else if state.showcaseOverlay == "screenshot" {
+            ScreenshotInteractionsPreview(state: state)
+        } else {
+            dashboard
+        }
+    }
+
+    private var dashboard: some View {
         ScrollView {
             VStack(spacing: 18) {
                 // 第一行：日程与待办面板 + Mac 状态面板（统一采用 SettingsPalette.canvas 浮窗外壳 + SettingsPalette.surface 卡片）
@@ -14,7 +28,9 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                             SettingsBadgeIcon(symbol: "calendar.badge.clock", color: .red, size: 22)
                             Text("日程与待办面板（960×590 结构）").font(.system(size: 13.5, weight: .semibold))
                             Spacer()
-                            Text("2026年12月 · 农历冬月十三").font(.system(size: 11)).foregroundStyle(.secondary)
+                            Button("7 天天气") { state.showcaseOverlay = "weather" }
+                                .controlSize(.small)
+                                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                         }
                         HStack(alignment: .top, spacing: 14) {
                             // 左侧紧凑月历与倒数日
@@ -91,6 +107,12 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                             batteryChip("AirPods 右", "88%", .green)
                             batteryChip("耳机仓", "76%", .teal)
                         }
+                        Button {
+                            state.showcaseOverlay = "widgets"
+                        } label: {
+                            Label("查看供应商额度与设备电量小组件", systemImage: "rectangle.grid.1x2")
+                        }
+                        .controlSize(.small)
                     }
                     .padding(14)
                     .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -362,8 +384,10 @@ struct ScheduleWidgetRecordingPrototypeView: View {
                                         .buttonStyle(FeatureSelectionStyle(selected: state.screenshotTool == tool, horizontalPadding: 8))
                                 }
                                 Spacer()
-                                Button("OCR") {}
-                                Button("贴图") {}.buttonStyle(SettingsActionStyle(prominent: true))
+                                Button("标注") { state.showcaseOverlay = "annotations" }
+                                Button("识图") { state.showcaseOverlay = "screenshot" }
+                                Button("贴图") { state.showcaseOverlay = "screenshot" }
+                                    .buttonStyle(SettingsActionStyle(prominent: true))
                             }
                             Text("当前标注工具：\(state.screenshotTool) · 支持多屏独立捕获、⌘C 复制色值、Shift 切换 RGB/HEX、⌥H 重编辑历史截图。")
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -403,6 +427,7 @@ struct ScheduleWidgetRecordingPrototypeView: View {
             .padding(22)
         }
         .scrollIndicators(.hidden)
+        .hideAppKitScrollIndicators()
     }
 
     private var trimHandle: some View {
@@ -443,6 +468,237 @@ struct ScheduleWidgetRecordingPrototypeView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct ScreenshotInteractionsPreview: View {
+    @ObservedObject var state: PrototypeState
+    @State private var hasShadow = true
+    @State private var editingPin = false
+    @State private var pinCrop: CGRect?
+    @State private var pinClosed = false
+    @State private var hoveredHandle: Int?
+    @State private var showExampleSelection = true
+    @State private var pinAction = ""
+    private let handles: [NSCursor.FrameResizePosition] = [
+        .topLeft, .top, .topRight, .left, .right, .bottomLeft, .bottom, .bottomRight,
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack {
+                SettingsBadgeIcon(symbol: "viewfinder", color: .blue, size: 28)
+                Text("截图与贴图").font(.system(size: 20, weight: .semibold))
+                Spacer()
+                Button("调整标注") { state.showcaseOverlay = "annotations" }
+                Button("返回总览") { state.showcaseOverlay = "" }
+            }
+            HStack(alignment: .top, spacing: 16) {
+                stage("调整选区", "把指针移到边缘或角点，沿箭头方向拖动。") {
+                    selection
+                }
+                stage("置顶图片", "右键点贴图，选「重新编辑」，在已截图片内重新框选。") {
+                    pinned
+                }
+                stage("原位识图", "直接在图上拖选文字，按 ⌘C 复制。") {
+                    VStack(spacing: 14) {
+                        note(selectable: true)
+                            .overlay(Rectangle().strokeBorder(Color.blue, lineWidth: 2))
+                        toolbar(recognizing: true)
+                    }
+                }
+            }
+        }
+        .padding(26)
+    }
+
+    private func stage<Content: View>(_ title: String, _ hint: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.system(size: 16, weight: .semibold))
+            content()
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: 390, maxHeight: 450)
+                .background(Color.primary.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
+            Text(hint).font(.system(size: 13)).foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+        }
+        .padding(16)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsPalette.border))
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    private func note(selectable: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("团队日历", systemImage: "calendar").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SettingsPalette.accent)
+            Text("产品评审").font(.system(size: 23, weight: .bold))
+            Text("12 月 24 日 · 周四").font(.system(size: 14, weight: .medium))
+            Divider()
+            Label("14:00 – 15:00", systemImage: "clock")
+            HStack(spacing: 6) {
+                Image(systemName: "mappin.and.ellipse")
+                Text("三楼 · 松林会议室")
+                    .background(selectable && showExampleSelection ? Color.blue.opacity(0.27) : .clear)
+                if selectable && showExampleSelection {
+                    Image(nsImage: NSCursor.iBeam.image).frame(height: 16)
+                }
+            }
+        }
+        .font(.system(size: 14))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsPalette.canvas)
+        .textSelection(.enabled)
+        .onHover { inside in
+            if inside && selectable { showExampleSelection = false }
+        }
+    }
+
+    private var selection: some View {
+        VStack(spacing: 14) {
+            note()
+                .overlay(Rectangle().strokeBorder(Color.blue, lineWidth: 2))
+                .overlay {
+                    GeometryReader { bounds in
+                        ForEach(handles.indices, id: \.self) { index in
+                            let row = index < 3 ? 0 : (index < 5 ? 1 : 2)
+                            let column = index < 4 ? index % 3 : (index + 1) % 3
+                            let cursor = NSCursor.frameResize(position: handles[index], directions: .all)
+                            ZStack {
+                                Circle().fill(.white).frame(width: 9, height: 9)
+                                    .overlay(Circle().strokeBorder(Color.blue, lineWidth: 1.5))
+                                if hoveredHandle == nil && index == 7 {
+                                    Image(nsImage: cursor.image).allowsHitTesting(false)
+                                }
+                            }
+                            .frame(width: column == 1 ? bounds.size.width - 22 : 22,
+                                   height: row == 1 ? bounds.size.height - 22 : 22)
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside {
+                                    hoveredHandle = index
+                                    cursor.set()
+                                } else if hoveredHandle == index {
+                                    hoveredHandle = nil
+                                    NSCursor.arrow.set()
+                                }
+                            }
+                            .position(x: CGFloat(column) * bounds.size.width / 2, y: CGFloat(row) * bounds.size.height / 2)
+                        }
+                    }
+                }
+            toolbar(recognizing: false)
+        }
+    }
+
+    private func toolbar(recognizing: Bool) -> some View {
+        HStack(spacing: 13) {
+            Image(systemName: "rectangle")
+            Image(systemName: "arrow.up.right")
+            Image(systemName: "textformat")
+            Divider().frame(height: 17)
+            Image(systemName: "pin")
+            Image(systemName: "text.viewfinder")
+                .foregroundStyle(recognizing ? Color.blue : .primary)
+                .padding(5)
+                .background(recognizing ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            Image(systemName: "checkmark").foregroundStyle(Color.blue)
+        }
+        .font(.system(size: 14, weight: .medium))
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(SettingsPalette.border))
+    }
+
+    private var pinCropEditor: some View {
+        note()
+            .allowsHitTesting(false)
+            .overlay {
+                GeometryReader { proxy in
+                    let bounds = CGRect(origin: .zero, size: proxy.size)
+                    let crop = (pinCrop ?? bounds).intersection(bounds)
+                    ZStack {
+                        Path { path in
+                            path.addRect(bounds)
+                            if !crop.isEmpty { path.addRect(crop) }
+                        }
+                        .fill(Color.black.opacity(0.38), style: FillStyle(eoFill: true))
+                        if !crop.isEmpty {
+                            Rectangle().strokeBorder(Color.blue, lineWidth: 2)
+                                .frame(width: crop.width, height: crop.height)
+                                .position(x: crop.midX, y: crop.midY)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { inside in (inside ? NSCursor.crosshair : NSCursor.arrow).set() }
+                    .gesture(DragGesture(minimumDistance: 3).onChanged { drag in
+                        let rect = CGRect(origin: drag.startLocation, size: drag.translation).standardized
+                        let clipped = rect.intersection(bounds)
+                        if clipped.width >= 4 && clipped.height >= 4 { pinCrop = clipped }
+                    })
+                }
+            }
+            .clipped()
+    }
+
+    @ViewBuilder private var pinned: some View {
+        if pinClosed {
+            Button("重新展示贴图") { pinClosed = false }
+        } else if editingPin {
+            VStack(spacing: 14) {
+                pinCropEditor
+                HStack {
+                    Button("重置选区") { pinCrop = nil }
+                    Button("返回贴图") { editingPin = false }
+                }
+            }
+        } else {
+            ZStack(alignment: .bottomTrailing) {
+                note()
+                    .shadow(color: .black.opacity(hasShadow ? 0.22 : 0), radius: 9, y: 4)
+                    .padding(.bottom, 134)
+                    .contextMenu { pinActions }
+                VStack(alignment: .leading, spacing: 0) { pinActions }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .padding(5)
+                    .frame(width: 152)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(SettingsPalette.border))
+                    .padding(.trailing, 12)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(pinAction).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var pinActions: some View {
+        pinActionRow("复制图片") { pinAction = "复制图片" }
+        pinActionRow("另存为…") { pinAction = "另存为…" }
+        Divider().padding(.vertical, 4)
+        pinActionRow("窗口阴影", checked: hasShadow) { hasShadow.toggle() }
+        pinActionRow("重新编辑") {
+            pinCrop = nil
+            editingPin = true
+        }
+        Divider().padding(.vertical, 4)
+        pinActionRow("关闭") { pinClosed = true }
+    }
+
+    private func pinActionRow(_ title: String, checked: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).opacity(checked ? 1 : 0)
+                Text(title)
+                Spacer()
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 25)
+            .contentShape(Rectangle())
+        }
     }
 }
 
@@ -1068,5 +1324,718 @@ struct NetworkCaptureMockDiffPrototypeView: View {
                 kind < 0 ? Color.red.opacity(0.11) : (kind > 0 ? Color.green.opacity(0.11) : .clear),
                 in: RoundedRectangle(cornerRadius: 5)
             )
+    }
+}
+
+private struct AnnotationControlsPreview: View {
+    @ObservedObject var state: PrototypeState
+    @State private var text = "改到周四"
+    @State private var useEllipse = true
+    @State private var activeMark = 3
+    @State private var sizes: [CGFloat] = [3, 2, 28, 8]
+    @State private var fontSize = 19.0
+    @State private var initialFont: CGFloat?
+    @FocusState private var typing: Bool
+    @State private var box = CGRect(x: 22, y: 99, width: 164, height: 42)
+    @State private var dragStart: CGRect?
+    @State private var offset: CGSize = .zero
+    @GestureState private var translation: CGSize = .zero
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack {
+                SettingsBadgeIcon(symbol: "rectangle.and.pencil.and.ellipsis", color: .blue, size: 28)
+                Text("调整标注").font(.system(size: 20, weight: .semibold))
+                Spacer()
+                Button("返回截图与贴图") { state.showcaseOverlay = "screenshot" }
+            }
+            HStack(alignment: .top, spacing: 18) {
+                example("矩形与画圈", "点边线附近选中，拖边线移动，拖控制点缩放。") {
+                    let outline = useEllipse ? AnyShape(Ellipse()) : AnyShape(Rectangle())
+                    outline.stroke(Color.red, lineWidth: 2)
+                        .frame(width: box.width, height: box.height)
+                        .contentShape(outline.stroke(style: StrokeStyle(lineWidth: 28)))
+                        .position(x: box.midX, y: box.midY)
+                        .gesture(adjust(nil, nil))
+                    ForEach(0..<9, id: \.self) { i in
+                        if i != 4 {
+                            let col = i % 3, row = i / 3
+                            Circle().fill(.white).frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Color.blue, lineWidth: 1.5))
+                                .frame(width: 20, height: 20).contentShape(Rectangle())
+                                .position(x: box.minX + CGFloat(col) * box.width / 2, y: box.minY + CGFloat(row) * box.height / 2)
+                                .gesture(adjust(col, row))
+                        }
+                    }
+                }
+                example("调整文字", "拖动文字换位置，拖控制点调字号，双击改字。") {
+                    Text(text).font(.system(size: fontSize, weight: .medium)).foregroundStyle(.red)
+                        .padding(.horizontal, 6).padding(.vertical, 5)
+                        .onTapGesture(count: 2) { typing = true }
+                        .gesture(DragGesture(coordinateSpace: .global).updating($translation) { value, shift, _ in shift = value.translation }
+                            .onEnded { offset.width += $0.translation.width; offset.height += $0.translation.height })
+                        .overlay {
+                            GeometryReader { proxy in
+                                ForEach(0..<9, id: \.self) { i in
+                                    if i != 4 {
+                                        let col = CGFloat(i % 3), row = CGFloat(i / 3)
+                                        Circle().fill(.white).frame(width: 8, height: 8)
+                                            .overlay(Circle().stroke(.blue, lineWidth: 1.5))
+                                            .frame(width: 14, height: 14).contentShape(Rectangle())
+                                            .position(x: col * proxy.size.width / 2, y: row * proxy.size.height / 2)
+                                            .gesture(scaleText(col, row))
+                                    }
+                                }
+                            }
+                        }
+                        .offset(x: 44 + offset.width + translation.width, y: 160 + offset.height + translation.height)
+                }
+                example("原位输入", "文字从左向右输入。按回车完成，按 Esc 取消。") {
+                    HStack(spacing: 1) {
+                        TextField("", text: $text).textFieldStyle(.plain).fixedSize().focused($typing)
+                        if !typing { Rectangle().fill(.red).frame(width: 1.5, height: fontSize) }
+                    }
+                    .font(.system(size: fontSize, weight: .medium)).foregroundStyle(.red)
+                    .padding(.horizontal, 6).padding(.vertical, 5)
+                    .offset(x: 44, y: 160)
+                }
+            }
+            HStack(spacing: 24) {
+                ForEach(0..<4, id: \.self) { index in
+                    Button { activeMark = index } label: {
+                        mark(index)
+                            .frame(width: 102, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                }
+                Divider().frame(height: 28)
+                Text(["线宽", "线宽", "编号", "颗粒"][activeMark])
+                Button("−") { adjustStyle(-1) }
+                Text("\(Int(sizes[activeMark]))").monospacedDigit()
+                Button("+") { adjustStyle(1) }
+                Spacer()
+                Text("点线条附近，调整样式").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain).padding(18)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+        }.padding(26)
+    }
+
+    private func adjustStyle(_ direction: CGFloat) {
+        let step: CGFloat = activeMark < 2 ? 1 : 2
+        sizes[activeMark] = min([12, 12, 48, 24][activeMark],
+                                max([1, 1, 20, 4][activeMark], sizes[activeMark] + direction * step))
+    }
+
+    private func mark(_ index: Int) -> some View {
+        let size = sizes[index]
+        return ZStack {
+            if index < 2 {
+                Path { path in
+                    path.move(to: CGPoint(x: 8, y: 27))
+                    path.addLine(to: CGPoint(x: 94, y: 9))
+                    if index == 0 {
+                        path.addLine(to: CGPoint(x: 82, y: 6))
+                        path.move(to: CGPoint(x: 94, y: 9))
+                        path.addLine(to: CGPoint(x: 85, y: 17))
+                    }
+                }.stroke(.red, lineWidth: size)
+            } else if index == 2 {
+                Circle().fill(.red).frame(width: size, height: size)
+                    .overlay(Text("1").font(.system(size: size * 0.52, weight: .bold)).foregroundStyle(.white))
+            } else {
+                Canvas { context, bounds in
+                    for x in 0...Int(bounds.width / size) {
+                        for y in 0...Int(bounds.height / size) {
+                            let tile = CGRect(x: CGFloat(x) * size, y: CGFloat(y) * size, width: size, height: size)
+                            context.fill(Path(tile), with: .color(.gray.opacity(0.3 + Double((x * 3 + y) % 5) * 0.16)))
+                        }
+                    }
+                }.clipped()
+            }
+        }
+        .overlay {
+            if index == activeMark {
+                if index < 2 {
+                    handle.position(x: 8, y: 27)
+                    handle.position(x: 94, y: 9)
+                } else {
+                    let width = index == 2 ? size : 102
+                    let height = index == 2 ? size : 36
+                    Rectangle().strokeBorder(.blue, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .frame(width: width, height: height)
+                        .overlay { ForEach(0..<9, id: \.self) { i in
+                            if i != 4 {
+                                handle.position(x: CGFloat(i % 3) * width / 2, y: CGFloat(i / 3) * height / 2)
+                            }
+                        } }
+                }
+            }
+        }
+    }
+
+    private var handle: some View {
+        Circle().fill(.white).frame(width: 9, height: 9).overlay(Circle().strokeBorder(.blue, lineWidth: 1.4))
+    }
+
+    private func scaleText(_ col: CGFloat, _ row: CGFloat) -> some Gesture {
+        DragGesture(coordinateSpace: .global).onChanged { drag in
+            let start = initialFont ?? fontSize
+            initialFont = start
+            let delta = (col - 1) * drag.translation.width / 5 + (row - 1) * drag.translation.height / 2
+            fontSize = max(15, min(25, (start + delta).rounded()))
+        }.onEnded { _ in initialFont = nil }
+    }
+
+    private func adjust(_ col: Int?, _ row: Int?) -> some Gesture {
+        DragGesture(coordinateSpace: .global).onChanged { drag in
+            let start = dragStart ?? box
+            dragStart = start
+            let dx = drag.translation.width, dy = drag.translation.height
+            guard let col, let row else { box = start.offsetBy(dx: dx, dy: dy); return }
+            let x = col == 0 ? min(start.minX + dx, start.maxX - 14) : start.minX
+            let y = row == 0 ? min(start.minY + dy, start.maxY - 14) : start.minY
+            box = CGRect(x: x, y: y, width: max(14, start.maxX - x + (col == 2 ? dx : 0)), height: max(14, start.maxY - y + (row == 2 ? dy : 0)))
+        }.onEnded { _ in dragStart = nil }
+    }
+
+    private func example<Content: View>(_ title: String, _ hint: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.system(size: 16, weight: .semibold))
+            VStack(spacing: 18) {
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Label("团队日历", systemImage: "calendar").font(.system(size: 13, weight: .medium)).foregroundStyle(.blue)
+                        Text("产品评审").font(.system(size: 23, weight: .bold))
+                        Text("12 月 23 日 · 周三").font(.system(size: 16, weight: .medium))
+                    }.padding(32).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 238, alignment: .topLeading)
+                    content()
+                }.frame(height: 238).background(SettingsPalette.canvas).clipped()
+                HStack(spacing: 13) {
+                    if title == "矩形与画圈" {
+                        Button { useEllipse.toggle() } label: {
+                            Image(systemName: useEllipse ? "circle" : "rectangle").foregroundStyle(.blue)
+                        }.help("切换矩形与圆形")
+                    } else {
+                        Image(systemName: "textformat").foregroundStyle(.blue)
+                    }
+                    Circle().fill(.red).frame(width: 15, height: 15)
+                    Divider().frame(height: 17)
+                    if title == "矩形与画圈" { Text("线宽    −    2    +") }
+                    else {
+                        Text("字号")
+                        Button("−") { fontSize = max(15, fontSize - 1) }
+                        Text("\(Int(fontSize))").monospacedDigit()
+                        Button("+") { fontSize = min(25, fontSize + 1) }
+                    }
+                }.font(.system(size: 14, weight: .medium)).buttonStyle(.plain).padding(.horizontal, 12).frame(height: 38)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9))
+            }.padding(20).frame(maxWidth: .infinity, minHeight: 380)
+                .background(Color.primary.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
+            Text(hint).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(3)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+        }.padding(16).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+}
+
+@MainActor
+private struct CalendarWeatherSkeleton: View {
+    static let height: CGFloat = 114
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 13) {
+                Capsule().frame(width: 98, height: 13)
+                RoundedRectangle(cornerRadius: 8).frame(width: 119, height: 32)
+                Capsule().frame(width: 83, height: 10)
+            }
+            Spacer()
+            Circle().frame(width: 43, height: 43).padding(.trailing, 24).padding(.top, 4)
+        }
+        .foregroundStyle(.white.opacity(0.42))
+        .padding(14).frame(maxWidth: .infinity).frame(height: Self.height)
+        .background(LinearGradient(colors: [Color(red: 0.27, green: 0.41, blue: 0.60),
+                                            Color(red: 0.56, green: 0.72, blue: 0.83)],
+                                   startPoint: .bottomLeading, endPoint: .topTrailing),
+                    in: RoundedRectangle(cornerRadius: 15))
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+private struct CalendarWeatherPreview: View {
+    @ObservedObject var state: PrototypeState
+    private var expanded: Bool { state.showcaseOverlay == "weatherDetail" }
+    @AppStorage("prototype.weather.favorites") private var favorites = "杭州|上海|深圳|北京"
+    @AppStorage("prototype.weather.selection") private var lastPlace = "杭州"
+    @State private var previewPlace: String?
+    private var selection: String { previewPlace ?? lastPlace }
+    private var saved: [String] { favorites.split(separator: "|").map(String.init) }
+    private var automatic: Bool { selection == "当前位置" }
+    private var city: String? { selection.isEmpty ? nil : automatic ? "宁波" : selection }
+    @State private var choosingCity = false
+    @State private var agendaPosition = ScrollPosition(edge: .top)
+    @State private var country = "中国"
+    @State private var region = "浙江省"
+    @State private var locality = "宁波"
+    private let places = [
+        "中国": ["浙江省": ["杭州", "宁波", "温州", "绍兴"], "广东省": ["广州", "深圳", "珠海"], "江苏省": ["南京", "苏州"], "北京市": ["北京"], "上海市": ["上海"]],
+        "日本": ["东京都": ["东京"], "大阪府": ["大阪", "堺"], "北海道": ["札幌", "函馆"]],
+        "美国": ["加利福尼亚州": ["旧金山", "洛杉矶"], "纽约州": ["纽约", "布法罗"]],
+        "新加坡": ["新加坡": ["新加坡"]]
+    ]
+    @State private var firstHour: Int? = 9
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selected = 10
+    private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+    private let lunar = "廿二 廿三 廿四 廿五 廿六 廿七 廿八 大雪 三十 冬月 初二 初三 初四 初五 初六 初七 初八 初九 初十 十一 十二 十三 冬至 十五 十六 十七 十八 十九 二十 廿一 廿二 廿三 元旦 廿五 廿六 廿七 廿八 廿九 三十 腊月 初二 初三".components(separatedBy: " ")
+    private let samples: [(symbol: String, label: String, high: Int, low: Int, rain: Int)] = [
+        ("sun.max.fill", "晴", 16, 7, 5), ("cloud.sun.fill", "多云", 15, 8, 20),
+        ("cloud.rain.fill", "小雨", 12, 6, 80), ("cloud.drizzle.fill", "小雨", 10, 5, 65),
+        ("cloud.fill", "阴", 11, 4, 30), ("cloud.sun.fill", "多云", 13, 5, 15),
+        ("sun.max.fill", "晴", 15, 6, 5)
+    ]
+    private var days: [(symbol: String, label: String, high: Int, low: Int, rain: Int)] {
+        let shift = ["杭州": 0, "上海": 1, "深圳": 6, "北京": -10, "宁波": 2][city ?? ""] ?? 3
+        return samples.indices.map { index in
+            let value = samples[(index + abs(shift)) % samples.count]
+            return (value.symbol, value.label, value.high + shift, value.low + shift, value.rain)
+        }
+    }
+
+    private let events = [10: "项目周会", 11: "设计评审", 12: "周末徒步", 14: "产品例会", 16: "客户回访"]
+    private var weekday: String { "周" + weekdays[selected % 7] }
+    private var accent: Color { SettingsPalette.accent }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button("返回日程概览") { state.showcaseOverlay = "" }
+                Spacer()
+                Text("天气与日程均为示例数据").foregroundStyle(.secondary)
+            }.font(.caption).frame(width: 960)
+            HStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    HStack(spacing: 16) {
+                        Text("2026年12月").font(.system(size: 20, weight: .semibold))
+                        Button("今天") { selected = 10 }
+                        Spacer()
+                        Text("09:41").monospacedDigit().foregroundStyle(.secondary)
+                    }.frame(height: 44)
+                    HStack(spacing: 4) {
+                        Text("周").frame(width: 22)
+                        ForEach(weekdays, id: \.self) { Text($0).frame(maxWidth: .infinity) }
+                    }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).frame(height: 30)
+                    Divider()
+                    ForEach(0..<6, id: \.self) { row in
+                        HStack(spacing: 4) {
+                            Text("\(row == 5 ? 1 : 49 + row)").font(.caption).foregroundStyle(.tertiary).frame(width: 22)
+                            ForEach(0..<7, id: \.self) { col in
+                                cell(row * 7 + col)
+                            }
+                        }
+                    }
+                }.padding(.horizontal, 20).padding(.vertical, 13).background(SettingsPalette.surface)
+                Divider().padding(.vertical, 16)
+                agenda.frame(width: 320).padding(.horizontal, 20).padding(.vertical, 13)
+            }
+            .frame(width: 960, height: 590)
+            .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 18))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(SettingsPalette.border))
+            .shadow(color: .black.opacity(0.10), radius: 12, y: 5)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            choosingCity = state.showcaseOverlay == "weatherCity"
+            if state.showcaseOverlay == "weatherAutomatic" { previewPlace = "当前位置" }
+            else if CommandLine.arguments.contains("--render") { previewPlace = "杭州" }
+        }
+        .onChange(of: selected) { _, date in
+            firstHour = 9
+            if !(10...16).contains(date) { state.showcaseOverlay = "weather" }
+        }
+    }
+
+    private func switchPlace(_ name: String) {
+        choosingCity = false
+        previewPlace = nil
+        lastPlace = name
+        if name.isEmpty { state.showcaseOverlay = "weather" }
+    }
+
+    private func cityTab(_ name: String) -> some View {
+        let active = selection == name
+        return Button { switchPlace(name) } label: {
+            Group {
+                if name == "当前位置" {
+                    Image(systemName: active ? "location.fill" : "location")
+                } else {
+                    Text(name)
+                }
+            }
+            .font(.system(size: 12, weight: active ? .semibold : .medium))
+            .foregroundStyle(active ? accent : Color.secondary)
+            .padding(.horizontal, 10).frame(height: 27)
+            .background(active ? accent.opacity(0.12) : .clear, in: Capsule())
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(name).help(name == "当前位置" ? "自动定位当前城市" : name)
+    }
+
+    private var locationBar: some View {
+        HStack(spacing: 4) {
+            cityTab("当前位置")
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(saved, id: \.self) { name in
+                            cityTab(name).id(name)
+                                .contextMenu {
+                                    Button("移除" + name) {
+                                        let remaining = saved.filter { $0 != name }
+                                        favorites = remaining.joined(separator: "|")
+                                        if selection == name { switchPlace(remaining.first ?? "") }
+                                    }
+                                }
+                        }
+                    }
+                }.hideAppKitScrollIndicators()
+                .onChange(of: selection, initial: true) { _, name in
+                    if saved.contains(name) { proxy.scrollTo(name, anchor: .center) }
+                }
+            }
+            Button { choosingCity.toggle() } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: choosingCity ? "xmark" : "mappin.and.ellipse")
+                    Text(choosingCity ? "取消" : "选择城市")
+                }.font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                    .contentTransition(.opacity)
+                    .frame(width: 76, height: 26).background(SettingsPalette.surface, in: Capsule())
+            }.buttonStyle(.plain).help(choosingCity ? "取消添加" : "添加地点")
+        }.frame(height: 28)
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    private func placeRow(_ title: String, selection: Binding<String>, options: [String]) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                ForEach(options, id: \.self) { name in
+                    Button { selection.wrappedValue = name } label: {
+                        if name == selection.wrappedValue { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Text(selection.wrappedValue).fontWeight(.medium)
+                }.frame(width: 175, height: 31).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
+        }.frame(height: 34)
+    }
+
+    private var cityChooser: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("添加地点").font(.system(size: 14, weight: .semibold))
+            VStack(spacing: 1) {
+                placeRow("国家或地区", selection: Binding(get: { country }, set: { value in
+                    guard country != value else { return }
+                    country = value
+                    region = places[value]?.keys.sorted().first ?? ""
+                    locality = places[value]?[region]?.first ?? ""
+                }), options: ["中国", "日本", "美国", "新加坡"])
+                if (places[country]?.count ?? 0) > 1 {
+                    Divider()
+                    placeRow("省 / 州", selection: Binding(get: { region }, set: { value in
+                        guard region != value else { return }
+                        region = value
+                        locality = places[country]?[value]?.first ?? ""
+                    }), options: places[country]?.keys.sorted() ?? [])
+                }
+                Divider()
+                placeRow("城市", selection: $locality, options: places[country]?[region] ?? [])
+            }
+            Button {
+                if !saved.contains(locality) { favorites = (saved + [locality]).joined(separator: "|") }
+                switchPlace(locality)
+            } label: {
+                Text((saved.contains(locality) ? "切换到" : "添加并切换到") + locality)
+                    .fontWeight(.medium).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain)
+        }.padding(14).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    private func cell(_ index: Int) -> some View {
+        let current = (1...31).contains(index)
+        let day = index == 0 ? 30 : index > 31 ? index - 31 : index
+        return Button { selected = index } label: {
+            VStack(spacing: 3) {
+                Text("\(day)").font(.system(size: 18, weight: current ? .medium : .regular, design: .rounded))
+                    .foregroundStyle(index == 10 ? accent : current ? Color.primary : Color.secondary)
+                    .overlay(alignment: .trailing) {
+                        if events[index] != nil {
+                            Circle().fill(accent).frame(width: 4, height: 4).offset(x: 8, y: -5)
+                        }
+                    }
+                Text(lunar[index]).font(.system(size: 11)).foregroundStyle(.secondary)
+                if state.showcaseOverlay == "weatherLoading" && (10...16).contains(index) {
+                    Capsule().fill(.secondary.opacity(0.18)).frame(width: 46, height: 7).frame(height: 13)
+                } else if city != nil && (10...16).contains(index) {
+                    let day = days[index - 10]
+                    HStack(spacing: 3) {
+                        weatherIcon(day.symbol).font(.system(size: 12))
+                        Text("\(day.high)°").fontWeight(.medium)
+                        Text("\(day.low)°").foregroundStyle(.secondary)
+                    }.font(.system(size: 10)).monospacedDigit()
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(selected == index ? accent.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!current)
+    }
+
+    private func weatherIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(symbol == "sun.max.fill" ? Color.orange : Color.gray,
+                             symbol == "cloud.sun.fill" ? Color.orange : Color.blue)
+    }
+
+    private func hourColumn(_ hour: Int) -> some View {
+        let day = days[selected - 10]
+        let daylight = (7...16).contains(hour)
+        let curve = [25, 20, 15, 10, 5, 0, 0, 5, 20, 40, 55, 70, 85, 95, 100, 95, 85, 75, 60, 50, 45, 40, 35, 30]
+        let temperature = day.low + ((day.high - day.low) * curve[hour] + 50) / 100
+        let symbol = daylight ? day.symbol : day.symbol.replacingOccurrences(of: "sun.max", with: "moon.stars")
+            .replacingOccurrences(of: "cloud.sun", with: "cloud.moon")
+        return VStack(spacing: 7) {
+            Text(String(format: "%02d时", hour)).font(.caption).foregroundStyle(.secondary)
+            weatherIcon(symbol).font(.system(size: 17)).frame(height: 20)
+            Text("\(temperature)°").font(.system(size: 14, weight: .semibold, design: .rounded))
+            Text("\(max(0, day.rain - abs(14 - hour) * 2))%").font(.caption).foregroundStyle(.blue)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func metric(_ icon: String, _ title: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).foregroundStyle(color).frame(width: 16)
+            Text(title).foregroundStyle(.secondary)
+            Spacer(minLength: 2)
+            Text(value).fontWeight(.medium)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var details: some View {
+        let i = selected - 10
+        let day = days[i]
+        return VStack(spacing: 12) {
+            HStack {
+                Text("逐小时预报").fontWeight(.semibold)
+                Spacer()
+                Button { firstHour = max(0, (firstHour ?? 0) - 6) } label: {
+                    Image(systemName: "chevron.left").frame(width: 24, height: 22)
+                }.disabled(firstHour == 0).accessibilityLabel("上一时段")
+                Button { firstHour = min(18, (firstHour ?? 0) + 6) } label: {
+                    Image(systemName: "chevron.right").frame(width: 24, height: 22)
+                }.disabled(firstHour == 18).accessibilityLabel("下一时段")
+            }.buttonStyle(.plain)
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        hourColumn(hour).containerRelativeFrame(.horizontal, count: 6, spacing: 0).id(hour)
+                    }
+                }.scrollTargetLayout()
+            }
+            .defaultScrollAnchor(UnitPoint(x: CGFloat(firstHour ?? 0) / 18, y: 0), for: .initialOffset)
+            .scrollPosition(id: $firstHour, anchor: .leading)
+            .hideAppKitScrollIndicators()
+            Divider()
+            HStack(spacing: 20) {
+                metric("humidity.fill", "平均湿度", "\([52, 61, 88, 84, 65, 58, 48][i])%", .blue)
+                metric("wind", "风力", ["北风", "东风", "东北风", "北风", "北风", "西风", "西风"][i] + "\(2 + i % 2)级", .teal)
+            }
+            HStack(spacing: 20) {
+                metric("sun.max.fill", "紫外线", day.rain > 25 ? "1" : "4", .orange)
+                metric("cloud.rain.fill", "降水量", ["0", "0", "6.2", "2.5", "0", "0", "0"][i] + " mm", .blue)
+            }
+            HStack(spacing: 20) {
+                metric("sunrise.fill", "日出", "06:\(45 + i)", .orange)
+                metric("sunset.fill", "日落", "17:0\(1 + i / 3)", .pink)
+            }
+        }.padding(12).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+            .monospacedDigit()
+    }
+
+    private func sky(_ sunny: Bool) -> some View {
+        ZStack {
+            LinearGradient(colors: sunny
+                ? [Color(red: 0.14, green: 0.32, blue: 0.65), Color(red: 0.32, green: 0.63, blue: 0.9), Color(red: 0.99, green: 0.81, blue: 0.62)]
+                : [Color(red: 0.21, green: 0.31, blue: 0.48), Color(red: 0.52, green: 0.66, blue: 0.76)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            if sunny {
+                Circle().fill(Color(red: 1, green: 0.94, blue: 0.73)).frame(width: 35)
+                    .shadow(color: .yellow.opacity(0.52), radius: 16).offset(x: 95, y: -18)
+            }
+            Canvas { context, size in
+                for k in 0..<3 {
+                    var ridge = Path()
+                    ridge.move(to: CGPoint(x: 0, y: size.height))
+                    for x in stride(from: 0, through: Int(size.width) + 2, by: 2) {
+                        let u = Double(x) / size.width
+                        let h = 0.62 + 0.115 * Double(k) + 0.085 * sin(9*u + Double(k)*2) + 0.025 * cos(23*u + Double(k))
+                        ridge.addLine(to: CGPoint(x: Double(x), y: h * size.height))
+                    }
+                    ridge.addLine(to: CGPoint(x: size.width, y: size.height))
+                    ridge.closeSubpath()
+                    context.fill(ridge, with: .color(Color(red: 0.08, green: 0.23, blue: 0.44).opacity(0.25 + Double(k)*0.13)))
+                }
+            }
+            LinearGradient(colors: [.black.opacity(0.18), .clear], startPoint: .leading, endPoint: .trailing)
+        }
+    }
+
+    private var summary: some View {
+        let day = days[selected - 10]
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                state.showcaseOverlay = expanded ? "weather" : "weatherDetail"
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    if automatic { Image(systemName: "location.fill").font(.caption) }
+                    Text(city ?? "").font(.system(size: 15, weight: .semibold))
+                    Text("·  " + day.label).font(.system(size: 13))
+                    Spacer()
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(day.high)°").font(.system(size: 36, weight: .medium, design: .rounded))
+                    Text("/  \(day.low)°").font(.system(size: 20, design: .rounded)).opacity(0.85)
+                    Spacer()
+                }
+                HStack {
+                    Label("降水概率 \(day.rain)%", systemImage: "drop.fill")
+                    Spacer()
+                    Text(expanded ? "收起" : "详情")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }.font(.caption.weight(.medium))
+            }.padding(14).frame(height: CalendarWeatherSkeleton.height).foregroundStyle(.white)
+                .background(sky(day.label == "晴"))
+                .overlay(alignment: .topTrailing) {
+                    if day.label != "晴" {
+                        Image(systemName: day.symbol).symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, day.label == "多云" ? .yellow : .cyan)
+                            .font(.system(size: 37)).padding(.trailing, 38).padding(.top, 21)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var agenda: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("12月\(selected)日").font(.system(size: 16, weight: .semibold))
+                    Text(weekday).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Menu {
+                    ForEach(["当前位置"] + saved, id: \.self) { name in
+                        Button(name) { switchPlace(name) }
+                    }
+                    Divider()
+                    Menu("来源") {
+                        Link("Open-Meteo", destination: URL(string:"https://open-meteo.com/")!)
+                        Link("GeoNames", destination: URL(string:"https://www.geonames.org/")!)
+                        Link("CC BY 4.0", destination: URL(string:"https://creativecommons.org/licenses/by/4.0/")!)
+                    }
+                    if city != nil { Button("关闭天气") { switchPlace("") } }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 24, height: 22)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("天气地点")
+            }.frame(height: 36)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    locationBar
+                    ZStack(alignment: .top) {
+                        if choosingCity {
+                            cityChooser
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+                        } else {
+                            VStack(spacing: 8) {
+                                if city != nil && (10...16).contains(selected) {
+                                    if state.showcaseOverlay == "weatherLoading" {
+                                        CalendarWeatherSkeleton()
+                                    } else {
+                                        summary.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                                    }
+                                    if expanded {
+                                        details.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    stat("今天到期", "2", accent)
+                                    stat("已逾期", "0", .orange)
+                                    stat("未安排", "3", .secondary)
+                                }
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    Divider()
+                    Text("日程").fontWeight(.semibold)
+                    if let event = events[selected] {
+                        HStack {
+                            Capsule().fill(accent).frame(width: 3, height: 32)
+                            Text(event)
+                            Spacer()
+                            Text("10:00 – 11:00").foregroundStyle(.secondary)
+                        }.padding(10).background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                    } else { Text("暂无内容").foregroundStyle(.secondary) }
+                    todos
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollPosition($agendaPosition)
+            .hideAppKitScrollIndicators()
+            .onChange(of: choosingCity) { _, _ in agendaPosition.scrollTo(edge: .top) }
+            .onChange(of: selected) { _, _ in agendaPosition.scrollTo(edge: .top) }
+            .onChange(of: selection) { _, _ in agendaPosition.scrollTo(edge: .top) }
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+            if !choosingCity {
+                Label("添加待办", systemImage: "plus.circle.fill").fontWeight(.medium)
+                    .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10).background(accent, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .font(.system(size: 12))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: choosingCity)
+    }
+
+    private func stat(_ label: String, _ count: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(count).font(.system(size: 16, weight: .semibold)).foregroundStyle(color)
+            Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
+        }.padding(7).frame(maxWidth: .infinity, alignment: .leading)
+            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var todos: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("待办").fontWeight(.semibold)
+            if selected == 10 {
+                Label("整理会议纪要", systemImage: "circle")
+                Label("确认周末出行安排", systemImage: "circle")
+            } else { Text("暂无待办").foregroundStyle(.secondary) }
+        }
     }
 }

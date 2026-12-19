@@ -27,6 +27,7 @@ extension ScreenshotOverlayContentView {
             annotationViewModel = viewModel
         }
         let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: outline(for: rect))
+        pinnedSelection?.restore(in: self, rect: effectiveRect, service: service)
         updateToolbar(service: service, viewModel: viewModel, image: image, selectionRect: effectiveRect)
     }
 
@@ -64,9 +65,9 @@ extension ScreenshotOverlayContentView {
                 onComplete: { image in self?.finishToolbarOutput(image, action: .copy) },
                 onSave: { image in self?.finishToolbarOutput(image, action: .save) },
                 onPin: { image in self?.finishToolbarOutput(image, action: .pin) },
-                onOCR: { image in self?.finishToolbarOutput(image, action: .ocr) },
+                onOCR: { image in self?.beginInlineOCR(image) },
                 onTranslate: { image in self?.finishToolbarOutput(image, action: .translate) },
-                onLongCapture: { self?.finishSelection(.longCapture) },
+                onLongCapture: self?.pinnedSelection == nil ? { self?.finishSelection(.longCapture) } : nil,
                 onClose: { self?.finishCancel() },
                 onDragOffset: { translation in
                     self?.moveToolbar(by: translation)
@@ -152,9 +153,9 @@ extension ScreenshotOverlayContentView {
                 onComplete: { [weak self] image in self?.finishToolbarOutput(image, action: .copy) },
                 onSave: { [weak self] image in self?.finishToolbarOutput(image, action: .save) },
                 onPin: { [weak self] image in self?.finishToolbarOutput(image, action: .pin) },
-                onOCR: { [weak self] image in self?.finishToolbarOutput(image, action: .ocr) },
+                onOCR: { [weak self] image in self?.beginInlineOCR(image) },
                 onTranslate: { [weak self] image in self?.finishToolbarOutput(image, action: .translate) },
-                onLongCapture: { [weak self] in self?.finishSelection(.longCapture) },
+                onLongCapture: pinnedSelection == nil ? { [weak self] in self?.finishSelection(.longCapture) } : nil,
                 onClose: { [weak self] in self?.finishCancel() },
                 onDragOffset: { [weak self] translation in self?.moveToolbar(by: translation) },
                 onDragEnded: { [weak self] in self?.dragStartPrimaryOrigin = nil },
@@ -214,8 +215,8 @@ extension ScreenshotOverlayContentView {
         let activeOutline = outline(for: rect)
         let effectiveRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
         let crop = ScreenshotCropMapper.cropRect(
-            forOverlayRect: effectiveRect,
-            screenFrame: CGRect(origin: .zero, size: bounds.size),
+            forOverlayRect: effectiveRect.offsetBy(dx: -selectionBounds.minX, dy: -selectionBounds.minY),
+            screenFrame: CGRect(origin: .zero, size: selectionBounds.size),
             imagePixelSize: imagePixelSize
         )
         guard crop.width > 10,
@@ -312,6 +313,7 @@ extension ScreenshotOverlayContentView {
 
     func finishCancel() {
         guard !hasFinished else { return }
+        annotationViewModel?.endInlineOCR()
         hasFinished = true
         outlineTask?.cancel()
         onCancel?()

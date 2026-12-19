@@ -1,7 +1,6 @@
 import AppKit
 import LaunchAtLogin
 import OneBoardCore
-import WidgetKit
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -11,6 +10,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var configurationSyncObserver: NSObjectProtocol?
     private var notificationCapabilityObserver: NSObjectProtocol?
     private var workspaceWakeObserver: NSObjectProtocol?
+    private var servicesObserver: NSObjectProtocol?
+    private let finderServices = FinderServices()
+    private let creationQueue = ResourceManager.BoundedTaskScheduler(capacity: 2)
     private var appActiveObserver: NSObjectProtocol?
     private var backgroundActivity: NSObjectProtocol?
     // 重装监控：拖拽替换 /Applications 里的 OneBoard.app 不会终止旧进程，
@@ -46,6 +48,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let plugins = FeaturePluginRegistry.shared
         plugins.startEnabledPlugins()
+        // Earlier todo bundles register their own provider on activation. AppKit has a single slot.
+        finderServices.install()
+        FinderMenuController.shared.configure(finderServices)
+        servicesObserver = NotificationCenter.default.addObserver(
+            forName: .oneBoardPluginsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.finderServices.install()
+                FinderMenuController.shared.configure()
+            }
+        }
 
         HotkeyManager.registerAll()
         if plugins.isActive(OneBoardPluginID.clipboard) {
@@ -56,7 +69,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             updateBackgroundActivityAssertion(enabled: true)
         }
         setupWidgetRefreshObservers()
-        WidgetSnapshotPublisher.shared.handleExternalSnapshotChange()
         setupDefaultSettings()
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in
@@ -89,9 +101,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             InstalledPluginStore.shared.seedDefaultStarterPluginsIfNeeded()
         }
-        terminateStaleWidgetExtensions()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            WidgetCenter.shared.reloadAllTimelines()
+        Task { @MainActor [weak self] in
+            await WidgetExtensionRecovery.retireOutdatedExtension(in: Bundle.main.bundleURL)
+            guard self?.isTerminating == false else { return }
+            WidgetSnapshotPublisher.shared.finishStartup()
         }
 
         AppLogger.app.notice("[AppDelegate] OneBoard 启动完成")
@@ -99,22 +112,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 小组件后台刷新
 
-    /// 覆盖更新应用后，旧版 WidgetKit 扩展进程可能仍驻留内存并指向已失效的磁盘 inode，
-    /// 导致桌面小组件持续空白；在启动时清理早于磁盘二进制修改时间的旧扩展进程。
-    private func terminateStaleWidgetExtensions() {
-        let widgetBin = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/PlugIns/OneBoardWidgets.appex/Contents/MacOS/OneBoardWidgets")
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: widgetBin.path),
-              let binaryMtime = attrs[.modificationDate] as? Date else { return }
-        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.oneboard.mac.widgets") {
-            if let launchDate = app.launchDate, launchDate < binaryMtime {
-                _ = app.terminate()
-            }
-        }
-    }
-
-    /// 睡眠唤醒和应用激活时补一次小组件重载。WidgetKit 的前台重载通常不计入后台预算，
-    /// 可立即反映休眠期间积压的最后一次快照变化。
+    /// 睡眠唤醒或应用激活时重新读取快照，按各小组件的刷新预算补刷。
     private func setupWidgetRefreshObservers() {
         workspaceWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -133,6 +131,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { _ in
             Task { @MainActor in
                 WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
+                FinderMenuController.shared.configure()
             }
         }
     }
@@ -224,6 +223,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 continue
             }
+            if url.host == "finder-processing" {
+                guard plugins.isActive(OneBoardPluginID.finderEnhancements),
+                      plugins.isActive(OneBoardPluginID.fileProcessing),
+                      let defaults = UserDefaults(suiteName: FinderContextMenuSettings.appGroupID),
+                      let request = FinderProcessingRequest.consume(url, in: defaults),
+                      FinderContextMenuSettings.load(from: defaults).allowsArchiveAction(request.operation),
+                      let data = try? JSONEncoder().encode(request) else { continue }
+                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing,
+                    action: "openFileProcessing", payloadJSON: String(decoding: data, as: UTF8.self))
+                continue
+            }
             if let request = FinderKnowledgeBaseRequest(commandURL: url) {
                 guard plugins.isActive(OneBoardPluginID.localIntelligence) else { continue }
                 let payload: [String: Any] = [
@@ -243,10 +253,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard plugins.isActive(OneBoardPluginID.finderEnhancements),
                   let request = FinderFileCreationRequest(commandURL: url) else { continue }
+            createFinderFile(request)
+        }
+    }
+
+    private func createFinderFile(_ request: FinderFileCreationRequest) {
+        guard creationQueue.tryEnqueue(taskId: UUID().uuidString) else {
+            NSSound.beep()
+            return
+        }
+        Task { [creationQueue] in
+            defer { _ = creationQueue.dequeue() }
             do {
-                let fileURL = try FinderFileCreator.create(kind: request.kind, in: request.directoryURL)
+                let fileURL = try await Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    return try FinderFileCreator.create(kind: request.kind, in: request.creationDirectory())
+                }.value
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-                AppLogger.app.info("[AppDelegate] 已创建文件: \(fileURL.path)")
             } catch {
                 let alert = NSAlert()
                 alert.messageText = L10n.tr("OneBoard 新建文件失败")
@@ -259,6 +282,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        FinderMenuController.shared.stop()
+        if let servicesObserver { NotificationCenter.default.removeObserver(servicesObserver) }
         stopInputAndMenuBarHooks()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
         if let notificationCapabilityObserver { NotificationCenter.default.removeObserver(notificationCapabilityObserver) }

@@ -177,6 +177,17 @@ final class ScreenMemoryStore: @unchecked Sendable {
             """)
     }
 
+    /// 状态栏会定期统计识别和向量进度。覆盖索引让计数只访问状态、模型和 ID，
+    /// 避免反复读取包含 OCR 正文、原始向量的整行。保留旧索引供原有检索路径使用。
+    static func migrateV24(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE INDEX IF NOT EXISTS idx_screen_memory_frames_status_id
+            ON screen_memory_frames(ocrStatus, id);
+            CREATE INDEX IF NOT EXISTS idx_screen_memory_vectors_model_frame
+            ON screen_memory_vectors(modelTag, frameId);
+            """)
+    }
+
     nonisolated static func upsertFTSStatic(_ db: Database, frame: ScreenMemoryFrameRecord, summary: String?, expandedTags: String?, replacing: Bool = true) throws {
         // urlOrPath 参与索引（percent 解码后进 bigram 词表）：文件名是最强检索信号，
         // 搜「季度预算.xlsx」应直接命中对应帧。

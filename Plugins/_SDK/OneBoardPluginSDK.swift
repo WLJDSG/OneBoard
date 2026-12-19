@@ -1813,8 +1813,45 @@ private final class PluginAIMenuActionTarget: NSObject {
     }
 }
 
+/// Use the original selection ID for dispatch, even when several accounts have identical display names.
+struct PluginModelSource {
+    var title: String
+    var options: [PluginAIModelOption]
+
+    static func grouped(_ items: [PluginAIModelOption]) -> [Self] {
+        var indices = [String: Int]()
+        var sources = [Self]()
+        var seen = Set<String>()
+        var counts = [String: Int]()
+        for item in items where !item.id.isEmpty && seen.insert(item.id).inserted {
+            let parts = item.id.components(separatedBy: item.id.hasPrefix("codex:") ? ":" : "::")
+            let raw = item.group.isEmpty ? item.subtitle : item.group
+            let key = parts.count >= 3 && UUID(uuidString: parts[1]) != nil
+                ? parts[0] + "::" + parts[1] : raw
+            if let index = indices[key] {
+                sources[index].options.append(item)
+                continue
+            }
+            let fields = raw.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            var labels = [String]()
+            for value in fields where !value.isEmpty && value != "。" && labels.count < 2 {
+                if value.count >= 8 && value.allSatisfy({ $0.isHexDigit || $0 == "-" }) { continue }
+                let short = value.contains("@") ? String(value.prefix(2)) + "•••" : String(value.prefix(20))
+                if !labels.contains(short) { labels.append(short) }
+            }
+            let base = labels.isEmpty ? PluginHostBridge.localize("其他") : labels.joined(separator: " · ")
+            counts[base, default: 0] += 1
+            let number = counts[base] ?? 1
+            indices[key] = sources.count
+            sources.append(Self(title: number == 1 ? base : "\(base) (\(number))", options: [item]))
+        }
+        return sources
+    }
+}
+
 /// 供工具箱、翻译面板等依赖 AI 能力的插件复用的统一模型下拉选择器（原生分组 NSMenu + 三态降级）。
 public struct PluginAIModelPicker: View {
+    private let fixedOptions: [PluginAIModelOption]?
     @Binding public var selection: String
     public var compact: Bool
     public var onSelectionChange: ((String) -> Void)?
@@ -1828,10 +1865,12 @@ public struct PluginAIModelPicker: View {
     public init(
         selection: Binding<String>,
         compact: Bool = false,
+        options: [PluginAIModelOption]? = nil,
         onSelectionChange: ((String) -> Void)? = nil
     ) {
         self._selection = selection
         self.compact = compact
+        self.fixedOptions = options
         self.onSelectionChange = onSelectionChange
     }
 
@@ -1977,7 +2016,7 @@ public struct PluginAIModelPicker: View {
             actions[tag]()
         }
 
-        func addActionItem(title: String, checked: Bool, action: @escaping () -> Void) {
+        func addActionItem(to parent: NSMenu, title: String, checked: Bool, action: @escaping () -> Void) {
             let tag = actions.count
             actions.append(action)
             let item = NSMenuItem(
@@ -1989,11 +2028,11 @@ public struct PluginAIModelPicker: View {
             item.tag = tag
             item.state = checked ? .on : .off
             item.isEnabled = true
-            menu.addItem(item)
+            parent.addItem(item)
         }
 
         if !defaultSelection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            addActionItem(
+            addActionItem(to: menu,
                 title: PluginHostBridge.localize("跟随 AI 中心默认"),
                 checked: selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ) {
@@ -2002,33 +2041,25 @@ public struct PluginAIModelPicker: View {
             menu.addItem(NSMenuItem.separator())
         }
 
-        var groupOrder: [String] = []
-        var grouped: [String: [PluginAIModelOption]] = [:]
-        for item in items {
-            let key = item.group.isEmpty ? item.subtitle : item.group
-            if grouped[key] == nil {
-                groupOrder.append(key)
-            }
-            grouped[key, default: []].append(item)
-        }
-
-        for (groupIndex, groupKey) in groupOrder.enumerated() {
-            if groupIndex > 0 {
-                menu.addItem(NSMenuItem.separator())
-            }
-            if !groupKey.isEmpty {
-                menu.addItem(NSMenuItem.sectionHeader(title: groupKey))
-            }
-            for item in grouped[groupKey] ?? [] {
-                addActionItem(title: item.title, checked: selection == item.id) {
-                    updateSelection(item.id)
+        for source in PluginModelSource.grouped(items) {
+            let submenu = NSMenu(title: source.title)
+            submenu.autoenablesItems = false
+            let parent = NSMenuItem(title: source.title, action: nil, keyEquivalent: "")
+            parent.submenu = submenu
+            parent.state = source.options.contains { $0.id == selection } ? .on : .off
+            menu.addItem(parent)
+            for option in source.options {
+                addActionItem(to: submenu, title: option.title, checked: selection == option.id) {
+                    updateSelection(option.id)
                 }
             }
         }
 
-        menu.addItem(NSMenuItem.separator())
-        addActionItem(title: PluginHostBridge.localize("配置模型…"), checked: false) {
-            PluginHostBridge.openSettings(tab: "aiModels")
+        if fixedOptions == nil {
+            menu.addItem(.separator())
+            addActionItem(to: menu, title: PluginHostBridge.localize("配置模型…"), checked: false) {
+                PluginHostBridge.openSettings(tab: "aiModels")
+            }
         }
 
         _ = withExtendedLifetime(target) {
@@ -2049,11 +2080,10 @@ public struct PluginAIModelPicker: View {
             }
             return PluginHostBridge.localize("选择模型")
         }
-        if let matched = items.first(where: { $0.id == selection }) {
-            if compact || matched.subtitle.isEmpty {
-                return matched.title
+        for source in PluginModelSource.grouped(items) {
+            if let matched = source.options.first(where: { $0.id == selection }) {
+                return compact ? matched.title : "\(source.title) · \(matched.title)"
             }
-            return "\(matched.subtitle) · \(matched.title)"
         }
         return PluginHostBridge.localize("选择模型")
     }
@@ -2064,6 +2094,29 @@ public struct PluginAIModelPicker: View {
     }
 
     private func reload() {
-        availability = PluginAIBridge.loadModelCatalog()
+        if let fixedOptions { availability = .ready(defaultSelection: "", items: fixedOptions) }
+        else { availability = PluginAIBridge.loadModelCatalog() }
+    }
+}
+
+/// 启动台与应用管理共用的 macOS 应用保护规则。在索引队列和移动前执行文件检查。
+enum PluginApplicationPolicy {
+    static func protectedID(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        return lower.isEmpty || lower.hasPrefix("com.apple.") || lower.hasPrefix("com.oneboard.")
+            || !lower.contains(".") || lower.contains("/") || lower.hasPrefix("-")
+    }
+
+    static func canTrash(_ url: URL, id: String, files: FileManager = .default) -> Bool {
+        guard !protectedID(id), url.isFileURL, url.pathExtension.lowercased() == "app" else { return false }
+        let path = url.standardizedFileURL.path
+        let roots = ["/Applications/", files.homeDirectoryForCurrentUser.path + "/Applications/"]
+        guard roots.contains(where: { path.hasPrefix($0) }), !path.lowercased().contains(".app/"),
+              url.resolvingSymlinksInPath().path == path,
+              files.isDeletableFile(atPath: path),
+              let flags = try? url.resourceValues(forKeys: [.isUserImmutableKey, .isSystemImmutableKey, .volumeIsReadOnlyKey, .isDirectoryKey]),
+              flags.isDirectory == true, flags.isUserImmutable != true, flags.isSystemImmutable != true,
+              flags.volumeIsReadOnly != true else { return false }
+        return true
     }
 }

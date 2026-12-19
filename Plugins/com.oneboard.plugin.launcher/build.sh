@@ -31,7 +31,7 @@ while IFS= read -r f; do
 done < <(find "$PLUGIN_DIR/Sources" -maxdepth 1 -name '*.swift' | sort)
 
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+    -O -j 4 \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \

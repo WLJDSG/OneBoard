@@ -34,11 +34,14 @@ final class StepGuideRecorder: ObservableObject {
     private var lastClickAt: Date = .distantPast
     private var lastClickPoint: CGPoint = .zero
     private var captureGeneration = UUID()
+    private var statusPanel: StepGuideStatusPanel?
+    private var pendingCaptures = 0
+    private var awaitingEditor = false
 
     private init() {}
 
     func startRecording() {
-        guard !isRecording else { return }
+        guard !isRecording, !awaitingEditor, ScreenRecordingEngine.shared.state == .idle else { return }
         guard PermissionManager.shared.hasScreenRecordingPermission else {
             PermissionManager.shared.promptScreenRecordingPermission()
             return
@@ -50,6 +53,7 @@ final class StepGuideRecorder: ObservableObject {
 
         steps = []
         skippedSecureInputCount = 0
+        lastClickAt = .distantPast
         captureGeneration = UUID()
         isRecording = true
 
@@ -96,20 +100,59 @@ final class StepGuideRecorder: ObservableObject {
         CGEvent.tapEnable(tap: tap, enable: true)
         self.eventTap = tap
         self.runLoopSource = source
+        statusPanel = StepGuideStatusPanel()
+        statusPanel?.updateShelf(windowNumber: nil)
+        publishStatus()
         AppLogger.shared.info("[StepGuideRecorder] 开始步骤指南录制")
     }
 
+    func updateShelf(windowNumber: Int?) {
+        statusPanel?.updateShelf(windowNumber: windowNumber)
+    }
+
+    private func publishStatus() {
+        PluginHostBridge.performPluginAction(
+            pluginID: "com.oneboard.plugin.file-staging", action: "updateStepGuideStatus",
+            payloadJSON: isRecording ? "{\"count\":\(steps.count)}" : "{}"
+        )
+    }
+
     func stopRecordingAndOpenEditor() {
-        stopRecording()
-        guard !steps.isEmpty else { return }
+        guard isRecording else { return }
+        endListening()
+        awaitingEditor = true
+        guard pendingCaptures > 0 else { return openEditor() }
+        // 已提交的静帧允许返回，卡住的系统截图不能一直阻止打开编辑器。
+        let generation = captureGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.captureGeneration == generation, self.awaitingEditor else { return }
+            self.openEditor()
+        }
+    }
+
+    private func openEditor() {
+        awaitingEditor = false
+        captureGeneration = UUID()
+        pendingCaptures = 0
+        steps.sort { $0.capturedAt < $1.capturedAt }
+        for i in steps.indices { steps[i].index = i + 1 }
         StepGuideEditorWindowManager.shared.show(
             steps: steps,
             skippedSecureInputCount: skippedSecureInputCount
         )
+        steps.removeAll()
     }
 
     func stopRecording() {
+        endListening()
         captureGeneration = UUID()
+        pendingCaptures = 0
+        awaitingEditor = false
+        steps.removeAll()
+    }
+
+    private func endListening() {
+        guard isRecording else { return }
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -120,10 +163,13 @@ final class StepGuideRecorder: ObservableObject {
         eventTap = nil
         runLoopSource = nil
         isRecording = false
+        statusPanel?.close()
+        statusPanel = nil
+        publishStatus()
     }
 
     private func handleLeftClick(at cgLocation: CGPoint) {
-        guard isRecording else { return }
+        guard isRecording, statusPanel?.containsControl(at: cgLocation) != true else { return }
 
         // 密码安全输入保护：绝不截取密码框画面
         if SecureInputMonitor.inspectSystemState().isLocked {
@@ -133,7 +179,7 @@ final class StepGuideRecorder: ObservableObject {
 
         let now = Date()
         let distance = hypot(cgLocation.x - lastClickPoint.x, cgLocation.y - lastClickPoint.y)
-        if now.timeIntervalSince(lastClickAt) < 0.6 && distance < 16, !steps.isEmpty {
+        if now.timeIntervalSince(lastClickAt) < 0.6 && distance < 16, pendingCaptures == 0, !steps.isEmpty {
             // 600ms 内同位置连点合并为双击，避免重复废帧
             let idx = steps.count - 1
             steps[idx].isDoubleClick = true
@@ -143,6 +189,7 @@ final class StepGuideRecorder: ObservableObject {
             lastClickAt = now
             return
         }
+        guard pendingCaptures < 4 else { return }
         lastClickAt = now
         lastClickPoint = cgLocation
 
@@ -151,9 +198,17 @@ final class StepGuideRecorder: ObservableObject {
         let hint = Self.resolveControlHint(at: cgLocation)
         let currentGen = captureGeneration
 
+        pendingCaptures += 1
         Task {
-            guard let capture = await Self.captureActiveDisplayFrame(clickPoint: cgLocation) else { return }
-            guard self.captureGeneration == currentGen, self.isRecording else { return }
+            defer {
+                if self.captureGeneration == currentGen {
+                    self.pendingCaptures -= 1
+                    if self.pendingCaptures == 0 && self.awaitingEditor { self.openEditor() }
+                }
+            }
+            guard self.captureGeneration == currentGen, self.isRecording,
+                  let capture = await self.captureActiveDisplayFrame(clickPoint: cgLocation, generation: currentGen),
+                  self.captureGeneration == currentGen else { return }
             let nextIndex = self.steps.count + 1
             let title: String
             if let hint, !hint.isEmpty {
@@ -175,6 +230,7 @@ final class StepGuideRecorder: ObservableObject {
                 originalPNGData: capture.pngData
             )
             self.steps.append(step)
+            if self.isRecording { self.publishStatus() }
         }
     }
 
@@ -198,13 +254,14 @@ final class StepGuideRecorder: ObservableObject {
         return nil
     }
 
-    private static func captureActiveDisplayFrame(clickPoint: CGPoint) async -> (pngData: Data, normalizedPoint: CGPoint)? {
+    private func captureActiveDisplayFrame(clickPoint: CGPoint, generation: UUID) async -> (pngData: Data, normalizedPoint: CGPoint)? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let display = content.displays.first(where: { $0.frame.contains(clickPoint) }) ?? content.displays.first
-            guard let display else { return nil }
-
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            guard isRecording, generation == captureGeneration, !SecureInputMonitor.inspectSystemState().isLocked,
+                  let display = content.displays.first(where: { $0.frame.contains(clickPoint) }) else { return nil }
+            let ids = Set(statusPanel?.controlWindows.map { $0.windowNumber } ?? [])
+            let controls = content.windows.filter { ids.contains(Int($0.windowID)) }
+            let filter = SCContentFilter(display: display, excludingWindows: controls)
             let config = SCStreamConfiguration()
             config.width = min(display.width, 1920)
             config.height = min(display.height, 1200)

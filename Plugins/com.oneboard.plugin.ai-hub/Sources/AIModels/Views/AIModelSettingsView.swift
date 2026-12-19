@@ -392,7 +392,7 @@ struct AIModelSettingsView: View {
                                     onRelogin: {
                                         Task {
                                             let ok = await geminiViewModel.reloginAccount(id: account.id)
-                                            showSwitchToast(ok ? L10n.tr("已重新登录，额度已更新") : L10n.tr("重新登录未完成"))
+                                            showSwitchToast(ok ? L10n.tr("已授权") : L10n.tr("重新登录未完成"))
                                         }
                                     }
                                 )

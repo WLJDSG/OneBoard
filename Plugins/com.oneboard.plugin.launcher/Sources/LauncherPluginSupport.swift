@@ -51,6 +51,7 @@ enum OneBoardPluginID {
     static let screenRecording = "com.oneboard.plugin.screenshot"
     static let ocr = "com.oneboard.plugin.screenshot"
     static let translation = "com.oneboard.plugin.screenshot"
+    static let fileProcessing = "com.oneboard.plugin.file-processing"
     static let fileStaging = "com.oneboard.plugin.file-staging"
     static let gateway = "com.oneboard.plugin.gateway"
     static let networkCapture = "com.oneboard.plugin.network-capture"
@@ -143,6 +144,7 @@ enum QuickLaunchBindings {
     static let hiddenAliasIDs: Set<String> = ["shelf"]
 
     static let tools: [(String, String, String)] = [
+        ("appManager", L10n.tr("应用管理"), "square.grid.2x2"),
         ("screenshot", L10n.tr("截图"), "camera.viewfinder"),
         ("screenshotHistory", L10n.tr("截图历史"), "clock.arrow.circlepath"),
         ("screenRecording", L10n.tr("录屏"), "record.circle"),
@@ -164,6 +166,7 @@ enum QuickLaunchBindings {
     @MainActor
     static func isToolEnabled(_ id: String) -> Bool {
         switch id {
+        case "appManager": return LaunchpadManagerLink.available
         case "screenshot", "screenshotHistory", "screenRecording", "translate":
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.screenshot)
         case "clipboard":
@@ -181,7 +184,7 @@ enum QuickLaunchBindings {
         case "polish":
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.textTools)
         case "fileProcessing":
-            return PluginHostBridge.isPluginEnabled(OneBoardPluginID.fileStaging)
+            return PluginHostBridge.isPluginEnabled(OneBoardPluginID.fileProcessing)
         case "screenMemory", "knowledgeBase", "webArchive":
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.localIntelligence)
         default:
@@ -197,6 +200,7 @@ enum QuickLaunchBindings {
     @MainActor
     static func run(_ binding: QuickLaunchBinding) {
         switch binding.target {
+        case "appManager": _ = PluginHostBridge.performPluginAction(pluginID: LaunchpadManagerLink.plugin, action: "openApplicationManager")
         case "launchpad": LauncherCoordinator.shared.toggleLaunchpad()
         case "settings": PluginHostBridge.openSettings(tab: "plugins")
         case "screenshot": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.screenshot, action: "startAreaCapture")
@@ -211,7 +215,7 @@ enum QuickLaunchBindings {
         case "gateway": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.gateway, action: "toggle")
         case "networkCapture": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.networkCapture, action: "show")
         case "polish": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.textTools, action: "show")
-        case "fileProcessing": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.fileStaging, action: "openFileProcessing")
+        case "fileProcessing": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
         case "screenMemory": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"tab\":\"qa\"}")
         case "knowledgeBase": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"tab\":\"knowledge\"}")
         case "webArchive": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")
@@ -278,7 +282,6 @@ enum ScreenMemoryQueryParser {
 }
 
 enum ScreenMemoryStore {
-    static let shared = ScreenMemoryStoreBridge()
     static var framesDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -286,35 +289,43 @@ enum ScreenMemoryStore {
     }
 }
 
-struct ScreenMemoryStoreBridge {
-    func searchAsync(query: String, extraExpandedTerms: [String] = [], limit: Int = 6) async throws -> [ScreenMemorySearchHit] {
-        await MainActor.run {
-            guard PluginHostBridge.isPluginEnabled(OneBoardPluginID.localIntelligence) else { return [] }
-            let payload: [String: Any] = ["query": query, "extraTerms": extraExpandedTerms, "limit": limit]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let json = String(data: data, encoding: .utf8),
-                  let raw = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "searchMemory", payloadJSON: json),
-                  let respData = raw.data(using: .utf8),
-                  let hits = try? JSONDecoder().decode([ScreenMemorySearchHit].self, from: respData) else {
-                return []
-            }
-            return hits
-        }
+/// 插件之间只通过宿主定向传递请求和结果，旧版知识库不支持时跳过内联补充。
+@MainActor
+struct PaletteRecall {
+    struct Reply: Decodable {
+        let id: UUID
+        let hits: [ScreenMemorySearchHit]
+        let facts: [ScreenMemoryFactRecord]
     }
 
-    func searchRelevantFactsAsync(query: String, limit: Int = 3) async -> [ScreenMemoryFactRecord] {
-        await MainActor.run {
-            guard PluginHostBridge.isPluginEnabled(OneBoardPluginID.localIntelligence) else { return [] }
-            let payload: [String: Any] = ["query": query, "limit": limit]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let json = String(data: data, encoding: .utf8),
-                  let raw = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "searchFacts", payloadJSON: json),
-                  let respData = raw.data(using: .utf8),
-                  let facts = try? JSONDecoder().decode([ScreenMemoryFactRecord].self, from: respData) else {
-                return []
-            }
-            return facts
-        }
+    private(set) var activeID: UUID?
+    var send: (String, String) -> String? = { action, payload in
+        PluginHostBridge.performPluginAction(
+            pluginID: OneBoardPluginID.localIntelligence, action: action, payloadJSON: payload
+        )
+    }
+
+    mutating func start(query: String) {
+        cancel()
+        let id = UUID()
+        guard let data = try? JSONSerialization.data(withJSONObject: ["id": id.uuidString, "query": query]),
+              let payload = String(data: data, encoding: .utf8),
+              send("searchPaletteAsync", payload) == id.uuidString else { return }
+        activeID = id
+    }
+
+    mutating func cancel() {
+        guard let id = activeID else { return }
+        activeID = nil
+        _ = send("cancelPaletteSearch", id.uuidString)
+    }
+
+    mutating func accept(_ json: String) -> Reply? {
+        guard let activeID,
+              let reply = try? JSONDecoder().decode(Reply.self, from: Data(json.utf8)),
+              reply.id == activeID else { return nil }
+        self.activeID = nil
+        return reply
     }
 }
 

@@ -76,6 +76,13 @@ struct OneBoardPrototypeApp {
                 state.pluginSectionTab = parsed
             }
         }
+        if let idx = args.firstIndex(of: "--installed-query"), args.count > idx + 1 {
+            state.installedPluginQuery = args[idx + 1]
+        }
+        if let idx = args.firstIndex(of: "--installed-filter"), args.count > idx + 1,
+           ["全部", "官方", "三方"].contains(args[idx + 1]) {
+            state.pluginInstalledFilter = args[idx + 1]
+        }
         if let idx = args.firstIndex(of: "--market-source"), args.count > idx + 1 {
             state.selectedMarketplaceSourceID = args[idx + 1]
             if args[idx + 1] == "community" {
@@ -111,8 +118,16 @@ struct OneBoardPrototypeApp {
         let isRendering = args.contains("--render")
         let width: CGFloat = 1280
         let height: CGFloat = 820
-        let rootView = PrototypeShellView(state: state)
-            .frame(width: isRendering ? width : nil, height: isRendering ? height : nil)
+        let rootView = Group {
+            if isRendering && state.surface == .remoteDesktop {
+                RemoteDesktopPrototypeView(state: state)
+            } else if state.surface == .launcherAndMenu && state.showcaseOverlay.hasPrefix("launchpad") {
+                LauncherAndMenuBarPrototypeView(state: state)
+            } else {
+                PrototypeShellView(state: state)
+            }
+        }
+        .frame(width: isRendering ? width : nil, height: isRendering ? height : nil)
         let hosting = NSHostingView(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),

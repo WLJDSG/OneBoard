@@ -20,8 +20,21 @@ public final class OneBoardAppUninstallerPluginEntry: NSObject, OneBoardNativePl
     }
 
     public func deactivate() {
+        ApplicationManager.shared.close()
         AppTrashSentinel.shared.stop()
         PluginHostBridge.log(level: "info", "AppUninstaller native plugin deactivated")
+    }
+
+    public func performAction(_ action: String, payloadJSON: String?) -> String? {
+        guard action == "openApplicationManager" else { return nil }
+        if let payloadJSON {
+            guard let payload = try? JSONDecoder().decode([String: String].self, from: Data(payloadJSON.utf8)),
+                  let path = payload["path"], let id = payload["id"] else { return nil }
+            ApplicationManager.shared.show(path: path, id: id)
+        } else {
+            ApplicationManager.shared.show()
+        }
+        return "ok"
     }
 
     public func makeSettingsViewController(forSlot slot: String) -> NSViewController? {

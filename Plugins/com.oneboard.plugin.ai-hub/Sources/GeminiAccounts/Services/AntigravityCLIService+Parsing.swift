@@ -181,14 +181,85 @@ extension AntigravityCLIService {
         return nil
     }
 
-    static func isTimedOutOutput(stderr: Data, stdout: Data) -> Bool {
-        let combined = [stderr, stdout]
-            .compactMap { String(data: $0, encoding: .utf8)?.lowercased() }
-            .joined(separator: "\n")
-        if combined.contains("run 'agy' to log in") {
-            return false
+    /// 二次验证只接受 Google 账号验证地址。查询串属于本次登录，不改写、不记录。
+    static func verificationURL(in text: String) -> URL? {
+        let plain = text.replacingOccurrences(of: #"\x1B\[[0-9;]*m"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\u0026"#, with: "&")
+        for match in plain.matches(of: #/https://accounts\.google\.com/(?:v3/)?signin/continue\?[^\s<>"'\x00-\x1F]+/#) {
+            let value = String(match.0).trimmingCharacters(in: CharacterSet(charactersIn: ")]},"))
+            guard value.utf8.count < 16384,
+                  let url = URL(string: value, encodingInvalidCharacters: false),
+                  url.host == "accounts.google.com", url.port == nil, url.user == nil, url.password == nil,
+                  let query = url.query, !query.isEmpty else { continue }
+            return url
         }
-        return combined.contains("authentication timed out")
+        return nil
+    }
+
+    /// agy 的 stdout 含一次性链接，stderr 可能回显参数。只输出已知原因及数字状态码。
+    static func loginFailure(
+        stdout: Data, stderr: Data, exitCode: Int32, submitted: Bool, timedOut: Bool, writeFailed: Bool
+    ) -> AntigravityCLIError? {
+        if writeFailed { return .loginFailed(L10n.tr("无法将授权码交给 Antigravity CLI，登录进程已关闭。")) }
+        if !timedOut, submitted, exitCode == 0 { return nil }
+        let raw = [stderr, stdout].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
+        let output = raw.lowercased()
+            .replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+        func has(_ terms: String...) -> Bool { terms.contains(where: output.contains) }
+        if timedOut || has("authentication timed out", "login timed out", "authorization code submission timed out") {
+            return submitted ? .loginFailed(L10n.tr("授权码已提交，等待 Antigravity 返回登录结果超时。")) : .loginTimedOut
+        }
+        if has("unknown command", "unknown flag", "flag provided but not defined") { return .loginUnsupported }
+        if has("invalid_grant", "invalid authorization code", "malformed auth code") {
+            return .loginFailed(L10n.tr("Google 拒绝了授权码（invalid_grant）。请重新登录并使用本次生成的授权码。"))
+        }
+        if has("state mismatch", "invalid state", "state does not match") {
+            return .loginFailed(L10n.tr("授权页与本次登录不匹配，请从当前登录窗口重新打开授权页。"))
+        }
+        if has("no refresh token", "missing refresh token") {
+            return .loginFailed(L10n.tr("Google 未返回刷新凭据，无法保存长期登录状态。"))
+        }
+        if has("invalid_client", "unauthorized_client", "redirect_uri_mismatch", "unsupported_client") {
+            return .loginFailed(L10n.tr("Google 拒绝了 Antigravity 的客户端配置，请更新 CLI 后重试。"))
+        }
+        if has("verification_required", "validation_required", "verify your account", "verify your identity",
+               "requires verification", "verification required", "please verify", "account verification") {
+            return .verificationRequired(submitted ? verificationURL(in: raw) : nil)
+        }
+        if has("terms of service violation", "account is blocked", "account has been suspended") {
+            return .loginFailed(L10n.tr("Google 已限制此账号使用 Antigravity，请在官方客户端查看账号状态。"))
+        }
+        if has("not eligible", "ineligible", "not available in your", "unsupported_country") {
+            return .loginFailed(L10n.tr("Antigravity 当前不支持此账号或所在地区。"))
+        }
+        if has("under provisioning", "still provisioning") {
+            return .loginFailed(L10n.tr("Antigravity 正在为此账号开通服务，请稍后重试。"))
+        }
+        if has("access_denied", "permission_denied", "permissiondenied", "admin_policy_enforced") {
+            return .loginFailed(L10n.tr("Google 拒绝了 Antigravity 的访问请求，请检查账号授权和组织策略。"))
+        }
+        if has("keychain", "keyring", "failed to save token", "failed to store oauth", "failed to save credentials") {
+            return .loginFailed(L10n.tr("Antigravity 无法存取登录凭据，请检查登录钥匙串是否已解锁。"))
+        }
+        if has("dial tcp", "no such host", "connection reset", "connection refused", "deadline exceeded",
+               "i/o timeout", "tls handshake", "network error", "network is unreachable", "proxyconnect", "x509:") {
+            return .loginNetworkFailure
+        }
+        if let match = output.firstMatch(of: #/(?:http(?:/[0-9.]+)?|status(?: code)?|error|returned)[:= ]+([45][0-9]{2})\b/#) {
+            return .loginFailed(L10n.format("Antigravity 登录请求失败（HTTP %@）。", String(match.1)))
+        }
+        if has("failed to fetch user info", "failed to get user info") {
+            return .loginFailed(L10n.tr("授权码已兑换，但 Antigravity 无法获取 Google 账号信息。"))
+        }
+        if has("token exchange failed", "failed to exchange") {
+            return .loginFailed(L10n.tr("Antigravity 未能用授权码换取 Google 登录凭据。"))
+        }
+        if has("loadcodeassist", "onboarduser", "failed to resolve project", "failed to load code assist") {
+            return .loginFailed(L10n.tr("Antigravity 无法加载此账号的服务方案或项目。"))
+        }
+        return .loginFailed(submitted
+            ? L10n.format("授权码已提交，Antigravity CLI 登录失败（退出码 %@）。", String(exitCode))
+            : L10n.format("授权码提交前，Antigravity CLI 已退出（退出码 %@）。", String(exitCode)))
     }
 
     static func cleanErrorOutput(_ primary: Data, fallback: Data) -> String? {

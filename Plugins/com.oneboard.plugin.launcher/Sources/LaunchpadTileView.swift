@@ -13,9 +13,8 @@ struct LaunchpadTileView: View, Equatable {
     static func makeProps(viewModel: LaunchpadViewModel, item: LaunchpadItem) -> Props {
         switch item {
         case .app(let bundleID):
-            let entry = viewModel.appEntry(for: bundleID)
             return Props(
-                title: entry?.localizedName ?? bundleID,
+                title: viewModel.displayName(bundleID),
                 icon: viewModel.appIcon(for: bundleID),
                 folderPreviewIcons: []
             )
@@ -128,29 +127,14 @@ struct LaunchpadTileView: View, Equatable {
         .onTapGesture {
             viewModel.launchApp(bundleID: bundleID)
         }
-        .contextMenu {
-            Button(L10n.format("打开 %@", title)) {
-                viewModel.launchApp(bundleID: bundleID)
-            }
-            Button(L10n.tr("在 Finder 中显示")) {
-                viewModel.revealInFinder(bundleID: bundleID)
-            }
-            if viewModel.isAppRunning(bundleID: bundleID) {
-                Button(L10n.tr("退出应用")) {
-                    viewModel.quitApp(bundleID: bundleID)
-                }
-            }
-            Divider()
-            Button(L10n.tr("从启动台隐藏"), role: .destructive) {
-                viewModel.hideApp(bundleID: bundleID)
-            }
-        }
+        .contextMenu { LaunchpadAppMenu(model: viewModel, id: bundleID) }
     }
 
     private func folderTile(folder: LaunchpadFolder) -> some View {
         let gridPadding = max(7, iconSize * 0.11)
         let gridSpacing = max(3, iconSize * 0.055)
-        let miniCell = max(10, (iconSize - gridPadding * 2 - gridSpacing * 2) / 3)
+        let columns = folder.appBundleIDs.count <= 4 ? 2 : 3
+        let miniCell = max(10, (iconSize - gridPadding * 2 - gridSpacing * CGFloat(columns - 1)) / CGFloat(columns))
         let cornerRadius = max(14, iconSize * 0.23)
 
         return VStack(spacing: 8) {
@@ -176,10 +160,10 @@ struct LaunchpadTileView: View, Equatable {
                     )
 
                 VStack(alignment: .leading, spacing: gridSpacing) {
-                    ForEach(0..<3, id: \.self) { row in
+                    ForEach(0..<columns, id: \.self) { row in
                         HStack(spacing: gridSpacing) {
-                            ForEach(0..<3, id: \.self) { col in
-                                let idx = row * 3 + col
+                            ForEach(0..<columns, id: \.self) { col in
+                                let idx = row * columns + col
                                 if idx < folderPreviewIcons.count {
                                     Image(nsImage: folderPreviewIcons[idx])
                                         .resizable()
@@ -227,14 +211,6 @@ struct LaunchpadTileView: View, Equatable {
         .onTapGesture {
             onOpenFolder(folder)
         }
-        .contextMenu {
-            Button(L10n.tr("打开文件夹")) {
-                onOpenFolder(folder)
-            }
-            Button(L10n.tr("重命名文件夹")) {
-                onOpenFolder(folder)
-                viewModel.requestFolderTitleEdit()
-            }
-        }
+        .contextMenu { LaunchpadFolderMenu(model: viewModel, folder: folder) }
     }
 }

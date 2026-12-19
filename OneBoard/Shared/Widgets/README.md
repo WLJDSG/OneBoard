@@ -2,7 +2,8 @@
 
 定义小组件共享快照并写入 App Group 容器。
 
-[WidgetSharedSnapshot.swift](WidgetSharedSnapshot.swift) 定义电量、额度与日程的 Codable 结构和跨日展示逻辑，以及 `WidgetSnapshotStore`（App Group `2P7R7KYFWG.com.oneboard.mac.widgets`，非沙盒时回退到 Group Containers 路径）；[WidgetSnapshotPublisher.swift](WidgetSnapshotPublisher.swift) 合并插件快照读取请求，在启动、激活与唤醒时重新读取共享快照。每次轮询都更新快照；仅当小组件绘制内容变化时请求 WidgetKit 重载，并按 20 分钟节流，避免高频请求耗尽系统每日刷新预算。展示界面在 OneBoard/Widgets。
+- [WidgetSharedSnapshot.swift](WidgetSharedSnapshot.swift) 定义宿主和扩展共用的组件标识、快照模型、日程跨日逻辑与 `WidgetSnapshotStore`。App Group 为 `2P7R7KYFWG.com.oneboard.mac.widgets`，非沙盒时回退到 Group Containers 路径。
+- [WidgetSnapshotPublisher.swift](WidgetSnapshotPublisher.swift) 在宿主检查旧扩展后合并读取启动快照。按 WidgetKit 配置筛选类型，首次配置为空时复查一次，查询失败时兼容按内容补刷。插件通知、激活与唤醒都按类型独立执行 20 分钟节流，到期重读最新快照。
 
 快照只含展示字段，不写入密钥、完整响应或用户正文。
 

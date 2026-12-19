@@ -119,6 +119,7 @@ public enum AppLeftoverScanner {
         var leftovers: [AppLeftoverItem] = []
 
         for root in searchRoots {
+            if Task.isCancelled { break }
             guard fileManager.fileExists(atPath: root.url.path),
                   let children = try? fileManager.contentsOfDirectory(
                     at: root.url,
@@ -129,6 +130,7 @@ public enum AppLeftoverScanner {
             }
 
             for child in children {
+                if Task.isCancelled { break }
                 let name = child.lastPathComponent
                 let stdPath = child.standardizedFileURL.path
                 guard !seenPaths.contains(stdPath) else { continue }
@@ -242,9 +244,9 @@ public enum AppLeftoverScanner {
                 serviceKey: service,
                 displayName: meta.name,
                 symbolName: meta.symbol,
-                canAutoReset: true,
+                canAutoReset: resetService(service) != nil,
                 systemSettingsURLString: meta.settingsURL,
-                isSelected: true
+                isSelected: false
             )
         }
 
@@ -265,6 +267,18 @@ public enum AppLeftoverScanner {
         return found.values.sorted {
             if $0.canAutoReset != $1.canAutoReset { return $0.canAutoReset }
             return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+        }
+    }
+
+    // tccutil 不支持的项目交由系统设置处理。禁止将单项重置扩大到整个应用。
+    static func resetService(_ key: String) -> String? {
+        guard key.hasPrefix("kTCCService") else { return nil }
+        let service = String(key.dropFirst("kTCCService".count))
+        switch service {
+        case "Camera", "Microphone", "AddressBook", "Calendar", "Reminders", "Photos", "AppleEvents",
+             "SystemPolicyDesktopFolder", "SystemPolicyDocumentsFolder", "SystemPolicyDownloadsFolder",
+             "SystemPolicyNetworkVolumes", "SystemPolicyRemovableVolumes": return service
+        default: return nil
         }
     }
 
@@ -313,7 +327,10 @@ public enum AppLeftoverScanner {
              "kTCCServiceSystemPolicyDownloadsFolder",
              "kTCCServiceSystemPolicyRemovableVolumes",
              "kTCCServiceSystemPolicyNetworkVolumes":
-            return (PluginHostBridge.localize("文件与文件夹"), "folder.badge.person.crop", "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+            let names = ["kTCCServiceSystemPolicyDesktopFolder": "桌面", "kTCCServiceSystemPolicyDocumentsFolder": "文稿",
+                         "kTCCServiceSystemPolicyDownloadsFolder": "下载", "kTCCServiceSystemPolicyRemovableVolumes": "可移动宗卷",
+                         "kTCCServiceSystemPolicyNetworkVolumes": "网络宗卷"]
+            return (PluginHostBridge.localize(names[service] ?? "文件与文件夹"), "folder.badge.person.crop", "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
         case "kTCCServiceCalendar":
             return (PluginHostBridge.localize("日历"), "calendar", "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
         case "kTCCServiceReminders":
@@ -359,7 +376,7 @@ public enum AppLeftoverScanner {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    private static func directoryOrFileSize(at url: URL, fileManager: FileManager) -> Int64 {
+    static func directoryOrFileSize(at url: URL, fileManager: FileManager) -> Int64 {
         guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .totalFileAllocatedSizeKey]) else {
             return 0
         }
@@ -377,7 +394,7 @@ public enum AppLeftoverScanner {
         var visited = 0
         for case let fileURL as URL in enumerator {
             visited += 1
-            if visited > 4000 { break }
+            if Task.isCancelled || visited > 4000 { break }
             if let rv = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey]),
                rv.isRegularFile == true {
                 total += Int64(rv.fileSize ?? rv.totalFileAllocatedSize ?? 0)
@@ -397,7 +414,11 @@ public enum AppLeftoverScanner {
 public enum AppLeftoverCleaner {
     static func clean(
         result: AppUninstallScanResult,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        reset: (String, String) -> Bool = { service, bundleID in
+            PluginProcessRunner.run(executablePath: "/usr/bin/tccutil",
+                arguments: ["reset", service, bundleID], timeout: 6).exitCode == 0
+        }
     ) -> AppCleanupReport {
         let selectedFiles = result.leftovers.filter(\.isSelected)
         let selectedUserFiles = selectedFiles.filter { !$0.isSystemLevel }
@@ -435,17 +456,14 @@ public enum AppLeftoverCleaner {
         }
 
         var resetPermissionsCount = 0
-        if !selectedPermissions.isEmpty, !result.app.bundleID.isEmpty {
-            let tccResult = PluginProcessRunner.run(
-                executablePath: "/usr/bin/tccutil",
-                arguments: ["reset", "All", result.app.bundleID],
-                timeout: 6
-            )
-            if tccResult.exitCode == 0 {
-                resetPermissionsCount = selectedPermissions.count
-            } else {
-                uninstallerLogger.error("[AppLeftoverCleaner] tccutil 重置失败(\(result.app.bundleID)) exit=\(tccResult.exitCode)")
+        for permission in selectedPermissions {
+            guard let service = AppLeftoverScanner.resetService(permission.serviceKey),
+                  !PluginApplicationPolicy.protectedID(result.app.bundleID) else {
+                failedPaths.append(permission.displayName)
+                continue
             }
+            if reset(service, result.app.bundleID) { resetPermissionsCount += 1 }
+            else { failedPaths.append(permission.displayName) }
         }
 
         return AppCleanupReport(

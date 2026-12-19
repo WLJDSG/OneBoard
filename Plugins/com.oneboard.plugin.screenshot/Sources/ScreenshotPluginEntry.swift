@@ -52,10 +52,17 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
     }
 
     @MainActor
-    public func activate() {}
+    public func activate() {
+        // 只在专用截图进程空闲时做一次布局，不让主程序、设置页或翻译窗口承担开销。
+        guard CommandLine.arguments.suffix(2).elementsEqual(["--interaction-runtime", "screenshot"]) else { return }
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { ScreenshotToolbarHostingView.prepareFirstLayout() }
+        }
+    }
 
     @MainActor
     public func deactivate() {
+        StepGuideRecorder.shared.stopRecording()
         ScreenshotViewModel.shared.closeActiveScreenshotSession()
     }
 
@@ -90,8 +97,18 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
                 await ScreenRecordingOverlayController.shared.stopAndCleanup()
             }
             return "{\"ok\":true}"
+        case "isStepGuideRecording":
+            return String(StepGuideRecorder.shared.isRecording)
+        case "stepGuideCount":
+            return StepGuideRecorder.shared.isRecording ? String(StepGuideRecorder.shared.steps.count) : nil
+        case "stepGuideShelfChanged":
+            StepGuideRecorder.shared.updateShelf(windowNumber: dict["window"] as? Int)
+            return "{\"ok\":true}"
         case "startStepGuide":
             StepGuideRecorder.shared.startRecording()
+            return StepGuideRecorder.shared.isRecording ? "{\"ok\":true}" : "{\"ok\":false}"
+        case "stopStepGuideAndOpenEditor":
+            StepGuideRecorder.shared.stopRecordingAndOpenEditor()
             return "{\"ok\":true}"
         case "translateSelectedText":
             Task { @MainActor in

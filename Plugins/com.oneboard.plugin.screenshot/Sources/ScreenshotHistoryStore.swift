@@ -87,7 +87,7 @@ struct ScreenshotHistoryRecord: Codable, Identifiable, Equatable {
     }
 }
 
-/// 跨进程截图历史存储：保存原图、成品图与可编辑标注图层 JSON，自动保留最近 50 条。
+/// 跨进程截图历史存储：保存原图、成品图与可编辑标注图层 JSON，按用户设置保留历史。
 @MainActor
 final class ScreenshotHistoryStore: ObservableObject {
     static let shared = ScreenshotHistoryStore()
@@ -100,7 +100,17 @@ final class ScreenshotHistoryStore: ObservableObject {
     private let fileManager: FileManager
     private let userDefaults: UserDefaults
     private let customMaxCount: Int?
-    private let thumbnailCache = NSCache<NSUUID, NSImage>()
+    private final class Thumbnail {
+        let image: NSImage
+        let created = ContinuousClock.now
+        init(_ image: NSImage) { self.image = image }
+    }
+    private let thumbnailCache = NSCache<NSUUID, Thumbnail>()
+    @Published private(set) var initialLoadPending = true
+    private var reading = false
+    private var readAgain = false
+    private var retentionDate: Date?
+    private var notifyAfterRetention = false
     private let fullImageCache = NSCache<NSUUID, NSImage>()
     private var distributedObserver: NSObjectProtocol?
 
@@ -123,9 +133,8 @@ final class ScreenshotHistoryStore: ObservableObject {
         } else {
             self.rootDirectory = AppStoragePaths.screenshotHistoryDir
         }
-        try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
+        retentionDate = Date()
         reload()
-        pruneExcessRecordsIfNeeded()
 
         if observeDistributedChanges {
             distributedObserver = DistributedNotificationCenter.default().addObserver(
@@ -146,28 +155,73 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
     }
 
+    /// 初始化和首次弹窗经常在同一轮发生。最多保留一个进行中的读取和一次补读。
     func reload() {
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: rootDirectory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else {
-            records = []
-            return
+        readAgain = true
+        guard !reading else { return }
+        reading = true
+        Task {
+            defer { reading = false }
+            while readAgain {
+                readAgain = false
+                let snapshot = await Self.readMetadata(rootDirectory, fileManager: fileManager)
+                // 读取中若有写入或跨进程通知，不能用过期数据覆盖新记录或执行保留策略。
+                guard !readAgain else { continue }
+                if let snapshot {
+                    if records != snapshot {
+                        let previous = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                        for record in snapshot where previous[record.id] != record {
+                            thumbnailCache.removeObject(forKey: record.id as NSUUID)
+                            fullImageCache.removeObject(forKey: record.id as NSUUID)
+                        }
+                        records = snapshot
+                    }
+                    if let date = retentionDate {
+                        retentionDate = nil
+                        pruneExcessRecordsIfNeeded(now: date)
+                    }
+                    if notifyAfterRetention {
+                        notifyAfterRetention = false
+                        postChange()
+                    }
+                }
+                if initialLoadPending { initialLoadPending = false }
+            }
         }
+    }
 
+    private nonisolated static func readMetadata(_ root: URL, fileManager: FileManager) async -> [ScreenshotHistoryRecord]? {
+        let entries: [URL]
+        do {
+            entries = try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            return nil
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-
         let loaded: [ScreenshotHistoryRecord] = entries.compactMap { folder in
-            let metaURL = folder.appendingPathComponent("meta.json")
-            guard let data = try? Data(contentsOf: metaURL),
-                  let record = try? decoder.decode(ScreenshotHistoryRecord.self, from: data) else {
-                return nil
-            }
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+                  let record = try? decoder.decode(ScreenshotHistoryRecord.self, from: data),
+                  UUID(uuidString: folder.lastPathComponent) == record.id else { return nil }
             return record
         }
-        records = loaded.sorted { $0.updatedAt > $1.updatedAt }
+        return loaded.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func postChange() {
+        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    private func didWrite(_ record: ScreenshotHistoryRecord) {
+        thumbnailCache.removeObject(forKey: record.id as NSUUID)
+        fullImageCache.removeObject(forKey: record.id as NSUUID)
+        // 同一进程立刻能打开刚保存的图片。完整目录读取结束后才执行清理。
+        records = ([record] + records.filter { $0.id != record.id }).sorted { $0.updatedAt > $1.updatedAt }
+        retentionDate = Date()
+        reload()
+        postChange()
     }
 
     @discardableResult
@@ -219,12 +273,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             return nil
         }
 
-        let cacheKey = id as NSUUID
-        thumbnailCache.removeObject(forKey: cacheKey)
-        fullImageCache.removeObject(forKey: cacheKey)
-        reload()
-        pruneExcessRecordsIfNeeded()
-        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+        didWrite(record)
         return record
     }
 
@@ -296,12 +345,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             return nil
         }
 
-        let cacheKey = id as NSUUID
-        thumbnailCache.removeObject(forKey: cacheKey)
-        fullImageCache.removeObject(forKey: cacheKey)
-        reload()
-        pruneExcessRecordsIfNeeded()
-        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+        didWrite(record)
         return record
     }
 
@@ -354,51 +398,48 @@ final class ScreenshotHistoryStore: ObservableObject {
         return img
     }
 
-    /// 时间轴与预热专用降采样缩略图：通过 ImageIO 直接出小图，不解码全分辨率像素。
-    func thumbnailImage(for record: ScreenshotHistoryRecord, maxPixelSize: Int = 560) -> NSImage? {
-        let key = record.id as NSUUID
-        if let cached = thumbnailCache.object(forKey: key) {
-            return cached
+    /// 时间轴卡片持有加载任务，离屏或关窗时自动取消。两个串行解码通道限制大 PNG 同时展开的数量。
+    private actor DecoderLane {
+        func load(folder: URL, maxPixelSize: Int) -> CGImage? {
+            guard !Task.isCancelled else { return nil }
+            return autoreleasepool {
+                for name in ["rendered.png", "base.png"] {
+                    guard !Task.isCancelled else { return nil }
+                    if let image = ScreenshotHistoryStore.makeThumbnailCGImage(
+                        at: folder.appendingPathComponent(name), maxPixelSize: maxPixelSize
+                    ) { return image }
+                }
+                return nil
+            }
         }
-        let folder = recordFolder(for: record.id)
-        let renderedURL = folder.appendingPathComponent("rendered.png")
-        let baseURL = folder.appendingPathComponent("base.png")
-        let sourceURL = fileManager.fileExists(atPath: renderedURL.path) ? renderedURL : baseURL
-        guard let cgImage = Self.makeThumbnailCGImage(at: sourceURL, maxPixelSize: maxPixelSize) else {
+    }
+
+    private let decoders = [DecoderLane(), DecoderLane()]
+
+    func cachedThumbnail(for record: ScreenshotHistoryRecord) -> NSImage? {
+        let key = record.id as NSUUID
+        guard let entry = thumbnailCache.object(forKey: key) else { return nil }
+        guard entry.created.duration(to: .now) < .seconds(180) else {
+            thumbnailCache.removeObject(forKey: key)
             return nil
         }
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        thumbnailCache.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
+        return entry.image
+    }
+
+    func thumbnailImage(for record: ScreenshotHistoryRecord) async -> NSImage? {
+        if let cached = cachedThumbnail(for: record) { return cached }
+        guard !Task.isCancelled, let index = records.firstIndex(of: record) else { return nil }
+        let lane = decoders[index % decoders.count]
+        guard let pixels = await lane.load(folder: recordFolder(for: record.id), maxPixelSize: 560),
+              !Task.isCancelled, records.contains(record) else { return nil }
+        let image = NSImage(cgImage: pixels, size: NSSize(width: pixels.width, height: pixels.height))
+        thumbnailCache.setObject(Thumbnail(image), forKey: record.id as NSUUID, cost: pixels.bytesPerRow * pixels.height)
         return image
     }
 
     func clearThumbnailCache() {
         thumbnailCache.removeAllObjects()
         fullImageCache.removeAllObjects()
-    }
-
-    func prewarmThumbnails(limit: Int = 16) {
-        let targets = Array(records.prefix(limit))
-        guard !targets.isEmpty else { return }
-        let folders = targets.map { ($0.id, recordFolder(for: $0.id)) }
-        Task {
-            let decoded: [(UUID, CGImage)] = await Task.detached(priority: .utility) {
-                folders.compactMap { id, folder in
-                    let renderedURL = folder.appendingPathComponent("rendered.png")
-                    let baseURL = folder.appendingPathComponent("base.png")
-                    let url = FileManager.default.fileExists(atPath: renderedURL.path) ? renderedURL : baseURL
-                    guard let cg = Self.makeThumbnailCGImage(at: url, maxPixelSize: 560) else { return nil }
-                    return (id, cg)
-                }
-            }.value
-            for (id, cg) in decoded {
-                let key = id as NSUUID
-                if thumbnailCache.object(forKey: key) == nil {
-                    let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                    thumbnailCache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
-                }
-            }
-        }
     }
 
     nonisolated private static func makeThumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
@@ -444,30 +485,30 @@ final class ScreenshotHistoryStore: ObservableObject {
     }
 
     func applyRetentionPolicy(now: Date = Date()) {
-        pruneExcessRecordsIfNeeded(now: now)
-        DistributedNotificationCenter.default().postNotificationName(Self.didChangeNotificationName, object: nil, userInfo: nil, deliverImmediately: true)
+        retentionDate = now
+        notifyAfterRetention = true
+        reload()
     }
 
-    private func pruneExcessRecordsIfNeeded(now: Date = Date()) {
-        var removedAny = false
+    private func pruneExcessRecordsIfNeeded(now: Date) {
         let days = effectiveRetentionDays
-        if days > 0, let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) {
-            for item in records where item.updatedAt < cutoff {
-                try? fileManager.removeItem(at: recordFolder(for: item.id))
-                removedAny = true
-            }
-        }
-        if removedAny {
-            reload()
-        }
-
+        let cutoff = days > 0 ? Calendar.current.date(byAdding: .day, value: -days, to: now) : nil
         let limit = effectiveMaxCount
-        if records.count > limit {
-            let stale = records.dropFirst(limit)
-            for item in stale {
-                try? fileManager.removeItem(at: recordFolder(for: item.id))
+        var removed = Set<UUID>()
+        for (index, item) in records.enumerated() {
+            guard index >= limit || cutoff.map({ item.updatedAt < $0 }) == true else { continue }
+            do {
+                try fileManager.removeItem(at: recordFolder(for: item.id))
+                removed.insert(item.id)
+                thumbnailCache.removeObject(forKey: item.id as NSUUID)
+                fullImageCache.removeObject(forKey: item.id as NSUUID)
+            } catch {
+                AppLogger.screenshot.warning("[ScreenshotHistoryStore] 过期记录清理失败")
             }
-            reload()
+        }
+        if !removed.isEmpty {
+            records.removeAll { removed.contains($0.id) }
+            notifyAfterRetention = true
         }
     }
 }

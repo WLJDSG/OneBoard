@@ -39,9 +39,23 @@ PROTO_FILES=(
   "$page_dir/Sources/Pages/TextToolsWorkbenchPage.swift"
   "$page_dir/Sources/Pages/LauncherAndMenuBarPage.swift"
   "$page_dir/Sources/Pages/ClipboardAndShelfPage.swift"
+  "$repo_dir/Plugins/com.oneboard.plugin.launcher/Sources/LaunchpadLight.swift"
+  "$repo_dir/Plugins/com.oneboard.plugin.file-processing/Sources/FileToolPanels.swift"
+  "$repo_dir/OneBoard/Core/Utilities/Constants.swift"
+  "$repo_dir/OneBoard/Shared/UI/AIVendorBrandIcon.swift"
+  "$repo_dir/OneBoard/Shared/Widgets/WidgetSharedSnapshot.swift"
+  "$repo_dir/OneBoard/Widgets/DesktopWidgetViews.swift"
+  "$page_dir/Sources/Pages/DesktopWidgetsPage.swift"
   "$page_dir/Sources/Pages/ScheduleWidgetRecordingPage.swift"
   "$page_dir/Sources/Pages/AppUninstallerPage.swift"
   "$page_dir/Sources/Pages/QuickLookPreviewPage.swift"
+  "$page_dir/Sources/Pages/RemoteDesktopPage.swift"
+  "$page_dir/Sources/Pages/RemoteControls.swift"
+  "$page_dir/Sources/Pages/RemoteCanvasView.swift"
+  "$page_dir/Sources/Pages/RemotePairing.swift"
+  "$page_dir/Sources/Pages/RemoteNetworkPage.swift"
+  "$page_dir/Sources/Pages/RemoteMacWindow.swift"
+  "$page_dir/Sources/Pages/RemoteLandscape.swift"
   "$page_dir/Sources/PreviewHost.swift"
 )
 
@@ -101,6 +115,37 @@ if [ "${PASS_ARGS[0]:-}" = "--check" ]; then
   exit 0
 fi
 
+render_menus() {
+  "$BIN" --surface settings --tab files --finder-blank --render "$page_dir/预览/27-访达操作.png"
+  "$BIN" --surface settings --tab files --finder-blank --finder-tools --render "$page_dir/预览/28-OneBoard操作.png"
+  "$BIN" --surface launcherAndMenu --overlay launchpad-models --dark --render "$page_dir/预览/29-模型二级菜单.png"
+  "$BIN" --surface launcherAndMenu --overlay launchpad-loading --dark --render "$page_dir/预览/30-AI整理中.png"
+  "$BIN" --surface launcherAndMenu --overlay launchpad-groups --dark --render "$page_dir/预览/31-全部归组.png"
+  "$BIN" --surface launcherAndMenu --overlay launchpad-result --dark --render "$page_dir/预览/32-整理后启动台.png"
+}
+
+if [ "${PASS_ARGS[0]:-}" = "--render-menus" ]; then
+  render_menus
+  exit 0
+fi
+
+render_remote() {
+  "$BIN" --surface remoteDesktop --overlay phone --render "$page_dir/预览/18-远程桌面-手机.png"
+  "$BIN" --surface remoteDesktop --overlay landscape --dark --render "$page_dir/预览/19-远程桌面-横屏.png"
+  "$BIN" --surface remoteDesktop --overlay pad --render "$page_dir/预览/20-远程桌面-平板.png"
+  "$BIN" --surface remoteDesktop --overlay mac --dark --render "$page_dir/预览/21-远程桌面-Mac.png"
+  "$BIN" --surface remoteDesktop --overlay pair --render "$page_dir/预览/22-远程桌面-配对.png"
+  "$BIN" --surface remoteDesktop --overlay tools --dark --render "$page_dir/预览/23-远程桌面-输入.png"
+  "$BIN" --surface remoteDesktop --overlay network --render "$page_dir/预览/24-远程桌面-跨网直连.png"
+  "$BIN" --surface remoteDesktop --overlay cloudflare --dark --render "$page_dir/预览/25-远程桌面-Cloudflare.png"
+  "$BIN" --surface remoteDesktop --overlay relay --render "$page_dir/预览/26-远程桌面-自动中继.png"
+}
+
+if [ "${PASS_ARGS[0]:-}" = "--render-remote" ]; then
+  render_remote
+  exit 0
+fi
+
 if [ "${PASS_ARGS[0]:-}" = "--render-all" ]; then
   rm -f "$page_dir/预览/"*.png
   "$BIN" --surface settings --tab hotkeys --render "$page_dir/预览/01-设置窗口-快捷键-浅色.png"
@@ -115,7 +160,9 @@ if [ "${PASS_ARGS[0]:-}" = "--render-all" ]; then
   "$BIN" --surface fileProcessing --render "$page_dir/预览/10-文件处理窗口.png"
   "$BIN" --surface scheduleWidgetsRecording --render "$page_dir/预览/11-日程状态-小组件-录屏裁剪.png"
   "$BIN" --surface networkAndCapture --render "$page_dir/预览/12-抓包工作台.png"
-  echo "Rendered all 12 Hi-Fi prototype previews (v${PROTO_VERSION}) into $page_dir/预览/"
+  render_remote
+  render_menus
+  echo "Rendered Hi-Fi prototype previews (v${PROTO_VERSION}) into $page_dir/预览/"
   exit 0
 fi
 

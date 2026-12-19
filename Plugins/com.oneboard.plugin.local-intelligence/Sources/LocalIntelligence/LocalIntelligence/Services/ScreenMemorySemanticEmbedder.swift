@@ -3,7 +3,7 @@ import MLX
 
 /// 屏幕时光机本地语义嵌入服务：bge-small-zh-v1.5（MLX，fp16，约 50MB 常驻）。
 /// 模型文件按需下载（huggingface.co，失败回退 hf-mirror.com 镜像），首次安装约 96MB；
-/// 加载懒触发，空闲 5 分钟自动卸载释放内存。所有文本仅在本地推理，不出机器。
+/// 加载懒触发，空闲 30 秒自动卸载释放内存。所有文本仅在本地推理，不出机器。
 public actor ScreenMemorySemanticEmbedder {
 
     public nonisolated static let shared = ScreenMemorySemanticEmbedder()
@@ -18,7 +18,7 @@ public actor ScreenMemorySemanticEmbedder {
     }
 
     private var state: LoadState = .idle
-    private var lastUse: Date = .distantPast
+    private var lastUse = ContinuousClock.now
     private var uninstallTask: Task<Void, Never>?
     /// 本会话内下载尝试过失败就不再反复拉，避免每次查询都撞网络。
     private var downloadFailedThisSession = false
@@ -30,15 +30,13 @@ public actor ScreenMemorySemanticEmbedder {
     }
 
     public func reloadForActiveModelChange() {
-        state = .idle
         downloadFailedThisSession = false
-        uninstallTask?.cancel()
-        uninstallTask = nil
-        Memory.clearCache()
+        unload()
     }
 
-    /// 主动卸载嵌入模型并回收 MLX Metal 缓存池（后台批次结束或系统内存吃紧时调用）。
+    /// 冷态不调用 MLX，避免仅因后台清理就初始化 Metal。
     public func unload() {
+        guard case .ready = state else { return }
         state = .idle
         uninstallTask?.cancel()
         uninstallTask = nil
@@ -78,8 +76,7 @@ public actor ScreenMemorySemanticEmbedder {
         let required = ["model.safetensors", "vocab.txt", "config.json"]
         for name in required {
             let url = dir.appendingPathComponent(name)
-            guard fm.fileExists(atPath: url.path),
-                  let attrs = try? fm.attributesOfItem(atPath: url.path),
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
                   let size = attrs[.size] as? NSNumber,
                   size.int64Value > 0 else {
                 return false
@@ -89,6 +86,7 @@ public actor ScreenMemorySemanticEmbedder {
     }
 
     public nonisolated static var isModelPresent: Bool {
+        if hasValidFiles(in: modelDirectoryURL) { return true }
         migrateLegacyModelIfNeeded()
         return hasValidFiles(in: modelDirectoryURL)
     }
@@ -102,9 +100,9 @@ public actor ScreenMemorySemanticEmbedder {
 
     /// 查询单句嵌入。模型未安装返回 nil（调用方回退 hash bucket），不触发下载。
     public func embed(_ text: String) async -> [Float]? {
-        guard await ensureLoaded() else { return nil }
+        guard ensureLoaded() else { return nil }
         guard case .ready(let model, let tokenizer) = state else { return nil }
-        touch()
+        defer { finishInference() }
         let input = tokenizer.encode(text)
         return runInference(model: model, input: input)
     }
@@ -125,23 +123,29 @@ public actor ScreenMemorySemanticEmbedder {
     }
 
     /// 批量嵌入（写入路径与空闲回填用）。低电量模式跳过——OCR 队列同样策略。
-    /// 按文本长度分桶并按微批次（8 条/片）推理，避免单次大矩阵 padding 引起数百 MB~GB 峰值。
+    /// 短句每批最多 8 条，长句还按补齐后的注意力矩阵大小分批。
     public func embedBatch(_ texts: [String]) async -> [[Float]?] {
         guard !texts.isEmpty else { return [] }
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return texts.map { _ in nil } }
-        guard await ensureLoaded() else { return texts.map { _ in nil } }
+        guard ensureLoaded() else { return texts.map { _ in nil } }
         guard case .ready(let model, let tokenizer) = state else { return texts.map { _ in nil } }
-        touch()
+        defer { finishInference() }
 
         var results = [[Float]?](repeating: nil, count: texts.count)
         let indexed = texts.enumerated().map { ($0.offset, tokenizer.encode($0.element)) }
             .sorted { $0.1.tokenIDs.count < $1.1.tokenIDs.count }
-        let microBatchSize = 8
+        let attentionBudget = 2 * 512 * 512
+        let dimension = Self.embeddingDim
         var offset = 0
         while offset < indexed.count {
-            let end = min(offset + microBatchSize, indexed.count)
+            var end = offset + 1
+            while end < min(offset + 8, indexed.count) {
+                let length = indexed[end].1.tokenIDs.count
+                guard (end - offset + 1) * length * length <= attentionBudget else { break }
+                end += 1
+            }
             let slice = indexed[offset..<end]
-            let maxLen = slice.map { $0.1.tokenIDs.count }.max() ?? 2
+            let maxLen = indexed[end - 1].1.tokenIDs.count
             var ids: [[Int32]] = []
             var masks: [[Int32]] = []
             ids.reserveCapacity(slice.count)
@@ -156,13 +160,16 @@ public actor ScreenMemorySemanticEmbedder {
                     masks.append(encoded.attentionMask)
                 }
             }
+            // 一次读回整批，避免逐行切片各自提交计算并等待 GPU。
             let vectors = model.encode(tokenIDs: MLXArray(ids), attentionMask: MLXArray(masks))
+                .asType(.float32).asArray(Float.self)
+            guard vectors.count == slice.count * dimension else { return results }
             for (row, entry) in slice.enumerated() {
-                results[entry.0] = Array(vectors[row].asType(.float32).asArray(Float.self))
+                let start = row * dimension
+                results[entry.0] = Array(vectors[start..<(start + dimension)])
             }
             offset = end
         }
-        Memory.clearCache()
         return results
     }
 
@@ -189,13 +196,10 @@ public actor ScreenMemorySemanticEmbedder {
 
     // MARK: - 内部实现
 
-    private func ensureLoaded() async -> Bool {
+    private func ensureLoaded() -> Bool {
         guard Self.isModelPresent else { return false }
-        if case .ready = state {
-            touch()
-            return true
-        }
-        let dir = Self.modelDirectory
+        if case .ready = state { return true }
+        let dir = Self.modelDirectoryURL
         guard let configuration = ScreenMemoryBERTEncoder.Configuration.fromJSON(
             at: dir.appendingPathComponent("config.json")
         ) else {
@@ -204,15 +208,15 @@ public actor ScreenMemorySemanticEmbedder {
         }
         do {
             Memory.cacheLimit = 64 * 1024 * 1024
-            let arrays = try MLX.loadArrays(url: dir.appendingPathComponent("model.safetensors"))
+            defer { Memory.clearCache() }
+            var arrays = try MLX.loadArrays(url: dir.appendingPathComponent("model.safetensors"))
             let model = ScreenMemoryBERTEncoder(configuration: configuration)
-            try model.loadWeights(arrays)
+            try model.loadWeights(consuming: &arrays)
             guard let tokenizer = ScreenMemoryWordPieceTokenizer(modelDirectory: dir) else {
                 AppLogger.shared.debug("[ScreenMemory] 语义模型 vocab.txt 加载失败")
                 return false
             }
             state = .ready(model, tokenizer)
-            scheduleUninstallIfIdle()
             AppLogger.shared.info("[ScreenMemory] 本地语义嵌入已就绪（bge-small-zh-v1.5，fp16）")
             return true
         } catch {
@@ -229,29 +233,31 @@ public actor ScreenMemorySemanticEmbedder {
         return floats.count == Self.embeddingDim ? floats : nil
     }
 
-    private func touch() {
-        lastUse = Date()
-        scheduleUninstallIfIdle()
-    }
-
-    /// 空闲 3 分钟后卸载模型并清理 MLX Metal 缓存池。新的 embed 调用会重新加载（亚秒级）。
-    private func scheduleUninstallIfIdle() {
-        uninstallTask?.cancel()
+    /// 返回 Swift 向量后，长文本产生的工作区已可归还。热查询只复用小块和模型权重。
+    private func finishInference() {
+        // asArray 等到结果可读时，Metal 仍可能在回收最后一批临时张量。
+        // 大工作区等当前流完成再清理，短查询保留小缓存，避免每次搜索都同步。
+        if Memory.cacheMemory > 1024 * 1024 {
+            Stream.gpu.synchronize()
+            if Memory.cacheMemory > 4 * 1024 * 1024 { Memory.clearCache() }
+        }
+        lastUse = .now
+        guard uninstallTask == nil else { return }
         uninstallTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 180 * 1_000_000_000)
-            guard !Task.isCancelled, let self else { return }
-            await self.unloadIfIdle()
+            while let deadline = await self?.nextIdleDeadline() {
+                do { try await Task.sleep(until: deadline, clock: .continuous) }
+                catch { return }
+            }
         }
     }
 
-    private func unloadIfIdle() {
-        guard Date().timeIntervalSince(lastUse) >= 175 else { return }
-        if case .ready = state {
-            state = .idle
-            uninstallTask = nil
-            Memory.clearCache()
-            AppLogger.shared.debug("[ScreenMemory] 语义模型空闲卸载并回收 MLX 缓冲池")
-        }
+    private func nextIdleDeadline() -> ContinuousClock.Instant? {
+        guard !Task.isCancelled, case .ready = state else { return nil }
+        let deadline = lastUse.advanced(by: .seconds(30))
+        guard deadline <= .now else { return deadline }
+        unload()
+        AppLogger.shared.debug("[ScreenMemory] 语义嵌入空闲释放模型权重")
+        return nil
     }
 
     // MARK: - 模型下载

@@ -91,6 +91,28 @@ struct ScreenshotOverlayNSView: NSViewRepresentable {
 }
 
 final class ScreenshotToolbarHostingView: NSHostingView<AnnotationToolbarView> {
+    private static var prepared = false
+
+    // 首次建立 SwiftUI 布局与字体资源，结束即释放。无需创建窗口、读取屏幕或保留图片。
+    static func prepareFirstLayout() {
+        guard !prepared else { return }
+        prepared = true
+        let started = ProcessInfo.processInfo.systemUptime
+        autoreleasepool {
+            let service = AnnotationService()
+            let image = NSImage(size: NSSize(width: 1, height: 1))
+            let toolbar = ScreenshotToolbarHostingView(rootView: AnnotationToolbarView(
+                annotationService: service, viewModel: AnnotationViewModel(annotationService: service),
+                onComplete: { _ in }, onSave: { _ in }, onPin: { _ in }, onOCR: { _ in },
+                onTranslate: { _ in }, onLongCapture: {}, onClose: {}, baseImage: image, displaySize: image.size
+            ))
+            toolbar.setFrameSize(toolbar.fittingSize)
+            toolbar.layoutSubtreeIfNeeded()
+        }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+        AppLogger.screenshot.info("[Screenshot] 工具栏首次布局准备 \(ms, privacy: .public) ms")
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -109,6 +131,8 @@ final class ScreenshotOverlayContentView: NSView {
     let cachedCGImage: CGImage?
     let imagePixelSize: CGSize
     var selectionModel = ScreenshotSelectionModel()
+    var pinnedSelection: PinnedImageSelection?
+    var selectionBounds: CGRect { pinnedSelection?.bounds ?? bounds }
     let windowCandidates: [ScreenshotWindowTarget]
     let toolbarVisibleFrame: CGRect?
     var hoveredWindowRect: CGRect?
@@ -258,7 +282,7 @@ final class ScreenshotOverlayContentView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { pinnedSelection == nil }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -268,38 +292,81 @@ final class ScreenshotOverlayContentView: NSView {
         guard let window else { return }
         frame = window.contentView?.bounds ?? frame
         window.makeFirstResponder(self)
-        magnifierSurface = ScreenshotColorSurface(image: screenshot, frame: bounds)
+        if pinnedSelection == nil {
+            magnifierSurface = ScreenshotColorSampler.shared.surfaces.first { $0.image === screenshot }?.inFrame(bounds)
+                ?? ScreenshotColorSurface(image: screenshot, frame: bounds)
+        }
         updateWindowHover(at: convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
 
         eventManager.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
+            if let model = self.annotationViewModel, model.inlineOCR != nil {
+                return model.handleInlineOCREvent(event) ? nil : event
+            }
             guard !self.isAnnotationLocked else { return event }
             if event.type == .flagsChanged {
                 self.flagsChanged(with: event)
                 return event
             }
             if self.copyMagnifierColor(with: event) { return nil }
-            switch event.keyCode {
-            case 53:
-                self.finishCancel()
-                return nil
-            case 36:
-                self.finishSelection(.copy)
-                return nil
-            default:
-                return event
-            }
+            return self.handleSelectionKey(event) ? nil : event
         }
 
         eventManager.mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
+            if let model = self.annotationViewModel, model.inlineOCR != nil {
+                return model.handleInlineOCREvent(event) ? nil : event
+            }
             guard !self.hasFinished, !self.shouldIgnoreRightClickCancel(for: event) else { return event }
             self.finishCancel()
             return nil
         }
     }
 
+    /// 首次选区已有工具栏，尚未安装标注画布。两种状态下的工具键、保存和完成保持一致。
+    func handleSelectionKey(_ event: NSEvent) -> Bool {
+        guard !hasFinished, !isAnnotationLocked else { return false }
+        if event.keyCode == 53 { finishCancel(); return true }
+        guard hasCompletedSelection, annotationViewModel?.inlineOCR == nil else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .command, event.keyCode == 1 {
+            finishSelection(.save)
+            return true
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            finishSelection(.copy)
+            return true
+        }
+        guard modifiers.isEmpty, let model = annotationViewModel,
+              model.selectTool(forNumberKey: event.keyCode) else { return false }
+        handleAnnotationToolSelection(model.annotationService.selectedTool)
+        return true
+    }
+
+    /// 结束回调由会话负责。先断开它们，再拆除画布，避免关窗时间接触发第二次完成或取消。
+    func closeOverlayWindow() {
+        guard let window else { return }
+        hasFinished = true
+        onConfirm = nil
+        onConfirmPayload = nil
+        onCancel = nil
+        onPointerRefresh = nil
+        toolbarResizeObserver = nil
+        outlineProvider = nil
+        window.orderOut(nil)
+        tearDownOverlayContents()
+        annotationViewModel?.detachWindow()
+        window.contentView = nil
+        window.close()
+    }
+
     override func removeFromSuperview() {
+        tearDownOverlayContents()
+        super.removeFromSuperview()
+    }
+
+    private func tearDownOverlayContents() {
+        annotationViewModel?.endInlineOCR()
         outlineTask?.cancel()
         outlineTask = nil
         selectionToolbarView?.removeFromSuperview()
@@ -307,15 +374,15 @@ final class ScreenshotOverlayContentView: NSView {
         longCaptureButton?.removeFromSuperview()
         longCaptureButton = nil
         annotationCanvasView?.removeFromSuperview()
+        annotationCanvasView = nil
         eventManager.cleanup()
         NSCursor.arrow.set()
-        super.removeFromSuperview()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area)
         hoverTrackingArea = area
         refreshPointerHover()
@@ -331,6 +398,12 @@ final class ScreenshotOverlayContentView: NSView {
     override func mouseMoved(with event: NSEvent) {
         if let onPointerRefresh { onPointerRefresh(); return }
         updateWindowHover(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard !isAnnotationLocked, !hasFinished else { return }
+        if let onPointerRefresh { onPointerRefresh(); return }
+        updateSelectionCursor(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -351,14 +424,15 @@ final class ScreenshotOverlayContentView: NSView {
 
     func updatePointer(at point: CGPoint?, allowsHover: Bool = true) {
         guard let point, ScreenshotWindowCandidate.containsInclusive(bounds, point: point) else {
+            let redraw = isMagnifierVisible || (hoveredWindowRect != nil && windowClickAnchor == nil)
             magnifierPoint = nil
             hoverPoint = nil
             if selectionModel.rect == nil && windowClickAnchor == nil {
                 hoveredWindowRect = nil
                 requestOutline(for: nil)
             }
-            updateSelectionCursor(at: nil)
-            needsDisplay = true
+            // 非活动屏幕不能覆盖当前屏幕的光标。只有清除旧预览时才需重绘。
+            if redraw { needsDisplay = true }
             return
         }
         if !magnifierDismissed { magnifierPoint = point }

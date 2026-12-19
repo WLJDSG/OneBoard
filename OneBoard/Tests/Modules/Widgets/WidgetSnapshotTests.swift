@@ -2,6 +2,52 @@ import XCTest
 @testable import OneBoardKit
 
 final class WidgetSnapshotTests: XCTestCase {
+    func testAirPodsRingUsesAvailableEarAndNeverSubstitutesCase() {
+        XCTAssertEqual(WidgetAirPodsBattery(left: 92, right: 78, caseLevel: 12).earLevel, 78)
+        XCTAssertEqual(WidgetAirPodsBattery(left: nil, right: 0, caseLevel: 85).earLevel, 0)
+        XCTAssertNil(WidgetAirPodsBattery(left: nil, right: nil, caseLevel: 66).earLevel)
+        let old = WidgetBatteryDevice(id: "pods", name: "AirPods", kindRaw: "airpods", percent: 80,
+            isCharging: false, detailText: "L 92% · R 80% · 盒 66%", sourceLabel: "实时")
+        XCTAssertEqual(old.resolvedAirPods?.earLevel, 80)
+        XCTAssertEqual(old.resolvedAirPods?.caseLevel, 66)
+    }
+
+    func testQuotaGroupsKeepAllPeriodsAndZeroValues() throws {
+        func ring(_ id: String, _ name: String, _ window: String, _ percent: Int) -> WidgetQuotaRingItem {
+            .init(id: id, label: name, percent: percent, isDisabled: percent == 0, resetText: nil, window: window)
+        }
+        let item = WidgetQuotaVendorItem(id: "g", vendorKey: "gemini", vendorTitle: "Google",
+            accountTitle: "工作 · sample@example.com", isActive: true, rings: [
+                ring("1", "Gemini Models", "weekly", 100),
+                ring("2", "Claude and GPT models", "5h", 0),
+                ring("3", "Gemini Models", "5h", 91),
+                ring("4", "Claude and GPT models", "weekly", 18),
+            ], badgeText: "Pro", balanceText: nil)
+        let decoded = try JSONDecoder().decode(WidgetQuotaVendorItem.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(decoded.accountLabel, "sample@example.com")
+        XCTAssertEqual(decoded.quotaRows.map(\.name), ["Gemini", "Claude/GPT"])
+        XCTAssertEqual(decoded.quotaRows.map { $0.short?.percent }, [91, 0])
+        XCTAssertEqual(decoded.quotaRows.map { $0.weekly?.percent }, [100, 18])
+    }
+
+    func testQuotaLegacyWindowIsNotGuessedAndPeriodChangesRefresh() throws {
+        let data = Data(#"{"id":"g","label":"Gemini Models","percent":40,"isDisabled":false}"#.utf8)
+        var ring = try JSONDecoder().decode(WidgetQuotaRingItem.self, from: data)
+        XCTAssertNil(ring.period)
+        func snapshot(_ ring: WidgetQuotaRingItem) -> WidgetQuotaSnapshot {
+            WidgetQuotaSnapshot(items: [.init(id: "g", vendorKey: "gemini", vendorTitle: "Google",
+                accountTitle: "user", isActive: true, rings: [ring], badgeText: nil, balanceText: nil)], updatedAt: Date())
+        }
+        let legacy = snapshot(ring)
+        XCTAssertTrue(try XCTUnwrap(legacy.items.first?.quotaRows.first).hasUnknownPeriod)
+        ring.window = "weekly"
+        let new = snapshot(ring)
+        XCTAssertNotEqual(legacy.displaySignature, new.displaySignature)
+        XCTAssertNil(new.items.first?.quotaRows.first?.short)
+        XCTAssertEqual(new.items.first?.quotaRows.first?.weekly?.percent, 40)
+        XCTAssertEqual(WidgetQuotaRingItem(id: "w", label: "7 天", percent: 10, isDisabled: false, resetText: nil).period, "weekly")
+    }
+
     func testScheduleAdvancesAcrossMidnightWithoutPluginWrite() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
@@ -135,39 +181,54 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNotEqual(first.displaySignature, changedRing.displaySignature)
     }
 
-    @MainActor
-    func testHandleExternalSnapshotsIgnoresDuplicateSignaturesWithinBudgetWindow() {
-        let publisher = WidgetSnapshotPublisher.shared
-        let now = Date()
-        let battery = WidgetBatterySnapshot(
-            devices: [
-                WidgetBatteryDevice(
-                    id: "mac-throttle-test",
-                    name: "MacBook",
-                    kindRaw: "mac",
-                    percent: 88,
-                    isCharging: true,
-                    detailText: nil,
-                    sourceLabel: "实时"
-                )
-            ],
-            uptimeText: "1 天 2 小时",
-            updatedAt: now
-        )
-        // 首次签名触发后，以不同 updatedAt 重复写入相同显示内容不应绕过节流窗口再次触发立即重载
-        publisher.handleExternalSnapshots(battery: battery, quota: nil, schedule: nil)
-        let laterSameDisplay = WidgetBatterySnapshot(
-            devices: battery.devices,
-            uptimeText: battery.uptimeText,
-            updatedAt: now.addingTimeInterval(30)
-        )
-        XCTAssertEqual(battery.displaySignature, laterSameDisplay.displaySignature)
-        publisher.handleExternalSnapshots(battery: laterSameDisplay, quota: nil, schedule: nil)
+    func testExternalChangesAndReactivationShareOneBudget() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var battery = WidgetReloadBudget()
+        var quota = WidgetReloadBudget()
+
+        XCTAssertEqual(battery.consider("19%", now: now), .reload)
+        XCTAssertEqual(battery.consider("19%", now: now.addingTimeInterval(30)), .unchanged)
+        XCTAssertEqual(battery.consider("85%", now: now.addingTimeInterval(300)), .wait(900))
+        // 反复激活也不能提前发出重载，且与额度的刷新窗口互不影响。
+        XCTAssertEqual(battery.consider("86%", now: now.addingTimeInterval(600)), .wait(600))
+        XCTAssertEqual(quota.consider("31%", now: now.addingTimeInterval(600)), .reload)
+        XCTAssertEqual(battery.consider("86%", now: now.addingTimeInterval(1_200)), .reload)
+        XCTAssertEqual(battery.consider("86%", now: now.addingTimeInterval(2_500)), .unchanged)
+    }
+
+    func testRevertedChangeDoesNotConsumeNextReloadWindow() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var budget = WidgetReloadBudget()
+        XCTAssertEqual(budget.consider("85%", now: now), .reload)
+        XCTAssertEqual(budget.consider("86%", now: now.addingTimeInterval(30)), .wait(1_170))
+        XCTAssertEqual(budget.consider("85%", now: now.addingTimeInterval(60)), .unchanged)
+        XCTAssertEqual(budget.consider("87%", now: now.addingTimeInterval(1_200)), .reload)
+    }
+
+    func testWidgetConfigurationDistinguishesUnconfiguredFromQueryFailure() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var cache = WidgetConfigurationCache()
+        XCTAssertTrue(cache.needsRefresh(at: now))
+        cache.update([], at: now)
+        XCTAssertFalse(cache.contains(.battery))
+        XCTAssertFalse(cache.contains(.quota))
+        XCTAssertFalse(cache.needsRefresh(at: now.addingTimeInterval(60)))
+        XCTAssertTrue(cache.needsRefresh(at: now.addingTimeInterval(300)))
+
+        cache.update(["OneBoardDeviceBatteryWidget", "OneBoardDeviceBatteryWidget", "OneBoardAIQuotaWidget"], at: now)
+        XCTAssertEqual(cache.kinds, Set([.battery, .quota]))
+        XCTAssertFalse(cache.contains(.schedule))
+        cache.update(nil, at: now)
+        XCTAssertTrue(cache.contains(.battery))
+        XCTAssertTrue(cache.contains(.quota))
+        XCTAssertTrue(cache.needsRefresh(at: now.addingTimeInterval(60)))
     }
 
     func testWidgetReloadIsThrottledToBudgetWindow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(WidgetSnapshotStore.timelineInterval, 30 * 60)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: .distantPast, now: now), 0)
+        XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(86_400), now: now), 0)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(-19 * 60), now: now), 60, accuracy: 0.001)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(-5 * 60), now: now), 15 * 60, accuracy: 0.001)
         XCTAssertEqual(WidgetSnapshotPublisher.reloadDelay(since: now.addingTimeInterval(-30 * 60), now: now), 0)

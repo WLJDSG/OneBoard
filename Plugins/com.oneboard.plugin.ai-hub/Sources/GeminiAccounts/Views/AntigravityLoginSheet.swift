@@ -33,9 +33,7 @@ struct AntigravityLoginSheet: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button(L10n.tr("打开授权页")) {
-                            if let url = viewModel.antigravityAuthorizationURL {
-                                NSWorkspace.shared.open(url)
-                            }
+                            viewModel.openAntigravityAuthorization()
                         }
                         .buttonStyle(SettingsActionStyle())
                         .disabled(viewModel.antigravityAuthorizationURL == nil)

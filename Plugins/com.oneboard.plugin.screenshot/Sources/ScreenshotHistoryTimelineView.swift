@@ -64,6 +64,7 @@ final class ScreenshotHistoryTimelineWindowManager {
             )
         )
         hostingView.frame = NSRect(origin: .zero, size: frame.size)
+        hostingView.sizingOptions = []
         hostingView.autoresizingMask = [.width, .height]
 
         let panel = TimelineDockPanel(
@@ -73,6 +74,8 @@ final class ScreenshotHistoryTimelineWindowManager {
             defer: false
         )
         panel.level = .floating
+        panel.animationBehavior = .none
+        panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -82,7 +85,6 @@ final class ScreenshotHistoryTimelineWindowManager {
         panel.contentView = hostingView
 
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
 
@@ -102,6 +104,7 @@ final class ScreenshotHistoryTimelineWindowManager {
 
     func close() {
         panel?.close()
+        panel?.contentView = nil
         panel = nil
         if let globalMouseMonitor {
             NSEvent.removeMonitor(globalMouseMonitor)
@@ -147,8 +150,10 @@ struct ScreenshotHistoryTimelineView: View {
             filterCapsule
                 .padding(.leading, 8)
 
-            if filteredRecords.isEmpty {
+            let items = filteredRecords
+            if items.isEmpty {
                 emptyPill
+                    .opacity(store.initialLoadPending ? 0 : 1)
                     .padding(.leading, 8)
                 Spacer(minLength: 0)
             } else {
@@ -171,8 +176,8 @@ struct ScreenshotHistoryTimelineView: View {
                             .padding(.horizontal, 36)
                             .padding(.bottom, 25)
 
-                        HStack(alignment: .bottom, spacing: 16) {
-                            ForEach(filteredRecords) { record in
+                        LazyHStack(alignment: .bottom, spacing: 16) {
+                            ForEach(items) { record in
                                 TimelineHistoryNode(
                                     record: record,
                                     onOpen: { onSelectRecord(record) },
@@ -312,11 +317,15 @@ struct TimelineHistoryNode: View {
     @State var thumbnail: NSImage?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    var relativeTimeText: String {
+    private static let timeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .short
-        return formatter.localizedString(for: record.updatedAt, relativeTo: Date())
+        return formatter
+    }()
+
+    var relativeTimeText: String {
+        Self.timeFormatter.localizedString(for: record.updatedAt, relativeTo: Date())
     }
 
     var body: some View {
@@ -352,9 +361,11 @@ struct TimelineHistoryNode: View {
         .onTapGesture(perform: onOpen)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
-        .task(id: record.updatedAt) {
-            thumbnail = ScreenshotHistoryStore.shared.thumbnailImage(for: record)
+        .task(id: record) {
+            let image = await ScreenshotHistoryStore.shared.thumbnailImage(for: record)
+            if !Task.isCancelled { thumbnail = image }
         }
+        .onDisappear { thumbnail = nil }
     }
 
     var cardView: some View {
@@ -364,7 +375,7 @@ struct TimelineHistoryNode: View {
                     .fill(Color.black.opacity(0.06))
                     .frame(height: 84)
                     .overlay {
-                        if let img = thumbnail ?? ScreenshotHistoryStore.shared.thumbnailImage(for: record) {
+                        if let img = thumbnail ?? ScreenshotHistoryStore.shared.cachedThumbnail(for: record) {
                             Image(nsImage: img)
                                 .resizable()
                                 .scaledToFill()

@@ -81,11 +81,17 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
     public func activate() {
         DragDetector.shared.start()
         FileStagingViewModel.shared.startNotchMonitoring()
+        if let value = PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.screenshot",
+                                                          action: "stepGuideCount"), let count = Int(value) {
+            DynamicIslandStateStore.shared.updateGuideCount(count)
+        }
     }
 
     @MainActor
     public func deactivate() {
         DragDetector.shared.stop()
+        FileStagingViewModel.shared.hideFloatingShelf()
+        DynamicIslandStateStore.shared.updateGuideCount(nil)
         FileStagingViewModel.shared.stopNotchMonitoring()
     }
 
@@ -115,6 +121,9 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
         let dict = (payloadData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
 
         switch action {
+        case "updateStepGuideStatus":
+            DynamicIslandStateStore.shared.updateGuideCount(dict["count"] as? Int)
+            return "{\"ok\":true}"
         case "toggleShelf":
             FileStagingViewModel.shared.toggleFloatingShelf()
             return "{\"ok\":true}"
@@ -122,7 +131,7 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
             FileStagingViewModel.shared.showFloatingShelf()
             return "{\"ok\":true}"
         case "openFileProcessing":
-            FileProcessingWindowManager.shared.show()
+            FileStagingViewModel.shared.openProcessing()
             return "{\"ok\":true}"
         case "openLanDrop":
             if let paths = dict["files"] as? [String], !paths.isEmpty {

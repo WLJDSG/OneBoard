@@ -934,6 +934,53 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
     }
 
     @MainActor
+    func testPluginSlotMeasuresReminderRowsAtCurrentWidth() {
+        final class Lists: ObservableObject {
+            @Published var count = 0
+        }
+        struct Groups: View {
+            @ObservedObject var lists: Lists
+            var body: some View {
+                VStack(spacing: 0) {
+                    Text("Header").frame(height: 80)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                        ForEach(0..<lists.count, id: \.self) { _ in Color.blue.frame(height: 28) }
+                    }
+                }
+            }
+        }
+
+        let lists = Lists()
+        var height: CGFloat = 0
+        let host = NSHostingView(rootView: ScrollView {
+            ReminderSettingsCard { NSHostingController(rootView: Groups(lists: lists)) }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }.scrollIndicators(.hidden).hideAppKitScrollIndicators())
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 720, height: 300),
+                              styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(NSSize(width: 720, height: 300))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func check(_ expected: CGFloat, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(1)
+            while height != expected && Date() < deadline {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertEqual(height, expected, line: line)
+        }
+        check(80)
+        lists.count = 8
+        check(144)
+        window.setContentSize(NSSize(width: 340, height: 300))
+        check(216)
+        lists.count = 0
+        check(80)
+    }
+
+    @MainActor
     func testPluginSlotHostViewInsideScrollViewLayoutDoesNotCrash() {
         final class HeightBox {
             var height: CGFloat?

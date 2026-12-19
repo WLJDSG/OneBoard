@@ -13,8 +13,14 @@ final class AppleVisionOCRService: OCRServiceProtocol {
             throw OCRServiceError.invalidImage
         }
 
+        return try Self.recognizeLines(in: cgImage, language: language)
+            .map(\.string).joined(separator: "\n")
+    }
+
+    static func recognizeLines(in cgImage: CGImage, language: String,
+                               level: VNRequestTextRecognitionLevel = .accurate) throws -> [VNRecognizedText] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
+        request.recognitionLevel = level
         request.recognitionLanguages = Self.preferredLanguages(primary: language, request: request)
         request.usesLanguageCorrection = true
         request.minimumTextHeight = 0.01
@@ -22,10 +28,7 @@ final class AppleVisionOCRService: OCRServiceProtocol {
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         try handler.perform([request])
 
-        guard let observations = request.results else { return "" }
-        return observations
-            .compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: "\n")
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first }
     }
 
     private static func makeCGImage(from image: NSImage) -> CGImage? {

@@ -414,8 +414,6 @@ struct LaunchpadFolderOverlayView: View {
     }
 
     private func folderAppTile(bundleID: String) -> some View {
-        let entry = viewModel.appEntry(for: bundleID)
-        let title = entry?.localizedName ?? bundleID
         let isSelected = viewModel.selectedFolderAppBundleID == bundleID
         let isDragged = draggingBundleID == bundleID
 
@@ -462,21 +460,7 @@ struct LaunchpadFolderOverlayView: View {
                         finishFolderDrag(bundleID: bundleID)
                     }
             )
-            .contextMenu {
-                Button(L10n.format("打开 %@", title)) {
-                    viewModel.launchApp(bundleID: bundleID)
-                }
-                Button(L10n.tr("移出文件夹")) {
-                    viewModel.moveAppOutOfFolder(bundleID: bundleID, folderID: folder.id)
-                }
-                Button(L10n.tr("在 Finder 中显示")) {
-                    viewModel.revealInFinder(bundleID: bundleID)
-                }
-                Divider()
-                Button(L10n.tr("从启动台隐藏"), role: .destructive) {
-                    viewModel.hideApp(bundleID: bundleID)
-                }
-            }
+            .contextMenu { LaunchpadAppMenu(model: viewModel, id: bundleID, folderID: folder.id) }
     }
 
     private func currentOverlayPointer() -> CGPoint? {
@@ -622,8 +606,7 @@ struct LaunchpadFolderOverlayView: View {
     }
 
     private func folderAppTileContent(bundleID: String, isSelected: Bool) -> some View {
-        let entry = viewModel.appEntry(for: bundleID)
-        let title = entry?.localizedName ?? bundleID
+        let title = viewModel.displayName(bundleID)
         let icon = viewModel.appIcon(for: bundleID)
 
         return FolderAppTileVisual(

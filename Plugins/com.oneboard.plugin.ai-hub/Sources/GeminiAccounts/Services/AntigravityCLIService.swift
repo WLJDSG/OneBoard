@@ -124,7 +124,8 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
 
     /// 认证提示可能出现在 stderr，也可能出现在 stdout；额度查询路径在检测到后必须立刻终止。
     static func containsAuthenticationPrompt(_ text: String) -> Bool {
-        text.contains("Authentication required.")
+        text.localizedCaseInsensitiveContains("authentication required")
+            || text.localizedCaseInsensitiveContains("please sign in to view account usage")
             || extractAuthorizationURL(from: text) != nil
     }
 
@@ -151,38 +152,13 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
 
     final class ActiveLoginSession: @unchecked Sendable {
         let process: Process
-        private let lock = NSLock()
-        private let stdinPipe: Pipe?
-        private var masterFD: Int32
+        let stdinPipe = Pipe()
         var isCancelled = false
+        var submitted = false
+        var writeFailed = false
 
-        init(process: Process, stdinPipe: Pipe? = nil, masterFD: Int32 = -1) {
+        init(process: Process) {
             self.process = process
-            self.stdinPipe = stdinPipe
-            self.masterFD = masterFD
-        }
-
-        func write(_ data: Data) {
-            if let stdinPipe {
-                try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
-                return
-            }
-            lock.withLock {
-                guard masterFD >= 0 else { return }
-                data.withUnsafeBytes { raw in
-                    guard let base = raw.baseAddress else { return }
-                    _ = Darwin.write(masterFD, base, raw.count)
-                }
-            }
-        }
-
-        func closeMaster() {
-            lock.withLock {
-                if masterFD >= 0 {
-                    Darwin.close(masterFD)
-                    masterFD = -1
-                }
-            }
         }
     }
 
@@ -319,13 +295,11 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             if let usageRunner {
                 result = try await usageRunner(binaryPath, homeDirectory, true)
             } else {
-                result = try await runUsageCommand(
+                result = try await runCLICommand(
                     binaryPath: binaryPath,
                     homeDirectory: homeDirectory,
                     timeout: 20,
-                    terminateOnAuthPrompt: true,
-                    onAuthorizationURL: nil,
-                    registerLoginSession: false
+                    onAuthorizationURL: nil
                 )
             }
             if result.authRequired {
@@ -370,111 +344,89 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
     }
 
-    func loginWithBrowser(
-        homeDirectory: String? = nil,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        try await loginWithBrowser(
-            homeDirectory: homeDirectory,
-            clearKeychainBeforeLogin: false,
-            expectedEmail: nil,
-            restoreOriginalKeychainAfterSuccess: false,
-            onAuthorizationURL: onAuthorizationURL
-        )
-    }
-
-    func loginWithBrowser(
-        homeDirectory: String? = nil,
-        clearKeychainBeforeLogin: Bool,
-        expectedEmail: String? = nil,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        try await loginWithBrowser(
-            homeDirectory: homeDirectory,
-            clearKeychainBeforeLogin: clearKeychainBeforeLogin,
-            expectedEmail: expectedEmail,
-            restoreOriginalKeychainAfterSuccess: false,
-            onAuthorizationURL: onAuthorizationURL
-        )
-    }
-
-    func loginWithBrowser(
-        homeDirectory: String? = nil,
-        clearKeychainBeforeLogin: Bool,
-        expectedEmail: String? = nil,
-        restoreOriginalKeychainAfterSuccess: Bool = false,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        guard let binaryPath = locateBinary() else {
-            throw AntigravityCLIError.notInstalled
+    private func loginKeychainTokens() throws -> (active: String?, unified: String?) {
+        do {
+            return try (keychainTokens.currentToken(), keychainTokens.unifiedToken())
+        } catch AntigravityCLIError.commandFailed(let detail) {
+            throw AntigravityCLIError.loginFailed(detail)
         }
-        cancelBrowserLogin()
-        return try await executionGate.withLock { [self] in
-            let originalToken = clearKeychainBeforeLogin ? (try? keychainTokens.currentToken()) : nil
-            if clearKeychainBeforeLogin {
-                // 临时移除系统钥匙串中的旧登录态，强制 agy 弹出浏览器进行新账号授权。
-                try? keychainTokens.applyToken(nil)
-            }
-            var didSucceed = false
-            defer {
-                if clearKeychainBeforeLogin, (!didSucceed || restoreOriginalKeychainAfterSuccess), let originalToken {
-                    try? keychainTokens.applyToken(originalToken)
-                }
-            }
+    }
 
-            let result: UsageCommandResult
-            if let usageRunner {
-                result = try await usageRunner(binaryPath, homeDirectory, false)
-            } else {
-                result = try await runUsageCommand(
-                    binaryPath: binaryPath,
-                    homeDirectory: homeDirectory,
-                    timeout: 90,
-                    terminateOnAuthPrompt: false,
-                    onAuthorizationURL: onAuthorizationURL,
-                    registerLoginSession: true
-                )
+    /// 登录只负责获取并保存身份。额度通过原有的只读刷新路径单独查询。
+    func loginWithBrowser(
+        homeDirectory: String?,
+        expectedEmail: String?,
+        restoreOriginalKeychainAfterSuccess: Bool,
+        onAuthorizationURL: @escaping @Sendable (URL) -> Void
+    ) async throws -> String {
+        guard let binaryPath = locateBinary() else { throw AntigravityCLIError.notInstalled }
+        return try await executionGate.withLock { [self] in
+            try Task.checkCancellation()
+            // login --no-browser 即使已有会话也会生成新的授权链接，无需先删除钥匙串。
+            let before = try loginKeychainTokens()
+            try Task.checkCancellation()
+            let result = try await runCLICommand(
+                binaryPath: binaryPath,
+                homeDirectory: homeDirectory,
+                timeout: 60,
+                onAuthorizationURL: onAuthorizationURL
+            )
+            if result.cancelled || Task.isCancelled { throw AntigravityCLIError.loginCancelled }
+            let after = try loginKeychainTokens()
+            // 不能固定优先某个钥匙串项，另一种 CLI 可能只更新其中一个。
+            let newUnified = after.unified != before.unified ? after.unified : nil
+            let newActive = after.active != before.active ? after.active : nil
+            guard let token = newUnified ?? newActive else {
+                if after.active == nil && after.unified == nil {
+                    throw AntigravityCLIError.loginFailed(L10n.tr("Antigravity CLI 已退出，但钥匙串里没有登录凭据。"))
+                }
+                throw AntigravityCLIError.loginFailed(L10n.tr("Antigravity 未写入新凭据，钥匙串中仍是原账号。"))
             }
-            if result.cancelled {
-                throw AntigravityCLIError.loginCancelled
-            }
-            if result.timedOut || Self.isTimedOutOutput(stderr: result.stderrData, stdout: result.stdoutData) {
-                throw AntigravityCLIError.loginTimedOut
-            }
-            guard result.exitCode == 0 else {
-                let detail = Self.cleanErrorOutput(result.stderrData, fallback: result.stdoutData)
-                    ?? "exit code \(result.exitCode)"
-                throw AntigravityCLIError.commandFailed(detail)
-            }
-            let freshToken = try? keychainTokens.currentToken()
-            let actualEmail = freshToken.flatMap { keychainTokens.email(from: $0) }
-            let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !expected.isEmpty {
-                guard let actualEmail, actualEmail.caseInsensitiveCompare(expected) == .orderedSame else {
-                    // 钥匙串里可能仍是上一个账号的静默登录态，绝不能把它写成目标账号凭据。
-                    throw AntigravityCLIError.sessionAccountMismatch(
-                        expected: expected,
-                        actual: actualEmail ?? L10n.tr("未知账号")
-                    )
+            var saved = false
+            var changedActive = newActive == token ? newActive : nil
+            defer {
+                if !saved || restoreOriginalKeychainAfterSuccess {
+                    if let changedActive, (try? keychainTokens.currentToken()) == changedActive {
+                        try? keychainTokens.applyToken(before.active)
+                    }
+                    if let newUnified, (try? keychainTokens.unifiedToken()) == newUnified {
+                        try? keychainTokens.applyUnifiedToken(before.unified)
+                    }
                 }
             }
-            didSucceed = true
-            // 登录成功后，CLI 已把新 token 写入钥匙串：立即捕获到该账号专属文件，
-            // 之后查询该账号额度时即可覆写钥匙串、以正确身份读取。
-            let loginEmail = actualEmail
-            if let homeDirectory, !homeDirectory.isEmpty, let token = freshToken {
-                try? Self.writeKeychainToken(token, homeDirectory: homeDirectory, fileManager: fileManager)
+            try Task.checkCancellation()
+            guard let email = keychainTokens.email(from: token)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  email.contains("@") else {
+                throw AntigravityCLIError.loginFailed(L10n.tr("Antigravity 登录凭据中缺少账号邮箱，无法保存账号。"))
             }
-            var snapshot = try Self.parseUsageJSON(result.stdoutData, now: now())
-            let email = loginEmail ?? readAuthenticatedEmail(homeDirectory: homeDirectory)
-            if let email {
-                snapshot = AntigravityQuotaSnapshot(
-                    buckets: snapshot.buckets,
-                    fetchedAt: snapshot.fetchedAt,
-                    accountEmail: email
-                )
+            if let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !expected.isEmpty, email.caseInsensitiveCompare(expected) != .orderedSame {
+                throw AntigravityCLIError.sessionAccountMismatch(expected: expected, actual: email)
             }
-            return snapshot
+            // 给非当前账号续登时只保存其独立凭据。激活新账号前复核活动项，避免覆盖外部切换。
+            if !restoreOriginalKeychainAfterSuccess, token != after.active {
+                guard newActive == nil, try keychainTokens.currentToken() == before.active else {
+                    throw AntigravityCLIError.loginFailed(L10n.tr("登录期间 Antigravity 当前账号发生变化，请重新登录。"))
+                }
+                do {
+                    try keychainTokens.applyToken(token)
+                    changedActive = token
+                    guard try keychainTokens.currentToken() == token else {
+                        throw AntigravityCLIError.loginFailed(L10n.tr("Antigravity 未能启用新账号的登录凭据。"))
+                    }
+                } catch AntigravityCLIError.commandFailed(let detail) {
+                    throw AntigravityCLIError.loginFailed(detail)
+                }
+            }
+            if let homeDirectory, !homeDirectory.isEmpty {
+                do {
+                    try Self.writeKeychainToken(token, homeDirectory: homeDirectory, fileManager: fileManager)
+                } catch {
+                    throw AntigravityCLIError.loginFailed(L10n.format("无法保存 Antigravity 账号凭据（文件错误 %@）。", String((error as NSError).code)))
+                }
+            }
+            saved = true
+            return email
         }
     }
 
@@ -580,10 +532,19 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
 
     func submitAuthorizationCode(_ code: String) {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let session = lock.withLock { activeLoginSession }
-        guard let session, let data = "\(trimmed)\n".data(using: .utf8) else { return }
-        session.write(data)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 4096, !trimmed.contains(where: \.isNewline) else { return }
+        let session = lock.withLock { () -> ActiveLoginSession? in
+            guard let session = activeLoginSession, !session.isCancelled, !session.submitted else { return nil }
+            session.submitted = true
+            return session
+        }
+        guard let session else { return }
+        do {
+            try session.stdinPipe.fileHandleForWriting.write(contentsOf: Data("\(trimmed)\n".utf8))
+        } catch {
+            lock.withLock { session.writeFailed = true }
+            if session.process.isRunning { session.process.terminate() }
+        }
     }
 
     func cancelBrowserLogin() {

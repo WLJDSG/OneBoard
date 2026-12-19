@@ -36,6 +36,8 @@ public final class OneBoardLauncherPluginEntry: NSObject, OneBoardNativePluginEn
     @MainActor
     public func receiveEvent(topic: String, payloadJSON: String?) {
         switch topic {
+        case "application.uninstalled":
+            InstalledAppIndex.shared.refreshNow()
         case "config.synced":
             LauncherCoordinator.shared.reloadFromSync()
         default:
@@ -46,6 +48,9 @@ public final class OneBoardLauncherPluginEntry: NSObject, OneBoardNativePluginEn
     @MainActor
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
         switch action {
+        case "receivePaletteResults":
+            if let payloadJSON { CommandPaletteWindowController.shared.receivePaletteResults(payloadJSON) }
+            return nil
         case "openCommandPalette":
             LauncherCoordinator.shared.openCommandPalette()
             return "{\"ok\":true}"

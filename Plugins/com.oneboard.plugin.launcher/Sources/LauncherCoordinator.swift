@@ -9,6 +9,30 @@ final class LauncherCoordinator: ObservableObject {
     private let appIndex = InstalledAppIndex.shared
     private let store = LauncherStore.shared
     private var started = false
+    private var pinchWarmup: Timer?
+
+    // 等应用索引及启动期的主线程工作结束，手势先到时复用已有窗口。
+    private func schedulePinchWarmup() {
+        guard pinchWarmup == nil, TrackpadPinchMonitor.shared.isMonitoring else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pinchWarmup = nil
+                guard self.started, self.isLaunchpadEnabled, TrackpadPinchMonitor.shared.isMonitoring,
+                      NSScreen.main != nil else { return }
+                LaunchpadWindowController.shared.prepareHiddenWindow()
+            }
+        }
+        timer.tolerance = 0.3
+        pinchWarmup = timer
+    }
+
+    private func stopPinch() {
+        pinchWarmup?.invalidate()
+        pinchWarmup = nil
+        TrackpadPinchMonitor.shared.stop()
+        LaunchpadWindowController.releaseIfLoaded()
+    }
 
     private init() {}
 
@@ -40,11 +64,12 @@ final class LauncherCoordinator: ObservableObject {
                     LaunchpadWindowController.shared.handleInteractivePinchEnded(ratio: ratio, velocity: velocity)
                 }
             )
+            schedulePinchWarmup()
         } else {
-            TrackpadPinchMonitor.shared.stop()
             if !isLaunchpadEnabled {
-                LaunchpadWindowController.shared.hide()
+                LaunchpadWindowController.hideIfLoaded()
             }
+            stopPinch()
         }
 
         if isCommandPaletteEnabled && defaults.bool(forKey: LauncherDefaultsKeys.replaceSpotlight) {
@@ -101,9 +126,9 @@ final class LauncherCoordinator: ObservableObject {
 
     func stop() {
         started = false
-        TrackpadPinchMonitor.shared.stop()
         SpotlightOverrideMonitor.shared.stop()
-        LaunchpadWindowController.shared.hide()
+        LaunchpadWindowController.hideIfLoaded()
+        stopPinch()
         CommandPaletteWindowController.shared.hide()
     }
 }

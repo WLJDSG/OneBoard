@@ -9,6 +9,7 @@ struct InstalledAppEntry: Identifiable, Equatable, Sendable {
     let localizedName: String
     let englishName: String
     let isUtility: Bool
+    var removable = false
     let searchEntry: SearchIndexEntry
     let englishSearchEntry: SearchIndexEntry
 
@@ -66,6 +67,10 @@ struct LaunchpadLayoutState: Codable, Equatable, Sendable {
 
     var pages: [[LaunchpadItem]]
     var hiddenBundleIDs: Set<String>
+    var sortMode: LaunchpadSort?
+    var sortDescending: Bool?
+    var customOrder: [String]?
+    var aliases: [String: String]?
     var columns: Int
     var rows: Int
 

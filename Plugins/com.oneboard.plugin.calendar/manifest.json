@@ -1,20 +1,25 @@
 {
   "id": "com.oneboard.plugin.calendar",
   "name": "日历",
-  "version": "1.0.2",
+  "version": "1.0.7",
   "pluginApiVersion": 2,
-  "minHostVersion": "1.0.20",
+  "minHostVersion": "1.0.28",
   "kind": "nativeBundle",
   "entry": "Calendar.bundle",
   "author": "OneBoard",
-  "summary": "菜单栏日历、农历与节假日、倒数日及系统日历同步",
+  "summary": "菜单栏日历、7 天天气、农历与节假日、倒数日及系统日历同步",
   "category": "dailyTools",
   "icon": "calendar.badge.clock",
-  "permissions": [],
+  "permissions": ["network"],
   "optionalCapabilities": [
     "oneboard.capability.todo-query"
   ],
   "systemPermissions": [
+    {
+      "kind": "location",
+      "isRequired": false,
+      "reason": "日历天气自动识别所在城市"
+    },
     {
       "kind": "calendar",
       "isRequired": false,
@@ -22,12 +27,14 @@
     }
   ],
   "highlights": [
+    "月历显示未来 7 天的天气和高低温，点击天气卡片查看逐小时预报",
     "菜单栏即点即看月历，完整支持农历与调休节假日",
     "内置重要事件倒数日与纪念日进度条卡片",
     "双向同步 macOS 系统日历并支持桌面小组件"
   ],
   "usageSteps": [
     "点击菜单栏日期图标展开月历与今日日程",
+    "点击定位箭头查看附近城市天气，或点击「选择城市」添加常用地点，点击城市名切换",
     "在设置页开启「同步系统日历」并完成一次授权即可同步",
     "可添加倒数日卡片并固定到桌面小组件"
   ],

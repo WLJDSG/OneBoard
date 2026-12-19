@@ -23,6 +23,7 @@ public enum OneBoardPluginID {
     public static let textTools = "com.oneboard.plugin.text-tools"
     public static let todo = "com.oneboard.plugin.todo"
     public static let calendar = "com.oneboard.plugin.calendar"
+    public static let fileProcessing = "com.oneboard.plugin.file-processing"
     public static let fileStaging = "com.oneboard.plugin.file-staging"
     public static let finderEnhancements = "com.oneboard.plugin.finder-enhancements"
     public static let mouseScrolling = "com.oneboard.plugin.mouse-scrolling"
@@ -45,6 +46,7 @@ public enum OneBoardSystemPermissionKind: String, CaseIterable, Hashable, Sendab
     case screenRecording
     case notifications
     case calendar
+    case location
     case reminders
     case fullDiskAccess
     case automation
@@ -55,7 +57,7 @@ public enum OneBoardSystemPermissionKind: String, CaseIterable, Hashable, Sendab
 
     public var isPrivacyPermission: Bool {
         switch self {
-        case .accessibility, .screenRecording, .notifications, .calendar, .reminders, .fullDiskAccess, .automation:
+        case .accessibility, .screenRecording, .notifications, .calendar, .location, .reminders, .fullDiskAccess, .automation:
             return true
         case .gatewayHelper, .finderExtension, .folderPreview, .appManagement:
             return false
@@ -89,6 +91,7 @@ public enum OneBoardPluginCapabilityID: String, CaseIterable, Hashable, Sendable
     case launcherCommands = "oneboard.capability.launcher-commands"
     case clipboardHistory = "oneboard.capability.clipboard-history"
     case clipboardTemplates = "oneboard.capability.clipboard-templates"
+    case fileProcessing = "oneboard.capability.file-processing"
     case fileStaging = "oneboard.capability.file-staging"
     case lanDrop = "oneboard.capability.lan-drop"
     case launcher = "oneboard.capability.launcher"
@@ -753,7 +756,7 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     /// 将当前已启用的插件 ID 同步到 App Group，供 FinderSync / FolderPreview / Widgets 扩展读取门控。
-    public func syncEnabledPluginIDsToAppGroup(suiteName: String = "group.com.oneboard.shared") {
+    public func syncEnabledPluginIDsToAppGroup(suiteName: String = "group.com.oneboard.mac") {
         guard let sharedDefaults = UserDefaults(suiteName: suiteName) else { return }
         let enabledIDs = registeredPluginIDs.filter { isInstalled($0) && isEnabled($0) }.sorted()
         sharedDefaults.set(enabledIDs, forKey: "oneboard.plugins.enabled_ids")

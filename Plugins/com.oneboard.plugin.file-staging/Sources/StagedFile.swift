@@ -45,23 +45,3 @@ struct StagedFile: Codable, Identifiable, Sendable {
         var errorDescription: String? { "请选择普通文件" }
     }
 }
-
-// MARK: - 批处理产物
-
-/// 快压、抽音频、打包等操作的结果。独立于“拖入暂存”的文件列表，
-/// 存在期间可直接拖到 Finder 或另存，方便在独立窗口里连续处理。
-struct StagedProcessingOutput: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let url: URL
-    let title: String
-    let byteCount: Int64
-    let createdAt: Date
-
-    init(id: UUID = UUID(), url: URL, title: String, byteCount: Int64, createdAt: Date = Date()) {
-        self.id = id
-        self.url = url
-        self.title = title
-        self.byteCount = byteCount
-        self.createdAt = createdAt
-    }
-}

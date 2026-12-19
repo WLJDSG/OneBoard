@@ -7,3 +7,7 @@
 新建与终端请求经 `oneboard://` 交给主应用 `application(_:open:)`，创建失败时弹窗提示。
 
 [返回 Shared](../README.md) · [工程结构](../../README.md)
+
+[FinderMenuBuilder.swift](FinderMenuBuilder.swift) 为访达扩展和系统服务生成同一组可配置的命令与图标。
+
+[ArchiveSelection.swift](ArchiveSelection.swift) 提供访达扩展与文件处理窗口共用的压缩包类型和多选菜单规则。FinderFileCreation.swift 中的 `FinderContextMenuSettings` 保存压缩、解压、预览三项偏好，快速 ZIP 和其他格式共用压缩开关。归档命令通过短时、单次票据交给宿主。

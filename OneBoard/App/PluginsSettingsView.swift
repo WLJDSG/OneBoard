@@ -40,22 +40,6 @@ final class PluginsToolbarBridge: ObservableObject {
     }
 }
 
-private enum InstalledSourceFilter: String, CaseIterable, Identifiable {
-    case all
-    case official
-    case thirdParty
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all: return L10n.tr("全部")
-        case .official: return L10n.tr("官方")
-        case .thirdParty: return L10n.tr("三方")
-        }
-    }
-}
-
 enum PluginIconTheme: String, CaseIterable {
     case azure, indigo, teal, coral, emerald, violet, rose, amber, slate
 
@@ -116,7 +100,7 @@ enum PluginIconTheme: String, CaseIterable {
 }
 
 /// 统一的插件市场展示模型（聚合当前源下的内置扩展与远端市场条目）。
-private struct UnifiedMarketPlugin: Identifiable {
+private struct UnifiedMarketPlugin: Identifiable, SearchablePlugin {
     enum Backing {
         case builtinOfficial(OneBoardPluginDescriptor)
         case external(OneBoardMarketplaceItem)
@@ -180,7 +164,8 @@ struct BuiltinPluginsSettingsView: View {
     @ObservedObject private var registry = FeaturePluginRegistry.shared
     @ObservedObject private var store = InstalledPluginStore.shared
 
-    @State private var installedFilter: InstalledSourceFilter = .all
+    @State private var installedSearch = InstalledPluginSearch()
+    @FocusState private var installedSearchFocused: Bool
     @State private var selectedSourceID: String = OneBoardMarketplaceSource.officialID
     @State private var selectedCategoryKey: String? = nil
     @State private var searchText = ""
@@ -396,30 +381,13 @@ struct BuiltinPluginsSettingsView: View {
 
     // MARK: - Data Helpers
 
-    private var externalIDs: Set<String> {
-        Set(store.installedPlugins.map(\.id))
-    }
-
-    private var coreDescriptors: [OneBoardPluginDescriptor] {
-        registry.descriptors.filter { $0.isCore && !externalIDs.contains($0.id) }
+    private var builtinDescriptors: [OneBoardPluginDescriptor] {
+        let externalIDs = Set(store.installedPlugins.lazy.map(\.id))
+        return registry.descriptors.filter { !externalIDs.contains($0.id) }
     }
 
     private var officialBuiltinDescriptors: [OneBoardPluginDescriptor] {
-        registry.descriptors.filter { !$0.isCore && !externalIDs.contains($0.id) }
-    }
-
-    private var installedBuiltinDescriptors: [OneBoardPluginDescriptor] {
-        officialBuiltinDescriptors.filter { registry.isInstalled($0.id) }
-    }
-
-    private var installedExternalOfficial: [InstalledPluginRecord] {
-        let officialMarketIDs = Set(store.marketplaceCatalog.plugins.map(\.id))
-        return store.installedPlugins.filter { !$0.isDeveloperLink && officialMarketIDs.contains($0.id) }
-    }
-
-    private var installedExternalThirdParty: [InstalledPluginRecord] {
-        let officialMarketIDs = Set(store.marketplaceCatalog.plugins.map(\.id))
-        return store.installedPlugins.filter { $0.isDeveloperLink || !officialMarketIDs.contains($0.id) }
+        builtinDescriptors.filter { !$0.isCore }
     }
 
     private var enabledSources: [OneBoardMarketplaceSource] {
@@ -586,30 +554,100 @@ struct BuiltinPluginsSettingsView: View {
 
     // MARK: - Tab 1: 已安装
 
-    private var installedView: some View {
-        let totalInstalled = installedBuiltinDescriptors.count + store.installedPlugins.count
-        let totalEnabled = installedBuiltinDescriptors.filter { registry.isEnabled($0.id) }.count
-            + store.installedPlugins.filter { registry.isEnabled($0.id) }.count
-
-        let showOfficial = installedFilter == .all || installedFilter == .official
-        let visibleBuiltins = showOfficial ? installedBuiltinDescriptors : []
-        let visibleExternal: [InstalledPluginRecord] = {
-            switch installedFilter {
-            case .all: return store.installedPlugins
-            case .official: return installedExternalOfficial
-            case .thirdParty: return installedExternalThirdParty
+    private var installedPluginSearch: some View {
+        HStack(spacing: 6) {
+            Button { installedSearchFocused = true } label: {
+                Image(systemName: "magnifyingglass")
             }
-        }()
+            .keyboardShortcut("f", modifiers: .command)
+            .accessibilityLabel(L10n.tr("搜索已安装插件"))
+            .help(L10n.tr("搜索已安装插件"))
+            TextField(L10n.tr("搜索已安装插件"), text: $installedSearch.text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+                .focused($installedSearchFocused)
+                .onExitCommand {
+                    if installedSearch.text.isEmpty {
+                        installedSearchFocused = false
+                    } else {
+                        installedSearch.text = ""
+                    }
+                }
+            if !installedSearch.text.isEmpty {
+                Button {
+                    installedSearch.text = ""
+                    installedSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .accessibilityLabel(L10n.tr("清除搜索"))
+                .help(L10n.tr("清除搜索"))
+            } else if !installedSearchFocused {
+                Text("⌘F").font(.system(size: 11))
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 11)
+        .frame(width: 180, height: 30)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .overlay(Capsule().strokeBorder(installedSearchFocused ? SettingsPalette.accent : .clear))
+    }
 
-        let allVisibleItems: [UnifiedMarketPlugin] =
-            visibleExternal.map { record in
-                let isOfficial = store.marketplaceCatalog.plugins.contains { $0.id == record.id }
+    private func installedEmptyView(_ empty: InstalledPluginSearch.EmptyState) -> some View {
+        SettingsCard {
+            HStack {
+                switch empty {
+                case .noPlugins:
+                    Text(L10n.tr("还没有安装插件"))
+                    Spacer()
+                    Button(L10n.tr("前往插件市场")) { selectedSection = .market }
+                case .otherSources(let count):
+                    Text(installedSearch.query.isEmpty
+                         ? L10n.tr("此来源还没有已安装插件")
+                         : L10n.format("其他来源有 %@ 个匹配的插件", String(count)))
+                    Spacer()
+                    Button(L10n.tr("显示全部来源")) { installedSearch.source = .all }
+                case .noMatches:
+                    Text(L10n.tr("已安装的插件中没有匹配项"))
+                    Spacer()
+                    Button(L10n.tr("清除搜索")) {
+                        installedSearch.text = ""
+                        installedSearchFocused = true
+                    }
+                }
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .buttonStyle(SettingsActionStyle(prominent: true))
+            .padding(18)
+        }
+    }
+
+    private var installedView: some View {
+        let builtins = builtinDescriptors
+        let coreDescriptors = builtins.filter(\.isCore)
+        let installedBuiltins = builtins.filter { !$0.isCore && registry.isInstalled($0.id) }
+        let records = store.installedPlugins
+        let totalInstalled = installedBuiltins.count + records.count
+        let totalEnabled = installedBuiltins.filter { registry.isEnabled($0.id) }.count
+            + records.filter { registry.isEnabled($0.id) }.count
+        let catalogByID = Dictionary(store.marketplaceCatalog.plugins.lazy.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        let recordsByID = Dictionary(records.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let updates = store.availableUpdates
+        let updatesByID = Dictionary(updates.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        let installedItems: [UnifiedMarketPlugin] =
+            records.map { record in
+                let marketItem = catalogByID[record.id]
+                let isOfficial = !record.isDeveloperLink && marketItem != nil
                 let cat = categoryDisplayLabel(
                     for: record.id,
                     category: record.manifest.category ?? .developer,
                     customName: nil
                 )
-                let marketItem = store.marketplaceCatalog.plugins.first { $0.id == record.id }
                 return UnifiedMarketPlugin(
                     id: record.id,
                     name: record.manifest.name,
@@ -649,7 +687,7 @@ struct BuiltinPluginsSettingsView: View {
                         systemPermissions: record.manifest.systemPermissions
                     ))
                 )
-            } + visibleBuiltins.map { desc in
+            } + installedBuiltins.map { desc in
                 let cat = categoryDisplayLabel(for: desc.id, category: desc.category, customName: nil)
                 return UnifiedMarketPlugin(
                     id: desc.id,
@@ -676,8 +714,10 @@ struct BuiltinPluginsSettingsView: View {
                 )
             }
 
+        let (allVisibleItems, empty) = installedSearch.results(in: installedItems)
+        let groups = Dictionary(grouping: allVisibleItems, by: \.categoryLabel)
         var orderedGroups: [String] = installedCategoryOrder.filter { label in
-            allVisibleItems.contains { $0.categoryLabel == label }
+            groups[label] != nil
         }
         for item in allVisibleItems where !orderedGroups.contains(item.categoryLabel) {
             orderedGroups.append(item.categoryLabel)
@@ -685,14 +725,19 @@ struct BuiltinPluginsSettingsView: View {
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Text(L10n.format("已安装 %@ 个 · 已启用 %@ 个", String(totalInstalled), String(totalEnabled)))
+                Text(installedSearch.query.isEmpty && installedSearch.source == .all
+                     ? L10n.format("已安装 %@ 个 · 已启用 %@ 个", String(totalInstalled), String(totalEnabled))
+                     : L10n.format("显示 %@ 个 · 共安装 %@ 个", String(allVisibleItems.count), String(totalInstalled)))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                installedPluginSearch
                 HStack(spacing: 4) {
-                    ForEach(InstalledSourceFilter.allCases) { filter in
-                        let active = installedFilter == filter
-                        Button(filter.title) { installedFilter = filter }
+                    ForEach(InstalledPluginSearch.Source.allCases) { filter in
+                        let active = installedSearch.source == filter
+                        Button(filter.title) { installedSearch.source = filter }
                             .buttonStyle(.plain)
                             .font(.system(size: 12, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? .primary : .secondary)
@@ -701,6 +746,7 @@ struct BuiltinPluginsSettingsView: View {
                             .background(active ? Color.primary.opacity(0.08) : Color.clear, in: Capsule())
                     }
                 }
+                .fixedSize()
                 Button {
                     Task { await refreshActiveSource() }
                 } label: {
@@ -710,6 +756,7 @@ struct BuiltinPluginsSettingsView: View {
                         Text(L10n.tr("检查更新"))
                     }
                 }
+                .fixedSize()
                 .disabled(store.isRefreshingMarketplace)
             }
 
@@ -732,8 +779,7 @@ struct BuiltinPluginsSettingsView: View {
                 }
             }
 
-            if !store.availableUpdates.isEmpty {
-                let updates = store.availableUpdates
+            if !updates.isEmpty {
                 SettingsCard {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.down.circle.fill")
@@ -768,24 +814,11 @@ struct BuiltinPluginsSettingsView: View {
                 }
             }
 
-            if allVisibleItems.isEmpty {
-                SettingsCard {
-                    HStack {
-                        Text(L10n.tr("当前筛选下暂无已安装插件"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button(L10n.tr("前往插件市场")) {
-                            selectedSection = .market
-                        }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-                    }
-                    .padding(18)
-                }
+            if let empty {
+                installedEmptyView(empty)
             } else {
                 ForEach(orderedGroups, id: \.self) { groupLabel in
-                    let groupItems = allVisibleItems.filter { $0.categoryLabel == groupLabel }
-                    if !groupItems.isEmpty {
+                    if let groupItems = groups[groupLabel] {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(groupLabel)
                                 .font(.system(size: 12, weight: .semibold))
@@ -797,7 +830,7 @@ struct BuiltinPluginsSettingsView: View {
                                         if idx > 0 {
                                             Divider().opacity(0.35).padding(.horizontal, 18)
                                         }
-                                        installedSetappRow(item)
+                                        installedSetappRow(item, record: recordsByID[item.id], update: updatesByID[item.id])
                                     }
                                 }
                             }
@@ -806,7 +839,7 @@ struct BuiltinPluginsSettingsView: View {
                 }
             }
 
-            if installedFilter != .thirdParty, !coreDescriptors.isEmpty {
+            if installedSearch.query.isEmpty, installedSearch.source != .thirdParty, !coreDescriptors.isEmpty {
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
@@ -860,10 +893,12 @@ struct BuiltinPluginsSettingsView: View {
         }
     }
 
-    private func installedSetappRow(_ plugin: UnifiedMarketPlugin) -> some View {
+    private func installedSetappRow(
+        _ plugin: UnifiedMarketPlugin,
+        record: InstalledPluginRecord?,
+        update: AvailablePluginUpdate?
+    ) -> some View {
         let enabled = registry.isEnabled(plugin.id)
-        let record = store.installedPlugins.first { $0.id == plugin.id }
-        let update = store.availableUpdate(for: plugin.id)
         let isDownloading = store.downloadingPluginIDs.contains(plugin.id)
         let needsRestart = store.pendingRestartPluginIDs.contains(plugin.id)
         return HStack(spacing: 14) {
@@ -990,12 +1025,7 @@ struct BuiltinPluginsSettingsView: View {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = sourceItems.filter { plugin in
             let matchesCategory = (activeCategoryKey == nil) || (plugin.categoryKey == activeCategoryKey)
-            guard matchesCategory else { return false }
-            guard !q.isEmpty else { return true }
-            return plugin.name.localizedCaseInsensitiveContains(q)
-                || plugin.summary.localizedCaseInsensitiveContains(q)
-                || plugin.id.localizedCaseInsensitiveContains(q)
-                || plugin.categoryLabel.localizedCaseInsensitiveContains(q)
+            return matchesCategory && plugin.matchesPluginQuery(q)
         }
 
         let spotlightPlugin: UnifiedMarketPlugin? = {
@@ -1575,6 +1605,7 @@ struct BuiltinPluginsSettingsView: View {
             case .accessibility: granted = cap.accessibilityGranted
             case .screenRecording: granted = cap.screenRecordingGranted
             case .notifications: granted = await PermissionManager.shared.hasNotificationPermission()
+            case .location: granted = LocationAuthorization.shared.granted
             case .calendar: granted = PermissionManager.shared.hasCalendarPermission
             case .reminders: granted = PermissionManager.shared.hasRemindersPermission
             case .fullDiskAccess: granted = cap.fullDiskAccessGranted
@@ -1610,6 +1641,8 @@ struct BuiltinPluginsSettingsView: View {
                 if !(await PermissionManager.shared.hasNotificationPermission()) {
                     names.append(L10n.tr("通知"))
                 }
+            case .location:
+                if !LocationAuthorization.shared.granted { names.append(L10n.tr("定位服务")) }
             case .calendar:
                 if !PermissionManager.shared.hasCalendarPermission {
                     names.append(L10n.tr("日历"))
@@ -2969,6 +3002,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .accessibility: return L10n.tr("辅助功能")
         case .screenRecording: return L10n.tr("屏幕录制")
         case .notifications: return L10n.tr("通知")
+        case .location: return L10n.tr("定位服务")
         case .calendar: return L10n.tr("日历")
         case .reminders: return L10n.tr("提醒事项")
         case .fullDiskAccess: return L10n.tr("完全磁盘访问权限")
@@ -2985,6 +3019,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .accessibility: return capabilities.accessibilityGranted
         case .screenRecording: return capabilities.screenRecordingGranted
         case .notifications: return capabilities.notificationGranted
+        case .location: return LocationAuthorization.shared.granted
         case .calendar: return capabilities.calendarGranted
         case .reminders: return capabilities.remindersGranted
         case .fullDiskAccess: return capabilities.fullDiskAccessGranted
@@ -3001,6 +3036,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .accessibility: capabilities.setAccessibilityEnabled(true)
         case .screenRecording: capabilities.setScreenRecordingEnabled(true)
         case .notifications: capabilities.setNotificationEnabled(true)
+        case .location: LocationAuthorization.shared.requestOrManage()
         case .calendar: capabilities.setCalendarEnabled(true)
         case .reminders: capabilities.setRemindersEnabled(true)
         case .fullDiskAccess: PermissionManager.shared.openFullDiskAccessSettings()

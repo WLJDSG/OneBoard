@@ -219,6 +219,7 @@ extension ScreenMemoryStore {
         relaxedThresholds: Bool = false,
         sourceTypes: Set<Int>? = nil
     ) throws -> [ScreenMemorySearchHit] {
+        try Task.checkCancellation()
         let parsed = ScreenMemoryQueryParser.parse(query)
         let queryTokens = Set(parsed.keywords)
         // 提取核心短语（剥离末尾疑问词，如「第一宇宙速度是多少」→「第一宇宙速度」），用于精确短语直击加权
@@ -339,6 +340,7 @@ extension ScreenMemoryStore {
                 return req
             }
 
+            try Task.checkCancellation()
             var candidates = try applyFilters(ScreenMemoryFrameRecord.order(Column("capturedAt").desc)).limit(300).fetchAll(db)
             // Tier 1 全库 Top-K 语义向量召回：突破「仅最新 300 帧」限制，让历史文档也能凭语义命中。
             let semanticThreshold = relaxedThresholds ? 0.30 : 0.42
@@ -416,6 +418,7 @@ extension ScreenMemoryStore {
             var tokenDictionary: Set<String> = []
             var prefilteredIDs: Set<String> = []
             for frame in candidates {
+                try Task.checkCancellation()
                 let vecSim = LightweightTextEmbedder.cosineSimilarity(queryEmbedding, frame.embedding)
                 let modelSim = frameModelSims[frame.id]
                 let hasStrongSignal = inputHitFrames.contains(frame.id) || ftsRank[frame.id] != nil || vecSim >= vectorThreshold
@@ -431,6 +434,7 @@ extension ScreenMemoryStore {
             // （如 FTS LIMIT 截断后靠关键词兜底的帧），行为与旧实现一致。
             if prefilteredIDs.isEmpty && !allTerms.isEmpty {
                 for frame in candidates {
+                    try Task.checkCancellation()
                     let tokens = combinedTokens(for: frame)
                     frameTokenSets[frame.id] = tokens
                     tokenDictionary.formUnion(tokens)
@@ -447,6 +451,7 @@ extension ScreenMemoryStore {
             }
 
             for frame in candidates {
+                try Task.checkCancellation()
                 if !allTerms.isEmpty, !isDirectClipboardQuery,
                    Self.isQueryEchoClipboard(frame: frame, rawQuery: parsed.rawQuery, queryTokens: queryTokens) {
                     continue
@@ -616,6 +621,7 @@ extension ScreenMemoryStore {
             if scored.isEmpty && !allTerms.isEmpty {
                 let relaxedThreshold = 0.22
                 for frame in candidates {
+                    try Task.checkCancellation()
                     // Tier 1 模型向量放宽到 0.35（bge 无关句对典型 < 0.3）。
                     if let sim = frameModelSims[frame.id], sim >= 0.35 {
                         let session = frame.sessionId.flatMap { sessionMap[$0] }

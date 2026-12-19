@@ -75,6 +75,14 @@ struct BrowserTabEntry: Identifiable, Equatable, Sendable {
     let isActive: Bool
     let isFrontmostBrowser: Bool
 
+    // 在浏览器快照的后台解析阶段生成，随 4 秒快照替换。超出预算的标签仍按原规则搜索。
+    struct SearchFields: Equatable, Sendable {
+        let title: SearchIndexEntry
+        let path: SearchIndexEntry
+        let browser: SearchIndexEntry
+    }
+    var searchFields: SearchFields?
+
     /// 去除协议头与 `www.` 后的简洁域名与路径，用于展示与匹配。
     var cleanDomainAndPath: String {
         var cleaned = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -180,9 +188,7 @@ final class BrowserTabFetcher: @unchecked Sendable {
                 unauthorizedBrowsers: [],
                 fetchedAt: now
             )
-            lock.lock()
-            snapshotCache = emptySnapshot
-            lock.unlock()
+            lock.withLock { snapshotCache = emptySnapshot }
             return emptySnapshot
         }
 
@@ -240,9 +246,7 @@ final class BrowserTabFetcher: @unchecked Sendable {
             unauthorizedBrowsers: unauthorized.sorted { (browserOrder[$0] ?? 99) < (browserOrder[$1] ?? 99) },
             fetchedAt: nowProvider()
         )
-        lock.lock()
-        snapshotCache = newSnapshot
-        lock.unlock()
+        lock.withLock { snapshotCache = newSnapshot }
         return newSnapshot
     }
 
@@ -281,6 +285,8 @@ final class BrowserTabFetcher: @unchecked Sendable {
         isFrontmostBrowser: Bool
     ) -> [BrowserTabEntry] {
         var entries: [BrowserTabEntry] = []
+        let browserEntry = SearchIndexEntry(text: browser.displayName)
+        var remainingIndexBytes = 64 * 1024
         let lines = output.components(separatedBy: .newlines)
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -299,7 +305,7 @@ final class BrowserTabFetcher: @unchecked Sendable {
             guard !rawURL.isEmpty, rawURL != "about:blank" else { continue }
             let id = "\(browser.rawValue)|\(windowID)|\(tabID)|\(tabIndex)"
             let title = rawTitle.isEmpty ? rawURL : rawTitle
-            entries.append(BrowserTabEntry(
+            var tab = BrowserTabEntry(
                 id: id,
                 browser: browser,
                 windowID: windowID,
@@ -310,7 +316,17 @@ final class BrowserTabFetcher: @unchecked Sendable {
                 url: rawURL,
                 isActive: isActive,
                 isFrontmostBrowser: isFrontmostBrowser
-            ))
+            )
+            let bytes = title.utf8.count + rawURL.utf8.count
+            if entries.count < 256, bytes <= remainingIndexBytes {
+                tab.searchFields = BrowserTabEntry.SearchFields(
+                    title: SearchIndexEntry(text: title),
+                    path: SearchIndexEntry(text: tab.cleanDomainAndPath),
+                    browser: browserEntry
+                )
+                remainingIndexBytes -= bytes
+            }
+            entries.append(tab)
         }
         return entries
     }

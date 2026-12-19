@@ -231,6 +231,7 @@ final class SystemCapabilityViewModel: ObservableObject {
     private let authorizer: SensitiveOperationAuthorizing
     private let confirmsDisablePermission: @MainActor (OneBoardPermissionKind) -> Bool
     private var refreshTask: Task<Void, Never>?
+    private var needsAnotherProbe = false
     private var debouncedRefreshTask: Task<Void, Never>?
 
     init(
@@ -261,7 +262,6 @@ final class SystemCapabilityViewModel: ObservableObject {
     func refresh() {
         debouncedRefreshTask?.cancel()
         debouncedRefreshTask = nil
-        refreshTask?.cancel()
 
         assignIfChanged(\.accessibilityGranted, permissions.hasAccessibilityPermission)
         assignIfChanged(\.screenRecordingGranted, permissions.hasScreenRecordingPermission)
@@ -275,9 +275,19 @@ final class SystemCapabilityViewModel: ObservableObject {
             permissionRequestingKind = nil
         }
         PermissionManager.shared.syncStoredPermissionStates()
+        scheduleProbes()
+    }
 
-        // Helper、pluginkit 与 TCC 只读探测会启动子进程或读库，不能在主线程阻塞。
+    private func scheduleProbes() {
+        // 已进入系统的同步查询无法随外层任务取消。合并同轮请求，探测中发生的刷新再补读一次。
+        guard refreshTask == nil else {
+            needsAnotherProbe = true
+            return
+        }
         refreshTask = Task { [weak self, permissions, gatewayHelper] in
+            guard self != nil else { return }
+            self?.needsAnotherProbe = false
+            defer { self?.finishProbes() }
             async let installedTask = Task.detached(priority: .utility) {
                 gatewayHelper.isHelperInstalled()
             }.value
@@ -294,9 +304,9 @@ final class SystemCapabilityViewModel: ObservableObject {
                 permissions.checkBrowserAutomationStatus()
             }.value
             let (installed, finderExt, appMgmt, folderPreview, automation) = await (installedTask, finderExtensionTask, appManagementTask, folderPreviewTask, automationTask)
-            guard !Task.isCancelled else { return }
+            guard self?.needsAnotherProbe == false else { return }
             let granted = await permissions.hasNotificationPermission()
-            guard !Task.isCancelled else { return }
+            guard self?.needsAnotherProbe == false else { return }
             let tccScreenRecording: Bool? = await Task.detached(priority: .utility) {
                 PermissionManager.shared.checkScreenRecordingFromTCCIfReadable()
             }.value
@@ -306,9 +316,8 @@ final class SystemCapabilityViewModel: ObservableObject {
             let tccReminders: Bool? = await Task.detached(priority: .utility) {
                 PermissionManager.shared.checkRemindersFromTCCIfReadable()
             }.value
-            guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !self.needsAnotherProbe else { return }
                 if tccScreenRecording == true {
                     PermissionManager.shared.markScreenRecordingGrantedInSession()
                     self.assignIfChanged(\.screenRecordingGranted, true)
@@ -337,6 +346,11 @@ final class SystemCapabilityViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    private func finishProbes() {
+        refreshTask = nil
+        if needsAnotherProbe { scheduleProbes() }
     }
 
     private func assignIfChanged<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<SystemCapabilityViewModel, Value>, _ newValue: Value) {

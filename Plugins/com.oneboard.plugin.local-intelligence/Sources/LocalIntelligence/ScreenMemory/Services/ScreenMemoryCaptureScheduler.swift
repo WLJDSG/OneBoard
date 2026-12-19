@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Vision
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
@@ -76,27 +75,31 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     @Published private(set) var lastCapturedAt: Date?
 
     private var appSwitchObserver: NSObjectProtocol?
-    private var settleTimer: Timer?
+    private var captureGeneration: UInt64 = 0
     private var pruneTimer: Timer?
     private var probeTimer: Timer?
     private var lastCaptureTimestamp: Date = .distantPast
     private var lastHashes: [CGDirectDisplayID: UInt64] = [:]
     private var lastProbeHashes: [CGDirectDisplayID: UInt64] = [:]
-    private var ocrQueueTask: Task<Void, Never>?
-    /// 等待 OCR 的任务数：链式串行队列没有背压，采集快于识别时链条会无限增长并持有 NSImage。
-    nonisolated(unsafe) private static var pendingOCRCount = 0
+    private struct OCRFrame: Sendable {
+        let frameID: String
+        let appName: String
+        let windowTitle: String
+        let image: CGImage
+    }
+    /// 由主线程管理排队和出队，首项包含正在识别的帧。停用采集后已入库的帧继续按序收尾。
+    private var pendingOCR: [OCRFrame] = []
 
     // 自适应：连续变化计数决定探测频率；快滑/慢滑判定；输入突发段。
     private var consecutiveChanges = 0
-    private var isScrolling = false
-    private var slowScrollFrames: [(image: CGImage, hash: UInt64)] = []
     private var lastScrollDirectionChange: Date = .distantPast
-    private var lastScrollHash: UInt64 = 0
     private var inputBurstStart: Date?
     private var lastInputEvent: Date = .distantPast
     private var pendingInputText: String = ""
     private var inputEventTap: CFMachPort?
     private var inputTapRunLoopSource: CFRunLoopSource?
+    // 目录基线、预算检查和写入按顺序执行，启动和首次采集共用同一次目录统计。
+    private nonisolated static let storageQueue = DispatchQueue(label: "com.oneboard.screenMemory.storage", qos: .utility)
     nonisolated(unsafe) private static var writeDayStamp: String = ""
     nonisolated(unsafe) private static var writtenTodayBytes: Int64 = 0
     nonisolated(unsafe) private static var cachedDirectoryBytes: Int64 = 0
@@ -126,23 +129,26 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     func startIfPermitted() {
+        stop()
         guard isEnabled else { return }
         guard PermissionManager.shared.hasScreenRecordingPermission else { return }
-        stop()
-        Self.refreshDirectoryBytes() // 启动时建立存储占用基线，之后增量维护
+        let generation = captureGeneration
+        Self.refreshDirectoryBytes()
 
         appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.scheduleSettledCapture(delay: 1.8)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                Task { @MainActor in
+                    await self?.captureIfChanged(generation: generation, intent: 0)
+                }
             }
         }
 
         // 自适应探测：静止用低频间隔，连续变化自动切到高频，只算缩略图哈希不落盘。
-        scheduleNextProbe(interval: Self.probeIdleInterval())
+        scheduleNextProbe(interval: Self.probeIdleInterval(), generation: generation)
 
         // 输入意图：监听键盘/鼠标突发段，静默后抓当前画面并记录输入文字。
         if UserDefaults.standard.object(forKey: Self.inputIntentEnabledKey) as? Bool ?? true {
@@ -167,41 +173,33 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     func stop() {
+        captureGeneration &+= 1
+        cachedFilterEntries.removeAll()
+        contentRefreshedAt = 0
         if let appSwitchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(appSwitchObserver)
             self.appSwitchObserver = nil
         }
-        settleTimer?.invalidate()
-        settleTimer = nil
         pruneTimer?.invalidate()
         pruneTimer = nil
         probeTimer?.invalidate()
         probeTimer = nil
-        if let inputEventTap {
-            CGEvent.tapEnable(tap: inputEventTap, enable: false)
-            CFMachPortInvalidate(inputEventTap)
-        }
-        if let inputTapRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), inputTapRunLoopSource, .commonModes)
-        }
-        inputEventTap = nil
-        inputTapRunLoopSource = nil
+        teardownInputTap()
+        inputBurstStart = nil
+        lastInputEvent = .distantPast
         pendingInputText = ""
     }
 
-    private func scheduleSettledCapture(delay: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            Task { @MainActor in
-                await self?.captureIfChanged(intent: 0)
-            }
-        }
+    private func isActive(_ generation: UInt64) -> Bool {
+        captureGeneration == generation && isEnabled && appSwitchObserver != nil
     }
 
-    private func scheduleNextProbe(interval: TimeInterval) {
+    private func scheduleNextProbe(interval: TimeInterval, generation: UInt64) {
+        guard isActive(generation) else { return }
         probeTimer?.invalidate()
         let timer = Timer(timeInterval: max(0.5, interval), repeats: false) { [weak self] _ in
             Task { @MainActor in
-                await self?.probeOnce()
+                await self?.probeOnce(generation: generation)
             }
         }
         timer.tolerance = interval * 0.2
@@ -214,16 +212,19 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     // SCShareableContent 枚举是重操作（可达百毫秒级），自适应探测每秒执行绝不能重复枚举。
     // display 级 filter 不持有窗口快照，短暂陈旧不影响截图正确性，只需按 TTL 偶尔刷新
     // 以跟上显示器增减与屏幕会话变化。
-    nonisolated(unsafe) private static var cachedFilterEntries: [(displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)] = []
-    nonisolated(unsafe) private static var contentRefreshedAt: TimeInterval = 0
+    private typealias DisplayEntry = (displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)
+    private var cachedFilterEntries: [DisplayEntry] = []
+    private var contentRefreshedAt: TimeInterval = 0
 
     /// 获取全部显示器的采集过滤器（带 TTL 缓存）。探测用 30s、落盘用 5s。
-    private static func currentFilters(maxAge: TimeInterval) async throws -> [(displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)] {
+    private func currentFilters(maxAge: TimeInterval, generation: UInt64) async throws -> [DisplayEntry] {
+        guard isActive(generation), !isPaused else { return [] }
         let now = Date().timeIntervalSince1970
         if !cachedFilterEntries.isEmpty, now - contentRefreshedAt < maxAge {
             return cachedFilterEntries
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard isActive(generation), !isPaused else { return [] }
         let entries = content.displays.map {
             (displayID: $0.displayID, filter: SCContentFilter(display: $0, excludingWindows: []), width: $0.width, height: $0.height)
         }
@@ -233,16 +234,18 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     /// L0 轻量探测：抓各显示器 320×200 缩略图算哈希，只决定是否加速/落盘，不写文件。
-    private func probeOnce() async {
-        guard isEnabled, !isPaused else {
-            scheduleNextProbe(interval: Self.probeIdleInterval())
+    private func probeOnce(generation: UInt64) async {
+        guard isActive(generation) else { return }
+        guard !isPaused else {
+            scheduleNextProbe(interval: Self.probeIdleInterval(), generation: generation)
             return
         }
         guard ProcessInfo.processInfo.thermalState != .critical else {
-            scheduleNextProbe(interval: Self.probeIdleInterval() * 2)
+            scheduleNextProbe(interval: Self.probeIdleInterval() * 2, generation: generation)
             return
         }
-        let hashes = await captureThumbnailHashes()
+        let hashes = await captureThumbnailHashes(generation: generation)
+        guard isActive(generation) else { return }
         var changed = false
         if let hashes, !hashes.isEmpty {
             if !lastProbeHashes.isEmpty {
@@ -266,24 +269,26 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
 
         if changed {
             // 连续变化 → 进入滚动判定；否则按普通关键帧落盘。
-            await captureIfChanged(intent: 0)
-            scheduleNextProbe(interval: Self.probeActiveInterval())
+            await captureIfChanged(generation: generation, intent: 0)
+            scheduleNextProbe(interval: Self.probeActiveInterval(), generation: generation)
         } else if consecutiveChanges > 0, Date().timeIntervalSince(lastScrollDirectionChange) < 1.5 {
             // 急停：刚还在滚动、现在画面稳定 → 补一张高清帧作为「找到了」的瞬间。
-            await captureIfChanged(intent: 4)
+            await captureIfChanged(generation: generation, intent: 4)
+            guard isActive(generation) else { return }
             consecutiveChanges = 0
-            scheduleNextProbe(interval: Self.probeIdleInterval())
+            scheduleNextProbe(interval: Self.probeIdleInterval(), generation: generation)
         } else {
-            scheduleNextProbe(interval: Self.probeIdleInterval())
+            scheduleNextProbe(interval: Self.probeIdleInterval(), generation: generation)
         }
     }
 
     /// 抓低分辨率缩略图算感知哈希，成本远低于全分辨率截图 + OCR。
-    private nonisolated func captureThumbnailHashes() async -> [CGDirectDisplayID: UInt64]? {
+    private nonisolated func captureThumbnailHashes(generation: UInt64) async -> [CGDirectDisplayID: UInt64]? {
         do {
-            let entries = try await Self.currentFilters(maxAge: 30)
+            let entries = try await currentFilters(maxAge: 30, generation: generation)
             var result: [CGDirectDisplayID: UInt64] = [:]
             for entry in entries {
+                guard await isActive(generation) else { return nil }
                 let config = SCStreamConfiguration()
                 config.width = 320
                 config.height = 200
@@ -320,6 +325,8 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
             callback: { _, type, event, userInfo in
                 guard let userInfo else { return Unmanaged.passUnretained(event) }
                 let scheduler = Unmanaged<ScreenMemoryCaptureScheduler>.fromOpaque(userInfo).takeUnretainedValue()
+                // 此 tap 只安装在 CFRunLoopGetMain()。延迟处理的输入不能串到下一次启动。
+                let generation = MainActor.assumeIsolated { scheduler.captureGeneration }
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     let trusted = AXIsProcessTrusted()
                     if type == .tapDisabledByUserInput || !trusted {
@@ -327,10 +334,12 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                             CGEvent.tapEnable(tap: tap, enable: false)
                         }
                         Task { @MainActor in
+                            guard scheduler.isActive(generation) else { return }
                             scheduler.teardownInputTap()
                         }
                     } else {
                         Task { @MainActor in
+                            guard scheduler.isActive(generation) else { return }
                             scheduler.reEnableInputTapIfNeeded()
                         }
                     }
@@ -344,6 +353,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 }
                 let characters: String? = type == .keyDown ? NSEvent(cgEvent: event)?.characters : nil
                 Task { @MainActor in
+                    guard scheduler.isActive(generation) else { return }
                     scheduler.noteInputEvent(type: nsType, characters: characters)
                 }
                 return Unmanaged.passUnretained(event)
@@ -412,8 +422,8 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 let text = pendingInputText.trimmingCharacters(in: .whitespacesAndNewlines)
                 pendingInputText = ""
                 if !text.isEmpty {
-                    Task { @MainActor in
-                        await self.captureIfChanged(intent: 1, inputText: text)
+                    Task { @MainActor [generation = captureGeneration] in
+                        await self.captureIfChanged(generation: generation, intent: 1, inputText: text)
                     }
                 }
             } else if chars == "\u{08}" {
@@ -469,11 +479,13 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         return false
     }
 
-    private func captureIfChanged(intent: Int = 0, inputText: String? = nil) async {
-        guard isEnabled, !isPaused else { return }
+    private func captureIfChanged(generation: UInt64, intent: Int, inputText: String? = nil) async {
+        guard isActive(generation), !isPaused else { return }
         guard Date().timeIntervalSince(lastCaptureTimestamp) >= 3.0 else { return }
         guard ProcessInfo.processInfo.thermalState != .critical else { return }
-        guard passesStorageGate() else {
+        let allowed = await Self.passesStorageGate()
+        guard isActive(generation), !isPaused, Date().timeIntervalSince(lastCaptureTimestamp) >= 3.0 else { return }
+        guard allowed else {
             AppLogger.shared.info("[ScreenMemory] 存储闸门拦截：已达预算上限，只探测不落盘")
             return
         }
@@ -496,27 +508,27 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         lastCaptureTimestamp = Date()
 
         do {
-            let entries = try await Self.currentFilters(maxAge: 5)
+            let entries = try await currentFilters(maxAge: 5, generation: generation)
             guard !entries.isEmpty else { return }
 
             // AX 兜底读输入框真实文字（比 CGEvent 字符拼接近真实）+ URL/路径解析：
             // AX 调用是同步的，放后台执行避免阻塞主线程。
-            let resolvedInput = await Task.detached(priority: .utility) { [self] () -> String? in
+            let pid = frontApp.processIdentifier
+            let (resolvedInput, resolvedURL) = await Task.detached(priority: .utility) { [self] in
                 let raw = inputText ?? (intent == 1 ? self.focusedTextFieldValue() : nil)
-                return raw.map(ScreenMemoryInputSanitizer.sanitize)
-            }.value
-            let resolvedURL = await Task.detached(priority: .utility) { () -> String? in
-                Self.resolveURLOrPath(bundleID: bundleID, pid: frontApp.processIdentifier)
+                return (raw.map(ScreenMemoryInputSanitizer.sanitize), Self.resolveURLOrPath(bundleID: bundleID, pid: pid))
             }.value
 
             // 多显示器逐屏采集：每屏独立哈希去重与落盘（intent=1 输入帧例外，画面没变也存）。
             for entry in entries {
+                guard isActive(generation), !isPaused else { return }
                 let config = SCStreamConfiguration()
                 config.width = min(entry.width, 1440)
                 config.height = min(entry.height, 900)
                 config.showsCursor = false
 
                 let cgImage = try await SCScreenshotManager.captureImage(contentFilter: entry.filter, configuration: config)
+                guard isActive(generation), !isPaused else { return }
                 let hash = PerceptualHash64.compute(from: cgImage)
                 if intent != 1, let prev = lastHashes[entry.displayID], prev != 0,
                    PerceptualHash64.hammingDistance(prev, hash) < 6 {
@@ -530,13 +542,8 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 let destURL = ScreenMemoryStore.framesDirectory.appendingPathComponent(fileName)
                 let quality = UserDefaults.standard.object(forKey: Self.captureQualityKey) as? Double ?? 0.55
 
-                let saved = await Task.detached(priority: .utility) { () -> (ok: Bool, encrypted: Bool) in
-                    Self.writeFrame(cgImage: cgImage, to: destURL, quality: quality)
-                }.value
+                let saved = await Self.storeFrame(cgImage, to: destURL, quality: quality)
                 guard saved.ok else { continue }
-                if let size = try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber {
-                    Self.recordWrittenBytes(size.int64Value)
-                }
 
                 let record = ScreenMemoryFrameRecord(
                     id: frameID,
@@ -560,8 +567,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 lastCapturedAt = Date()
 
                 // 低优先级后台 Vision OCR + 轻量向量索引（与近 20 帧去重，带积压上限）
-                let imageCopy = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-                enqueueOCR(frameID: frameID, appName: appName, windowTitle: windowTitle, image: imageCopy)
+                await enqueueOCR(frameID: frameID, appName: appName, windowTitle: windowTitle, image: cgImage)
             }
         } catch {
             AppLogger.shared.debug("[ScreenMemory] 关键帧采集跳过: \(error.localizedDescription)")
@@ -569,22 +575,30 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     /// 存储闸门：日预算 + 硬上限。总大小用增量缓存，避免每次落盘都全目录枚举（帧多了会是 O(n) 磁盘扫描）。
-    private nonisolated func passesStorageGate() -> Bool {
-        let dailyCap = Int64(max(10, UserDefaults.standard.integer(forKey: Self.dailyBudgetMBKey) == 0 ? 120 : UserDefaults.standard.integer(forKey: Self.dailyBudgetMBKey))) * 1_048_576
-        let hardCapGB = Int64(max(1, UserDefaults.standard.integer(forKey: Self.hardCapGBKey) == 0 ? 2 : UserDefaults.standard.integer(forKey: Self.hardCapGBKey)))
-        let hardCap = hardCapGB * 1_073_741_824
-
-        let today = Self.todayStamp()
-        if Self.writeDayStamp != today {
-            Self.writeDayStamp = today
-            Self.writtenTodayBytes = 0
-            Self.refreshDirectoryBytes() // 跨天/首次：全量扫一次建立基线
+    private nonisolated static func passesStorageGate() async -> Bool {
+        await withCheckedContinuation { continuation in
+            storageQueue.async {
+                let today = todayStamp()
+                if writeDayStamp != today { rebuildStorageBaseline(day: today) }
+                let daily = UserDefaults.standard.integer(forKey: dailyBudgetMBKey)
+                let hard = UserDefaults.standard.integer(forKey: hardCapGBKey)
+                let dailyCap = Int64(max(10, daily == 0 ? 120 : daily)) * 1_048_576
+                let hardCap = Int64(max(1, hard == 0 ? 2 : hard)) * 1_073_741_824
+                continuation.resume(returning: writtenTodayBytes < dailyCap && cachedDirectoryBytes < hardCap)
+            }
         }
-        return Self.writtenTodayBytes < dailyCap && Self.cachedDirectoryBytes < hardCap
     }
 
-    /// 全量扫描一次目录总字节（仅启动/跨天/删除后调用）。
     nonisolated static func refreshDirectoryBytes() {
+        storageQueue.async { rebuildStorageBaseline(day: todayStamp()) }
+    }
+
+    /// 只在启动、跨天、删除后统计目录。同日重新启用不重置已写入的日预算。
+    private nonisolated static func rebuildStorageBaseline(day: String) {
+        if writeDayStamp != day {
+            writeDayStamp = day
+            writtenTodayBytes = 0
+        }
         let dir = ScreenMemoryStore.framesDirectory
         var total: Int64 = 0
         if let enumerator = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey]) {
@@ -595,9 +609,17 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         cachedDirectoryBytes = total
     }
 
-    private nonisolated static func recordWrittenBytes(_ bytes: Int64) {
-        writtenTodayBytes += bytes
-        cachedDirectoryBytes += bytes // 增量累加，无需再扫目录
+    private nonisolated static func storeFrame(_ image: CGImage, to url: URL, quality: CGFloat) async -> (ok: Bool, encrypted: Bool) {
+        await withCheckedContinuation { continuation in
+            storageQueue.async {
+                let saved = autoreleasepool { writeFrame(cgImage: image, to: url, quality: quality) }
+                if saved.ok, let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber {
+                    writtenTodayBytes += size.int64Value
+                    cachedDirectoryBytes += size.int64Value
+                }
+                continuation.resume(returning: saved)
+            }
+        }
     }
 
     private nonisolated static func todayStamp() -> String {
@@ -605,51 +627,64 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         return f.string(from: Date())
     }
 
-    private func enqueueOCR(frameID: String, appName: String, windowTitle: String, image: NSImage) {
-        // 背压：识别速度跟不上采集速度时丢弃中间帧的 OCR（图片保留、标记跳过），
-        // 否则串行链条会无限增长，每个节点还持有一份全尺寸 NSImage。
-        guard Self.pendingOCRCount < 8 else {
-            try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 3, embedding: nil)
+    private func enqueueOCR(frameID: String, appName: String, windowTitle: String, image: CGImage) async {
+        guard pendingOCR.count < 8 else {
+            // 保留已入库的图片，标记为空闲时补识别。满队列时也不在主线程写数据库。
+            await Task.detached(priority: .background) {
+                try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 3, embedding: nil)
+            }.value
             return
         }
-        Self.pendingOCRCount += 1
-        let previous = ocrQueueTask
-        ocrQueueTask = Task.detached(priority: .background) {
-            defer { Self.pendingOCRCount -= 1 }
-            _ = await previous?.value
-            guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-            do {
-                let text = try await ScreenMemoryVisionOCR.recognizeText(in: image)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-
-                // 增量去重：与最近 20 帧 OCR 高度重叠说明没有新信息，跳过（保留帧但不重复索引文本）。
-                if !text.isEmpty {
-                    let recent = (try? ScreenMemoryStore.shared.recentOCRTexts(limit: 20, excluding: frameID)) ?? []
-                    let isRedundant = recent.contains { ScreenMemoryTextIndex.overlap($0, text) > 0.8 }
-                    if isRedundant {
-                        try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: text, status: 1, embedding: nil)
-                        return
-                    }
-                }
-
-                let combined = "\(appName) \(windowTitle)\n\(text)"
-                let embedding = LightweightTextEmbedder.embed(combined)
-                try ScreenMemoryStore.shared.updateFrameOCR(
-                    frameID: frameID,
-                    ocrText: text.isEmpty ? nil : text,
-                    status: text.isEmpty ? 2 : 1,
-                    embedding: embedding
-                )
-                // Tier 1 语义向量：模型已装才算（查询/回填路径不会触发下载），失败静默留给空闲回填。
-                if await ScreenMemorySemanticEmbedder.shared.isAvailable {
-                    let embedText = String("\(appName)\n\(windowTitle)\n\(text)".prefix(1200))
-                    if let vector = await ScreenMemorySemanticEmbedder.shared.embed(embedText) {
-                        try? ScreenMemoryStore.shared.saveModelVector(frameID: frameID, vector: vector)
-                    }
-                }
-            } catch {
-                try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 2, embedding: nil)
+        pendingOCR.append(OCRFrame(frameID: frameID, appName: appName, windowTitle: windowTitle, image: image))
+        guard pendingOCR.count == 1 else { return }
+        Task.detached(priority: .background) { [self] in
+            var current = await pendingOCR.first
+            while let frame = current {
+                await Self.processOCR(frame)
+                current = await finishOCRAndTakeNext()
             }
+        }
+    }
+
+    // 一次主线程操作完成出队和取下一项，只有空队列收到第一帧才启动新任务。
+    private func finishOCRAndTakeNext() -> OCRFrame? {
+        pendingOCR.removeFirst()
+        return pendingOCR.first
+    }
+
+    private nonisolated static func processOCR(_ frame: OCRFrame) async {
+        let frameID = frame.frameID
+        let appName = frame.appName
+        let windowTitle = frame.windowTitle
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        do {
+            let text = try ScreenMemoryVisionOCR.analyzer.recognizeFrame(frame.image)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // 增量去重：与最近 20 帧 OCR 高度重叠说明没有新信息，跳过（保留帧但不重复索引文本）。
+            if !text.isEmpty {
+                let recent = (try? ScreenMemoryStore.shared.recentOCRTexts(limit: 20, excluding: frameID)) ?? []
+                if ScreenMemoryTextIndex.isRedundant(text, in: recent) {
+                    try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: text, status: 1, embedding: nil)
+                    return
+                }
+            }
+
+            let combined = "\(appName) \(windowTitle)\n\(text)"
+            let embedding = LightweightTextEmbedder.embed(combined)
+            try ScreenMemoryStore.shared.updateFrameOCR(
+                frameID: frameID,
+                ocrText: text.isEmpty ? nil : text,
+                status: text.isEmpty ? 2 : 1,
+                embedding: embedding
+            )
+            // Tier 1 语义向量：模型已装才算（查询/回填路径不会触发下载），失败静默留给空闲回填。
+            let embedText = String("\(appName)\n\(windowTitle)\n\(text)".prefix(1200))
+            if let vector = await ScreenMemorySemanticEmbedder.shared.embed(embedText) {
+                try? ScreenMemoryStore.shared.saveModelVector(frameID: frameID, vector: vector)
+            }
+        } catch {
+            try? ScreenMemoryStore.shared.updateFrameOCR(frameID: frameID, ocrText: nil, status: 2, embedding: nil)
         }
     }
 
@@ -746,15 +781,15 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
 }
 
 enum ScreenMemoryVisionOCR {
+    static let analyzer = FileImageWorkerClient(
+        executable: Bundle(for: OneBoardLocalIntelligencePluginEntry.self).bundleURL
+            .appendingPathComponent("Contents/Helpers/OneBoardFileImageWorker", isDirectory: false)
+    )
+
     static func recognizeText(in image: NSImage) async throws -> String {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
         return try await Task.detached(priority: .utility) {
-            let request = ScreenMemoryImageIndex.textRequest()
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([request])
-            return (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-                .joined(separator: "\n")
+            try analyzer.recognizeFrame(cgImage)
         }.value
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsReorder {
-    static func moving(_ source: UUID, relativeTo target: UUID, after: Bool, in ids: [UUID]) -> [UUID] {
+    static func moving<ID: Equatable>(_ source: ID, relativeTo target: ID, after: Bool, in ids: [ID]) -> [ID] {
         guard source != target, ids.contains(source), ids.contains(target) else { return ids }
         var result = ids.filter { $0 != source }
         let index = result.firstIndex(of: target)!
@@ -12,21 +12,22 @@ enum SettingsReorder {
 }
 
 /// 只在投放成功时持久化。原生拖拽会话结束回调覆盖 Esc、窗口外松手和取消。
-struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.ID == UUID {
+struct SettingsReorderList<Item: Identifiable, Content: View>: View {
     let items: [Item]
     let title: (Item) -> String
-    let onCommit: ([UUID]) -> Void
+    let onCommit: ([Item.ID]) -> Void
     var showsSeparators = false
+    var rowSpacing: CGFloat?
     private let embedsHandle: Bool
     private let rowContent: (Item, AnyView) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var draggedID: UUID?
-    @State private var previewIDs: [UUID] = []
+    @State private var draggedID: Item.ID?
+    @State private var previewIDs: [Item.ID] = []
 
     init(
         items: [Item],
         title: @escaping (Item) -> String,
-        onCommit: @escaping ([UUID]) -> Void,
+        onCommit: @escaping ([Item.ID]) -> Void,
         showsSeparators: Bool = false,
         @ViewBuilder content: @escaping (Item) -> Content
     ) {
@@ -41,14 +42,16 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     init(
         items: [Item],
         title: @escaping (Item) -> String,
-        onCommit: @escaping ([UUID]) -> Void,
+        onCommit: @escaping ([Item.ID]) -> Void,
         showsSeparators: Bool = false,
+        rowSpacing: CGFloat? = nil,
         @ViewBuilder content: @escaping (Item, AnyView) -> Content
     ) {
         self.items = items
         self.title = title
         self.onCommit = onCommit
         self.showsSeparators = showsSeparators
+        self.rowSpacing = rowSpacing
         self.embedsHandle = true
         self.rowContent = content
     }
@@ -59,7 +62,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     }
 
     var body: some View {
-        VStack(spacing: embedsHandle ? 12 : 16) {
+        VStack(spacing: rowSpacing ?? (embedsHandle ? 12 : 16)) {
             ForEach(ordered) { item in
                 if showsSeparators, item.id != ordered.first?.id {
                     Divider().padding(.vertical, 8)
@@ -89,7 +92,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
     private func rowView(for item: Item) -> some View {
         let handle = SettingsReorderHandle(
             title: title(item),
-            id: item.id,
+            id: String(describing: item.id),
             subtle: embedsHandle,
             onBegin: {
                 previewIDs = items.map(\.id)
@@ -117,19 +120,19 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View where Item.I
         }
     }
 
-    private func step(_ id: UUID, direction: Int) {
+    private func step(_ id: Item.ID, direction: Int) {
         let ids = items.map(\.id)
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + direction) else { return }
         onCommit(SettingsReorder.moving(id, relativeTo: ids[index + direction], after: direction > 0, in: ids))
     }
 }
 
-private struct SettingsReorderDrop: DropDelegate {
-    let target: UUID
-    @Binding var draggedID: UUID?
-    @Binding var previewIDs: [UUID]
+private struct SettingsReorderDrop<ID: Hashable>: DropDelegate {
+    let target: ID
+    @Binding var draggedID: ID?
+    @Binding var previewIDs: [ID]
     let animate: Bool
-    let onCommit: ([UUID]) -> Void
+    let onCommit: ([ID]) -> Void
 
     func validateDrop(info: DropInfo) -> Bool { draggedID != nil }
     func dropEntered(info: DropInfo) {
@@ -151,7 +154,7 @@ private struct SettingsReorderDrop: DropDelegate {
 private struct SettingsReorderHandle: NSViewRepresentable {
     static let pasteboardType = NSPasteboard.PasteboardType.string
     let title: String
-    let id: UUID
+    let id: String
     let subtle: Bool
     let onBegin: () -> Void
     let onEnd: () -> Void
@@ -165,7 +168,7 @@ private struct SettingsReorderHandle: NSViewRepresentable {
 
     final class HandleView: NSView, NSDraggingSource {
         var title = ""
-        var itemID = UUID()
+        var itemID = ""
         var subtle = false
         var onBegin: () -> Void = {}
         var onEnd: () -> Void = {}
@@ -221,7 +224,7 @@ private struct SettingsReorderHandle: NSViewRepresentable {
             guard !dragging else { return }
             dragging = true
             let pasteboard = NSPasteboardItem()
-            pasteboard.setString(itemID.uuidString, forType: SettingsReorderHandle.pasteboardType)
+            pasteboard.setString(itemID, forType: SettingsReorderHandle.pasteboardType)
             let item = NSDraggingItem(pasteboardWriter: pasteboard)
             let image = NSImage(size: NSSize(width: 240, height: 42), flipped: false) { rect in
                 NSColor.windowBackgroundColor.setFill()

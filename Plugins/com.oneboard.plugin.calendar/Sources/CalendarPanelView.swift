@@ -82,6 +82,8 @@ private struct CalendarVerticalMonthViewport<PageContent: View>: View {
 struct CalendarPanelView: View {
     @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
     @AppStorage("calendar.countdowns") private var countdownData = Data()
+    @StateObject private var weather = CalendarWeather()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var month = Date()
     @State private var selected = Date()
     @State private var composeKind: ScheduleComposeKind = .todo
@@ -180,7 +182,11 @@ struct CalendarPanelView: View {
                     )
                 )
             Divider().padding(.vertical, 16)
-            sidebar(snapshot: fullSnapshot, groups: groups, activeGroupKey: activeGroupKey).frame(width: 320).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
+            CalendarSidebar { choosing, expanded, position in
+                sidebar(snapshot: fullSnapshot, groups: groups, activeGroupKey: activeGroupKey,
+                        choosingCity: choosing, weatherExpanded: expanded, agendaPosition: position)
+            }
+            .frame(width: 320).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
         }
         .alert(L10n.tr("删除日程？"), isPresented: Binding(
             get: { deletingSystemEvent != nil },
@@ -194,6 +200,9 @@ struct CalendarPanelView: View {
             Text(event.isRecurring ? L10n.tr("将删除这个重复日程及后续发生。") : L10n.tr("将删除这个日程。"))
         }
         .featurePanelStyle()
+        .task(id: weather.revision) { await weather.refreshWhileVisible() }
+        .onChange(of: weather.locating) { _, active in card.setEditing(active) }
+        .onDisappear { weather.stop(); card.setEditing(false) }
         .onAppear { appleCalendar.loadMonth(containing: month, calendar: grid.calendar) }
         .onChange(of: month) { _, newMonth in appleCalendar.loadMonth(containing: newMonth, calendar: grid.calendar) }
         .onChange(of: todos.manualAddRequestID) { _, _ in
@@ -222,6 +231,8 @@ struct CalendarPanelView: View {
     private func dayCell(_ day: CalendarDay, count: Int) -> some View {
         let info = ChineseCalendarInfo.cached(for: day.date, calendar: grid.calendar)
         let active = grid.calendar.isDate(selected, inSameDayAs: day.date)
+        let forecast = weather.day(day.date)
+        let pending = weather.showsPlaceholder(on: day.date)
         let dayEvents = deduplicatedSystemEvents(appleCalendar.events(on: day.date, calendar: grid.calendar))
         return Button {
             selected = day.date
@@ -230,7 +241,7 @@ struct CalendarPanelView: View {
             }
         } label: {
             VStack(spacing: 1) {
-                Text("\(day.day)").font(.system(size: 23, weight: day.isInDisplayedMonth ? .semibold : .regular))
+                Text("\(day.day)").font(.system(size: forecast == nil && !pending ? 23 : 18, weight: day.isInDisplayedMonth ? .semibold : .regular))
                     .overlay(alignment: .topTrailing) {
                         if let work = info.work {
                             Text(L10n.language == "en" ? (work ? "W" : "R") : (work ? L10n.tr("班") : L10n.tr("休"))).font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
@@ -244,6 +255,12 @@ struct CalendarPanelView: View {
                     .foregroundStyle(info.festival != nil ? Color(nsColor: .systemOrange) : info.term != nil ? blue : .secondary)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(info.festival != nil ? Color.orange.opacity(0.07) : info.term != nil ? blue.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                if let forecast {
+                    CalendarWeatherBadge(day: forecast).frame(height: 13)
+                } else if pending {
+                    Capsule().fill(.secondary.opacity(0.18)).frame(width: 46, height: 7)
+                        .frame(height: 13).accessibilityHidden(true)
+                }
                 HStack(spacing: 3) {
                     ForEach(Array(dayEvents.prefix(3))) { event in
                         Circle()
@@ -273,7 +290,23 @@ struct CalendarPanelView: View {
         }.buttonStyle(.plain).help(count > 0 ? L10n.format("%@ 项未完成待办", String(describing: count)) : "")
     }
 
-    private func sidebar(snapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?) -> some View {
+    // Keep transient sidebar updates independent of the three month grids.
+    private struct CalendarSidebar<Content: View>: View {
+        @State private var weatherExpanded = false
+        @State private var choosingCity = false
+        @State private var agendaPosition = ScrollPosition(edge: .top)
+        let content: (Binding<Bool>, Binding<Bool>, Binding<ScrollPosition>) -> Content
+
+        var body: some View {
+            content($choosingCity, $weatherExpanded, $agendaPosition)
+        }
+    }
+
+    private func sidebar(
+        snapshot: CalendarTodoSnapshot, groups: [TodoListGroupSummary], activeGroupKey: String?,
+        choosingCity: Binding<Bool>, weatherExpanded: Binding<Bool>, agendaPosition: Binding<ScrollPosition>
+    ) -> some View {
+        let forecast = weather.day(selected)
         let allItems = todos.calendarItems
         let dayItems = filtered(snapshot.items(on: selected), groupKey: activeGroupKey)
         let unscheduledItems = filtered(snapshot.unscheduled, groupKey: activeGroupKey)
@@ -287,80 +320,132 @@ struct CalendarPanelView: View {
         let todayDue = allItems.filter { $0.dueDate.map { grid.calendar.isDateInToday($0) } ?? false }.count
         let overdue = allItems.filter(\.isOverdue).count
 
-        return VStack(spacing: 12) {
+        return VStack(spacing: 7) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(selected, format: .dateTime.month().day()).font(.system(size: 16, weight: .semibold))
                     Text(selected, format: .dateTime.weekday(.wide)).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                CalendarPlacesMenu(weather: weather, adding: choosingCity)
                 FeaturePanelIconButton(icon: card.pinned ? "pin.fill" : "pin", title: card.pinned ? L10n.tr("取消置顶") : L10n.tr("置顶"), selected: card.pinned) { card.setPinned(!card.pinned) }
             }
             .frame(height: 44)
 
-            if todoCapabilityAvailable {
-                HStack(spacing: 8) {
-                    metricTile(L10n.tr("今天到期"), value: todayDue, color: FeaturePalette.accent)
-                    metricTile(L10n.tr("已逾期"), value: overdue, color: .orange)
-                    metricTile(L10n.tr("未安排"), value: snapshot.unscheduled.count, color: FeaturePalette.secondary)
-                }
-            }
-
-            Divider()
-
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if !dayEvents.isEmpty || !dayCountdowns.isEmpty {
-                        HStack(spacing: 6) {
-                            Text(L10n.tr("日程")).font(.system(size: 12, weight: .semibold))
-                            Text("\(dayEvents.count + dayCountdowns.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        if !dayEvents.isEmpty {
-                            systemCalendarSection(events: dayEvents)
-                        }
-                        countdownSection(dayCountdowns)
-                        if todoCapabilityAvailable {
-                            Divider().padding(.vertical, 2)
+                VStack(alignment: .leading, spacing: 8) {
+                    CalendarWeatherPlaces(weather: weather, adding: choosingCity)
+                    ZStack(alignment: .top) {
+                        if choosingCity.wrappedValue {
+                            CalendarCityPicker(weather: weather, adding: choosingCity)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+                        } else {
+                            VStack(spacing: 7) {
+                                if let forecast, let city = weather.city {
+                                    CalendarWeatherCard(city: city, automatic: weather.automatic, day: forecast, expanded: weatherExpanded)
+                                } else if let reason = weather.locationError {
+                                    HStack {
+                                        Text(reason == .denied ? L10n.tr("请在系统设置中允许定位") : L10n.tr("无法定位，请重试或手动选择城市"))
+                                            .foregroundStyle(.secondary).font(.caption)
+                                        if reason == .denied {
+                                            Button(L10n.tr("前往设置")) { PluginHostBridge.openPermissionSettings("location") }
+                                        } else {
+                                            Button(L10n.tr("重试")) { weather.retry() }
+                                        }
+                                    }
+                                } else if weather.failed {
+                                    HStack {
+                                        Text(L10n.tr("天气更新失败")).foregroundStyle(.secondary)
+                                        Button(L10n.tr("重试")) { weather.retry() }
+                                    }
+                                } else if weather.showsPlaceholder(on: selected) {
+                                    CalendarWeatherSkeleton()
+                                }
+                                if todoCapabilityAvailable {
+                                    HStack(spacing: 8) {
+                                        metricTile(L10n.tr("今天到期"), value: todayDue, color: FeaturePalette.accent)
+                                        metricTile(L10n.tr("已逾期"), value: overdue, color: .orange)
+                                        metricTile(L10n.tr("未安排"), value: snapshot.unscheduled.count, color: FeaturePalette.secondary)
+                                    }
+                                }
+                            }
+                            .transition(.opacity)
                         }
                     }
-
-                    if todoCapabilityAvailable {
-                        HStack(spacing: 6) {
-                            Text(L10n.tr("待办")).font(.system(size: 12, weight: .semibold))
-                            Text("\(dayItems.count + unscheduledItems.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            Spacer()
-                            if !unscheduledItems.isEmpty {
-                                Text(L10n.format("未安排 %@", String(unscheduledItems.count))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Divider()
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if dayEvents.isEmpty && dayCountdowns.isEmpty {
+                            HStack {
+                                Text(L10n.tr("日程")).font(.system(size: 12, weight: .semibold))
+                                Text(L10n.tr("暂无内容")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 30)
+                        } else {
+                            HStack(spacing: 6) {
+                                Text(L10n.tr("日程")).font(.system(size: 12, weight: .semibold))
+                                Text("\(dayEvents.count + dayCountdowns.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            if !dayEvents.isEmpty {
+                                systemCalendarSection(events: dayEvents)
+                            }
+                            countdownSection(dayCountdowns)
+                            if todoCapabilityAvailable {
+                                Divider().padding(.vertical, 2)
                             }
                         }
-                        if groups.count >= 2 {
-                            TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
-                        }
-                        if !dayItems.isEmpty {
-                            todoSection(title: L10n.tr("当天到期"), items: dayItems, empty: "")
-                        }
-                        if !unscheduledItems.isEmpty {
-                            todoSection(title: L10n.tr("未安排"), items: unscheduledItems, empty: "")
+
+                        if todoCapabilityAvailable {
+                            HStack(spacing: 6) {
+                                Text(L10n.tr("待办")).font(.system(size: 12, weight: .semibold))
+                                Text("\(dayItems.count + unscheduledItems.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                                if !unscheduledItems.isEmpty {
+                                    Text(L10n.format("未安排 %@", String(unscheduledItems.count))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                }
+                            }
+                            if groups.count >= 2 {
+                                TodoGroupFilterBar(groups: groups, selectedGroupKey: $selectedGroupKey)
+                            }
+                            if dayItems.isEmpty && unscheduledItems.isEmpty {
+                                Text(L10n.tr("暂时没有待办")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !dayItems.isEmpty {
+                                todoSection(title: L10n.tr("当天到期"), items: dayItems, empty: "")
+                            }
+                            if !unscheduledItems.isEmpty {
+                                todoSection(title: L10n.tr("未安排"), items: unscheduledItems, empty: "")
+                            }
                         }
                     }
+                    .padding(.trailing, 4)
                 }
-                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
+            .scrollPosition(agendaPosition)
+            .scrollIndicators(.never)
             .hideAppKitScrollIndicators()
+            .onChange(of: choosingCity.wrappedValue) { _, _ in agendaPosition.wrappedValue.scrollTo(edge: .top) }
+            .onChange(of: selected) { _, _ in agendaPosition.wrappedValue.scrollTo(edge: .top) }
+            .onChange(of: weather.selection) { _, _ in agendaPosition.wrappedValue.scrollTo(edge: .top) }
 
-            Button {
-                beginAdding(kind: composeKind)
-                if let activeGroupKey, activeGroupKey.hasPrefix("list:") {
-                    selectedNewListID = String(activeGroupKey.dropFirst(5))
+            if !choosingCity.wrappedValue {
+                Button {
+                    beginAdding(kind: composeKind)
+                    if let activeGroupKey, activeGroupKey.hasPrefix("list:") {
+                        selectedNewListID = String(activeGroupKey.dropFirst(5))
+                    }
+                } label: {
+                    Label(composeKind == .todo ? L10n.tr("添加待办") : L10n.tr("添加日程"), systemImage: "plus.circle.fill")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
-            } label: {
-                Label(L10n.tr("添加"), systemImage: "plus.circle.fill")
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                .buttonStyle(SettingsActionStyle(prominent: true))
             }
-            .buttonStyle(SettingsActionStyle(prominent: true))
         }
+        .onChange(of: forecast?.date) { _, date in
+            if date == nil { weatherExpanded.wrappedValue = false }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: choosingCity.wrappedValue)
     }
 
     private func metricTile(_ title: String, value: Int, color: Color) -> some View {

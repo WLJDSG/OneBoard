@@ -70,6 +70,11 @@ final class CommandPaletteWindowController {
         }
     }
 
+    func receivePaletteResults(_ json: String) {
+        guard isVisible else { return }
+        viewModel.receivePaletteResults(json)
+    }
+
     func toggle() {
         if isVisible {
             hide()

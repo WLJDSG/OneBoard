@@ -100,7 +100,202 @@ struct AppUninstallerPrototypeView: View {
         permissions.filter { $0.canAutoReset && $0.isSelected }.count
     }
 
+    @State private var manager = true
+    @State private var query = ""
+    @State private var scope = "全部"
+    @State private var filter = "关联文件"
+    private let samples = [
+        ("Google Chrome","123.0.6","728 MB"), ("ChatGPT","1.2.0","288 MB"),
+        ("iTerm","3.6.6","92 MB"), ("OneBoard","1.0.28","28 MB"),
+        ("Safari","26.1","18 MB"), ("Telegram","12.0","176 MB"),
+        ("Visual Studio Code","1.103","422 MB"), ("WeChat","4.1.3","395 MB"),
+        ("Xcode","26.2","3.2 GB"), ("旧版编辑器","已移除","—")
+    ]
+    private var tint: Color { Color(red: 0.05, green: 0.57, blue: 0.52) }
+    private var visibleApps: [(String,String,String)] {
+        samples.filter { app in
+            let category = app.0 == "Safari" ? "系统" : app.1 == "已移除" ? "已移除" : app.0 == "OneBoard" ? "保护" : "可卸载"
+            return (query.isEmpty || app.0.localizedCaseInsensitiveContains(query)) &&
+                (scope == "全部" ? category != "已移除" : category == scope)
+        }
+    }
+    private func icon(_ name: String, _ size: CGFloat) -> some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: "/Applications/\(name).app"))
+            .resizable().frame(width: size, height: size)
+    }
+
     var body: some View {
+        if manager {
+            management.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+        } else {
+            VStack {
+                Button("返回应用管理") { manager = true }
+                sentinel
+            }
+        }
+    }
+
+    private var management: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 304).background(.primary.opacity(0.035))
+            Divider()
+            VStack(spacing: 0) {
+                detailHeader
+                detailList
+                Divider()
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
+                    Text(cleanedMessage ?? "已选 \(selectedFilesCount) 个文件 · \(selectedPermissionsCount) 项授权")
+                    Spacer()
+                    Text(String(format: "%.1f MB", selectedTotalMB)).font(.headline.monospacedDigit())
+                    Button("清理所选项目…") { cleanedMessage = "确认清理所选项目" }
+                        .buttonStyle(.borderedProminent).tint(tint).controlSize(.large)
+                        .disabled(selectedFilesCount + selectedPermissionsCount == 0)
+                }.padding(.horizontal, 30).frame(height: 66)
+            }
+        }
+        .buttonStyle(.plain).tint(tint)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.10)))
+        .shadow(color: .black.opacity(0.065), radius: 14, y: 5)
+        .frame(maxWidth: 1120, maxHeight: 686).padding(24)
+        .onAppear {
+            selectedPreset = samples[0].0
+            for i in leftovers.indices { leftovers[i].isSelected = i == 2 || i == 3 }
+            for i in permissions.indices { permissions[i].isSelected = false }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Text("应用管理").font(.system(size: 20, weight: .bold))
+                Spacer()
+                Button { manager = false } label: { Image(systemName: "gearshape").font(.title3) }
+            }.padding(.top, 8)
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索应用", text: $query).textFieldStyle(.plain)
+            }.padding(9).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+            HStack(spacing: 3) {
+                ForEach(["全部", "可卸载", "系统", "已移除"], id: \.self) { value in
+                    Button { scope = value; selectedPreset = visibleApps.first?.0 ?? "" } label: {
+                        Text(value).font(.system(size: 12, weight: .medium)).padding(.vertical, 5).frame(maxWidth: .infinity)
+                            .foregroundStyle(scope == value ? tint : .secondary)
+                            .background(tint.opacity(scope == value ? 0.12 : 0), in: Capsule())
+                    }
+                }
+            }
+            ScrollView {
+                VStack(spacing: 3) {
+                    ForEach(visibleApps, id: \.0) { app in
+                        Button { selectedPreset = app.0; cleanedMessage = nil } label: {
+                            HStack(spacing: 10) {
+                                icon(app.0, 34)
+                                Text(app.0).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                Spacer()
+                                Text(app.2).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                            }.padding(.horizontal, 10).frame(height: 46)
+                                .background(tint.opacity(selectedPreset == app.0 ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
+            }.hideAppKitScrollIndicators()
+            Divider()
+            Button { scope = "已移除"; selectedPreset = "旧版编辑器" } label: {
+                Label("扫描已移除应用的残留", systemImage: "sparkle.magnifyingglass").foregroundStyle(tint)
+            }.padding(.vertical, 7)
+        }.padding(18)
+    }
+
+    private var detailHeader: some View {
+        VStack(spacing: 22) {
+            HStack(spacing: 14) {
+                icon(selectedPreset, 66)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(selectedPreset).font(.system(size: 22, weight: .semibold))
+                    HStack {
+                        Text(samples.first { $0.0 == selectedPreset }?.1 ?? "")
+                        Text("·")
+                        Text(selectedPreset == "Google Chrome" ? "com.google.Chrome" : selectedPreset + ".app")
+                    }.foregroundStyle(.secondary).font(.callout)
+                }
+                Spacer()
+                Button { cleanedMessage = "扫描完成" } label: { Image(systemName: "arrow.clockwise") }.help("重新扫描")
+                Button { cleanedMessage = "在访达中显示" } label: { Image(systemName: "folder") }.help("在访达中显示")
+                if !["Safari", "OneBoard", "旧版编辑器"].contains(selectedPreset) {
+                    Button { cleanedMessage = "确认将应用移入废纸篓" } label: {
+                        Label("卸载应用…", systemImage: "trash").foregroundStyle(.red)
+                            .padding(.vertical, 8).padding(.horizontal, 14).background(.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                    }
+                }
+            }
+            VStack(spacing: 12) {
+                HStack(spacing: 2) {
+                    ForEach(0..<3) { i in
+                        [tint, Color.indigo, Color.orange][i].frame(maxWidth: i == 0 ? .infinity : i == 1 ? 210 : 92)
+                    }
+                }.frame(height: 8).clipShape(Capsule())
+                HStack(spacing: 22) {
+                    ForEach(0..<3) { i in
+                        HStack(spacing: 6) {
+                            Circle().fill([tint, Color.indigo, Color.orange][i]).frame(width: 8, height: 8)
+                            Text(["应用本体", "应用数据", "缓存与日志"][i]).foregroundStyle(.secondary)
+                            Text([samples.first { $0.0 == selectedPreset }?.2 ?? "", "312.4 MB", "114.6 MB"][i]).fontWeight(.medium)
+                        }
+                    }
+                    Spacer()
+                }.font(.callout)
+            }
+        }.padding(.horizontal, 30).padding(.vertical, 24)
+    }
+
+    private var detailList: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 24) {
+                ForEach(["关联文件", "隐私授权"], id: \.self) { key in
+                    Button { filter = key } label: {
+                        HStack {
+                            Text(key).font(.headline)
+                            Text(key == "关联文件" ? "5" : "3").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(.primary.opacity(0.08), in: Capsule())
+                        }.padding(.vertical, 10).foregroundStyle(filter == key ? tint : .secondary)
+                            .overlay(alignment: .bottom) { if filter == key { Rectangle().fill(tint).frame(height: 2) } }
+                    }
+                }
+                Spacer()
+                if filter == "关联文件" {
+                    Button("全选") { for i in leftovers.indices { leftovers[i].isSelected = true } }.foregroundStyle(tint)
+                }
+            }.overlay(alignment: .bottom) { Divider() }
+            ScrollView {
+                VStack(spacing: 6) {
+                    if filter == "关联文件" {
+                        ForEach(leftovers.indices, id: \.self) { i in
+                            HStack(spacing: 12) {
+                                Toggle("", isOn: $leftovers[i].isSelected).labelsHidden().toggleStyle(.checkbox)
+                                SettingsBadgeIcon(symbol: ["externaldrive.fill","slider.horizontal.3","internaldrive.fill","doc.text.fill","bolt.fill"][i], color: [.indigo,.blue,.orange,.orange,.purple][i], size: 29)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(["应用数据","偏好设置","缓存","日志与网站数据","后台启动项"][i]).fontWeight(.medium)
+                                    Text(leftovers[i].path.replacingOccurrences(of: "Notion", with: selectedPreset).replacingOccurrences(of: "notion.id", with: "com.google.Chrome"))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                                Spacer()
+                                Text(leftovers[i].sizeText).monospacedDigit()
+                                Image(systemName: "arrow.up.forward.square").foregroundStyle(.tertiary)
+                            }.padding(.horizontal, 12).frame(height: 56)
+                                .background(.primary.opacity(0.032), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    } else {
+                        ForEach(permissions.indices, id: \.self) { i in permissionRow(index: i) }
+                    }
+                }
+            }.hideAppKitScrollIndicators()
+        }.padding(.horizontal, 30)
+    }
+
+    private var sentinel: some View {
         HStack(alignment: .top, spacing: 18) {
             // 左侧：废纸篓卸载触发的独立浮窗卡片（1:1 真实弹窗尺寸与紧凑密度）
             uninstallSentinelPopupCard

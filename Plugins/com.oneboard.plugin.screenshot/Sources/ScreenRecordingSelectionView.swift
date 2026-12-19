@@ -6,6 +6,7 @@ struct ScreenRecordingSelectionView: View {
     let screenFrame: CGRect
     let candidates: [RecordingWindowCandidate]
     let initialHoveredCandidate: RecordingWindowCandidate?
+    let onStartGuide: () -> Void
     let onSelectionFinished: (CGRect) -> Void
     let onRegionChanged: (CGRect) -> Void
 
@@ -24,6 +25,7 @@ struct ScreenRecordingSelectionView: View {
         screenFrame: CGRect,
         candidates: [RecordingWindowCandidate],
         initialHoveredCandidate: RecordingWindowCandidate?,
+        onStartGuide: @escaping () -> Void,
         onSelectionFinished: @escaping (CGRect) -> Void,
         onRegionChanged: @escaping (CGRect) -> Void
     ) {
@@ -31,6 +33,7 @@ struct ScreenRecordingSelectionView: View {
         self.screenFrame = screenFrame
         self.candidates = candidates
         self.initialHoveredCandidate = initialHoveredCandidate
+        self.onStartGuide = onStartGuide
         self.onSelectionFinished = onSelectionFinished
         self.onRegionChanged = onRegionChanged
         _hoveredCandidate = State(initialValue: initialHoveredCandidate)
@@ -222,6 +225,15 @@ struct ScreenRecordingSelectionView: View {
                     onSelectionFinished(toGlobalRect(localRect))
                 }
         )
+        // 放在零距离选区手势外，按钮点击不能同时选中下面的窗口。
+        .overlay(alignment: .top) {
+            if case .selecting = engine.state, dragStart == nil {
+                recordingChoice
+                    .padding(.top, max(44, (NSScreen.screens.first {
+                        ScreenRecordingOverlayController.displayID(for: $0) == displayID
+                    }?.safeAreaInsets.top ?? 0) + 12))
+            }
+        }
         .onAppear {
             hoveredCandidate = ScreenRecordingOverlayController.hitWindowCandidate(at: NSEvent.mouseLocation, in: candidates)
             pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
@@ -237,6 +249,27 @@ struct ScreenRecordingSelectionView: View {
                 self.pointerMonitor = nil
             }
         }
+    }
+
+    private var recordingChoice: some View {
+        HStack(spacing: 14) {
+            Label(L10n.tr("拖选区域或点选窗口录制视频"), systemImage: "rectangle.dashed")
+                .font(.system(size: 12))
+            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 22)
+            Button(action: onStartGuide) {
+                Label(L10n.tr("录制操作指南"), systemImage: "list.number")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(Color(red: 0.43, green: 0.76, blue: 0.69), in: Capsule())
+                    .foregroundStyle(.black)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.tr("每次点击截取所在屏幕，自动标注点击位置"))
+        }
+        .foregroundStyle(.white)
+        .padding(.leading, 18).padding(.trailing, 8).frame(height: 46)
+        .background(Color(white: 0.13), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.7))
     }
 }
 

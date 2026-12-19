@@ -89,6 +89,7 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -framework UniformTypeIdentifiers \
     -framework Vision \
     "$SDK_FILE" \
+    "$PLUGIN_DIR/../_SDK/VideoExport.swift" \
     "${SWIFT_SOURCES[@]}" \
     -o "$MACOS_DIR/Screenshot"
 

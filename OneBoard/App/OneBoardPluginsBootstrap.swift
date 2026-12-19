@@ -370,6 +370,8 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
             PermissionManager.shared.openPrivacySetting(for: .screenRecording)
         case "notifications":
             PermissionManager.shared.openPrivacySetting(for: .notifications)
+        case "location":
+            LocationAuthorization.shared.openSettings()
         case "calendar":
             PermissionManager.shared.openPrivacySetting(for: .calendar)
         case "reminders":

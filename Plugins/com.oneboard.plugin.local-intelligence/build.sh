@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# 编译并签名 com.oneboard.plugin.local-intelligence 原生 .bundle 插件（含 MLX 与 mlx.metallib）
+# 编译并签名 com.oneboard.plugin.local-intelligence 原生 .bundle 插件（含 MLX 与独立图片识别进程）
 # 用法：
 #   bash Plugins/com.oneboard.plugin.local-intelligence/build.sh [OUTPUT_DIR]
 
@@ -14,6 +14,9 @@ OUT_ROOT="${1:-$PLUGIN_DIR}"
 BUNDLE_DIR="$OUT_ROOT/LocalIntelligence.bundle"
 MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
 RESOURCES_DIR="$BUNDLE_DIR/Contents/Resources"
+HELPERS_DIR="$BUNDLE_DIR/Contents/Helpers"
+IMAGE_WORKER="$HELPERS_DIR/OneBoardFileImageWorker"
+SERVICES_DIR="$PLUGIN_DIR/Sources/LocalIntelligence/ScreenMemory/Services"
 BUILD_ARCH="$(uname -m)"
 SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
 BUILD_DIR="$REPO_DIR/.build-work/local-intelligence-swiftpm"
@@ -41,11 +44,22 @@ if [ ! -f "$DYLIB_PATH" ]; then
 fi
 
 rm -rf "$BUNDLE_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPERS_DIR"
 
 cp "$DYLIB_PATH" "$MACOS_DIR/LocalIntelligence"
 chmod +x "$MACOS_DIR/LocalIntelligence"
 install_name_tool -id "@rpath/LocalIntelligence" "$MACOS_DIR/LocalIntelligence" || true
+
+# 识别进程只链接系统框架，和插件共用图片校验、识别及通信代码。
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+nice -n 10 xcrun swiftc -j 4 -O -parse-as-library \
+    -target "${BUILD_ARCH}-apple-macosx15.0" -sdk "$SDK_PATH" -swift-version 5 \
+    -module-cache-path "$BUILD_DIR/FileImageWorkerModuleCache" \
+    "$PLUGIN_DIR/Helpers/FileImageWorker.swift" \
+    "$SERVICES_DIR/FileImageChannel.swift" \
+    "$SERVICES_DIR/ScreenMemoryImageIndex.swift" \
+    -o "$IMAGE_WORKER"
+chmod +x "$IMAGE_WORKER"
 
 # 复制 MLX Metal Shader 资源包与默认 metallib
 MLX_BUNDLE=""
@@ -69,6 +83,9 @@ fi
 
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 
+/usr/bin/codesign --force --sign "$SIGN_IDENTITY" \
+    --identifier "com.oneboard.plugin.local-intelligence.file-image-worker" "$IMAGE_WORKER"
+
 if [ "$SIGN_IDENTITY" != "-" ]; then
     if [ -d "$RESOURCES_DIR/mlx-swift_Cmlx.bundle" ]; then
         /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
@@ -83,4 +100,6 @@ else
     /usr/bin/codesign --force --sign - "$BUNDLE_DIR"
 fi
 
+/usr/bin/codesign --verify --strict "$IMAGE_WORKER"
+/usr/bin/codesign --verify --deep --strict "$BUNDLE_DIR"
 echo "Built & signed: $BUNDLE_DIR"

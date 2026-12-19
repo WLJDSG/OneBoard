@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// 按应用批量遗忘弹窗（级联清理该应用的全部画面、FTS、向量、实体与会话）。
@@ -416,19 +417,86 @@ struct MemoryCardGhostButtonStyle: ButtonStyle {
     }
 }
 
+/// 回想窗口和设置页同时显示时，共用一个轮询和一条在途查询。
+@MainActor
+private final class ScreenMemoryIndexStatusSource: ObservableObject {
+    static let shared = ScreenMemoryIndexStatusSource()
+    @Published private(set) var progress = ScreenMemoryStore.ScreenMemoryIndexProgress()
+    private var visibleViews = Set<UUID>()
+    private var updates: AnyCancellable?
+    private var refreshTask: Task<Void, Never>?
+    private var refreshPending = false
+
+    func appear(_ id: UUID) {
+        guard visibleViews.insert(id).inserted, visibleViews.count == 1 else { return }
+        let timer = Timer.publish(every: 5, tolerance: 1, on: .main, in: .common)
+            .autoconnect()
+            .map { _ in () }
+        // 存储变更也会从后台队列发出，在主线程合并首次加载、轮询和批量写入通知。
+        updates = NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)
+            .map { @Sendable _ in () }
+            .merge(with: timer)
+            .prepend(())
+            .throttle(for: .milliseconds(750), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] _ in self?.refresh() }
+    }
+
+    func disappear(_ id: UUID) {
+        guard visibleViews.remove(id) != nil, visibleViews.isEmpty else { return }
+        updates?.cancel()
+        updates = nil
+        refreshPending = false
+        // ioQueue 已接收的查询仍会返回。保留任务占位，防止快速重开时并发排队。
+        refreshTask?.cancel()
+    }
+
+    private func refresh() {
+        guard !visibleViews.isEmpty else { return }
+        guard refreshTask == nil else {
+            refreshPending = true
+            return
+        }
+        refreshTask = Task { @MainActor in
+            defer {
+                refreshTask = nil
+                if refreshPending {
+                    refreshPending = false
+                    refresh()
+                }
+            }
+            guard !Task.isCancelled else { return }
+            let snapshot = await ScreenMemoryStore.shared.indexProgressAsync()
+            guard !Task.isCancelled else { return }
+            progress = snapshot
+        }
+    }
+}
+
 /// 索引状态行：回想窗口与设置页共用（记忆数、文件数、个人知识数、后台索引进度）。
+@MainActor
 struct ScreenMemoryIndexStatusView: View {
     var hitCount: Int? = nil
     var compact: Bool = false
     @ObservedObject private var idleScheduler = IdleIntelligenceScheduler.shared
-    @State private var progress = ScreenMemoryStore.ScreenMemoryIndexProgress()
-    private let refreshTimer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    @ObservedObject private var source = ScreenMemoryIndexStatusSource.shared
+    @State private var viewID = UUID()
+
+    private var progress: ScreenMemoryStore.ScreenMemoryIndexProgress { source.progress }
 
     private var isIndexing: Bool {
         idleScheduler.isRunningBatch || progress.hasPendingWork
     }
 
     private var statusText: String {
+        if hitCount == nil && progress.vectorPending > 0 {
+            let percent = min(99, Int((progress.vectorRatio * 100).rounded()))
+            return L10n.format(
+                "%@ 条知识 · %@ 份文件 · 语义索引中 %@",
+                String(progress.factCount),
+                String(progress.indexedFileCount),
+                "\(percent)%"
+            )
+        }
         if idleScheduler.isRunningBatch {
             return L10n.tr("正在整理…")
         }
@@ -445,10 +513,6 @@ struct ScreenMemoryIndexStatusView: View {
         }
         if progress.totalFrames == 0 && progress.factCount == 0 && progress.indexedFileCount == 0 {
             return L10n.tr("暂无记忆")
-        }
-        if progress.vectorPending > 0 {
-            let percent = Int((progress.vectorRatio * 100).rounded())
-            return L10n.format("%@ 条知识 · %@ 份文件 · 索引 %@%", String(progress.factCount), String(progress.indexedFileCount), String(percent))
         }
         return L10n.format(
             "%@ 条知识 · %@ 份文件",
@@ -473,16 +537,7 @@ struct ScreenMemoryIndexStatusView: View {
                 Spacer()
             }
         }
-        .onAppear { refresh() }
-        .onReceive(refreshTimer) { _ in refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .screenMemoryStoreDidChange)) { _ in
-            refresh()
-        }
-    }
-
-    private func refresh() {
-        Task {
-            progress = await ScreenMemoryStore.shared.indexProgressAsync()
-        }
+        .onAppear { source.appear(viewID) }
+        .onDisappear { source.disappear(viewID) }
     }
 }

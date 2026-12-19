@@ -8,7 +8,6 @@ com.oneboard.plugin.file-staging/Sources 目录源码与资源。
 - `DynamicIslandStateStore.swift`
 - `FileDropTarget.swift`
 - `FileIconProvider.swift`
-- `FileProcessingWindow.swift`
 - `FileStagingImage.swift`
 - `FileStagingPluginEntry.swift`
 - `FileStagingPluginSupport.swift`
@@ -22,4 +21,3 @@ com.oneboard.plugin.file-staging/Sources 目录源码与资源。
 - `NotchPomodoroPillWindow.swift`
 - `NotchShelfView.swift`
 - `StagedFile.swift`
-- `StagedFileBatchProcessor.swift`

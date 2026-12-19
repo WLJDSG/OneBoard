@@ -54,10 +54,16 @@ public actor LocalMLXLLMRunner {
                 loadedFolderName = nil
                 Memory.clearCache()
             }
-            let loaded = try await loadModelContainer(
-                from: modelDirectory,
-                using: #huggingFaceTokenizerLoader()
-            )
+            let loaded: ModelContainer
+            do {
+                loaded = try await loadModelContainer(
+                    from: modelDirectory,
+                    using: #huggingFaceTokenizerLoader()
+                )
+            } catch {
+                Memory.clearCache()
+                throw error
+            }
             container = loaded
             loadedFolderName = folderName
             activeContainer = loaded
@@ -83,6 +89,7 @@ public actor LocalMLXLLMRunner {
     }
 
     public func unload() {
+        guard container != nil else { return }
         container = nil
         loadedFolderName = nil
         idleUnloadTask?.cancel()
@@ -102,10 +109,7 @@ public actor LocalMLXLLMRunner {
 
     private func unloadIfIdle() {
         if Date().timeIntervalSince(lastUsedAt) >= idleTimeout {
-            container = nil
-            loadedFolderName = nil
-            idleUnloadTask = nil
-            Memory.clearCache()
+            unload()
         }
     }
 }

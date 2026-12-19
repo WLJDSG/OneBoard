@@ -4,7 +4,16 @@
 
 ## 阅读入口
 
+- [WidgetExtensionRecovery.swift](WidgetExtensionRecovery.swift) — 覆盖安装后核对磁盘与运行中扩展的文件标识，仅通知仍加载旧二进制的本应用小组件退出。
 - [AppDelegate.swift](AppDelegate.swift)
+- [FinderFileVisibility.swift](FinderFileVisibility.swift) — 按选择设置或撤销隐藏标志，不递归处理目录。
+- [FinderMenuPolicy.swift](FinderMenuPolicy.swift) — 访达四类选区的菜单偏好、命令归类及预览缓存。
+- [FinderMenuController.swift](FinderMenuController.swift) — 在访达弹出原菜单前按命中目标构建菜单，处理原命令转发及原菜单回退。
+- [FinderMenuAccessibility.swift](FinderMenuAccessibility.swift) — 限定访达进程的辅助功能菜单与选区读取。
+- [FinderMenuEditor.swift](FinderMenuEditor.swift) — 合并按场景编辑的访达命令与跨场景 OneBoard 操作，共用右键菜单预览。
+- [FinderServices.swift](FinderServices.swift) — 访达服务与已有待办服务的分发，文件操作沿用右键菜单偏好。
+- [PluginsSettingsView.swift](PluginsSettingsView.swift) — 已安装插件、插件市场和开发者工具的管理界面
+- [InstalledPluginSearch.swift](InstalledPluginSearch.swift) — 插件搜索匹配、已安装来源筛选与空状态判断
 - [OneBoardApp.swift](OneBoardApp.swift)
 - [SingleInstanceLock.swift](SingleInstanceLock.swift) — 主进程 `flock` 单实例独占锁
 - [HistorySettingsView.swift](HistorySettingsView.swift) — 剪贴板与截图/录屏历史的统一保留策略设置页

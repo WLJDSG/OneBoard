@@ -1,13 +1,13 @@
 {
   "id": "com.oneboard.plugin.file-staging",
   "name": "文件暂存",
-  "version": "1.0.2",
+  "version": "1.0.5",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
   "entry": "FileStaging.bundle",
   "author": "OneBoard",
-  "summary": "灵动岛文件暂存区、拖曳中转、批量文件处理与扫码局域网互传",
+  "summary": "灵动岛文件暂存区、拖曳中转与扫码局域网互传",
   "category": "dailyTools",
   "icon": "tray.and.arrow.down.fill",
   "permissions": [
@@ -21,12 +21,12 @@
   "systemPermissions": [],
   "highlights": [
     "屏幕顶部灵动岛拖拽暂存多批文件跨应用投递",
-    "内置批量压缩、格式转换、重命名与 PDF 工具",
+    "可将暂存文件交给「文件处理」插件",
     "局域网扫码极速互传文件，无需登录账号"
   ],
   "usageSteps": [
     "将文件拖曳至屏幕顶部边缘即可展开灵动岛暂存区",
-    "点击「文件处理」可批量压缩媒体或导出 PDF",
+    "启用「文件处理」后可将暂存文件送入处理窗口",
     "打开「扫码互传」在手机浏览器扫码收发文件"
   ],
   "previewImages": [

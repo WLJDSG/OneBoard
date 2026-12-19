@@ -1,6 +1,6 @@
 # com.oneboard.plugin.file-staging
 
-文件暂存官方插件（`FileStaging.bundle`），提供灵动岛文件暂存区、拖曳中转、批量文件处理与扫码局域网互传。
+文件暂存官方插件（`FileStaging.bundle`），提供灵动岛文件暂存区、拖曳中转与扫码局域网互传。
 
 ## 目录结构
 

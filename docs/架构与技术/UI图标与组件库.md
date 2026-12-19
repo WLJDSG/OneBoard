@@ -1,6 +1,6 @@
 # UI 组件库与图标库参考
 
-设计界面或挑选图标前先在本页检索，优先复用成熟规范与矢量资源；本页只记录选型线索，不代表项目已引入对应依赖（新增 SwiftPM 依赖仍需确认）。
+本页列出可参考的外部资源，项目实际可用的组件见[组件选择](../../.agents/skills/oneboard-ui-style/SKILL.md#组件选择)。引入依赖遵循[项目约定](../../AGENTS.md#默认规则)。
 
 来源：`https://apdvuwu7s1.feishu.cn/wiki/KRV3wfgMIiZawCkdD2pcxlmZnCy`（及其同级图标库/前端组件页面）
 

@@ -52,15 +52,15 @@ extension CommandPaletteProviders {
         for tab in tabs {
             let titleScore = FuzzyPinyinMatcher.matchScore(
                 query: trimmed,
-                against: [SearchIndexEntry(text: tab.title)]
+                against: [tab.searchFields?.title ?? SearchIndexEntry(text: tab.title)]
             )
             let domainScore = FuzzyPinyinMatcher.matchScore(
                 query: trimmed,
-                against: [SearchIndexEntry(text: tab.cleanDomainAndPath)]
+                against: [tab.searchFields?.path ?? SearchIndexEntry(text: tab.cleanDomainAndPath)]
             )
             let browserScore = FuzzyPinyinMatcher.matchScore(
                 query: trimmed,
-                against: [SearchIndexEntry(text: tab.browser.displayName)]
+                against: [tab.searchFields?.browser ?? SearchIndexEntry(text: tab.browser.displayName)]
             )
 
             var best = max(titleScore * 1.0, domainScore * 0.85, browserScore * 0.65)
@@ -118,7 +118,7 @@ extension CommandPaletteProviders {
                 title: title,
                 subtitle: subtitle,
                 badge: tab.browser.displayName,
-                icon: Self.iconForBrowser(tab.browser),
+                icon: iconForBrowser(tab.browser),
                 score: finalScore,
                 fileURL: nil,
                 execute: {
@@ -173,9 +173,12 @@ extension CommandPaletteProviders {
         return items
     }
 
-    private static func iconForBrowser(_ browser: SupportedBrowser) -> CommandPaletteIcon {
+    private func iconForBrowser(_ browser: SupportedBrowser) -> CommandPaletteIcon {
+        if let icon = appIndex.icon(forBundleID: browser.bundleIdentifier) {
+            return .appIcon(icon)
+        }
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleIdentifier) {
-            return .appIcon(NSWorkspace.shared.icon(forFile: appURL.path))
+            return .appIcon(appIndex.icon(for: appURL))
         }
         return .symbol(name: browser.symbolName, colorHex: browser.colorHex)
     }

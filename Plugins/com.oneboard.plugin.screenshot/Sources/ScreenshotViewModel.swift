@@ -1,6 +1,8 @@
 import SwiftUI
 import AppKit
 import ApplicationServices
+import ImageIO
+import UniformTypeIdentifiers
 import Combine
 
 /// 截图标注面板需要真正成为 key window，否则 SwiftUI TextField 会出现“看起来聚焦但无法输入”的问题。
@@ -92,6 +94,49 @@ private struct FloatingAnnotationToolbarContainer: View {
     }
 }
 
+/// 串行编码与写盘。自动保存使用排他创建，用户在另存为面板确认的目标才允许原子替换。
+actor ScreenshotPNGWriter {
+    func encode(_ image: CGImage) throws -> Data {
+        let buffer = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(buffer, UTType.png.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        return buffer as Data
+    }
+
+    func write(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+    }
+
+    func saveOnDesktop(_ data: Data, date: Date) throws {
+        let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        _ = try Self.writeDesktopPNG(data, to: directory, date: date)
+    }
+
+    static func writeDesktopPNG(_ data: Data, to directory: URL, date: Date) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let name = "OneBoard Screenshot \(formatter.string(from: date))"
+        for index in 1...100 {
+            let suffix = index == 1 ? "" : " (\(index))"
+            let url = directory.appendingPathComponent("\(name)\(suffix).png")
+            do {
+                try data.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                continue
+            }
+        }
+        let url = directory.appendingPathComponent("\(name) \(UUID().uuidString).png")
+        try data.write(to: url, options: .withoutOverwriting)
+        return url
+    }
+}
+
 /// 截图模块 ViewModel
 @MainActor
 final class ScreenshotViewModel: ObservableObject {
@@ -103,8 +148,12 @@ final class ScreenshotViewModel: ObservableObject {
     @Published var translationResult: String = ""
     @Published var isProcessing: Bool = false
     @Published var pinnedWindows: [NSWindow] = []
+    private var pinnedEditor: PinnedScreenshotEditor?
 
     private let captureService = ScreenshotCaptureService()
+    private var activeLongCapture: LongScreenshotCaptureService?
+    private let pngWriter = ScreenshotPNGWriter()
+    private var pendingWrites = 0
 
     /// 截图窗口（含图片和标注）
     private var annotationWindow: NSPanel?
@@ -131,48 +180,16 @@ final class ScreenshotViewModel: ObservableObject {
         NSApp.keyWindow?.makeFirstResponder(nil)
         resetRecognitionState()
         closeActiveScreenshotSession()
-        // WindowServer 合成是异步的。等待旧标注窗口真正离开屏幕后再抓取，
-        // 否则连续截图时全屏图里会残留上一张窗口的模糊帧。
-        await Task.yield()
-        try? await Task.sleep(nanoseconds: 80_000_000)
         guard let result = await captureService.captureRegion() else {
             AppLogger.screenshot.error("[ScreenshotViewModel] 截图取消或失败")
             return
         }
-        capturedImage = result.image
+        capturedImage = result.action == .pin ? nil : result.image
         switch ScreenshotLockedRoute.route(for: result.action) {
         case .annotation(let tool):
             showAnnotationWindow(result: result, initialTool: tool)
-        case .copy:
-            copyToClipboard(result.image)
-            recordHistory(
-                baseImage: result.baseImage ?? result.image,
-                renderedImage: result.image,
-                displaySize: result.displaySize ?? result.selectionRect.size,
-                layers: result.layers,
-                isLongScreenshot: result.isLongScreenshot,
-                sourceAction: "复制"
-            )
-        case .save:
-            saveRenderedImageToDesktop(result.image)
-            recordHistory(
-                baseImage: result.baseImage ?? result.image,
-                renderedImage: result.image,
-                displaySize: result.displaySize ?? result.selectionRect.size,
-                layers: result.layers,
-                isLongScreenshot: result.isLongScreenshot,
-                sourceAction: "保存"
-            )
-        case .pin:
-            pinToScreen(result.image, preferredFrame: result.selectionRect)
-            recordHistory(
-                baseImage: result.baseImage ?? result.image,
-                renderedImage: result.image,
-                displaySize: result.displaySize ?? result.selectionRect.size,
-                layers: result.layers,
-                isLongScreenshot: result.isLongScreenshot,
-                sourceAction: "贴图"
-            )
+        case .copy, .save, .pin:
+            outputScreenshot(result)
         case .ocr:
             presentOCR(image: result.image, relativeTo: result.selectionRect)
         case .translate:
@@ -183,9 +200,14 @@ final class ScreenshotViewModel: ObservableObject {
     }
 
     private func captureLongScreenshot(from result: ScreenshotResult) async {
+        let service = LongScreenshotCaptureService()
+        activeLongCapture = service
         isProcessing = true
-        defer { isProcessing = false }
-        guard let image = await LongScreenshotCaptureService().capture(initial: result.image, selectionRect: result.selectionRect) else { return }
+        let image = await service.capture(initial: result.image, selectionRect: result.selectionRect)
+        guard activeLongCapture === service else { return }
+        activeLongCapture = nil
+        isProcessing = false
+        guard let image, !Task.isCancelled else { return }
         capturedImage = image
         showAnnotationWindow(
             result: ScreenshotResult(image: image, selectionRect: result.selectionRect, baseImage: image, isLongScreenshot: true),
@@ -260,17 +282,25 @@ final class ScreenshotViewModel: ObservableObject {
         let toolbarGap: CGFloat = 19 // ~0.5cm
         let displaySize = CGSize(width: imageWinWidth, height: imageWinHeight)
 
-        let completeAndRecord: (NSImage, String) -> Void = { [weak self] rendered, actionName in
-            guard let self else { return }
-            self.recordHistory(
-                existingID: self.editingHistoryRecordID,
-                baseImage: image,
-                renderedImage: rendered,
-                displaySize: displaySize,
-                layers: annotationService.layers,
-                isLongScreenshot: result.isLongScreenshot,
-                sourceAction: actionName
-            )
+        // 页面关闭或继续编辑后，异步保存仍记录点击时的历史 ID 和图层。
+        let submit: (NSImage, ScreenshotSelectionAction) -> Bool = { [weak self] rendered, action in
+            guard let self, let frame = self.annotationWindow?.frame else { return false }
+            let output = ScreenshotResult(image: rendered, selectionRect: frame, action: action, baseImage: image,
+                                          layers: annotationService.layers, displaySize: displaySize,
+                                          isLongScreenshot: result.isLongScreenshot)
+            return self.outputScreenshot(output, existingID: self.editingHistoryRecordID)
+        }
+        let pin: (NSImage) -> Void = { [weak self] image in
+            if submit(image, .pin) { self?.closeActiveScreenshotSession() }
+        }
+        let translate: (NSImage) -> Void = { [weak self] image in
+            self?.closeActiveScreenshotSession()
+            Task { await self?.performTranslation(on: image) }
+        }
+
+        let recognizeInCanvas: (NSImage) -> Void = { [weak self, weak viewModel] image in
+            guard let canvas = self?.annotationWindow?.contentView else { return }
+            viewModel?.beginInlineOCR(image, in: canvas, frame: canvas.bounds)
         }
 
         // 图片窗口
@@ -280,27 +310,11 @@ final class ScreenshotViewModel: ObservableObject {
                 displaySize: displaySize,
                 annotationService: annotationService,
                 viewModel: viewModel,
-                onCopy: { [weak self] img in
-                    self?.copyToClipboard(img)
-                    completeAndRecord(img, "复制")
-                },
-                onSave: { [weak self] img in
-                    self?.saveRenderedImageToDesktop(img)
-                    completeAndRecord(img, "保存")
-                },
-                onPin: { [weak self] img in
-                    self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame)
-                    completeAndRecord(img, "贴图")
-                },
-                onOCR: { [weak self] img in
-                    guard let self else { return }
-                    let frame = self.annotationWindow?.frame
-                    self.closeActiveScreenshotSession()
-                    self.presentOCR(image: img, relativeTo: frame)
-                },
-                onTranslate: { [weak self] img in
-                    Task { await self?.performTranslation(on: img) }
-                },
+                onCopy: { _ = submit($0, .copy) },
+                onSave: { _ = submit($0, .save) },
+                onPin: pin,
+                onOCR: recognizeInCanvas,
+                onTranslate: translate,
                 onClose: { [weak self] in
                     self?.closeActiveScreenshotSession()
                 }
@@ -344,33 +358,18 @@ final class ScreenshotViewModel: ObservableObject {
         // 工具栏独立悬浮窗：固定外框高度，仅在内部锚定主工具栏，避免点击标注切换样式条时窗口抖动闪烁
         let shadowPadding: CGFloat = 16
         let secondaryBarSpace: CGFloat = 52
-        let makeToolbarView: (Bool) -> AnnotationToolbarView = { styleBarAbove in
+        let makeToolbarView: (Bool) -> AnnotationToolbarView = { [weak self] styleBarAbove in
             AnnotationToolbarView(
                 annotationService: annotationService,
                 viewModel: viewModel,
                 onToolSelected: nil,
                 onComplete: { [weak self] img in
-                    self?.copyToClipboard(img)
-                    completeAndRecord(img, "复制")
-                    self?.closeActiveScreenshotSession()
+                    if submit(img, .copy) { self?.closeActiveScreenshotSession() }
                 },
-                onSave: { [weak self] img in
-                    self?.saveRenderedImageToDesktop(img)
-                    completeAndRecord(img, "保存")
-                },
-                onPin: { [weak self] img in
-                    self?.pinToScreen(img, preferredFrame: self?.annotationWindow?.frame)
-                    completeAndRecord(img, "贴图")
-                },
-                onOCR: { [weak self] img in
-                    guard let self else { return }
-                    let frame = self.annotationWindow?.frame
-                    self.closeActiveScreenshotSession()
-                    self.presentOCR(image: img, relativeTo: frame)
-                },
-                onTranslate: { [weak self] img in
-                    Task { await self?.performTranslation(on: img) }
-                },
+                onSave: { _ = submit($0, .save) },
+                onPin: pin,
+                onOCR: recognizeInCanvas,
+                onTranslate: translate,
                 onClose: { [weak self] in
                     self?.closeActiveScreenshotSession()
                 },
@@ -511,6 +510,13 @@ final class ScreenshotViewModel: ObservableObject {
     }
 
     func closeActiveScreenshotSession() {
+        if let service = activeLongCapture {
+            activeLongCapture = nil
+            service.cancel()
+            isProcessing = false
+        }
+        pinnedEditor?.close()
+        pinnedEditor = nil
         captureService.closeOverlay()
         closeAnnotationWindows()
         OCRBubbleWindowManager.shared.close()
@@ -521,80 +527,181 @@ final class ScreenshotViewModel: ObservableObject {
 
     // MARK: - 操作
 
-    func copyToClipboard(_ image: NSImage) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setData(image.pngData, forType: .png)
-        AppLogger.screenshot.info("[ScreenshotViewModel] 截图已复制到剪贴板")
-    }
-
-    func saveToFile(_ image: NSImage) {
-        let savePanel = NSSavePanel()
-        savePanel.allowedContentTypes = [.png]
-        savePanel.nameFieldStringValue = "截图_\(Date().shortDateString).png"
-        savePanel.level = .screenSaver
-        NSApp.activate(ignoringOtherApps: true)
-
-        let response = savePanel.runModal()
-        if response == .OK, let url = savePanel.url {
-            try? image.pngData?.write(to: url)
-            AppLogger.screenshot.info("[ScreenshotViewModel] 截图已保存到: \(url.path)")
-        }
-    }
-
-
-    func saveRenderedImageToDesktop(_ image: NSImage, date: Date = Date()) {
+    @discardableResult
+    func copyToClipboard(_ image: NSImage) -> Bool {
         guard let data = image.pngData else {
             AppLogger.screenshot.error("[ScreenshotViewModel] PNG 数据生成失败")
-            return
+            NSSound.beep()
+            return false
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let fileName = "OneBoard Screenshot \(formatter.string(from: date)).png"
-        let desktopURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let fileURL = desktopURL.appendingPathComponent(fileName)
-
-        do {
-            try data.write(to: fileURL, options: .atomic)
-            AppLogger.screenshot.info("[ScreenshotViewModel] 截图已保存到桌面: \(fileURL.path)")
-        } catch {
-            AppLogger.screenshot.error("[ScreenshotViewModel] 保存到桌面失败: \(error)")
-            saveToFile(image)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setData(data, forType: .png) else {
+            NSSound.beep()
+            return false
         }
+        AppLogger.screenshot.info("[ScreenshotViewModel] 截图已复制到剪贴板")
+        return true
     }
-    func pinToScreen(_ image: NSImage, preferredFrame: NSRect? = nil) {
-        let frame = preferredFrame ?? NSRect(x: 0, y: 0, width: image.size.width, height: image.size.height)
-        let panel = NSPanel(
-            contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        let hostingView = PinnedScreenshotHostingView(image: image) { [weak self, weak panel] in
-            panel?.close()
-            if let panel {
-                self?.pinnedWindows.removeAll { $0 === panel }
+
+    private func choosePNGDestination() -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "截图_\(Date().shortDateString).png"
+        panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 3)
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func showSaveError(_ error: Error) {
+        AppLogger.screenshot.error("[ScreenshotViewModel] 保存截图失败: \(error)")
+        let alert = NSAlert(error: error)
+        alert.window.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 3)
+        alert.runModal()
+    }
+
+    /// 在主线程只获取不可变像素引用，避免 TIFF 中转和大图文件操作阻塞画布。
+    @discardableResult
+    private func savePNG(_ image: NSImage, chooseDestination: Bool = false, onSuccess: @escaping () -> Void = {}) -> Bool {
+        guard pendingWrites < 4 else {
+            NSSound.beep()
+            return false
+        }
+        guard let pixels = (image.representations.first as? NSBitmapImageRep)?.cgImage
+                ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            showSaveError(CocoaError(.fileWriteUnknown))
+            return false
+        }
+        let date = Date()
+        let chosen = chooseDestination ? choosePNGDestination() : nil
+        if chooseDestination && chosen == nil { return false }
+        pendingWrites += 1
+        Task { @MainActor in
+            defer { pendingWrites -= 1 }
+            do {
+                let data = try await pngWriter.encode(pixels)
+                if let chosen {
+                    try await pngWriter.write(data, to: chosen)
+                } else {
+                    do {
+                        try await pngWriter.saveOnDesktop(data, date: date)
+                    } catch {
+                        AppLogger.screenshot.error("[ScreenshotViewModel] 保存到桌面失败: \(error)")
+                        guard let url = choosePNGDestination() else { return }
+                        try await pngWriter.write(data, to: url)
+                    }
+                }
+                AppLogger.screenshot.info("[ScreenshotViewModel] 截图已保存")
+                onSuccess()
+            } catch {
+                showSaveError(error)
             }
         }
-        // 初次挂载就提供截图逻辑尺寸，防止 hosting view 的理想尺寸参与缩放。
+        return true
+    }
+
+    @discardableResult
+    private func outputScreenshot(_ result: ScreenshotResult, replacing original: NSWindow? = nil,
+                                  existingID: UUID? = nil) -> Bool {
+        let record: (String) -> Void = { [weak self] action in
+            self?.recordHistory(existingID: existingID, baseImage: result.baseImage ?? result.image,
+                                renderedImage: result.image, displaySize: result.displaySize ?? result.selectionRect.size,
+                                layers: result.layers, isLongScreenshot: result.isLongScreenshot, sourceAction: action)
+        }
+        switch result.action {
+        case .copy:
+            guard copyToClipboard(result.image) else { return false }
+            record("复制")
+        case .save:
+            return savePNG(result.image) { record("保存") }
+        case .pin:
+            guard pinToScreen(result.image, preferredFrame: result.selectionRect, baseImage: result.baseImage,
+                              layers: result.layers, isLongScreenshot: result.isLongScreenshot, replacing: original) else { return false }
+            record("贴图")
+        default:
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func pinToScreen(_ image: NSImage, preferredFrame: NSRect? = nil, baseImage: NSImage? = nil,
+                     layers: [AnnotationLayer] = [], isLongScreenshot: Bool = false, replacing original: NSWindow? = nil) -> Bool {
+        let frame = preferredFrame ?? CGRect(origin: .zero, size: image.size)
+        let panel = original ?? NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        guard let document = PinnedScreenshotDocument(image: image, baseImage: baseImage, layers: layers,
+                                                       displaySize: frame.size, isLongScreenshot: isLongScreenshot) else {
+            original?.orderFrontRegardless()
+            NSSound.beep()
+            return false
+        }
+        let hostingView = PinnedScreenshotHostingView(document: document) { [weak self, weak panel] action in
+            guard let self, let panel else { return }
+            switch action {
+            case .copy: self.copyToClipboard(document.image)
+            case .saveAs: self.savePNG(document.image, chooseDestination: true)
+            case .edit: self.editPinnedScreenshot(panel, document: document)
+            case .close:
+                panel.close()
+                panel.contentView = nil
+                self.pinnedWindows.removeAll { $0 === panel }
+            case .shadow: break // 由贴图窗口切换
+            }
+        }
         hostingView.sizingOptions = []
         hostingView.frame = CGRect(origin: .zero, size: frame.size)
         hostingView.autoresizingMask = [.width, .height]
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.contentView = hostingView
-        panel.isMovableByWindowBackground = true
-        if preferredFrame == nil {
-            FloatingWindowManager.centerWindow(panel)
+        if let original {
+            original.setFrame(frame, display: false)
+        } else {
+            panel.animationBehavior = .none
+            panel.isReleasedWhenClosed = false
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            (panel as? NSPanel)?.isFloatingPanel = true
+            panel.hidesOnDeactivate = false
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = true
+            panel.isMovableByWindowBackground = true
+            pinnedWindows.append(panel)
         }
-        panel.makeKeyAndOrderFront(nil)
-        pinnedWindows.append(panel)
+        panel.contentView = hostingView
+        if preferredFrame == nil { FloatingWindowManager.centerWindow(panel) }
+        panel.orderFrontRegardless()
+        return true
+    }
+
+    private func editPinnedScreenshot(_ window: NSWindow, document: PinnedScreenshotDocument) {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        closeActiveScreenshotSession()
+        let editor = PinnedScreenshotEditor(original: window, document: document,
+                                            screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+        pinnedEditor = editor
+        editor.overlay.onCancel = { [weak self, weak editor] in
+            guard let self, let editor, self.pinnedEditor === editor else { return }
+            self.pinnedEditor = nil
+            editor.close()
+        }
+        editor.overlay.onConfirmPayload = { [weak self, weak editor] image, rect, action, base, layers in
+            guard let self, let editor, self.pinnedEditor === editor else { return }
+            self.pinnedEditor = nil
+            editor.close(restore: action != .pin)
+            let result = ScreenshotResult(image: image, selectionRect: rect, action: action,
+                                          baseImage: base, layers: layers, displaySize: rect.size,
+                                          isLongScreenshot: document.isLongScreenshot)
+            switch action {
+            case .copy, .save, .pin:
+                self.outputScreenshot(result, replacing: editor.original)
+            case .translate:
+                Task { [weak self] in await self?.performTranslation(on: image) }
+            case .ocr:
+                self.presentOCR(image: image, relativeTo: rect)
+            case .annotate, .longCapture: break
+            }
+        }
+        editor.show()
     }
 
     // MARK: - OCR
@@ -670,6 +777,7 @@ final class ScreenshotViewModel: ObservableObject {
             ocrResult = "OCR 识别失败: \(error.localizedDescription)"
             translationResult = "翻译失败: \(error.localizedDescription)"
             AppLogger.screenshot.error("[ScreenshotViewModel] 翻译前 OCR 失败: \(error)")
+            AnnotationResultWindowManager.shared.show(title: L10n.tr("翻译"), text: translationResult)
             return
         }
 

@@ -16,7 +16,77 @@ private struct LaunchpadWallpaperCacheKey: Equatable {
 /// 全屏启动台窗口控制器：缓存静态模糊壁纸替代全屏实时毛玻璃，并提升交互期间 QoS 优先级。
 @MainActor
 final class LaunchpadWindowController {
-    static let shared = LaunchpadWindowController()
+    private static var instance: LaunchpadWindowController?
+    static var shared: LaunchpadWindowController {
+        if let instance { return instance }
+        let controller = LaunchpadWindowController()
+        instance = controller
+        return controller
+    }
+
+    static func hideIfLoaded() { instance?.hide(animated: false) }
+    static func releaseIfLoaded() { instance?.releaseHiddenWindow() }
+
+    private var expiry: Timer?
+    private var pressure: DispatchSourceMemoryPressure?
+
+    func prepareHiddenWindow() {
+        guard window == nil, !isLogicallyOpen, interactivePinchOpening == nil else { return }
+        let screen = activeScreen()
+        refreshWallpaperBackdropIfNeeded(for: screen)
+        let hidden = ensureWindow(for: screen)
+        hidden.contentView?.layoutSubtreeIfNeeded()
+        scheduleRelease()
+    }
+
+    private func scheduleRelease() {
+        if !viewModel.searchQuery.isEmpty { viewModel.searchQuery = "" }
+        expiry?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimHiddenWindow() }
+        }
+        timer.tolerance = 10
+        expiry = timer
+        if pressure == nil {
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.releaseHiddenWindow() }
+            }
+            pressure = source
+            source.resume()
+        }
+    }
+
+    private func trimHiddenWindow() {
+        guard !isLogicallyOpen, interactivePinchOpening == nil, window?.isVisible == false else { return }
+        guard TrackpadPinchMonitor.shared.isMonitoring else { releaseHiddenWindow(); return }
+        expiry = nil
+        viewModel.fileService = nil
+        viewModel.providers = nil
+        viewModel.appIndex.trimIdleIcons(keeping: viewModel.currentPageItems)
+        // 相邻页的 SwiftUI 图块仍持有旧位图，隐藏时提交一次布局以解除这些引用。
+        viewModel.objectWillChange.send()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.flush()
+    }
+
+    private func releaseHiddenWindow() {
+        guard !isLogicallyOpen, interactivePinchOpening == nil, window?.isVisible == false else { return }
+        expiry?.invalidate()
+        expiry = nil
+        viewModel.appIndex.trimIdleIcons(keeping: [])
+        pressure?.cancel()
+        pressure = nil
+        wallpaperTask?.cancel()
+        wallpaperTask = nil
+        backdropLayer = nil
+        viewModel.fileService = nil
+        viewModel.providers = nil
+        window?.contentView = nil
+        window = nil
+        cachedWallpaperCGImage = nil
+        cachedWallpaperKey = nil
+    }
 
     private let viewModel = LaunchpadViewModel.shared
     private var window: NSWindow?
@@ -55,7 +125,6 @@ final class LaunchpadWindowController {
         viewModel.onDismiss = { [weak self] in
             self?.hide()
         }
-        refreshWallpaperBackdropIfNeeded(for: activeScreen())
     }
 
     deinit {
@@ -98,7 +167,6 @@ final class LaunchpadWindowController {
         isLogicallyOpen = true
         viewModel.motion.isInteractivePinching = false
         installMonitors()
-        viewModel.requestSearchFocus()
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
@@ -124,6 +192,10 @@ final class LaunchpadWindowController {
         guard window?.isVisible == true || isLogicallyOpen else { return }
 
         isLogicallyOpen = false
+        viewModel.searchField?.endSearchEditing()
+        viewModel.stopSearch()
+        viewModel.sortTask?.cancel()
+        if viewModel.dialog != nil { viewModel.cancelDialog() }
         interactivePinchOpening = nil
         viewModel.draggingItemID = nil
         viewModel.motion.isInteractivePinching = false
@@ -134,6 +206,7 @@ final class LaunchpadWindowController {
             window?.alphaValue = 0
             window?.orderOut(nil)
             endInteractiveActivity()
+            scheduleRelease()
             return
         }
 
@@ -160,11 +233,13 @@ final class LaunchpadWindowController {
             self.viewModel.requestCloseFolder(immediate: true)
             self.window?.orderOut(nil)
             self.endInteractiveActivity()
+            self.scheduleRelease()
         }
     }
 
     func handleInteractivePinchChanged(ratio: CGFloat, velocity _: CGFloat) {
         if interactivePinchOpening == nil {
+            guard viewModel.dialog == nil else { return }
             lastPinchFrame = 0
             if !isLogicallyOpen && ratio < 0.97 {
                 guard LauncherCoordinator.shared.isLaunchpadEnabled else { return }
@@ -173,16 +248,18 @@ final class LaunchpadWindowController {
                 hideTask?.cancel()
                 hideTask = nil
                 let targetScreen = activeScreen()
-                refreshWallpaperBackdropIfNeeded(for: targetScreen)
+                if cachedWallpaperCGImage == nil || window?.screen != targetScreen {
+                    refreshWallpaperBackdropIfNeeded(for: targetScreen)
+                }
                 beginInteractiveActivity()
                 let window = ensureWindow(for: targetScreen)
                 if !window.isVisible {
                     viewModel.prepareForDisplay()
                     viewModel.motion.presentationProgress = 0
                     if window.frame != targetScreen.frame { window.setFrame(targetScreen.frame, display: false) }
-                    NSApp.activate(ignoringOtherApps: true)
+                    // 跟手阶段只显示浮层，松手确认打开后再切换前台应用和输入焦点。
                     window.alphaValue = 0
-                    window.makeKeyAndOrderFront(nil)
+                    window.orderFrontRegardless()
                 }
                 viewModel.motion.isInteractivePinching = true
             } else if isLogicallyOpen && ratio > 1.03 {
@@ -221,8 +298,10 @@ final class LaunchpadWindowController {
             let shouldOpen = progress > 0.32 || velocity < -0.75
             if shouldOpen {
                 isLogicallyOpen = true
+                NSApp.activate(ignoringOtherApps: true)
+                window?.makeKeyAndOrderFront(nil)
+                if cachedWallpaperCGImage != nil { refreshWallpaperBackdropIfNeeded(for: activeScreen()) }
                 installMonitors()
-                viewModel.requestSearchFocus()
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.24
                     context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -260,6 +339,8 @@ final class LaunchpadWindowController {
 
     private func ensureWindow(for screen: NSScreen) -> NSWindow {
         if let window {
+            if let layer = backdropLayer, layer.bounds.size != screen.frame.size { layer.frame = CGRect(origin: .zero, size: screen.frame.size) }
+            updateGradient()
             return window
         }
         let rootView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -267,7 +348,7 @@ final class LaunchpadWindowController {
         rootView.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
         rootView.autoresizingMask = [.width, .height]
 
-        let wallpaperLayer = CALayer()
+        let wallpaperLayer = CAGradientLayer()
         wallpaperLayer.frame = rootView.bounds
         wallpaperLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         wallpaperLayer.contentsGravity = .resizeAspectFill
@@ -297,6 +378,7 @@ final class LaunchpadWindowController {
         newWindow.hasShadow = false
         newWindow.contentView = rootView
         self.backdropLayer = wallpaperLayer
+        updateGradient()
         self.window = newWindow
         return newWindow
     }
@@ -306,18 +388,33 @@ final class LaunchpadWindowController {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self, self.isVisible else { return event }
-            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
+            guard NSApp.keyWindow === self.window else { return event }
+            if self.viewModel.dialog != nil {
+                if event.keyCode == 53 { self.viewModel.cancelDialog(); return nil }
                 return event
             }
-            if self.viewModel.openedFolderID != nil,
-               let _ = NSApp.keyWindow?.firstResponder as? NSTextView,
-               event.keyCode != 53 {
-                return event
+            let model = self.viewModel
+            let field = model.searchField
+            let editor = self.window?.firstResponder as? NSTextView
+            if let editor, editor.hasMarkedText() || editor !== field?.currentEditor() { return event }
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if flags == .command || (flags.isEmpty && editor == nil),
+               let chars = event.charactersIgnoringModifiers, let number = Int(chars),
+               !event.isARepeat, model.activateNumber(number) { return nil }
+            if editor != nil {
+                if event.keyCode == 125 && flags.isEmpty {
+                    field?.endSearchEditing()
+                    return nil
+                }
+                if ![53, 36, 76].contains(event.keyCode) { return event }
             }
             switch event.keyCode {
             case 53: // Esc
                 if self.viewModel.openedFolderID != nil {
                     self.viewModel.requestCloseFolder()
+                } else if !model.searchQuery.isEmpty || editor != nil {
+                    field?.endSearchEditing()
+                    model.searchQuery = ""
                 } else if !self.viewModel.selectedIDs.isEmpty && self.viewModel.draggingItemID == nil {
                     self.viewModel.selectedIDs = []
                 } else {
@@ -342,6 +439,9 @@ final class LaunchpadWindowController {
                 }
                 return event
             default:
+                if model.openedFolderID == nil, flags.isDisjoint(with: [.command, .control]),
+                   let char = event.characters?.first, char.isLetter || char.isNumber || char.isPunctuation,
+                   field?.beginSearch(with: event) == true { return nil }
                 return event
             }
         }
@@ -350,16 +450,17 @@ final class LaunchpadWindowController {
             guard let self, self.isVisible,
                   self.viewModel.draggingItemID == nil else { return event }
 
+            if self.viewModel.dialog != nil || (self.viewModel.listMode && self.viewModel.activeFolder == nil) { return event }
             if event.type == .swipe {
                 guard event.deltaX != 0, self.viewModel.searchQuery.isEmpty,
                       self.viewModel.pendingFolderSession == nil else { return event }
                 let step = event.deltaX < 0 ? 1 : -1
-                withAnimation(.easeOut(duration: 0.22)) {
-                    if self.viewModel.openedFolderID != nil {
+                if self.viewModel.openedFolderID != nil {
+                    withAnimation(.easeOut(duration: 0.22)) {
                         self.viewModel.setFolderPage(self.viewModel.folderCurrentPage + step)
-                    } else {
-                        self.viewModel.setPage(self.viewModel.currentPage + step)
                     }
+                } else {
+                    self.viewModel.settlePage(self.viewModel.currentPage + step, animation: .easeOut(duration: 0.22))
                 }
                 return nil
             }
@@ -377,6 +478,7 @@ final class LaunchpadWindowController {
             // 触控板连续手势：拖动期间零动画非线性阻尼偏移，松手时结合速度与位移吸附翻页
             if event.phase != [] || event.momentumPhase != [] {
                 if event.phase == .began {
+                    self.viewModel.finishPaging()
                     self.pagingPhysics.reset()
                     self.rawDragOffsetX = 0
                     self.viewModel.motion.isDraggingPage = true
@@ -408,10 +510,8 @@ final class LaunchpadWindowController {
                     self.rawDragOffsetX = 0
                     self.viewModel.motion.isDraggingPage = false
                     self.viewModel.motion.pageSnapVelocity = decision.initialVelocity
-                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 260, damping: 28, initialVelocity: decision.initialVelocity)) {
-                        self.viewModel.setPage(decision.targetPage)
-                        self.viewModel.motion.pageOffsetX = 0
-                    }
+                    self.viewModel.settlePage(event.phase == .cancelled ? self.viewModel.currentPage : decision.targetPage,
+                        animation: .interpolatingSpring(mass: 1, stiffness: 260, damping: 28, initialVelocity: decision.initialVelocity))
                     return nil
                 }
                 if event.momentumPhase != [] {
@@ -430,13 +530,8 @@ final class LaunchpadWindowController {
             self.rawDragOffsetX = 0
             self.viewModel.motion.isDraggingPage = false
             self.viewModel.motion.pageOffsetX = 0
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                if delta < 0 {
-                    self.viewModel.setPage(self.viewModel.currentPage + 1)
-                } else {
-                    self.viewModel.setPage(self.viewModel.currentPage - 1)
-                }
-            }
+            self.viewModel.settlePage(self.viewModel.currentPage + (delta < 0 ? 1 : -1),
+                animation: .spring(response: 0.30, dampingFraction: 0.88))
             return nil
         }
 
@@ -556,6 +651,8 @@ final class LaunchpadWindowController {
     }
 
     private func beginInteractiveActivity() {
+        expiry?.invalidate()
+        expiry = nil
         guard interactiveActivity == nil else { return }
         interactiveActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInteractive, .latencyCritical],
@@ -567,11 +664,28 @@ final class LaunchpadWindowController {
         guard let activity = interactiveActivity else { return }
         ProcessInfo.processInfo.endActivity(activity)
         interactiveActivity = nil
+        backdropLayer?.sublayers?.forEach { $0.removeAllAnimations() }
+    }
+
+    func wallpaperChanged() {
+        cachedWallpaperKey = nil
+        cachedWallpaperCGImage = nil
+        backdropLayer?.contents = nil
+        updateGradient()
+        refreshWallpaperBackdropIfNeeded(for: window?.screen ?? activeScreen())
+    }
+
+    private func updateGradient() {
+        guard let layer = backdropLayer as? CAGradientLayer else { return }
+        LaunchpadLight.apply(viewModel.wallpaper, to: layer,
+                             animated: interactiveActivity != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     private func refreshWallpaperBackdropIfNeeded(for screen: NSScreen) {
-        guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return }
         wallpaperTask?.cancel()
+        let choice = viewModel.wallpaper
+        guard choice.isEmpty || choice.hasPrefix("/") else { return }
+        guard let url = choice.isEmpty ? NSWorkspace.shared.desktopImageURL(for: screen) : URL(fileURLWithPath: choice) else { return }
         wallpaperTask = Task { @MainActor [weak self] in
             let modifiedAt = await Task.detached(priority: .utility) {
                 (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -585,7 +699,14 @@ final class LaunchpadWindowController {
             let blurred = await Task.detached(priority: .userInitiated) {
                 Self.makeBlurredWallpaper(from: url)
             }.value
-            guard !Task.isCancelled, let blurred else { return }
+            guard !Task.isCancelled else { return }
+            guard let blurred else {
+                if !choice.isEmpty {
+                    self.viewModel.wallpaper = ""
+                    self.viewModel.dialog = .message(L10n.tr("无法读取图片，已恢复桌面壁纸"))
+                }
+                return
+            }
             self.cachedWallpaperKey = key
             self.cachedWallpaperCGImage = blurred
             self.backdropLayer?.contents = blurred

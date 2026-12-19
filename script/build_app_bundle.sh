@@ -224,6 +224,8 @@ BUILD_ARCH="$(uname -m)"
 FINDER_SYNC_SOURCES=(
     "FinderSync/FinderSyncController.swift"
     "Shared/FileIntegration/FinderFileCreation.swift"
+    "Shared/FileIntegration/FinderMenuBuilder.swift"
+    "Shared/FileIntegration/ArchiveSelection.swift"
     "FinderSync/Info.plist"
 )
 if needs_rebuild "$FINDER_SYNC_BINARY" "${FINDER_SYNC_SOURCES[@]}"; then
@@ -233,6 +235,8 @@ if needs_rebuild "$FINDER_SYNC_BINARY" "${FINDER_SYNC_SOURCES[@]}"; then
         -target "${BUILD_ARCH}-apple-macosx14.0" \
         "${FINDER_SYNC_SOURCES[0]}" \
         "${FINDER_SYNC_SOURCES[1]}" \
+        "${FINDER_SYNC_SOURCES[2]}" \
+        "${FINDER_SYNC_SOURCES[3]}" \
         -framework Cocoa \
         -framework FinderSync \
         -Xlinker -e \
@@ -269,17 +273,18 @@ echo "Building WidgetKit Extension..."
 WIDGETS_BINARY="$BUILD_DIR/OneBoardWidgets"
 WIDGETS_SOURCES=(
     "Widgets/OneBoardWidgetBundle.swift"
+    "Widgets/DesktopWidgetViews.swift"
     "Shared/Widgets/WidgetSharedSnapshot.swift"
-    "Widgets/Info.plist"
+    "Shared/UI/AIVendorBrandIcon.swift"
 )
-if needs_rebuild "$WIDGETS_BINARY" "${WIDGETS_SOURCES[@]}"; then
+if needs_rebuild "$WIDGETS_BINARY" "${WIDGETS_SOURCES[@]}" "Widgets/Info.plist"; then
     CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc \
         -O \
         -parse-as-library \
         -target "${BUILD_ARCH}-apple-macosx15.0" \
         -application-extension \
-        "${WIDGETS_SOURCES[0]}" \
-        "${WIDGETS_SOURCES[1]}" \
+        -D ONEBOARD_WIDGETS \
+        "${WIDGETS_SOURCES[@]}" \
         -framework WidgetKit \
         -framework SwiftUI \
         -framework AppKit \

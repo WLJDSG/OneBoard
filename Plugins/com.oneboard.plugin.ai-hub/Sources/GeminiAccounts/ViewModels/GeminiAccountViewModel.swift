@@ -38,6 +38,10 @@ final class GeminiAccountViewModel: ObservableObject {
     private var manualBatchRefreshTask: Task<Void, Never>?
     private var accountRefreshTasks: [UUID: Task<Void, Never>] = [:]
     private var statusRefreshTask: Task<Void, Never>?
+    private var loginTask: Task<String, Error>?
+    private var loginID: UUID?
+    private weak var loginWindow: NSWindow?
+    private var loginTab: AntigravityOAuthCodeAutoFill.LoginTab?
     private var authCodeAutoFillTask: Task<Void, Never>?
     private var isSyncingExternalAntigravity = false
     private var lastExternalSyncAt: Date = .distantPast
@@ -431,33 +435,10 @@ final class GeminiAccountViewModel: ObservableObject {
             return false
         }
 
-        isLoggingInAntigravityCLI = true
-        antigravityAuthorizationURL = nil
-        antigravityStatusError = nil
-        startAuthCodeAutoFill()
-        defer {
-            isLoggingInAntigravityCLI = false
-            stopAuthCodeAutoFill()
-        }
         do {
-            let snapshot = try await antigravityCLI.loginWithBrowser(
-                homeDirectory: accountDir.path,
-                clearKeychainBeforeLogin: true,
-                expectedEmail: nil
-            ) { [weak self] url in
-                Task { @MainActor [weak self] in
-                    self?.antigravityAuthorizationURL = url
-                }
-            }
-            let fallbackTitle = profiles.isEmpty
-                ? "Gemini"
-                : L10n.format("Gemini 账号 %@", String(describing: profiles.count + 1))
-            let defaultTitle = GeminiAccountProfile.clean(snapshot.accountEmail) ?? fallbackTitle
+            let email = try await authorizeAntigravity(home: accountDir.path, expectedEmail: nil)
             let profile = service.saveAntigravityAccount(
-                id: accountID,
-                title: defaultTitle,
-                agyHomePath: accountDir.path,
-                snapshot: snapshot
+                id: accountID, title: email, agyHomePath: accountDir.path, authenticatedEmail: email
             )
             if profile.id != accountID {
                 try? FileManager.default.removeItem(at: accountDir)
@@ -465,20 +446,11 @@ final class GeminiAccountViewModel: ObservableObject {
             suppressedAutoImportEmail = nil
             suppressedAutoImportToken = nil
             lastAuthorizedAccountID = profile.id
-            antigravityAuthRequired = false
-            antigravityAuthorizationURL = nil
-            antigravityStatusError = nil
-            statusMessage = L10n.tr("已登录并更新个人实时额度")
-            refreshState()
+            finishAntigravityLogin(accountID: profile.id)
             return true
-        } catch let error as AntigravityCLIError where error == .loginCancelled {
-            try? FileManager.default.removeItem(at: accountDir)
-            antigravityAuthorizationURL = nil
-            return false
         } catch {
             try? FileManager.default.removeItem(at: accountDir)
-            antigravityAuthorizationURL = nil
-            antigravityStatusError = error.localizedDescription
+            reportLoginError(error)
             return false
         }
     }
@@ -535,47 +507,21 @@ final class GeminiAccountViewModel: ObservableObject {
             return await loginAntigravityCLI()
         }
         guard !isLoggingInAntigravityCLI else { return false }
-        antigravityCLIPath = antigravityCLI.locateBinary()
-        guard antigravityCLIPath != nil else {
-            antigravityStatusError = AntigravityCLIError.notInstalled.localizedDescription
-            return false
-        }
-        isLoggingInAntigravityCLI = true
-        antigravityAuthorizationURL = nil
-        antigravityStatusError = nil
-        startAuthCodeAutoFill()
-        defer {
-            isLoggingInAntigravityCLI = false
-            stopAuthCodeAutoFill()
-        }
         do {
-            let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
-            let shouldRestoreOriginal = (activeAccountID != nil && activeAccountID != id)
-            let snapshot = try await antigravityCLI.loginWithBrowser(
-                homeDirectory: resolvedHome,
-                clearKeychainBeforeLogin: true,
+            _ = try await authorizeAntigravity(
+                home: agyHomePath.isEmpty ? nil : agyHomePath,
                 expectedEmail: profile.email,
-                restoreOriginalKeychainAfterSuccess: shouldRestoreOriginal
-            ) { [weak self] url in
-                Task { @MainActor [weak self] in
-                    self?.antigravityAuthorizationURL = url
-                }
-            }
-            service.updateAntigravityAccountStatus(id: id, snapshot: snapshot, error: nil)
-            antigravityAuthRequired = false
-            antigravityAuthorizationURL = nil
-            antigravityStatusError = nil
-            statusMessage = L10n.tr("已登录并更新个人实时额度")
-            refreshState()
+                restoreOriginal: activeAccountID != nil && activeAccountID != id
+            )
+            service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: nil)
+            finishAntigravityLogin(accountID: id)
             return true
-        } catch let error as AntigravityCLIError where error == .loginCancelled {
-            antigravityAuthorizationURL = nil
-            return false
         } catch {
-            antigravityAuthorizationURL = nil
-            service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: error.localizedDescription)
-            antigravityStatusError = error.localizedDescription
-            refreshState()
+            reportLoginError(error)
+            if let error = antigravityStatusError {
+                service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: error)
+                refreshState()
+            }
             return false
         }
     }
@@ -583,48 +529,82 @@ final class GeminiAccountViewModel: ObservableObject {
     @discardableResult
     func loginAntigravityCLI() async -> Bool {
         guard !isLoggingInAntigravityCLI else { return false }
-        antigravityCLIPath = antigravityCLI.locateBinary()
-        guard antigravityCLIPath != nil else {
-            antigravityStatusError = AntigravityCLIError.notInstalled.localizedDescription
-            return false
-        }
-        isLoggingInAntigravityCLI = true
-        antigravityAuthorizationURL = nil
-        antigravityStatusError = nil
-        startAuthCodeAutoFill()
-        defer {
-            isLoggingInAntigravityCLI = false
-            stopAuthCodeAutoFill()
+        if let active = activeProfile, active.agyHomePath != nil {
+            return await reloginAccount(id: active.id)
         }
         do {
-            let snapshot = try await antigravityCLI.loginWithBrowser(
-                homeDirectory: activeProfile?.agyHomePath,
-                clearKeychainBeforeLogin: false,
-                expectedEmail: activeProfile?.email
+            _ = try await authorizeAntigravity(home: nil, expectedEmail: activeProfile?.email)
+            finishAntigravityLogin(accountID: nil)
+            return true
+        } catch {
+            reportLoginError(error)
+            return false
+        }
+    }
+
+    private func authorizeAntigravity(
+        home: String?, expectedEmail: String?, restoreOriginal: Bool = false
+    ) async throws -> String {
+        let id = UUID()
+        loginID = id
+        loginWindow = NSApp?.keyWindow ?? NSApp?.mainWindow
+        antigravityStatusError = nil
+        statusMessage = nil
+        isLoggingInAntigravityCLI = true
+        cancelAllInFlightRefreshes()
+        defer {
+            authCodeAutoFillTask?.cancel()
+            authCodeAutoFillTask = nil
+            loginTask = nil
+            loginID = nil
+            loginWindow = nil
+            loginTab = nil
+            antigravityAuthorizationURL = nil
+            isLoggingInAntigravityCLI = false
+        }
+        let task = Task { [antigravityCLI, weak self] in
+            try await antigravityCLI.loginWithBrowser(
+                homeDirectory: home, expectedEmail: expectedEmail, restoreOriginalKeychainAfterSuccess: restoreOriginal
             ) { [weak self] url in
                 Task { @MainActor [weak self] in
-                    self?.antigravityAuthorizationURL = url
+                    guard let self, self.loginID == id else { return }
+                    self.antigravityAuthorizationURL = url
+                    self.openAntigravityAuthorization()
                 }
             }
-            if let active = activeProfile, active.agyHomePath != nil {
-                service.updateAntigravityAccountStatus(id: active.id, snapshot: snapshot, error: nil)
+        }
+        loginTask = task
+        let email = try await task.value
+        if let tab = loginTab {
+            Task.detached(priority: .userInitiated) { tab.closeAfterSuccess() }
+        }
+        return email
+    }
+
+    private func reportLoginError(_ error: Error) {
+        guard !(error is CancellationError), (error as? AntigravityCLIError) != .loginCancelled else { return }
+        // 只在用户主动登录结束后处理二次验证，不在额度刷新或取消登录时打开浏览器。
+        if case let .verificationRequired(url?) = error as? AntigravityCLIError, !Task.isCancelled {
+            antigravityStatusError = browserOpener.open(url)
+                ? L10n.tr("请在浏览器中完成 Google 账号验证，然后回到 OneBoard 重新登录。")
+                : L10n.tr("无法打开 Google 验证页，请在 Antigravity 中验证账号后重试。")
+            return
+        }
+        antigravityStatusError = error.localizedDescription
+    }
+
+    private func finishAntigravityLogin(accountID: UUID?) {
+        antigravityAuthRequired = false
+        antigravityStatusError = nil
+        statusMessage = L10n.tr("已授权")
+        refreshState()
+        Task { @MainActor [weak self] in
+            guard let self, !isLoggingInAntigravityCLI else { return }
+            if let accountID {
+                await refreshAccountStatus(id: accountID)
             } else {
-                store.antigravityQuota = snapshot
-                antigravityQuota = snapshot
+                await refreshAntigravityQuota()
             }
-            antigravityAuthRequired = false
-            antigravityAuthorizationURL = nil
-            antigravityStatusError = nil
-            statusMessage = L10n.tr("已登录并更新个人实时额度")
-            refreshState()
-            return true
-        } catch let error as AntigravityCLIError where error == .loginCancelled {
-            antigravityAuthorizationURL = nil
-            return false
-        } catch {
-            antigravityAuthorizationURL = nil
-            antigravityStatusError = error.localizedDescription
-            return false
         }
     }
 
@@ -637,49 +617,57 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     func submitAntigravityAuthCode(_ code: String) {
-        stopAuthCodeAutoFill()
+        guard loginID != nil, let url = antigravityAuthorizationURL else { return }
+        guard let code = AntigravityOAuthCodeAutoFill.normalizedCode(code, authorizationURL: url) else {
+            antigravityStatusError = L10n.tr("请粘贴本次 Antigravity 授权页上的完整授权码。")
+            return
+        }
+        antigravityStatusError = nil
+        authCodeAutoFillTask?.cancel()
+        authCodeAutoFillTask = nil
         antigravityCLI.submitAuthorizationCode(code)
     }
 
     func cancelAntigravityLogin() {
-        stopAuthCodeAutoFill()
+        loginID = nil
+        antigravityStatusError = nil
+        authCodeAutoFillTask?.cancel()
+        loginTask?.cancel()
         antigravityCLI.cancelBrowserLogin()
         antigravityAuthorizationURL = nil
-        isLoggingInAntigravityCLI = false
     }
 
-    /// 授权回调页出现后自动点“复制到剪贴板”，读取并提交授权码；
-    /// 只在登录进行中轮询，浏览器不支持辅助功能或页面改版时回退到手动粘贴。
-    private func startAuthCodeAutoFill() {
-        stopAuthCodeAutoFill()
-        authCodeAutoFillTask = Task.detached(priority: .utility) { [weak self] in
-            let deadline = Date().addingTimeInterval(55)
-            var pressAttempts = 0
-            while !Task.isCancelled && Date() < deadline {
-                let outcome = AntigravityOAuthCodeAutoFill.captureCodeIfAvailable()
-                if let code = outcome.code {
-                    await MainActor.run { [weak self] in
-                        self?.submitAntigravityAuthCode(code)
-                    }
-                    return
+    func openAntigravityAuthorization() {
+        guard let id = loginID, let url = antigravityAuthorizationURL else { return }
+        authCodeAutoFillTask?.cancel()
+        loginTab = nil
+        guard browserOpener.open(url) else {
+            antigravityStatusError = L10n.tr("无法打开浏览器，请复制授权链接后打开")
+            return
+        }
+        guard loginID == id else { return }
+        antigravityStatusError = nil
+        authCodeAutoFillTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let code = await AntigravityOAuthCodeAutoFill.waitForCode(authorizationURL: url) { [weak self] tab in
+                await MainActor.run { [weak self] in
+                    guard let self, !Task.isCancelled, self.loginID == id else { return }
+                    self.loginTab = tab
                 }
-                if outcome.pressedCopyButton {
-                    pressAttempts += 1
-                    if pressAttempts >= 3 { return }
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                } else {
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                }
+            }
+            guard let code else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, self.loginID == id else { return }
+                let window = self.loginWindow
+                NSApp.activate(ignoringOtherApps: true)
+                window?.makeKeyAndOrderFront(nil)
+                window?.attachedSheet?.makeKeyAndOrderFront(nil)
+                self.submitAntigravityAuthCode(code)
             }
         }
     }
 
-    private func stopAuthCodeAutoFill() {
-        authCodeAutoFillTask?.cancel()
-        authCodeAutoFillTask = nil
-    }
-
     func refreshAccountStatus(id: UUID) async {
+        guard !isLoggingInAntigravityCLI else { return }
         if let existingTask = accountRefreshTasks[id] {
             await existingTask.value
             return

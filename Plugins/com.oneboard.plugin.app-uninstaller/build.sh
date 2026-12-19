@@ -26,7 +26,7 @@ mkdir -p "$MACOS_DIR" "$MODULE_CACHE"
 
 echo "Building AppUninstaller.bundle (${BUILD_ARCH})..."
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+    -O -j 4 \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -39,6 +39,9 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -lsqlite3 \
     "$SDK_FILE" \
     "$PLUGIN_DIR/Sources/AppUninstallerPluginEntry.swift" \
+    "$PLUGIN_DIR/Sources/ApplicationCatalog.swift" \
+    "$PLUGIN_DIR/Sources/ApplicationManager.swift" \
+    "$PLUGIN_DIR/Sources/ApplicationManagerView.swift" \
     "$PLUGIN_DIR/Sources/AppUninstallerModels.swift" \
     "$PLUGIN_DIR/Sources/AppLeftoverScanner.swift" \
     "$PLUGIN_DIR/Sources/AppTrashSentinel.swift" \

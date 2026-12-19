@@ -22,13 +22,17 @@ extension SettingsWindowPrototypeView {
 
     private var enabledContextActionCount: Int {
         guard state.contextMenuMasterEnabled else { return 0 }
-        return [
+        var actions = [
             state.contextMenuNewFileEnabled,
             state.contextMenuTerminalEnabled,
             state.contextMenuCopyPathEnabled,
             state.contextMenuOcrEnabled,
             state.contextMenuKnowledgeBaseEnabled,
-        ].filter { $0 }.count
+        ]
+        if state.finderProcessingAvailable {
+            actions += [state.contextMenuPackEnabled, state.contextMenuExtractEnabled, state.contextMenuArchivePreviewEnabled]
+        }
+        return actions.filter { $0 }.count
     }
 
     private var customEnabledExtensions: [String] {
@@ -51,7 +55,8 @@ extension SettingsWindowPrototypeView {
                         extensionNoticeBanner
                     }
 
-                    contextMenuActionsCard
+                    FinderMenuEditorDemo(state: state) { contextMenuActions }
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                     contextMenuFileTypesCard
                         .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
@@ -95,118 +100,135 @@ extension SettingsWindowPrototypeView {
 
     // MARK: - 全宽：5 项核心功能开关（标题栏内置总开关）
 
-    private var contextMenuActionsCard: some View {
-        SettingsCard {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text("右键菜单项")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("已开启 \(enabledContextActionCount) / 5 项")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.055), in: Capsule())
-                    Spacer(minLength: 8)
-                    Text("启用右键菜单")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Toggle("", isOn: $state.contextMenuMasterEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-
-                Divider().opacity(0.6)
-
-                VStack(spacing: 0) {
-
-                // 1. 新建文件
-                contextActionRow(
-                    symbol: "doc.badge.plus",
-                    color: .orange,
-                    title: "新建文件",
-                    scene: "空白处 / 文件夹",
-                    isOn: $state.contextMenuNewFileEnabled
-                ) {
-                    Text("已选 \(state.contextMenuEnabledFileTypes.count) 种")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-
-                rowDivider
-
-                // 2. 打开当前目录终端
-                contextActionRow(
-                    symbol: "terminal.fill",
-                    color: .indigo,
-                    title: "打开当前目录终端",
-                    scene: "空白处 / 选中项",
-                    isOn: $state.contextMenuTerminalEnabled
-                ) {
-                    compactMenuPicker(
-                        selection: $state.contextMenuPreferredTerminal,
-                        options: ["Terminal", "iTerm2", "Warp", "Ghostty"]
-                    )
-                }
-
-                rowDivider
-
-                // 3. 复制路径
-                contextActionRow(
-                    symbol: "doc.on.clipboard.fill",
-                    color: .blue,
-                    title: "复制路径",
-                    scene: "选中项 / 空白处",
-                    isOn: $state.contextMenuCopyPathEnabled
-                ) {
-                    compactSegmentPicker(
-                        selection: $state.contextMenuCopyPathFormat,
-                        options: ["原始路径", "Shell 转义"]
-                    )
-                }
-
-                rowDivider
-
-                // 4. OCR 识别 / 翻译图片
-                contextActionRow(
-                    symbol: "text.viewfinder",
-                    color: .teal,
-                    title: "OCR 识别 / 翻译图片",
-                    scene: "选中图片",
-                    isOn: $state.contextMenuOcrEnabled
-                ) {
-                    compactSegmentPicker(
-                        selection: $state.contextMenuOcrMode,
-                        options: ["识别文字", "识图并翻译"]
-                    )
-                }
-
-                rowDivider
-
-                // 5. 加入本地知识库
-                contextActionRow(
-                    symbol: "books.vertical.fill",
-                    color: .purple,
-                    title: "加入本地知识库",
-                    scene: "选中文档 / 目录",
-                    isOn: $state.contextMenuKnowledgeBaseEnabled
-                ) {
-                    compactSegmentPicker(
-                        selection: knowledgeBaseIndexModeBinding,
-                        options: ["立即索引", "仅加入"]
-                    )
-                }
-                }
-                .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
-                .disabled(!state.contextMenuMasterEnabled)
+    private var contextMenuActions: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("所有场景")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("已开启 \(enabledContextActionCount) / \(state.finderProcessingAvailable ? 8 : 5) 项")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.055), in: Capsule())
+                Spacer(minLength: 8)
+                Text("启用")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Toggle("", isOn: $state.contextMenuMasterEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 11)
+
+            Divider().opacity(0.6)
+
+            VStack(spacing: 0) {
+
+            ForEach(state.toolOrder, id: \.self) { key in
+                if state.finderProcessingAvailable || !["doc.zipper","folder.badge.plus","doc.text.magnifyingglass"].contains(key) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 18, height: 28)
+                            .draggable(key)
+                        toolRow(key)
+                    }.dropDestination(for: String.self) { keys, _ in
+                        guard let first = keys.first, let from = state.toolOrder.firstIndex(of:first), let to = state.toolOrder.firstIndex(of:key) else { return false }
+                        state.toolOrder.move(fromOffsets: [from], toOffset: from < to ? to+1 : to)
+                        return true
+                    }
+                    if key != state.toolOrder.last { rowDivider }
+                }
+            }.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+            }
+            .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
+            .disabled(!state.contextMenuMasterEnabled)
         }
-        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    @ViewBuilder private func toolRow(_ key: String) -> some View {
+        switch key {
+        case "plus.square":
+            contextActionRow(
+                symbol: "doc.badge.plus",
+                color: .orange,
+                title: "新建文件",
+                scene: "空白处 / 文件夹",
+                isOn: $state.contextMenuNewFileEnabled
+            ) {
+                Text("已选 \(state.contextMenuEnabledFileTypes.count) 种")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        case "terminal":
+            contextActionRow(
+                symbol: "terminal.fill",
+                color: .indigo,
+                title: "打开当前目录终端",
+                scene: "空白处 / 选中项",
+                isOn: $state.contextMenuTerminalEnabled
+            ) {
+                compactMenuPicker(
+                    selection: $state.contextMenuPreferredTerminal,
+                    options: ["Terminal", "iTerm2", "Warp", "Ghostty"]
+                )
+            }
+        case "link":
+            contextActionRow(
+                symbol: "doc.on.clipboard.fill",
+                color: .blue,
+                title: "复制路径",
+                scene: "选中项 / 空白处",
+                isOn: $state.contextMenuCopyPathEnabled
+            ) {
+                compactMenuPicker(
+                    selection: $state.contextMenuCopyPathFormat,
+                    options: ["原始路径", "Shell 转义"]
+                )
+            }
+        case "text.viewfinder":
+            contextActionRow(
+                symbol: "text.viewfinder",
+                color: .teal,
+                title: "OCR 识别 / 翻译图片",
+                scene: "选中图片",
+                isOn: $state.contextMenuOcrEnabled
+            ) {
+                compactMenuPicker(
+                    selection: $state.contextMenuOcrMode,
+                    options: ["识别文字", "识图并翻译"]
+                )
+            }
+        case "book.closed":
+            contextActionRow(
+                symbol: "books.vertical.fill",
+                color: .purple,
+                title: "加入本地知识库",
+                scene: "选中文档 / 目录",
+                isOn: $state.contextMenuKnowledgeBaseEnabled
+            ) {
+                compactMenuPicker(
+                    selection: knowledgeBaseIndexModeBinding,
+                    options: ["立即索引", "仅加入"]
+                )
+            }
+        case "doc.zipper":
+                    archiveMenuRow("doc.zipper", "压缩", "选中文件或文件夹", $state.contextMenuPackEnabled)
+        case "folder.badge.plus":
+                    archiveMenuRow("folder.badge.plus", "解压", "选中压缩包", $state.contextMenuExtractEnabled)
+        case "doc.text.magnifyingglass":
+                    archiveMenuRow("doc.text.magnifyingglass", "查看压缩包内容", "选中压缩包", $state.contextMenuArchivePreviewEnabled)
+        default: EmptyView()
+        }
+    }
+
+    private func archiveMenuRow(_ symbol: String, _ title: String, _ scene: String, _ enabled: Binding<Bool>) -> some View {
+        contextActionRow(symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue, title: title, scene: scene, isOn: enabled) {
+            Text("文件处理").font(.system(size: 11.5)).foregroundStyle(.secondary)
+        }
     }
 
     private func contextActionRow<Accessory: View>(
@@ -241,8 +263,8 @@ extension SettingsWindowPrototypeView {
                 .toggleStyle(.switch)
                 .controlSize(.small)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
     }
 
     private var rowDivider: some View {
@@ -252,70 +274,14 @@ extension SettingsWindowPrototypeView {
     }
 
     private func compactMenuPicker(selection: Binding<String>, options: [String]) -> some View {
-        Menu {
-            ForEach(options, id: \.self) { item in
-                Button {
-                    selection.wrappedValue = item
-                } label: {
-                    if selection.wrappedValue == item {
-                        Label(item, systemImage: "checkmark")
-                    } else {
-                        Text(item)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(selection.wrappedValue)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(SettingsPalette.ink)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
-            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(SettingsPalette.border, lineWidth: 1)
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(SettingsPalette.ink)
-        .fixedSize()
+        SettingsDropdownPicker(
+            selection: selection,
+            options: options.map { SettingsPickerOption($0, $0) },
+            width: 104,
+            compact: true
+        )
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
     }
-
-    private func compactSegmentPicker(selection: Binding<String>, options: [String]) -> some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.self) { option in
-                let active = selection.wrappedValue == option
-                Button {
-                    selection.wrappedValue = option
-                } label: {
-                    Text(option)
-                        .font(.system(size: 11, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? SettingsPalette.ink : .secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            active ? SettingsPalette.surface : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(active ? SettingsPalette.border : Color.clear, lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    // MARK: - 全宽：新建文件类型配置（单行等高防折行）
 
     private var contextMenuFileTypesCard: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
@@ -595,5 +561,267 @@ extension SettingsWindowPrototypeView {
             state.contextMenuEnabledFileTypes.append(ext)
         }
         state.contextMenuCustomExtension = ""
+    }
+}
+
+/// 样板间只编辑演示选项，不监听真实鼠标，也不改变 Finder 的设置。
+@MainActor
+private struct FinderMenuEditorDemo<Actions: View>: View {
+    let actions: Actions
+    @State private var editingTools: Bool
+    @ObservedObject var state: PrototypeState
+    @State private var enabled: Bool
+    @State private var showingHidden = CommandLine.arguments.contains("--show-hidden")
+    private let visibility = "显示隐藏文件"
+    private let selectionVisibility = "所选项目可见性"
+    private var visibilityTitle: String { showingHidden ? "不显示隐藏文件" : visibility }
+    private var items: [String] { nativeItems + (scene == "空白处" ? [] : [selectionVisibility]) + [visibility] }
+    @State private var query = ""
+    @State private var scene: String
+    @State private var hidden: [String: Set<String>]
+    private let scenes = ["空白处", "文件", "文件夹", "压缩包"]
+
+    init(state: PrototypeState, @ViewBuilder actions: () -> Actions) {
+        self.actions = actions()
+        _editingTools = State(initialValue: CommandLine.arguments.contains("--finder-tools"))
+        self.state = state
+        let archive = CommandLine.arguments.contains("--finder-archive")
+        let folder = CommandLine.arguments.contains("--finder-folder")
+        _hovered = State(initialValue: folder ? "制作副本" : nil)
+        let sample = archive || folder || CommandLine.arguments.contains("--finder-blank")
+        _enabled = State(initialValue: sample)
+        _scene = State(initialValue: archive ? "压缩包" : (folder ? "文件夹" : "空白处"))
+        _hidden = State(initialValue: sample ? [
+            "空白处": ["粘贴项目", "整理", "整理方式", "查看显示选项", "使用群组", "从 iPhone 或 iPad 导入"],
+            "文件夹": ["精确粘贴项目", "制作替身", "精确复制"],
+            "压缩包": ["制作替身", "压缩", "制作副本"]
+        ] : [:])
+    }
+
+    private var nativeItems: [String] {
+        if scene == "空白处" {
+            return ["新建文件夹", "粘贴项目", "显示简介", "显示", "使用群组", "排序方式", "整理", "整理方式", "查看显示选项", "从 iPhone 或 iPad 导入"]
+        }
+        if scene == "文件夹" {
+            return ["在新标签页中打开", "在新窗口中打开", "现在下载", "移除下载项", "保留下载", "粘贴项目", "精确粘贴项目", "移到废纸篓",
+                    "显示简介", "重新命名", "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "拷贝",
+                    "共享", "标签", "从 iPhone 或 iPad 导入", "快速操作", "服务"]
+        }
+        return ["打开", "打开方式", "移到废纸篓", "显示简介", "重新命名",
+                "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "拷贝", "共享", "标签", "快速操作", "服务"]
+    }
+
+    private func binding(_ key: String) -> Binding<Bool> {
+        Binding(get: { hidden[scene]?.contains(key) != true }, set: {
+            if $0 { hidden[scene]?.remove(key) } else { hidden[scene, default: []].insert(key) }
+        })
+    }
+
+    private var tools: [(String, String)] {
+        guard state.contextMenuMasterEnabled else { return [] }
+        var result: [(String, String)] = []
+        if state.contextMenuTerminalEnabled { result.append(("terminal", "在当前路径打开终端")) }
+        if state.contextMenuCopyPathEnabled { result.append(("link", scene == "空白处" ? "复制当前目录路径" : "复制文件路径")) }
+        if state.contextMenuNewFileEnabled && ["空白处", "文件夹"].contains(scene) { result.append(("plus.square", "新建文件")) }
+        if state.finderProcessingAvailable && scene != "空白处" {
+            if scene == "压缩包" {
+                if state.contextMenuExtractEnabled { result.append(("folder.badge.plus", "解压到同名文件夹")) }
+                if state.contextMenuArchivePreviewEnabled { result.append(("doc.text.magnifyingglass", "查看压缩包内容…")) }
+            } else if state.contextMenuPackEnabled {
+                result += [("doc.zipper", "压缩为 ZIP"), ("slider.horizontal.3", "其他压缩格式…")]
+            }
+        }
+        if scene == "文件" && state.contextMenuOcrEnabled { result.append(("text.viewfinder", state.contextMenuOcrMode)) }
+        if scene == "文件夹" && state.contextMenuKnowledgeBaseEnabled { result.append(("book.closed", "加入本地知识库")) }
+        result = state.toolOrder.flatMap { key in result.filter { $0.0 == key || (key == "doc.zipper" && $0.0 == "slider.horizontal.3") } }
+        return state.contextMenuGrouped && !result.isEmpty ? [("square.stack.3d.up", "OneBoard")] : result
+    }
+
+    var body: some View {
+        SettingsCard {
+            VStack(spacing: 0) {
+                HStack(spacing: 11) {
+                    Image(systemName: "cursorarrow.click.2").font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.white).frame(width: 32, height: 32)
+                        .background(SettingsPalette.accent.gradient, in: RoundedRectangle(cornerRadius: 9))
+                    Text("自定义访达右键菜单").font(.system(size: 14, weight: .semibold))
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    Spacer()
+                    Toggle("自定义访达右键菜单", isOn: $enabled).toggleStyle(.switch).labelsHidden()
+                }.padding(.horizontal, 16).padding(.vertical, 13)
+                Divider()
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(spacing: 10) {
+                        if enabled {
+                            HStack {
+                                SettingsSegmentedPicker(selection: $editingTools, options: [
+                                    SettingsPickerOption(false, "访达操作"), SettingsPickerOption(true, "OneBoard 操作")
+                                ], compact: true)
+                                Spacer()
+                                if !editingTools {
+                                    Button("恢复当前场景") { hidden[scene] = []; viewingHidden = false; query = "" }
+                                        .buttonStyle(.plain).foregroundStyle(SettingsPalette.accent).disabled(removed.isEmpty)
+                                }
+                            }
+                        }
+                        if editingTools || !enabled {
+                            actions
+                        } else {
+                            commandList
+                        }
+                    }.frame(maxWidth: .infinity)
+                    VStack(spacing: 12) {
+                        SettingsSegmentedPicker(selection: $scene, options: scenes.map { SettingsPickerOption($0, $0) }, compact: true)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel(editingTools || !enabled ? "预览场景" : "编辑场景")
+                            .accessibilityIdentifier("finder.menu.scenePicker")
+                            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        preview
+                    }.frame(maxWidth: .infinity)
+                }.padding(16)
+                .onChange(of: scene) { _, _ in viewingHidden = false; hovered = nil; query = "" }
+                Divider()
+                HStack {
+                    Text("OneBoard 操作").fontWeight(.medium)
+                    SettingsSegmentedPicker(selection: $state.contextMenuGrouped,
+                        options: [SettingsPickerOption(false, "直接显示"), SettingsPickerOption(true, "收进子菜单")], compact: true)
+                    Spacer()
+                    Toggle("显示图标", isOn: $state.contextMenuIcons).toggleStyle(.switch).controlSize(.small)
+                }.padding(.horizontal, 16).padding(.vertical, 10).disabled(!state.contextMenuMasterEnabled)
+            }
+        }
+    }
+
+    @State private var viewingHidden = false
+    @State private var hovered: String?
+
+    private var visible: [String] { items.filter { binding($0).wrappedValue } }
+    private var removed: [String] { items.filter { !binding($0).wrappedValue } }
+
+    private func filterButton(_ hidden: Bool, count: Int) -> some View {
+        let selected = viewingHidden == hidden
+        return Button {
+            viewingHidden = hidden
+            query = ""
+            hovered = nil
+        } label: {
+            HStack(spacing: 5) {
+                Text(hidden ? "已隐藏" : "已显示")
+                Text(String(count)).monospacedDigit().font(.system(size: 11))
+            }
+            .foregroundStyle(selected ? SettingsPalette.accent : Color.secondary)
+            .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+            .frame(height: 34)
+            .overlay(alignment: .bottom) {
+                if selected { Capsule().fill(SettingsPalette.accent).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func toggleItem(_ item: String) {
+        let restoring = !binding(item).wrappedValue
+        binding(item).wrappedValue = restoring
+        hovered = nil
+        if restoring && removed.isEmpty { viewingHidden = false; query = "" }
+    }
+
+    private var commandList: some View {
+        let entries = viewingHidden ? removed : visible
+        return VStack(spacing: 0) {
+            HStack(spacing: 17) {
+                filterButton(false, count: visible.count)
+                filterButton(true, count: removed.count)
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索操作", text: $query).textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain).accessibilityLabel("清空搜索")
+                    }
+                }.font(.system(size: 12)).frame(maxWidth: 104)
+            }.overlay(alignment: .bottom) { Divider() }
+            let matches = entries.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+            if matches.isEmpty {
+                Text(query.isEmpty ? (viewingHidden ? "暂无隐藏操作" : "访达操作已全部隐藏") : "没有匹配的操作")
+                    .foregroundStyle(.secondary).padding(.top, 24)
+            }
+            ForEach(matches, id: \.self) { item in
+                let hot = hovered == item
+                let action = viewingHidden ? "恢复" : "隐藏"
+                Button { toggleItem(item) } label: {
+                    HStack(spacing: 6) {
+                        Text(item == visibility ? visibilityTitle : item).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if item == visibility && !hot && !viewingHidden { Text("⇧⌘.").foregroundStyle(.secondary) }
+                        if hot || viewingHidden {
+                            Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
+                                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
+                        }
+                    }.padding(.horizontal, 8).frame(height: 30)
+                        .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).font(.system(size: 12.5))
+                    .accessibilityLabel(Text(action + " " + item))
+                    .onHover { inside in if inside { hovered = item } else if hot { hovered = nil } }
+                Divider().opacity(0.38).padding(.horizontal, 8)
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
+
+    private var preview: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 5) {
+                Image(systemName: enabled ? "icloud.fill" : "folder.fill").foregroundStyle(.blue)
+                Text((enabled ? "iCloud 云盘  /  " : "访达扩展  /  ") + (scene == "压缩包" ? "资料.zip" : scene == "文件" ? "照片.png" : scene))
+                    .fontWeight(.medium)
+                Spacer()
+            }.font(.system(size: 11.5))
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+            VStack(spacing: 1) {
+                let visible = enabled ? nativeItems.filter { binding($0).wrappedValue } : []
+                ForEach(visible, id: \.self) { item in
+                    menuLine(item, symbol: item == "移到废纸篓" ? "trash" : "")
+                        .background(hovered == item ? SettingsPalette.accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                }
+                if !tools.isEmpty && !visible.isEmpty { Divider().padding(.vertical, 4) }
+                ForEach(tools, id: \.1) { symbol, title in
+                    menuLine(title, symbol: state.contextMenuIcons ? symbol : "")
+                }
+                if enabled && scene != "空白处" && binding(selectionVisibility).wrappedValue {
+                    menuLine(selectionVisibility, symbol: state.contextMenuIcons ? "eye.square" : "")
+                }
+                if enabled && binding(visibility).wrappedValue {
+                    Button { showingHidden.toggle() } label: {
+                        menuLine(visibilityTitle, symbol: state.contextMenuIcons ? (showingHidden ? "eye.slash" : "eye") : "").contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("预览切换后的菜单文字")
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                }
+                if enabled {
+                    Divider().padding(.vertical, 4)
+                    menuLine("访达原菜单…", symbol: "")
+                } else if tools.isEmpty { Text("暂无操作").foregroundStyle(.secondary) }
+            }
+            .padding(7)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.10)))
+            .shadow(color: Color.black.opacity(0.10), radius: 8, y: 3)
+            .padding(.horizontal, 9)
+        }.padding(14).frame(maxWidth: .infinity)
+            .background(SettingsPalette.accent.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func menuLine(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            if !symbol.isEmpty { Image(systemName: symbol).frame(width: 15) }
+            Text(title)
+            Spacer(minLength: 0)
+            if ["打开方式", "标签", "快速操作", "服务", "显示", "排序方式", "整理方式", "从 iPhone 或 iPad 导入", "新建文件", "OneBoard", "所选项目可见性"].contains(title) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
+        }.font(.system(size: 12.5)).padding(.horizontal, 6).frame(height: 21)
     }
 }

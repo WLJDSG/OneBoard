@@ -52,8 +52,10 @@ struct QuickLaunchBindingSheet: View {
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @State private var query = ""
     @State private var webDraft = QuickLaunchBinding(kind: "web")
-    @State private var shortcutNames: [String] = []
-    @State private var applications: [URL] = []
+    private typealias Tool = (String, String, String)
+    @State private var toolEntries: [QuickLaunchSearchEntry<Tool>]?
+    @State private var shortcutEntries: [QuickLaunchSearchEntry<String>]?
+    @State private var appEntries: [QuickLaunchSearchEntry<URL>]?
 
     init(
         keyLabel: String,
@@ -99,55 +101,35 @@ struct QuickLaunchBindingSheet: View {
         return url
     }
 
-    private var filteredTools: [(String, String, String)] {
+    private var needsApps: Bool { selectedTab == .all || selectedTab == .app }
+    private var needsShortcuts: Bool { selectedTab == .all || selectedTab == .shortcut }
+    private var needsTools: Bool { selectedTab == .all || selectedTab == .tool }
+
+    private func matchingTools(_ search: QuickLaunchSearchQuery) -> [Tool] {
+        guard needsTools else { return [] }
         let _ = pluginRegistry.registeredPluginIDs
         let _ = pluginRegistry.disabledPluginIDs
         let _ = pluginRegistry.uninstalledPluginIDs
-        return QuickLaunchBindings.tools.filter {
-            guard QuickLaunchBindings.isToolEnabled($0.0) else { return false }
-            return trimmedQuery.isEmpty
-                || Self.matchesSearchQuery($0.1, query: trimmedQuery)
-                || Self.matchesSearchQuery(Self.toolSubtitle(for: $0.0), query: trimmedQuery)
+        let tools: [Tool]
+        if search.text.isEmpty {
+            tools = QuickLaunchBindings.tools
+        } else {
+            // 初次打开立即输入时也能搜索，插件启停状态始终按当前值判断。
+            let entries = toolEntries ?? QuickLaunchBindings.tools.map {
+                QuickLaunchSearchEntry($0, name: $0.1, alternate: Self.toolSubtitle(for: $0.0))
+            }
+            tools = search.results(in: entries)
         }
-    }
-
-    private var filteredApps: [URL] {
-        applications.filter {
-            let rawName = $0.deletingPathExtension().lastPathComponent
-            let localizedName = FileManager.default.displayName(atPath: $0.path)
-            return trimmedQuery.isEmpty
-                || Self.matchesSearchQuery(rawName, query: trimmedQuery)
-                || Self.matchesSearchQuery(localizedName, query: trimmedQuery)
-        }
-    }
-
-    private var filteredShortcuts: [String] {
-        shortcutNames.filter {
-            trimmedQuery.isEmpty || Self.matchesSearchQuery($0, query: trimmedQuery)
-        }
-    }
-
-    static func matchesSearchQuery(_ text: String, query: String) -> Bool {
-        QuickLaunchBindings.matchesSearchQuery(text, query: query)
-    }
-
-    private var currentResultCountText: String? {
-        switch selectedTab {
-        case .all:
-            let total = filteredTools.count + filteredApps.count + filteredShortcuts.count + (normalizedQueryURL != nil ? 1 : 0)
-            return L10n.format("%@ 项", String(total))
-        case .tool:
-            return L10n.format("%@ 项", String(filteredTools.count))
-        case .app:
-            return L10n.format("%@ 项", String(filteredApps.count))
-        case .shortcut:
-            return L10n.format("%@ 项", String(filteredShortcuts.count))
-        case .web, .file:
-            return nil
-        }
+        return tools.filter { QuickLaunchBindings.isToolEnabled($0.0) }
     }
 
     var body: some View {
+        let search = QuickLaunchSearchQuery(query)
+        let tools = matchingTools(search)
+        let apps = needsApps ? search.results(in: appEntries ?? []) : []
+        let shortcuts = needsShortcuts ? search.results(in: shortcutEntries ?? []) : []
+        let hasURL = selectedTab == .all && normalizedQueryURL != nil
+        let count = tools.count + apps.count + shortcuts.count + (hasURL ? 1 : 0)
         VStack(alignment: .leading, spacing: 0) {
             // 顶部标题栏
             HStack(spacing: 12) {
@@ -221,8 +203,8 @@ struct QuickLaunchBindingSheet: View {
                     .buttonStyle(FeatureSelectionStyle(selected: selectedTab == tab, horizontalPadding: 9))
                 }
                 Spacer(minLength: 0)
-                if let countText = currentResultCountText {
-                    Text(countText)
+                if selectedTab != .web && selectedTab != .file {
+                    Text(L10n.format("%@ 项", String(count)))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -235,13 +217,13 @@ struct QuickLaunchBindingSheet: View {
             Group {
                 switch selectedTab {
                 case .all:
-                    allList
+                    allList(filteredTools: tools, filteredApps: apps, filteredShortcuts: shortcuts)
                 case .tool:
-                    toolsList
+                    toolsList(filteredTools: tools)
                 case .app:
-                    appsList
+                    appsList(filteredApps: apps)
                 case .shortcut:
-                    shortcutsList
+                    shortcutsList(filteredShortcuts: shortcuts)
                 case .web:
                     webForm
                 case .file:
@@ -254,9 +236,23 @@ struct QuickLaunchBindingSheet: View {
         }
         .frame(width: 600, height: 520)
         .background(SettingsBackdrop())
-        .onAppear {
-            if applications.isEmpty { applications = loadInstalledApplications() }
-            loadShortcuts()
+        .task(id: needsTools) {
+            guard needsTools, toolEntries == nil else { return }
+            let names = QuickLaunchBindings.tools.map { ($0, Self.toolSubtitle(for: $0.0)) }
+            let entries = try? await Self.prepare("tools") {
+                names.map { QuickLaunchSearchEntry($0.0, name: $0.0.1, alternate: $0.1) }
+            }
+            if !Task.isCancelled { toolEntries = entries }
+        }
+        .task(id: needsApps) {
+            guard needsApps, appEntries == nil else { return }
+            let entries = try? await Self.prepare("apps") { try Self.loadInstalledApplications() }
+            if !Task.isCancelled { appEntries = entries }
+        }
+        .task(id: needsShortcuts) {
+            guard needsShortcuts, shortcutEntries == nil else { return }
+            let entries = try? await Self.prepare("shortcuts") { try Self.loadShortcuts() }
+            if !Task.isCancelled { shortcutEntries = entries }
         }
         .onChange(of: query) { _, newValue in
             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -292,7 +288,7 @@ struct QuickLaunchBindingSheet: View {
         )
     }
 
-    private var allList: some View {
+    private func allList(filteredTools: [Tool], filteredApps: [URL], filteredShortcuts: [String]) -> some View {
         let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         let previewApps = trimmedQuery.isEmpty ? Array(filteredApps.prefix(6)) : filteredApps
@@ -361,7 +357,7 @@ struct QuickLaunchBindingSheet: View {
         .scrollIndicators(.hidden)
     }
 
-    private var toolsList: some View {
+    private func toolsList(filteredTools: [Tool]) -> some View {
         let visibleTools = filteredTools.filter { !QuickLaunchBindings.hiddenAliasIDs.contains($0.0) }
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -444,7 +440,7 @@ struct QuickLaunchBindingSheet: View {
         )
     }
 
-    private var appsList: some View {
+    private func appsList(filteredApps: [URL]) -> some View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return ScrollView {
             if filteredApps.isEmpty {
@@ -461,7 +457,7 @@ struct QuickLaunchBindingSheet: View {
         .scrollIndicators(.hidden)
     }
 
-    private var shortcutsList: some View {
+    private func shortcutsList(filteredShortcuts: [String]) -> some View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return ScrollView {
             if filteredShortcuts.isEmpty {
@@ -711,40 +707,39 @@ struct QuickLaunchBindingSheet: View {
         else { apply(panel.runModal()) }
     }
 
-    private func loadShortcuts() {
-        Task {
-            let names = await Task.detached(priority: .userInitiated) { () -> [String] in
-                let process = Process()
-                let pipe = Pipe()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-                process.arguments = ["list"]
-                process.standardOutput = pipe
-                process.standardError = FileHandle.nullDevice
-                do { try process.run(); process.waitUntilExit() } catch { return [] }
-                guard process.terminationStatus == 0 else { return [] }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                return String(data: data, encoding: .utf8)?
-                    .components(separatedBy: .newlines)
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty } ?? []
-            }.value
-            shortcutNames = names
+    // 面板控制任务生命周期，切换到无关标签时取消。快速重开时等前一轮交还资源。
+    private nonisolated static let readers = ResourceManager.BoundedTaskScheduler(
+        capacity: ResourceManager.shared.cpu.maxBackgroundConcurrency
+    )
+
+    @concurrent
+    private static func prepare<T: Sendable>(_ key: String, read: @Sendable () throws -> T) async throws -> T {
+        while !readers.tryEnqueue(taskId: "quickLaunch.\(key)") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        defer { _ = readers.dequeue() }
+        try Task.checkCancellation()
+        let result = try read()
+        try Task.checkCancellation()
+        return result
+    }
+
+    private nonisolated static func loadShortcuts() throws -> [QuickLaunchSearchEntry<String>] {
+        let result = ProcessRunner.run(executablePath: "/usr/bin/shortcuts", arguments: ["list"], timeout: 10)
+        guard result.exitCode == 0 else { return [] }
+        return try result.stdoutString.components(separatedBy: .newlines).compactMap {
+            try Task.checkCancellation()
+            let name = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : QuickLaunchSearchEntry(name, name: name)
         }
     }
 
-    private func loadInstalledApplications() -> [URL] {
-        let roots = [
-            URL(fileURLWithPath: "/Applications"),
-            URL(fileURLWithPath: "/System/Applications"),
-            URL(fileURLWithPath: "/System/Applications/Utilities"),
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
-        ]
-        var result: [URL] = []
-        for root in roots {
-            let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-            result.append(contentsOf: contents.filter { $0.pathExtension.lowercased() == "app" })
+    private nonisolated static func loadInstalledApplications() throws -> [QuickLaunchSearchEntry<URL>] {
+        try QuickLaunchApplicationCatalog.applications().map { url in
+            try Task.checkCancellation()
+            return QuickLaunchSearchEntry(url, name: url.deletingPathExtension().lastPathComponent,
+                                          alternate: FileManager.default.displayName(atPath: url.path))
         }
-        return result.sorted { $0.lastPathComponent.localizedCompare($1.lastPathComponent) == .orderedAscending }
     }
 }
 

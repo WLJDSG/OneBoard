@@ -1,5 +1,12 @@
 import Foundation
 
+/// 标识是桌面已有配置的一部分，宿主与扩展必须使用同一组值。
+enum OneBoardWidgetKind: String, CaseIterable, Sendable {
+    case battery = "OneBoardDeviceBatteryWidget"
+    case quota = "OneBoardAIQuotaWidget"
+    case schedule = "OneBoardScheduleWidget"
+}
+
 struct WidgetAirPodsBattery: Codable, Equatable, Sendable {
     let left: Int?
     let right: Int?
@@ -8,6 +15,9 @@ struct WidgetAirPodsBattery: Codable, Equatable, Sendable {
     var hasAnyValue: Bool {
         left != nil || right != nil || caseLevel != nil
     }
+
+    /// 与蓝牙采集口径一致。只有充电仓读数时不把它当作耳机电量。
+    var earLevel: Int? { [left, right].compactMap { $0 }.min() }
 }
 
 struct WidgetBatteryDevice: Codable, Equatable, Sendable, Identifiable {
@@ -98,6 +108,26 @@ struct WidgetQuotaRingItem: Codable, Equatable, Sendable, Identifiable {
     let percent: Int
     let isDisabled: Bool
     let resetText: String?
+    var window: String? = nil
+
+    /// 旧快照可能只写了模型组名，不能根据排序或重置时间推断周期。
+    var period: String? {
+        if let window, !window.isEmpty { return window.lowercased() }
+        switch label.lowercased().replacingOccurrences(of: " ", with: "") {
+        case "5小时", "5h", "gemini5h": return "5h"
+        case "7天", "7d", "gemini7d", "weekly": return "weekly"
+        default: return nil
+        }
+    }
+}
+
+struct WidgetQuotaRow: Identifiable {
+    let name: String
+    let values: [WidgetQuotaRingItem]
+    var id: String { name }
+    var short: WidgetQuotaRingItem? { values.first { $0.period == "5h" } }
+    var weekly: WidgetQuotaRingItem? { values.first { $0.period == "weekly" } }
+    var hasUnknownPeriod: Bool { values.contains { $0.period != "5h" && $0.period != "weekly" } }
 }
 
 struct WidgetQuotaVendorItem: Codable, Equatable, Sendable, Identifiable {
@@ -109,6 +139,31 @@ struct WidgetQuotaVendorItem: Codable, Equatable, Sendable, Identifiable {
     let rings: [WidgetQuotaRingItem]
     let badgeText: String?
     let balanceText: String?
+
+    var quotaRows: [WidgetQuotaRow] {
+        var names: [String] = []
+        var groups: [String: [WidgetQuotaRingItem]] = [:]
+        for ring in rings {
+            let name: String
+            switch (vendorKey, ring.label) {
+            case ("codex", _): name = ""
+            case ("gemini", "Gemini Models"), ("gemini", "Gemini 5h"), ("gemini", "Gemini 7d"): name = "Gemini"
+            case ("gemini", "Claude and GPT models"): name = "Claude/GPT"
+            default: name = ring.label
+            }
+            if groups[name] == nil { names.append(name) }
+            groups[name, default: []].append(ring)
+        }
+        return names.map { WidgetQuotaRow(name: $0, values: groups[$0] ?? []) }
+    }
+
+    var accountLabel: String? {
+        let title = accountTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !["", ".", "-"].contains(title), title.caseInsensitiveCompare(vendorTitle) != .orderedSame else { return nil }
+        // 兼容旧版“标题 · 邮箱”和“标题 · 工作区 · 编号”。
+        let parts = title.components(separatedBy: " · ")
+        return parts.first(where: { $0.contains("@") }) ?? parts.first
+    }
 }
 
 struct WidgetQuotaSnapshot: Codable, Equatable, Sendable {
@@ -119,7 +174,7 @@ struct WidgetQuotaSnapshot: Codable, Equatable, Sendable {
     var displaySignature: String {
         items.map { item in
             let rings = item.rings.map {
-                [$0.id, $0.label, String($0.percent), $0.isDisabled ? "1" : "0", $0.resetText ?? ""]
+                [$0.id, $0.label, String($0.percent), $0.isDisabled ? "1" : "0", $0.resetText ?? "", $0.window ?? ""]
                     .joined(separator: "\u{1F}")
             }.joined(separator: "\u{1E}")
             return [
@@ -190,6 +245,7 @@ struct WidgetTodoPendingAction: Codable, Equatable, Sendable {
 }
 
 enum WidgetSnapshotStore {
+    static let timelineInterval: TimeInterval = 30 * 60
     static let appGroupID = "2P7R7KYFWG.com.oneboard.mac.widgets"
     static let batteryFileName = "widget_battery_snapshot.json"
     static let quotaFileName = "widget_quota_snapshot.json"

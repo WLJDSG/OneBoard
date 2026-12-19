@@ -4,6 +4,41 @@ import AppKit
 
 @MainActor
 final class QuickLaunchMigrationTests: XCTestCase {
+    nonisolated func testSystemApplicationsSupplementVisibleRootsWithoutDuplicates() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        for path in ["primary/Notes.app", "primary/.hidden.app", "system/Notes.app", "system/Safari.app",
+                     "alternate/Safari.app", "alternate/Other.txt"] {
+            try fm.createDirectory(at: base.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        let apps = try QuickLaunchApplicationCatalog.applications(
+            roots: [base.appendingPathComponent("primary")],
+            supplementalRoots: [base.appendingPathComponent("missing"), base.appendingPathComponent("system"),
+                                base.appendingPathComponent("alternate")]
+        )
+        // 临时目录前缀可能分别表示成 /private/var 和 /var，比较同一夹具内的相对路径。
+        XCTAssertEqual(apps.map { $0.pathComponents.suffix(3).joined(separator: "/") },
+                       ["primary/Notes.app", "system/Safari.app"].map { base.lastPathComponent + "/" + $0 })
+    }
+
+    func testBindingSearchPreservesLocalizedNamesInitialsAndOrder() {
+        let entries = [
+            QuickLaunchSearchEntry(1, name: "FileTransferBridge", alternate: "剪贴板"),
+            QuickLaunchSearchEntry(2, name: "Notes", alternate: "便签"),
+            QuickLaunchSearchEntry(3, name: "FileTransferBridge", alternate: "FileTransferBridge")
+        ]
+        func results(_ query: String) -> [Int] {
+            QuickLaunchSearchQuery(query).results(in: entries)
+        }
+        XCTAssertEqual(results("   \n"), [1, 2, 3])
+        XCTAssertEqual(results(" transfer "), [1, 3])
+        XCTAssertEqual(results(" F T b "), [1, 3])
+        XCTAssertEqual(results("JTB"), [1])
+        XCTAssertEqual(results("贴板"), [1])
+        XCTAssertEqual(results("b j"), [], "首字母不能跨原始名称和本地化名称匹配")
+    }
+
     func testSecureInputFallbackOnlyConsumesBoundOptionKeyCodes() throws {
         let binding = QuickLaunchBinding(kind: "tool", target: "screenshot", title: "截图")
         func event(_ flags: NSEvent.ModifierFlags, code: UInt16 = 0) throws -> NSEvent {
@@ -33,16 +68,28 @@ final class QuickLaunchMigrationTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(field))
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option,
             timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "å", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        var reads = 0
+        func load() -> [String: QuickLaunchBinding] {
+            reads += 1
+            return ["A": QuickLaunchBinding(kind: "tool", target: "screenshot")]
+        }
+        let typing = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        XCTAssertNotNil(QuickLaunchBindings.handleSecureInputEvent(typing, in: window, bindings: load()) { _ in XCTFail() })
+        XCTAssertEqual(reads, 0)
         var invoked: [String] = []
-        let result = QuickLaunchBindings.handleSecureInputEvent(event, in: window,
-            bindings: ["A": QuickLaunchBinding(kind: "tool", target: "screenshot")]) { invoked.append($0.target) }
+        let result = QuickLaunchBindings.handleSecureInputEvent(event, in: window, bindings: load()) { invoked.append($0.target) }
+        XCTAssertEqual(reads, 1)
         XCTAssertNil(result)
         XCTAssertEqual(invoked, ["screenshot"])
         XCTAssertEqual(field.stringValue, "test-key")
         XCTAssertNil(field.currentEditor())
+        XCTAssertNotNil(QuickLaunchBindings.handleSecureInputEvent(event, in: window, bindings: load()) { _ in XCTFail() })
+        XCTAssertEqual(reads, 1)
         XCTAssertTrue(window.makeFirstResponder(field))
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 290, y: 120), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-        XCTAssertNotNil(QuickLaunchBindings.handleSecureInputEvent(click, in: window, bindings: [:]) { _ in XCTFail("空白点击不能触发快捷键") })
+        XCTAssertNotNil(QuickLaunchBindings.handleSecureInputEvent(click, in: window, bindings: load()) { _ in XCTFail("空白点击不能触发快捷键") })
+        XCTAssertEqual(reads, 1)
         XCTAssertNil(field.currentEditor())
     }
 

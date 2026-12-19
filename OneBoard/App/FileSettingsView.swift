@@ -43,6 +43,7 @@ struct FileSettingsView: View {
     @State private var customError: String?
 
     private var finderEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.finderEnhancements) }
+    private var fileProcessingEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.fileProcessing) }
     private var fileStagingEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.fileStaging) }
     private var appUninstallerEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.appUninstaller) }
     private var ocrOrTranslationEnabled: Bool {
@@ -70,11 +71,11 @@ struct FileSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if finderEnabled {
-                    if !systemCapabilities.finderExtensionEnabled {
+                    if !systemCapabilities.finderExtensionEnabled && !FinderMenuPolicy.load().enabled {
                         extensionNoticeBanner
                     }
 
-                    actionsCard
+                    FinderMenuEditor(settings: settings, actions: actionsCard, presentation: menuPresentation)
 
                     fileTypesCard
                         .opacity(settings.masterEnabled ? 1 : 0.48)
@@ -127,119 +128,171 @@ struct FileSettingsView: View {
 
     // MARK: - 第 1 卡：右键菜单项（标题栏内置总开关）
 
+    private var menuPresentation: some View {
+        HStack(spacing: 12) {
+            Text(L10n.tr("OneBoard 操作")).font(.system(size: 13, weight: .medium))
+            SettingsSegmentedPicker(selection: $settings.grouped, options: [
+                SettingsPickerOption(false, L10n.tr("直接显示")),
+                SettingsPickerOption(true, L10n.tr("收进子菜单"))
+            ], compact: true)
+            Spacer()
+            Toggle(L10n.tr("显示图标"), isOn: $settings.showIcons).toggleStyle(.switch).controlSize(.small)
+        }.padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
     private var actionsCard: some View {
-        SettingsCard {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("右键菜单项"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(L10n.format("已开启 %@ / 5 项", String(settings.enabledActionCount)))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.055), in: Capsule())
-                    Spacer(minLength: 8)
-                    Text(L10n.tr("启用右键菜单"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Toggle("", isOn: $settings.masterEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-
-                Divider().opacity(0.6)
-
-                VStack(spacing: 0) {
-                    // 1. 新建文件
-                    actionRow(
-                        symbol: "doc.badge.plus",
-                        color: .orange,
-                        title: L10n.tr("新建文件"),
-                        scene: L10n.tr("空白处 / 文件夹"),
-                        isOn: $settings.newFileEnabled
-                    ) {
-                        Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-
-                    rowDivider
-
-                    // 2. 打开当前目录终端
-                    actionRow(
-                        symbol: "terminal.fill",
-                        color: .indigo,
-                        title: L10n.tr("打开当前目录终端"),
-                        scene: L10n.tr("空白处 / 选中项"),
-                        isOn: $settings.terminalEnabled
-                    ) {
-                        terminalPicker
-                    }
-
-                    rowDivider
-
-                    // 3. 复制路径
-                    actionRow(
-                        symbol: "doc.on.clipboard.fill",
-                        color: .blue,
-                        title: L10n.tr("复制路径"),
-                        scene: L10n.tr("选中项 / 空白处"),
-                        isOn: $settings.copyPathEnabled
-                    ) {
-                        compactEnumPicker(
-                            selection: $settings.copyPathFormat,
-                            allCases: FinderCopyPathFormat.allCases,
-                            title: { L10n.tr($0.displayName) }
-                        )
-                    }
-
-                    if ocrOrTranslationEnabled {
-                        rowDivider
-
-                        // 4. OCR 识别 / 翻译图片
-                        actionRow(
-                            symbol: "text.viewfinder",
-                            color: .teal,
-                            title: L10n.tr("OCR 识别 / 翻译图片"),
-                            scene: L10n.tr("选中图片"),
-                            isOn: $settings.ocrEnabled
-                        ) {
-                            compactEnumPicker(
-                                selection: $settings.ocrMode,
-                                allCases: FinderOCRMode.allCases,
-                                title: { L10n.tr($0.displayName) }
-                            )
-                        }
-                    }
-
-                    if knowledgeBaseEnabled {
-                        rowDivider
-
-                        // 5. 加入本地知识库
-                        actionRow(
-                            symbol: "books.vertical.fill",
-                            color: .purple,
-                            title: L10n.tr("加入本地知识库"),
-                            scene: L10n.tr("选中文档 / 目录"),
-                            isOn: $settings.knowledgeBaseEnabled
-                        ) {
-                            compactEnumPicker(
-                                selection: knowledgeBaseIndexModeBinding,
-                                allCases: KnowledgeBaseIndexMode.allCases,
-                                title: \.title
-                            )
-                        }
-                    }
-                }
-                .opacity(settings.masterEnabled ? 1 : 0.48)
-                .disabled(!settings.masterEnabled)
+        let counts = settings.actionCounts(ocr: ocrOrTranslationEnabled, knowledgeBase: knowledgeBaseEnabled,
+                                          fileProcessing: fileProcessingEnabled)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L10n.tr("所有场景"))
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(L10n.format("已开启 %@ / %@ 项", String(counts.enabled), String(counts.total)))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.055), in: Capsule())
+                Spacer(minLength: 8)
+                Text(L10n.tr("启用"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Toggle(L10n.tr("启用右键菜单"), isOn: $settings.masterEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 9)
+
+            Divider().opacity(0.6)
+
+            let items = settings.actionOrder.filter { kind in
+                switch kind {
+                case .ocr: ocrOrTranslationEnabled
+                case .knowledgeBase: knowledgeBaseEnabled
+                case .pack, .extract, .archivePreview: fileProcessingEnabled
+                default: true
+                }
+            }
+            SettingsReorderList(items: items, title: actionTitle, onCommit: { ordered in
+                // Keep unavailable plug-ins in their original slots.
+                guard Set(ordered) == Set(items), ordered.count == items.count else { return }
+                var iterator = ordered.makeIterator()
+                settings.actionOrder = settings.actionOrder.map { items.contains($0) ? (iterator.next() ?? $0) : $0 }
+            }, rowSpacing: 0) { kind, handle in
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        handle
+                        actionContent(kind)
+                    }
+                    if kind != items.last { rowDivider }
+                }
+            }
+            .opacity(settings.masterEnabled ? 1 : 0.48)
+            .disabled(!settings.masterEnabled)
+        }
+    }
+
+    private func actionTitle(_ kind: FinderActionKind) -> String {
+        switch kind {
+        case .newFile: L10n.tr("新建文件")
+        case .terminal: L10n.tr("打开当前目录终端")
+        case .copyPath: L10n.tr("复制路径")
+        case .ocr: L10n.tr("OCR 识别 / 翻译图片")
+        case .knowledgeBase: L10n.tr("加入本地知识库")
+        case .pack: L10n.tr("压缩")
+        case .extract: L10n.tr("解压")
+        case .archivePreview: L10n.tr("查看压缩包内容")
+        }
+    }
+
+    @ViewBuilder private func actionContent(_ kind: FinderActionKind) -> some View {
+        switch kind {
+        case .newFile:
+            actionRow(
+                symbol: "doc.badge.plus",
+                color: .orange,
+                title: actionTitle(kind),
+                scene: L10n.tr("空白处 / 文件夹"),
+                isOn: $settings.newFileEnabled
+            ) {
+                Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        case .terminal:
+            actionRow(
+                symbol: "terminal.fill",
+                color: .indigo,
+                title: actionTitle(kind),
+                scene: L10n.tr("空白处 / 选中项"),
+                isOn: $settings.terminalEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.preferredTerminal,
+                    allCases: FinderTerminalApp.allCases,
+                    title: \.displayName
+                )
+            }
+        case .copyPath:
+            actionRow(
+                symbol: "doc.on.clipboard.fill",
+                color: .blue,
+                title: actionTitle(kind),
+                scene: L10n.tr("选中项 / 空白处"),
+                isOn: $settings.copyPathEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.copyPathFormat,
+                    allCases: FinderCopyPathFormat.allCases,
+                    title: { L10n.tr($0.displayName) }
+                )
+            }
+        case .ocr:
+            actionRow(
+                symbol: "text.viewfinder",
+                color: .teal,
+                title: actionTitle(kind),
+                scene: L10n.tr("选中图片"),
+                isOn: $settings.ocrEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.ocrMode,
+                    allCases: FinderOCRMode.allCases,
+                    title: { L10n.tr($0.displayName) }
+                )
+            }
+        case .knowledgeBase:
+            actionRow(
+                symbol: "books.vertical.fill",
+                color: .purple,
+                title: actionTitle(kind),
+                scene: L10n.tr("选中文档 / 目录"),
+                isOn: $settings.knowledgeBaseEnabled
+            ) {
+                compactEnumPicker(
+                    selection: knowledgeBaseIndexModeBinding,
+                    allCases: KnowledgeBaseIndexMode.allCases,
+                    title: \.title
+                )
+            }
+        case .pack:
+            archiveMenuRow("doc.zipper", actionTitle(kind), L10n.tr("选中文件或文件夹"), $settings.packEnabled)
+        case .extract:
+            archiveMenuRow("folder.badge.plus", actionTitle(kind), L10n.tr("选中压缩包"), $settings.extractEnabled)
+        case .archivePreview:
+            archiveMenuRow("doc.text.magnifyingglass", actionTitle(kind), L10n.tr("选中压缩包"), $settings.archivePreviewEnabled)
+        }
+    }
+
+    private func archiveMenuRow(_ symbol: String, _ title: String, _ scene: String, _ enabled: Binding<Bool>) -> some View {
+        actionRow(symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue, title: title, scene: scene, isOn: enabled) {
+            Text(L10n.tr("文件处理"))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -270,13 +323,13 @@ struct FileSettingsView: View {
                 accessory()
             }
 
-            Toggle("", isOn: isOn)
+            Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9.5)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
     }
 
     private var rowDivider: some View {
@@ -285,72 +338,18 @@ struct FileSettingsView: View {
             .padding(.leading, 52)
     }
 
-    private var terminalPicker: some View {
-        Menu {
-            ForEach(FinderTerminalApp.allCases) { terminal in
-                Button {
-                    settings.preferredTerminal = terminal
-                } label: {
-                    if settings.preferredTerminal == terminal {
-                        Label(terminal.displayName, systemImage: "checkmark")
-                    } else {
-                        Text(terminal.displayName)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(settings.preferredTerminal.displayName)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(SettingsPalette.ink)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
-            .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(SettingsPalette.border, lineWidth: 1)
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(SettingsPalette.ink)
-        .fixedSize()
-    }
-
-    private func compactEnumPicker<Value: Hashable & Identifiable>(
+    private func compactEnumPicker<Value: Hashable>(
         selection: Binding<Value>,
         allCases: [Value],
-        title: @escaping (Value) -> String
+        title: (Value) -> String
     ) -> some View {
-        HStack(spacing: 2) {
-            ForEach(allCases) { option in
-                let active = selection.wrappedValue == option
-                Button {
-                    selection.wrappedValue = option
-                } label: {
-                    Text(title(option))
-                        .font(.system(size: 11, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? SettingsPalette.ink : .secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            active ? SettingsPalette.surface : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(active ? SettingsPalette.border : Color.clear, lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        SettingsDropdownPicker(
+            selection: selection,
+            options: allCases.map { SettingsPickerOption($0, title($0)) },
+            width: 104,
+            compact: true
+        )
+        .accessibilityIdentifier("finder.action.option.\(String(describing: Value.self))")
     }
 
     // MARK: - 第 2 卡：新建文件类型（右上角集成桌面新建）

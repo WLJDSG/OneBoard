@@ -68,6 +68,9 @@ enum ScreenshotWindowCandidate {
 
         // WindowServer 返回前到后顺序；包含全屏启动台（screenSaver）等高层覆盖层，防止穿透命中被遮挡的下层窗口。
         let entries: [CandidateEntry] = windows.enumerated().compactMap { index, info in
+            // WindowServer 仍会列出禁止共享的窗口。它们不在系统截图里，不能参与悬停、轮廓或单击选窗。
+            if let sharing = info[kCGWindowSharingState as String] as? NSNumber,
+               sharing.uint32Value == CGWindowSharingType.none.rawValue { return nil }
             let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             if let pid = ownerPID, excludedOwnerPIDs.contains(pid) { return nil }
             let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? CGWindowID(index)

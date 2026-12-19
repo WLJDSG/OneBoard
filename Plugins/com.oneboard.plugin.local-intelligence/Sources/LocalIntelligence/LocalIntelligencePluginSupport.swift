@@ -283,6 +283,7 @@ final class DatabaseManager: @unchecked Sendable {
                 ("v21_screen_memory_knowledge_base", { db in try ScreenMemoryStore.migrateV21(db) }),
                 ("v22_screen_memory_file_index", { db in try ScreenMemoryStore.migrateV22(db) }),
                 ("v23_screen_memory_image_fingerprints", { db in try ScreenMemoryStore.migrateV23(db) }),
+                ("v24_screen_memory_progress_indexes", { db in try ScreenMemoryStore.migrateV24(db) }),
             ]
             try pool.write { db in
                 try db.execute(sql: """

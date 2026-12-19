@@ -5,8 +5,6 @@ struct LauncherSettingsView: View {
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @AppStorage(LauncherDefaultsKeys.commandPaletteEnabled) private var commandPaletteEnabled = true
     @AppStorage(LauncherDefaultsKeys.launchpadEnabled) private var launchpadEnabled = true
-    @AppStorage(LauncherDefaultsKeys.columns) private var columns = LaunchpadLayoutState.defaultColumns
-    @AppStorage(LauncherDefaultsKeys.rows) private var rows = LaunchpadLayoutState.defaultRows
     @AppStorage(LauncherDefaultsKeys.pinchEnabled) private var pinchEnabled = false
     @AppStorage(LauncherDefaultsKeys.replaceSpotlight) private var replaceSpotlight = false
     @AppStorage(LauncherDefaultsKeys.fileSearchEnabled) private var fileSearchEnabled = true
@@ -17,16 +15,9 @@ struct LauncherSettingsView: View {
     @StateObject private var pinchMonitor = TrackpadPinchMonitor.shared
     @StateObject private var spotlightMonitor = SpotlightOverrideMonitor.shared
     @StateObject private var capabilities = SystemCapabilityViewModel.shared
-    @State private var showCustomGrid = false
     @State private var pendingSpotlightAfterAuth = false
     @State private var pendingPinchAfterAuth = false
     @State private var customFileSearchPaths: [String] = LauncherDefaultsKeys.customFileSearchPaths()
-
-    private let gridPresets: [(title: String, columns: Int, rows: Int)] = [
-        (L10n.tr("宽松"), 6, 4),
-        (L10n.tr("标准"), 7, 5),
-        (L10n.tr("紧凑"), 8, 6),
-    ]
 
     var body: some View {
         PluginSettingsForm(inset: 0, scrollable: false) {
@@ -192,59 +183,6 @@ struct LauncherSettingsView: View {
                         .labelsHidden()
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text(L10n.tr("网格密度"))
-                                .font(.system(size: 13))
-                            Spacer()
-                            Button(showCustomGrid ? L10n.tr("收起自定义") : L10n.tr("自定义行列")) {
-                                withAnimation(.easeInOut(duration: 0.15)) {
-                                    showCustomGrid.toggle()
-                                }
-                            }
-                            .buttonStyle(SettingsActionStyle())
-                        }
-
-                        HStack(spacing: 12) {
-                            ForEach(gridPresets, id: \.title) { preset in
-                                GridDensityPresetCard(
-                                    title: preset.title,
-                                    columns: preset.columns,
-                                    rows: preset.rows,
-                                    isSelected: columns == preset.columns && rows == preset.rows
-                                ) {
-                                    columns = preset.columns
-                                    rows = preset.rows
-                                    launchpadVM.updateGrid(columns: preset.columns, rows: preset.rows)
-                                }
-                            }
-                        }
-
-                        if showCustomGrid {
-                            HStack(spacing: 16) {
-                                Picker(L10n.tr("列数"), selection: $columns) {
-                                    ForEach(LaunchpadLayoutState.columnsRange, id: \.self) { count in
-                                        Text(L10n.format("%@ 列", String(count))).tag(count)
-                                    }
-                                }
-                                .frame(width: 130)
-                                .onChange(of: columns) { _, newValue in
-                                    launchpadVM.updateGrid(columns: newValue, rows: rows)
-                                }
-
-                                Picker(L10n.tr("行数"), selection: $rows) {
-                                    ForEach(LaunchpadLayoutState.rowsRange, id: \.self) { count in
-                                        Text(L10n.format("%@ 行", String(count))).tag(count)
-                                    }
-                                }
-                                .frame(width: 130)
-                                .onChange(of: rows) { _, newValue in
-                                    launchpadVM.updateGrid(columns: columns, rows: newValue)
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
-                    }
                 }
             } header: {
                 Text(L10n.tr("全屏启动台"))
@@ -327,82 +265,5 @@ struct LauncherSettingsView: View {
             }
             LauncherDefaultsKeys.saveCustomFileSearchPaths(customFileSearchPaths)
         }
-    }
-}
-
-private struct GridDensityPresetCard: View {
-    let title: String
-    let columns: Int
-    let rows: Int
-    let isSelected: Bool
-    let action: () -> Void
-
-    private let dotColors: [Color] = [.blue, .teal, .pink, .orange, .purple, .cyan, .indigo]
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                miniScreen
-                HStack {
-                    Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text("\(columns)×\(rows)")
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(isSelected ? SettingsPalette.accent : .secondary)
-                }
-                .padding(.horizontal, 2)
-            }
-            .padding(9)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isSelected ? SettingsPalette.accent.opacity(0.09) : SettingsPalette.canvas)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(isSelected ? SettingsPalette.accent : SettingsPalette.border, lineWidth: isSelected ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var miniScreen: some View {
-        let dotSize: CGFloat = columns <= 6 ? 7.5 : (columns == 7 ? 6 : 4.8)
-        let dotSpacing: CGFloat = columns <= 6 ? 4 : (columns == 7 ? 3 : 2.5)
-        let gridCols = Array(repeating: GridItem(.fixed(dotSize), spacing: dotSpacing), count: columns)
-
-        return VStack(spacing: 6) {
-            Capsule(style: .continuous)
-                .fill(.white.opacity(0.25))
-                .frame(width: 40, height: 4)
-
-            LazyVGrid(columns: gridCols, spacing: dotSpacing) {
-                ForEach(0..<(columns * rows), id: \.self) { idx in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(dotColors[idx % dotColors.count].opacity(isSelected ? 0.95 : 0.62))
-                        .frame(width: dotSize, height: dotSize)
-                }
-            }
-
-            HStack(spacing: 3) {
-                Circle().fill(.white.opacity(0.85)).frame(width: 3, height: 3)
-                Circle().fill(.white.opacity(0.32)).frame(width: 3, height: 3)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 76)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.11, green: 0.14, blue: 0.21),
-                    Color(red: 0.14, green: 0.13, blue: 0.20),
-                    Color(red: 0.10, green: 0.17, blue: 0.17),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }

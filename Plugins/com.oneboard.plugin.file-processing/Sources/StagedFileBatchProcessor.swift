@@ -37,7 +37,7 @@ enum StagedImageFormat: String, CaseIterable, Identifiable, Sendable {
     }()
 
     var canEncode: Bool {
-        Self.encodableTypeIdentifiers.contains(utType.identifier)
+        self == .webp || Self.encodableTypeIdentifiers.contains(utType.identifier)
     }
 
     /// 该格式能保留透明通道：JPEG 会把透明区域涂黑，不能用于带 Alpha 的图片。
@@ -48,9 +48,9 @@ enum StagedImageFormat: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 带 Alpha 时优先 WebP（体积最小），系统不支持则退回 HEIC，最后才用 PNG。
+    /// 快压使用系统原生可编码的透明格式。
     static func preferredAlphaFormat() -> StagedImageFormat {
-        [.webp, .heic, .png].first(where: \.canEncode) ?? .png
+        [.heic, .png].first(where: \.canEncode) ?? .png
     }
 
     static func supportedFormats() -> [StagedImageFormat] {
@@ -160,28 +160,9 @@ enum StagedBatchError: LocalizedError {
     }
 }
 
-/// 刘海文件暂存区多格式快压与提取引擎（零外部 CLI 依赖）：
-/// 支持图片（WebP/JPEG/PNG/HEIC + 缩放 + 二分目标体积）、视频（原生 AVFoundation HEVC 快压 + 抽 M4A）、
-/// 音频（WAV/AIFF/FLAC/MP3/CAF 转 M4A）、PDF（DPI 重采样瘦身 + 多文件合并）、GIF（抽帧缩放）、
-/// 通用高压缩归档（.tar.xz / ZIP）以及清除图片 EXIF 隐私元数据。
-/// 所有操作全后台执行、不修改用户原文件，产物统一落盘在 Caches/OneBoard/StagedOutputs。
+/// 图片、PDF 和影音原生处理。归档由独立进程负责。
 enum StagedFileBatchProcessor {
-    static var outputDirectory: URL {
-        let dir = AppStoragePaths.stagedOutputsDir
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    static func isOutputManagedURL(_ url: URL) -> Bool {
-        let target = url.standardizedFileURL.path
-        let root = outputDirectory.standardizedFileURL.path
-        return target.hasPrefix(root + "/")
-    }
-
-    static func cleanupManagedOutputIfNeeded(for url: URL) {
-        guard isOutputManagedURL(url) else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
+    static var outputDirectory: URL { FileEngine.root }
 
     // MARK: - 0. 智能多格式混合压缩（按文件类型自动分发）
 
@@ -201,15 +182,12 @@ enum StagedFileBatchProcessor {
         let originalSize = totalByteSize(of: valid)
 
         for url in valid {
+            try Task.checkCancellation()
             if isSupportedGIFURL(url) {
-                let out = try await Task.detached(priority: .userInitiated) {
-                    try compressGIF(at: url, preset: preset, targetDir: targetDir)
-                }.value
+                let out = try compressGIF(at: url, preset: preset, targetDir: targetDir)
                 outputs.append(out)
             } else if isSupportedImageURL(url) {
-                let out = try await Task.detached(priority: .userInitiated) {
-                    try compressSingleImage(at: url, preset: preset, targetDir: targetDir)
-                }.value
+                let out = try compressSingleImage(at: url, preset: preset, targetDir: targetDir)
                 outputs.append(out)
             } else if isSupportedVideoURL(url) {
                 let out = try await compressSingleVideo(at: url, preset: preset, targetDir: targetDir)
@@ -218,9 +196,7 @@ enum StagedFileBatchProcessor {
                 let out = try await exportAudioToM4A(at: url, targetDir: targetDir)
                 outputs.append(out)
             } else if isSupportedPDFURL(url) {
-                let out = try await Task.detached(priority: .userInitiated) {
-                    try compressSinglePDF(at: url, preset: preset, targetDir: targetDir)
-                }.value
+                let out = try compressSinglePDF(at: url, preset: preset, targetDir: targetDir)
                 outputs.append(out)
             } else {
                 otherFiles.append(url)
@@ -228,8 +204,7 @@ enum StagedFileBatchProcessor {
         }
 
         if !otherFiles.isEmpty {
-            let archiveResult = try await createTarXzArchive(from: otherFiles, destinationDir: targetDir)
-            outputs.append(contentsOf: archiveResult.outputURLs)
+            outputs += try FileEngine.archive(otherFiles, options: .init(format: "tar.xz"), in: targetDir)
         }
 
         guard !outputs.isEmpty else { throw StagedBatchError.noSupportedFiles }
@@ -243,117 +218,6 @@ enum StagedFileBatchProcessor {
             String(savedPct)
         )
         return StagedBatchResult(outputURLs: outputs, summaryText: summary, originalBytes: originalSize, outputBytes: outputSize)
-    }
-
-    // MARK: - 1. 一键打包 ZIP / 高压缩 .tar.xz
-
-    static func createZipArchive(from urls: [URL], destinationDir: URL? = nil) async throws -> StagedBatchResult {
-        let valid = urls.map(\.standardizedFileURL).filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !valid.isEmpty else { throw StagedBatchError.noSupportedFiles }
-
-        let targetDir = destinationDir ?? outputDirectory
-        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let folderName = "OneBoard 归档 \(formatter.string(from: Date()))"
-        let zipURL = uniqueArchiveURL(in: targetDir, baseName: folderName, ext: "zip")
-        try? FileManager.default.removeItem(at: zipURL)
-
-        let originalSize = totalByteSize(of: valid)
-
-        // 使用临时符号链接目录保持顶层扁平且保留子目录结构，避免 -j 遇到文件夹或同名文件时冲突失败。
-        // 归档内统一套一层同名文件夹：解压后不会与桌面上的原始文件同名覆盖，
-        // 系统「归档实用工具」也不会因为目标已存在而停在原地。
-        let stagingDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OneBoardZipStage_\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: stagingDir) }
-
-        let contentDir = stagingDir.appendingPathComponent(folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: contentDir, withIntermediateDirectories: true)
-
-        var usedNames = Set<String>()
-        for url in valid {
-            let linkName = deduplicatedName(for: url.lastPathComponent, used: &usedNames)
-            try materialize(url, at: contentDir.appendingPathComponent(linkName))
-        }
-
-        // 用 ditto 而不是 Info-ZIP：系统自带的 zip 3.0 没有编译 UNICODE_SUPPORT，
-        // 中文文件名会被写成 `?`（解压出来是乱码或直接失败）。ditto 与「归档实用工具」
-        // 同源，UTF-8 文件名和扩展属性都能正确往返。
-        let runResult = await Task.detached(priority: .userInitiated) {
-            ProcessRunner.run(
-                executablePath: "/usr/bin/ditto",
-                arguments: ["-c", "-k", "--keepParent", "--sequesterRsrc", contentDir.path, zipURL.path],
-                environment: utf8Environment(),
-                timeout: 120
-            )
-        }.value
-        guard runResult.exitCode == 0, FileManager.default.fileExists(atPath: zipURL.path) else {
-            let reason = runResult.stderrString.isEmpty ? "exit \(runResult.exitCode)" : runResult.stderrString
-            throw StagedBatchError.zipFailed(reason)
-        }
-
-        let outputSize = totalByteSize(of: [zipURL])
-        return StagedBatchResult(
-            outputURLs: [zipURL],
-            summaryText: L10n.format("已打包 %@ 个文件为 ZIP", String(valid.count)),
-            originalBytes: originalSize,
-            outputBytes: outputSize
-        )
-    }
-
-    static func createTarXzArchive(from urls: [URL], destinationDir: URL? = nil) async throws -> StagedBatchResult {
-        let valid = urls.map(\.standardizedFileURL).filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !valid.isEmpty else { throw StagedBatchError.noSupportedFiles }
-
-        let targetDir = destinationDir ?? outputDirectory
-        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let folderName = "OneBoard 归档 \(formatter.string(from: Date()))"
-        let archiveURL = uniqueArchiveURL(in: targetDir, baseName: folderName, ext: "tar.xz")
-        try? FileManager.default.removeItem(at: archiveURL)
-
-        let originalSize = totalByteSize(of: valid)
-        let stagingDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OneBoardTarStage_\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: stagingDir) }
-
-        // 同样套一层文件夹，解压后得到独立目录而不是散落在当前文件夹里。
-        let contentDir = stagingDir.appendingPathComponent(folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: contentDir, withIntermediateDirectories: true)
-
-        var usedNames = Set<String>()
-        for url in valid {
-            let linkName = deduplicatedName(for: url.lastPathComponent, used: &usedNames)
-            try materialize(url, at: contentDir.appendingPathComponent(linkName))
-        }
-
-        let runResult = await Task.detached(priority: .userInitiated) {
-            ProcessRunner.run(
-                executablePath: "/usr/bin/tar",
-                arguments: ["-cJf", archiveURL.path, "-h", folderName],
-                environment: utf8Environment(),
-                currentDirectoryURL: stagingDir,
-                timeout: 60
-            )
-        }.value
-        guard runResult.exitCode == 0, FileManager.default.fileExists(atPath: archiveURL.path) else {
-            let reason = runResult.stderrString.isEmpty ? "exit \(runResult.exitCode)" : runResult.stderrString
-            throw StagedBatchError.archiveFailed(reason)
-        }
-
-        let outputSize = totalByteSize(of: [archiveURL])
-        return StagedBatchResult(
-            outputURLs: [archiveURL],
-            summaryText: L10n.format("已归档 %@ 项为 .tar.xz", String(valid.count)),
-            originalBytes: originalSize,
-            outputBytes: outputSize
-        )
     }
 
     // MARK: - 2. 图片快速压缩 / 格式转换（支持缩放与二分目标体积）
@@ -376,15 +240,20 @@ enum StagedFileBatchProcessor {
         var convertedFormat: StagedImageFormat?
 
         for sourceURL in imageURLs {
+            try Task.checkCancellation()
             let source = try makeImageSource(for: sourceURL)
-            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 16383
+            ] as CFDictionary) else {
                 throw StagedBatchError.imageEncodingFailed(sourceURL.lastPathComponent)
             }
-            let targetFormat = resolvedFormat(format, for: cgImage)
+            let targetFormat = format
             convertedFormat = targetFormat
             let baseName = sourceURL.deletingPathExtension().lastPathComponent
             let destURL = uniqueFileURL(in: targetDir, baseName: "\(baseName)_compressed", ext: targetFormat.fileExtension)
-            try writeCGImage(cgImage, from: source, to: destURL, format: targetFormat, quality: clampedQuality)
+            try writeCGImage(cgImage, from: nil, to: destURL, format: targetFormat, quality: clampedQuality)
             outputs.append(destURL)
         }
 
@@ -392,17 +261,6 @@ enum StagedFileBatchProcessor {
         let savedPct = savedPercent(original: originalSize, output: outputSize)
         let summary = L10n.format("已转换 %@ 张为 %@（节省 %@%）", String(outputs.count), (convertedFormat ?? format).rawValue, String(savedPct))
         return StagedBatchResult(outputURLs: outputs, summaryText: summary, originalBytes: originalSize, outputBytes: outputSize)
-    }
-
-    /// 用户指定格式在系统中不可编码（例如 WebP）或会丢失透明通道时，退回可用格式而不是直接失败。
-    private static func resolvedFormat(_ requested: StagedImageFormat, for image: CGImage) -> StagedImageFormat {
-        if requested.canEncode, !(hasAlpha(image) && !requested.preservesAlpha) {
-            return requested
-        }
-        if hasAlpha(image) {
-            return StagedImageFormat.preferredAlphaFormat()
-        }
-        return StagedImageFormat.jpeg.canEncode ? .jpeg : .png
     }
 
     private static func hasAlpha(_ image: CGImage) -> Bool {
@@ -421,10 +279,10 @@ enum StagedFileBatchProcessor {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         if let data = try? Data(contentsOf: url, options: .mappedIfSafe),
            let source = CGImageSourceCreateWithData(data as CFData, nil) {
-            AppLogger.fileStaging.warning("image decoded from data fallback: \(url.lastPathComponent, privacy: .public)")
+            AppLogger.files.warning("image decoded from data fallback: \(url.lastPathComponent, privacy: .private)")
             return source
         }
-        AppLogger.fileStaging.error("image unreadable: \(url.path, privacy: .public)")
+        AppLogger.files.error("image unreadable: \(url.path, privacy: .private)")
         throw StagedBatchError.fileUnreadable(url.lastPathComponent)
     }
 
@@ -498,6 +356,10 @@ enum StagedFileBatchProcessor {
         format: StagedImageFormat,
         quality: Double
     ) throws {
+        if format == .webp {
+            try WebPWriter.write(cgImage, to: destURL, quality: quality)
+            return
+        }
         guard format.canEncode else { throw StagedBatchError.imageFormatUnsupported(format) }
         guard let destination = CGImageDestinationCreateWithURL(destURL as CFURL, format.utType.identifier as CFString, 1, nil) else {
             throw StagedBatchError.imageEncodingFailed(destURL.lastPathComponent)
@@ -591,8 +453,14 @@ enum StagedFileBatchProcessor {
         let scale = preset.pdfRenderDPI / 72.0
 
         for index in 0..<sourceDoc.pageCount {
+            try Task.checkCancellation()
             guard let page = sourceDoc.page(at: index) else { continue }
             let bounds = page.bounds(for: .mediaBox)
+            guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
+                  max(bounds.width, bounds.height) * scale <= 20000,
+                  bounds.width * bounds.height * scale * scale <= 64_000_000 else {
+                throw StagedBatchError.pdfProcessingFailed(sourceURL.lastPathComponent)
+            }
             let pixelWidth = max(1, Int((bounds.width * scale).rounded()))
             let pixelHeight = max(1, Int((bounds.height * scale).rounded()))
 
@@ -640,7 +508,9 @@ enum StagedFileBatchProcessor {
 
         let merged = PDFDocument()
         for url in eligible {
-            if isSupportedPDFURL(url), let doc = PDFDocument(url: url) {
+            try Task.checkCancellation()
+            if isSupportedPDFURL(url) {
+                guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else { throw StagedBatchError.pdfProcessingFailed(url.lastPathComponent) }
                 for index in 0..<doc.pageCount {
                     if let page = doc.page(at: index) {
                         merged.insert(page, at: merged.pageCount)
@@ -746,6 +616,7 @@ enum StagedFileBatchProcessor {
         let originalSize = totalByteSize(of: imageURLs)
 
         for sourceURL in imageURLs {
+            try Task.checkCancellation()
             let source = try makeImageSource(for: sourceURL)
             guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
                 throw StagedBatchError.imageEncodingFailed(sourceURL.lastPathComponent)
@@ -754,7 +625,7 @@ enum StagedFileBatchProcessor {
             // 清元数据优先原样写回（PNG 仍出 PNG），只有源格式不可写（如 WebP）才按系统能力换格式。
             let sourceFormat = StagedImageFormat.from(typeIdentifier: typeID as String)
             let outputFormat: StagedImageFormat = {
-                if let sourceFormat, sourceFormat.canEncode { return sourceFormat }
+                if let sourceFormat, sourceFormat != .webp, sourceFormat.canEncode { return sourceFormat }
                 return hasAlpha(cgImage) ? StagedImageFormat.preferredAlphaFormat() : .jpeg
             }()
             let ext = outputFormat.fileExtension
@@ -780,7 +651,7 @@ enum StagedFileBatchProcessor {
             }
             // Finalize 偶尔“成功”但只写出几十字节的空壳（JPEG 尤其），这里兜一层。
             let writtenBytes = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
-            guard writtenBytes > 256 else {
+            guard writtenBytes > 0 else {
                 try? FileManager.default.removeItem(at: destURL)
                 throw StagedBatchError.imageEncodingFailed(sourceURL.lastPathComponent)
             }
@@ -799,26 +670,29 @@ enum StagedFileBatchProcessor {
     // MARK: - 类型识别与工具函数
 
     static func isSupportedImageURL(_ url: URL) -> Bool {
+        guard !url.hasDirectoryPath else { return false }
         let ext = url.pathExtension.lowercased()
-        return ["png", "jpg", "jpeg", "webp", "heic", "tiff", "bmp"].contains(ext)
+        return ["png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp"].contains(ext)
     }
 
     static func isSupportedVideoURL(_ url: URL) -> Bool {
+        guard !url.hasDirectoryPath else { return false }
         let ext = url.pathExtension.lowercased()
         return ["mp4", "mov", "m4v", "qt"].contains(ext)
     }
 
     static func isSupportedAudioURL(_ url: URL) -> Bool {
+        guard !url.hasDirectoryPath else { return false }
         let ext = url.pathExtension.lowercased()
         return ["wav", "aiff", "aif", "flac", "mp3", "caf", "m4a"].contains(ext)
     }
 
     static func isSupportedPDFURL(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "pdf"
+        !url.hasDirectoryPath && url.pathExtension.lowercased() == "pdf"
     }
 
     static func isSupportedGIFURL(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "gif"
+        !url.hasDirectoryPath && url.pathExtension.lowercased() == "gif"
     }
 
     private static func savedPercent(original: Int64, output: Int64) -> Int {
@@ -830,35 +704,6 @@ enum StagedFileBatchProcessor {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    /// 子进程默认继承 POSIX locale，zip 会把中文文件名按 8-bit 写入且不置 UTF-8 标志，
-    /// 解压端只能看到乱码。显式给 UTF-8 locale，让文件名按 UTF-8 存储并打上兼容标志。
-    private static func utf8Environment() -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        environment["LC_ALL"] = "en_US.UTF-8"
-        environment["LANG"] = "en_US.UTF-8"
-        return environment
-    }
-
-    /// 归档暂存目录里必须是真实条目：`/usr/bin/zip` 会跳过符号链接，
-    /// 之前用 symlink 摆文件的做法会打出只有空目录的压缩包（解压后什么都没有）。
-    /// APFS 上用 clonefile 做零拷贝克隆，跨卷或非 APFS 时退回复制。
-    private static func materialize(_ source: URL, at destination: URL) throws {
-        if clonefile(source.path, destination.path, 0) == 0 { return }
-        try FileManager.default.copyItem(at: source, to: destination)
-    }
-
-    /// 归档产物用可读名称（不再拼毫秒戳）：`OneBoard 归档 2026-12-04 04.57.05.zip`，
-    /// 只有重名时才追加序号，避免用户在解压时看到一串无意义数字。
-    private static func uniqueArchiveURL(in dir: URL, baseName: String, ext: String) -> URL {
-        var candidate = dir.appendingPathComponent("\(baseName).\(ext)")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(baseName) \(counter).\(ext)")
-            counter += 1
-        }
-        return candidate
-    }
-
     private static func uniqueFileURL(in dir: URL, baseName: String, ext: String) -> URL {
         let stamp = Int(Date().timeIntervalSince1970 * 1000) % 100_000
         var candidate = dir.appendingPathComponent("\(baseName)_\(stamp).\(ext)")
@@ -868,25 +713,6 @@ enum StagedFileBatchProcessor {
             counter += 1
         }
         return candidate
-    }
-
-    private static func deduplicatedName(for originalName: String, used: inout Set<String>) -> String {
-        if !used.contains(originalName) {
-            used.insert(originalName)
-            return originalName
-        }
-        let nsName = originalName as NSString
-        let ext = nsName.pathExtension
-        let stem = nsName.deletingPathExtension
-        var index = 2
-        while true {
-            let candidate = ext.isEmpty ? "\(stem) (\(index))" : "\(stem) (\(index)).\(ext)"
-            if !used.contains(candidate) {
-                used.insert(candidate)
-                return candidate
-            }
-            index += 1
-        }
     }
 
     private static func totalByteSize(of urls: [URL]) -> Int64 {

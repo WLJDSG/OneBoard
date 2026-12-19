@@ -59,12 +59,21 @@ public final class ScreenMemoryBERTEncoder: Module {
 
     /// 从 safetensors 数组字典注入权重；多余键（MLM head 等）忽略，缺关键键则报错。
     public func loadWeights(_ arrays: [String: MLXArray]) throws {
+        var remaining = arrays
+        try loadWeights(consuming: &remaining)
+    }
+
+    /// safetensors 返回惰性数组。先处理最大的词表，逐张量完成转换并释放原始 FP32，
+    /// 避免整个模型的源数据、FP16 权重和第一次前向的临时矩阵同时驻留。
+    func loadWeights(consuming arrays: inout [String: MLXArray]) throws {
         var mapped: [String: MLXArray] = [:]
-        var seenKeys = Set<String>()
-        for (rawKey, value) in arrays {
-            guard let key = Self.mappedKey(for: rawKey) else { continue }
-            mapped[key] = value.asType(.float16)
-            seenKeys.insert(key)
+        let keys = arrays.keys.sorted { (arrays[$0]?.nbytes ?? 0) > (arrays[$1]?.nbytes ?? 0) }
+        for rawKey in keys {
+            guard let value = arrays.removeValue(forKey: rawKey),
+                  let key = Self.mappedKey(for: rawKey) else { continue }
+            let weight = value.asType(.float16, stream: .cpu)
+            weight.eval()
+            mapped[key] = weight
         }
         let params = ModuleParameters.unflattened(mapped)
         try update(parameters: params, verify: [.all])
@@ -101,8 +110,11 @@ public final class ScreenMemoryBERTEncoder: Module {
         // softmax 后 pad 仍会分走注意力，批量嵌入时短句的 CLS 向量会被 pad 污染。
         let mask = (1 - attentionMask.asType(.float16)) * -30000
         let additiveMask = mask.reshaped(tokenIDs.dim(0), 1, 1, seqLen)
+        // 长序列逐层求值，让前一层的注意力矩阵在下一层分配前可复用。短查询保留整图提交。
+        let evaluateByLayer = batch * seqLen * seqLen >= 256 * 256
         for layer in encoder.layers {
             hidden = layer(hidden, attentionMask: additiveMask)
+            if evaluateByLayer { hidden.eval() }
         }
         // bge 池化：取 [CLS]（第 0 位）隐状态，L2 归一化。
         let cls = hidden[0..., 0, 0...]

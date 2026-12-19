@@ -4,6 +4,60 @@ import AppKit
 import XCTest
 
 final class FinderFileCreationTests: XCTestCase {
+    func testProcessingMenuUsesSelectionAndSingleUseTicket() throws {
+        let video = URL(fileURLWithPath: "/tmp/演示.mp4", isDirectory: false)
+        let folder = URL(fileURLWithPath: "/tmp/files.Zip", isDirectory: true)
+        let archive = URL(fileURLWithPath: "/tmp/素材.TAR.XZ", isDirectory: false)
+        XCTAssertEqual(ArchiveSelection.actions(for: []), [])
+        XCTAssertEqual(ArchiveSelection.actions(for: [video, folder]), [.zip, .pack])
+        XCTAssertEqual(ArchiveSelection.actions(for: [archive]), [.extract, .preview])
+        XCTAssertEqual(ArchiveSelection.actions(for: [folder, archive]), [.zip, .pack, .extract, .preview])
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let request = FinderProcessingRequest(operation: .extract, urls: [archive])
+        let ticket = try XCTUnwrap(request.issue(in: defaults))
+        XCTAssertFalse(ticket.absoluteString.contains("素材"))
+        XCTAssertNil(FinderProcessingRequest.consume(URL(string: "oneboard://finder-processing/fake")!, in: defaults))
+        XCTAssertEqual(FinderProcessingRequest.consume(ticket, in: defaults), request)
+        XCTAssertNil(FinderProcessingRequest.consume(ticket, in: defaults))
+    }
+
+    func testArchiveMenuSwitchesPersistAndFilterMixedSelectionsIndependently() throws {
+        let suite = "FinderArchiveMenuTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Existing installations have only the original menu keys.
+        defaults.set(false, forKey: FinderContextMenuSettings.Keys.terminalEnabled)
+        var settings = FinderContextMenuSettings.load(from: defaults)
+        XCTAssertFalse(settings.terminalEnabled)
+        XCTAssertTrue(settings.packEnabled && settings.extractEnabled && settings.archivePreviewEnabled)
+        let file = URL(fileURLWithPath: "/tmp/movie.mp4", isDirectory: false)
+        let archive = URL(fileURLWithPath: "/tmp/sample.7z", isDirectory: false)
+        for mask in 0..<8 {
+            settings.packEnabled = mask & 1 != 0
+            settings.extractEnabled = mask & 2 != 0
+            settings.archivePreviewEnabled = mask & 4 != 0
+            settings.save(to: defaults)
+            let saved = FinderContextMenuSettings.load(from: defaults)
+            XCTAssertEqual(saved, settings)
+            let pack: [ArchiveSelection.Operation] = settings.packEnabled ? [.zip, .pack] : []
+            var unpack: [ArchiveSelection.Operation] = []
+            if settings.extractEnabled { unpack.append(.extract) }
+            if settings.archivePreviewEnabled { unpack.append(.preview) }
+            XCTAssertEqual(ArchiveSelection.actions(for: [file]).filter(saved.allowsArchiveAction), pack)
+            XCTAssertEqual(ArchiveSelection.actions(for: [archive]).filter(saved.allowsArchiveAction), unpack)
+            XCTAssertEqual(ArchiveSelection.actions(for: [file, archive]).filter(saved.allowsArchiveAction), pack + unpack)
+            let counts = saved.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: true)
+            XCTAssertEqual(counts.total, 8)
+            XCTAssertEqual(counts.enabled, 4 + mask.nonzeroBitCount)
+            let hidden = saved.actionCounts(ocr: false, knowledgeBase: false, fileProcessing: false)
+            XCTAssertEqual(hidden.total, 3)
+            XCTAssertEqual(hidden.enabled, 2)
+        }
+        settings.masterEnabled = false
+        XCTAssertTrue(ArchiveSelection.actions(for: [file, archive]).filter(settings.allowsArchiveAction).isEmpty)
+        XCTAssertEqual(settings.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: true).enabled, 0)
+    }
+
     func testFinderProxyMenuRetainsCommandThroughTagOnly() throws {
         let commands = FinderMenuCommands()
         let first = try XCTUnwrap(FinderFileCreationRequest(directoryURL: URL(fileURLWithPath: "/tmp/first"), kind: .txt).commandURL)
@@ -77,6 +131,85 @@ final class FinderFileCreationTests: XCTestCase {
         let decoded = try XCTUnwrap(FinderTerminalRequest(commandURL: commandURL))
         XCTAssertEqual(decoded.directoryURL, directory)
         XCTAssertEqual(commandURL.host, "open-terminal")
+    }
+
+    func testCloudMenuContextDistinguishesSelectedDirectoryFromBackgroundAndSidebar() throws {
+        let home = URL(fileURLWithPath: "/Users/example", isDirectory: true)
+        let locations = FinderFileCreationRequest.managedDirectories(homeURL: home)
+        for path in ["Library/Mobile Documents", "Library/CloudStorage", "Library/Mobile Documents/com~apple~CloudDocs/Documents"] {
+            XCTAssertTrue(locations.contains(home.appendingPathComponent(path, isDirectory: true)))
+        }
+        let item = home.appendingPathComponent("Library/Mobile Documents/iCloud~app/Documents/Folder", isDirectory: true)
+        let archive = item.appendingPathComponent("file.zip", isDirectory: false)
+        let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: [item])
+        XCTAssertEqual(context.directoryURL, item)
+        XCTAssertEqual(FinderMenuContext(targetedURL: home, selectedItemURLs: [item]).directoryURL, item)
+        XCTAssertEqual(FinderMenuContext(targetedURL: nil, selectedItemURLs: [archive]).directoryURL, item)
+        let sidebar = FinderMenuContext(targetedURL: item, selectedItemURLs: [archive], location: .sidebar)
+        XCTAssertEqual(sidebar.selectedItemURLs, [item])
+        let background = FinderMenuContext(targetedURL: home, selectedItemURLs: [item], location: .background)
+        XCTAssertEqual(background.directoryURL, home)
+        XCTAssertEqual(background.selectedItemURLs, [])
+    }
+
+    @MainActor
+    func testFinderServicesAndExtensionShareCommandsAndLayoutPreferences() throws {
+        let suite = "FinderMenuTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clip = NSPasteboard.withUniqueName()
+        defer { clip.releaseGlobally() }
+        let archive = URL(fileURLWithPath: "/tmp/sample.rar", isDirectory: false)
+        clip.writeObjects([archive as NSURL])
+        let files = FinderServices.selectedFiles(clip)
+        XCTAssertEqual(files.map(\.path), [archive.path])
+        let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: files)
+        let commands = FinderMenuCommands()
+        var settings = FinderContextMenuSettings.load(from: defaults)
+        XCTAssertFalse(settings.grouped)
+        XCTAssertTrue(settings.showIcons)
+        func make(group: Bool = true) -> NSMenu? {
+            FinderMenuBuilder.make(context: context, settings: settings,
+                enabledPluginIDs: ["com.oneboard.plugin.finder-enhancements", "com.oneboard.plugin.file-processing"],
+                commands: commands, target: self, action: #selector(NSResponder.cancelOperation(_:)), allowGrouping: group)
+        }
+        let original = try XCTUnwrap(make())
+        XCTAssertNotNil(original.item(withTitle: "解压到同名文件夹")?.image)
+        XCTAssertNotNil(original.item(withTitle: "查看压缩包内容…")?.image)
+        settings.actionOrder = FinderActionKind.normalized(["archivePreview", "unknown", "archivePreview", "copyPath"])
+        XCTAssertEqual(settings.actionOrder.count, FinderActionKind.allCases.count)
+        XCTAssertEqual(try XCTUnwrap(make()).items.first?.title, "查看压缩包内容…")
+        settings.grouped = true
+        settings.showIcons = false
+        settings.extractEnabled = false
+        settings.save(to: defaults)
+        XCTAssertEqual(FinderContextMenuSettings.load(from: defaults), settings)
+        let grouped = try XCTUnwrap(make())
+        XCTAssertEqual(grouped.items.map(\.title), ["OneBoard"])
+        let nested = try XCTUnwrap(grouped.items.first?.submenu)
+        XCTAssertEqual(nested.items.first?.title, "查看压缩包内容…")
+        XCTAssertTrue(nested.items.allSatisfy { $0.image == nil })
+        XCTAssertNil(nested.item(withTitle: "解压到同名文件夹"))
+        XCTAssertEqual(nested.items.map(\.title), make(group: false)?.items.map(\.title))
+        let preview = try XCTUnwrap(nested.item(withTitle: "查看压缩包内容…"))
+        guard case .process(let request) = commands.action(for: preview.tag) else { return XCTFail() }
+        XCTAssertEqual(request.operation, .preview)
+        XCTAssertEqual(request.paths, [archive.path])
+        settings.masterEnabled = false
+        XCTAssertNil(make())
+    }
+
+    func testNewFileResolvesFolderWithoutTrailingSlashAfterDispatch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let child = root.appendingPathComponent("cloud & folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let request = FinderFileCreationRequest(directoryURL: root, kind: .txt, selectedChild: child.lastPathComponent)
+        let copy = try XCTUnwrap(FinderFileCreationRequest(commandURL: XCTUnwrap(request.commandURL)))
+        XCTAssertEqual(try copy.creationDirectory().path, child.path)
+        let url = try FinderFileCreator.create(kind: .txt, in: copy.creationDirectory())
+        XCTAssertEqual(url.deletingLastPathComponent().path, child.path)
+        XCTAssertNil(FinderFileCreationRequest(directoryURL: root, kind: .txt, selectedChild: "../escape").selectedChild)
     }
 
     func testFinderManagedDirectoriesCoverRootAndDesktop() {
@@ -165,7 +298,7 @@ final class FinderFileCreationTests: XCTestCase {
 
         var settings = FinderContextMenuSettings.load(from: defaults)
         XCTAssertTrue(settings.masterEnabled)
-        XCTAssertEqual(settings.enabledActionCount, 5)
+        XCTAssertEqual(settings.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: false).enabled, 5)
 
         settings.preferredTerminal = .warp
         settings.copyPathFormat = .shellEscaped
@@ -177,10 +310,10 @@ final class FinderFileCreationTests: XCTestCase {
 
         let reloaded = FinderContextMenuSettings.load(from: defaults)
         XCTAssertEqual(reloaded, settings)
-        XCTAssertEqual(reloaded.enabledActionCount, 4)
+        XCTAssertEqual(reloaded.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: false).enabled, 4)
 
         settings.masterEnabled = false
-        XCTAssertEqual(settings.enabledActionCount, 0)
+        XCTAssertEqual(settings.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: false).enabled, 0)
     }
 
     func testTerminalOCRAndKnowledgeBaseRequestsRoundTrip() throws {

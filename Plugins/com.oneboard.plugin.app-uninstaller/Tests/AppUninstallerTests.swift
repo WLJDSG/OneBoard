@@ -3,6 +3,34 @@ import XCTest
 @testable import OneBoardAppUninstaller
 
 final class AppUninstallerTests: XCTestCase {
+    func testIndividualServicesAndProtectedApplications() {
+        XCTAssertEqual(AppLeftoverScanner.resetService("kTCCServiceCamera"), "Camera")
+        XCTAssertEqual(AppLeftoverScanner.resetService("kTCCServiceMicrophone"), "Microphone")
+        XCTAssertNil(AppLeftoverScanner.resetService("kTCCServiceAll"))
+        XCTAssertNil(AppLeftoverScanner.resetService("kTCCServiceAccessibility"))
+        XCTAssertTrue(PluginApplicationPolicy.protectedID("com.apple.Safari"))
+        XCTAssertTrue(PluginApplicationPolicy.protectedID("com.oneboard.mac"))
+        XCTAssertFalse(PluginApplicationPolicy.canTrash(URL(fileURLWithPath: "/System/Applications/Example.app"), id: "sample.app"))
+    }
+
+    func testOnlySelectedServiceIsReset() {
+        let app = TrashedAppInfo(bundleURL: URL(fileURLWithPath: "/tmp/Sample.app"), bundleID: "test.example.app",
+            appName: "Sample", displayName: "Sample", embeddedBundleIDs: [], appGroupIDs: [])
+        let permissions = ["Camera","Microphone","Accessibility"].map {
+            AppPermissionItem(id: $0, serviceKey: "kTCCService" + $0, displayName: $0, symbolName: "",
+                canAutoReset: $0 != "Accessibility", systemSettingsURLString: "", isSelected: $0 != "Microphone")
+        }
+        let result = AppUninstallScanResult(app: app, leftovers: [], permissions: permissions)
+        var calls: [String] = []
+        let report = AppLeftoverCleaner.clean(result: result, reset: { service, id in
+            calls.append(service + ":" + id)
+            return true
+        })
+        XCTAssertEqual(calls, ["Camera:test.example.app"])
+        XCTAssertEqual(report.resetPermissionsCount, 1)
+        XCTAssertEqual(report.trashedCount, 0)
+    }
+
     func testScannerFindsBlenderLikeLeftoversIncludingExtensionsDarwinCacheAndSharedFileList() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("OneBoard.UninstallerTest.\(UUID().uuidString)", isDirectory: true)

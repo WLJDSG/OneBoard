@@ -170,7 +170,8 @@ final class AnnotationService: ObservableObject {
             color: selectedColor,
             numberValue: nextNumber,
             fontSize: max(12, size * 0.52),
-            lineWidth: lineWidth
+            // 编号白边使用固定宽度，不继承前一笔的粗线样式。
+            lineWidth: 2
         )
         appendLayer(layer)
     }
@@ -200,8 +201,7 @@ final class AnnotationService: ObservableObject {
     func removeLayer(id: UUID) {
         guard layers.contains(where: { $0.id == id }) else { return }
         recordUndo()
-        layers.removeAll { $0.id == id }
-        normalizeNumbers()
+        layers = Self.normalizingNumbers(layers.filter { $0.id != id })
         redoSnapshots.removeAll()
     }
 
@@ -219,11 +219,15 @@ final class AnnotationService: ObservableObject {
         redoSnapshots.removeAll()
     }
 
-    private func normalizeNumbers() {
-        let ordered = layers.filter { $0.tool == .number }.sorted { ($0.numberValue ?? 0) < ($1.numberValue ?? 0) }
-        for (offset, layer) in ordered.enumerated() {
-            if let index = layers.firstIndex(where: { $0.id == layer.id }) { layers[index].numberValue = offset + 1 }
+    /// 贴图裁剪与历史前缀都可能移除中间编号。只更新序号，保留层的绘制顺序和身份。
+    private static func normalizingNumbers(_ source: [AnnotationLayer]) -> [AnnotationLayer] {
+        let ordered = source.indices.filter { source[$0].tool == .number }
+            .sorted { (source[$0].numberValue ?? 0) < (source[$1].numberValue ?? 0) }
+        var result = source
+        for (offset, index) in ordered.enumerated() where source[index].numberValue != offset + 1 {
+            result[index].numberValue = offset + 1
         }
+        return result
     }
 
     // MARK: - 操作
@@ -236,7 +240,7 @@ final class AnnotationService: ObservableObject {
     func undo() {
         guard let previous = undoSnapshots.popLast() else { return }
         redoSnapshots.append(layers)
-        layers = previous
+        layers = Self.normalizingNumbers(previous)
     }
 
     func redo() {
@@ -255,7 +259,7 @@ final class AnnotationService: ObservableObject {
     func restoreLayersWithUndoHistory(_ restoredLayers: [AnnotationLayer]) {
         redoSnapshots.removeAll()
         undoSnapshots = (0..<restoredLayers.count).map { Array(restoredLayers.prefix($0)) }
-        layers = restoredLayers
+        layers = Self.normalizingNumbers(restoredLayers)
     }
 
     /// 清空全部标注并保留撤销快照，方便用户随时 Cmd+Z 恢复。
@@ -292,9 +296,7 @@ final class AnnotationService: ObservableObject {
             if let lineWidth { updated.lineWidth = lineWidth }
         case .number:
             if let badge = numberBadgeSize {
-                let center = CGPoint(x: updated.rect.midX, y: updated.rect.midY)
-                updated.rect = CGRect(x: center.x - badge / 2, y: center.y - badge / 2, width: badge, height: badge)
-                updated.fontSize = max(12, badge * 0.52)
+                updated.resizeNumber(to: badge)
             }
         case .mosaic:
             if let block = mosaicBlockSize {
@@ -329,10 +331,7 @@ final class AnnotationService: ObservableObject {
                 updated.fontSize = fontSize
                 updated.lineWidth = lineWidth
             case .number:
-                let badge = numberBadgeSize
-                let center = CGPoint(x: updated.rect.midX, y: updated.rect.midY)
-                updated.rect = CGRect(x: center.x - badge / 2, y: center.y - badge / 2, width: badge, height: badge)
-                updated.fontSize = max(12, badge * 0.52)
+                updated.resizeNumber(to: numberBadgeSize)
             case .mosaic:
                 updated.lineWidth = mosaicBlockSize
             }
@@ -344,7 +343,8 @@ final class AnnotationService: ObservableObject {
         guard original.rect != changed.rect
                 || original.startPoint != changed.startPoint
                 || original.endPoint != changed.endPoint
-                || original.calloutRect != changed.calloutRect,
+                || original.calloutRect != changed.calloutRect
+                || original.fontSize != changed.fontSize,
               let index = layers.firstIndex(where: { $0.id == original.id }) else { return }
         layers[index] = original
         recordUndo()
@@ -362,8 +362,8 @@ final class AnnotationService: ObservableObject {
         selectedColor = presetColors[previousIndex]
     }
 
-    func incrementStyleValue() {
-        switch selectedTool {
+    func incrementStyleValue(for tool: AnnotationTool? = nil) {
+        switch tool ?? selectedTool {
         case .cursor:
             break
         case .rectangle, .ellipse, .arrow, .line:
@@ -377,8 +377,8 @@ final class AnnotationService: ObservableObject {
         }
     }
 
-    func decrementStyleValue() {
-        switch selectedTool {
+    func decrementStyleValue(for tool: AnnotationTool? = nil) {
+        switch tool ?? selectedTool {
         case .cursor:
             break
         case .rectangle, .ellipse, .arrow, .line:
@@ -411,11 +411,15 @@ final class AnnotationService: ObservableObject {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ) else {
-            return baseImage
-        }
-
-        guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else {
+            if layers.contains(where: { $0.tool == .mosaic }) {
+                AppLogger.screenshot.error("[Annotation] 无法分配标注位图，已遮挡整张打码图片")
+                return NSImage(size: outputPointSize, flipped: false) { rect in
+                    NSColor.gray.setFill()
+                    rect.fill()
+                    return true
+                }
+            }
             return baseImage
         }
         rep.size = outputPointSize
@@ -435,21 +439,21 @@ final class AnnotationService: ObservableObject {
         let scaleX = pixelSize.width / max(outputPointSize.width, 1)
         let scaleY = pixelSize.height / max(outputPointSize.height, 1)
 
-        // 第一遍：绘制形状标注（矩形/椭圆/直线/箭头/马赛克），通过 CTM 做坐标系变换
-        ctx.saveGState()
-        ctx.scaleBy(x: scaleX, y: scaleY)
-        ctx.translateBy(x: 0, y: outputPointSize.height)
-        ctx.scaleBy(x: 1, y: -1)
+        // 按画布的图层顺序合成，后加的打码必须覆盖在先前的文字和编号之上。
         for layer in layers {
-            drawShapeLayer(layer, in: ctx)
-        }
-        ctx.restoreGState()
-
-        // 第二遍：绘制文字和编号标注，直接用像素坐标，避免 CTM 双重翻转导致的漂移
-        for layer in layers {
-            drawTextOrNumberLayer(layer, scaleX: scaleX, scaleY: scaleY,
-                                  displayHeight: outputPointSize.height,
-                                  pixelHeight: pixelSize.height)
+            if layer.tool != .text && layer.tool != .number {
+                ctx.saveGState()
+                ctx.scaleBy(x: scaleX, y: scaleY)
+                ctx.translateBy(x: 0, y: outputPointSize.height)
+                ctx.scaleBy(x: 1, y: -1)
+                drawShapeLayer(layer, in: ctx)
+                ctx.restoreGState()
+            }
+            if layer.tool == .text || layer.tool == .callout || layer.tool == .number {
+                drawTextOrNumberLayer(layer, scaleX: scaleX, scaleY: scaleY,
+                                      displayHeight: outputPointSize.height,
+                                      pixelHeight: pixelSize.height)
+            }
         }
 
         NSGraphicsContext.restoreGraphicsState()
@@ -500,8 +504,8 @@ final class AnnotationService: ObservableObject {
             ctx.strokeEllipse(in: layer.rect)
 
         case .line, .arrow:
-            let start = layer.startPoint ?? CGPoint(x: layer.rect.minX, y: layer.rect.minY)
-            let end = layer.endPoint ?? CGPoint(x: layer.rect.maxX, y: layer.rect.maxY)
+            let start = layer.segmentStart
+            let end = layer.segmentEnd
             ctx.setStrokeColor(layer.color.cgColor)
             ctx.setLineWidth(layer.lineWidth)
             ctx.move(to: start)
@@ -523,7 +527,7 @@ final class AnnotationService: ObservableObject {
                 drawArrowHead(for: arrow, in: ctx)
             }
         case .text, .number:
-            break  // 文字/编号在第二遍渲染中通过 drawTextOrNumberLayer 单独处理
+            break  // 文字和编号使用像素坐标绘制。
 
         case .mosaic:
             drawMosaic(in: layer.rect, blockSize: layer.lineWidth, context: ctx)
@@ -600,8 +604,8 @@ final class AnnotationService: ObservableObject {
     }
 
     private func drawArrowHead(for layer: AnnotationLayer, in ctx: CGContext) {
-        let start = layer.startPoint ?? CGPoint(x: layer.rect.minX, y: layer.rect.minY)
-        let end = layer.endPoint ?? CGPoint(x: layer.rect.maxX, y: layer.rect.maxY)
+        let start = layer.segmentStart
+        let end = layer.segmentEnd
         let angle = atan2(end.y - start.y, end.x - start.x)
         let length: CGFloat = 12
         let spread: CGFloat = .pi / 7
@@ -615,6 +619,9 @@ final class AnnotationService: ObservableObject {
     }
 
     private func drawMosaic(in rect: CGRect, blockSize: CGFloat, context ctx: CGContext) {
+        // 与预览的灰色兜底保持一致，采样失败或像素块有透明边缘时仍遮住底层。
+        ctx.setFillColor(NSColor.gray.cgColor)
+        ctx.fill(rect)
         guard let baseImage,
               let image = MosaicPixels.make(image: baseImage, displaySize: mosaicDisplaySize ?? baseImage.size, rect: rect, blockSize: blockSize) else { return }
         ctx.saveGState()
@@ -642,20 +649,16 @@ final class AnnotationService: ObservableObject {
                                         displayHeight: CGFloat, pixelHeight: CGFloat) {
         switch layer.tool {
         case .text, .callout:
-            guard let text = layer.text else { return }
-            let pixelFontSize = layer.fontSize * scaleY
-            let font = NSFont.systemFont(ofSize: pixelFontSize)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = layer.tool == .callout ? .center : .left
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: layer.color,
-                .paragraphStyle: paragraph
-            ]
+            guard let text = layer.text, let context = NSGraphicsContext.current?.cgContext else { return }
             let pixelRect = toPixelRect(layer.rect, scaleX: scaleX, scaleY: scaleY, pixelHeight: pixelHeight)
-            let drawRect = pixelRect.insetBy(dx: 4 * scaleX, dy: 0)
-            (text as NSString).draw(with: drawRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
-
+            context.saveGState()
+            context.translateBy(x: pixelRect.minX, y: pixelRect.minY)
+            context.scaleBy(x: scaleX, y: scaleY)
+            let bounds = CGRect(origin: .zero, size: layer.rect.size)
+            context.clip(to: bounds)
+            AnnotationTextLayout.draw(text, fontSize: layer.fontSize, color: layer.color,
+                                      isCallout: layer.tool == .callout, in: bounds)
+            context.restoreGState()
 
         case .number:
             guard let number = layer.numberValue else { return }

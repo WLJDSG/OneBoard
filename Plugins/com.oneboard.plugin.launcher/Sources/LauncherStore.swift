@@ -214,6 +214,7 @@ final class LauncherStore: @unchecked Sendable {
         state.columns = columns
         state.rows = rows
         state.hiddenBundleIDs = state.hiddenBundleIDs.intersection(availableIDs)
+        state.aliases = state.aliases?.filter { availableIDs.contains($0.key) }
 
         var placedIDs = Set<String>()
         var cleanedPages: [[LaunchpadItem]] = []

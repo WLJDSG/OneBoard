@@ -17,6 +17,11 @@ enum AnnotationCoordinateMapper {
 @MainActor
 final class AnnotationViewModel: ObservableObject {
     @Published var annotationService: AnnotationService
+    @Published var inlineOCR: InlineScreenshotOCR? {
+        didSet {
+            if inlineOCR != nil, editingNumberLayerID != nil { editingNumberLayerID = nil }
+        }
+    }
     @Published var isDrawing: Bool = false
     @Published var currentPoint: CGPoint = .zero
     @Published var isTextInput: Bool = false
@@ -35,24 +40,34 @@ final class AnnotationViewModel: ObservableObject {
     private weak var coordinateView: NSView?
     private var allowsWindowDragging = true
     private var localMouseMonitor: Any?
+    private var resizeCursor: NSCursor?
     private var pendingCalloutRect: CGRect?
-    private var textTransformOriginal: AnnotationLayer?
-    private var textDragStartRect: CGRect = .zero
-    private var isDraggingGenericLayer: Bool = false
-    private var genericLayerOriginal: AnnotationLayer?
+    private enum ResizeHandle: Equatable {
+        case box(TextResizeHandle)
+        case start, end
+
+        @MainActor var cursor: NSCursor {
+            switch self {
+            case .box(let handle): return handle.cursor
+            case .start, .end: return .crosshair
+            }
+        }
+    }
+
+    private struct LayerDrag {
+        let original: AnnotationLayer
+        let anchor: CGPoint
+        let handle: ResizeHandle?
+        let movesCalloutTarget: Bool
+    }
+    private var layerDrag: LayerDrag?
+    private(set) var textInputAnchor: CGPoint = .zero
     private var isPendingSmartText: Bool = false
     private var startPoint: CGPoint = .zero
     private var lastDragPoint: CGPoint = .zero
     private var dragStartScreenPoint: CGPoint = .zero
     private var dragStartWindowOrigin: CGPoint = .zero
     private var isDraggingWindow: Bool = false
-    private var isDraggingTextLayer: Bool = false
-    private var isResizingTextLayer: Bool = false
-    private var resizingTextLayerID: UUID?
-    private var resizingTextHandle: TextResizeHandle?
-    private var resizeStartRect: CGRect = .zero
-    private var resizeStartPoint: CGPoint = .zero
-    private let textResizeHitWidth: CGFloat = 8
     private var textInputCommitHandler: (() -> Void)?
 
     init(annotationService: AnnotationService) {
@@ -67,6 +82,7 @@ final class AnnotationViewModel: ObservableObject {
         self.window = window
         self.coordinateView = coordinateView
         self.allowsWindowDragging = allowsWindowDragging
+        window.acceptsMouseMovedEvents = true
         setupMouseMonitor(for: window)
     }
 
@@ -78,10 +94,13 @@ final class AnnotationViewModel: ObservableObject {
         if isTextInput { textInputCommitHandler?() }
     }
 
-    func closeWindow() {
+    func detachWindow() {
+        setResizeCursor(nil)
         localMouseMonitor.map { NSEvent.removeMonitor($0) }
         localMouseMonitor = nil
-        window?.close()
+        textInputCommitHandler = nil
+        coordinateView = nil
+        window = nil
     }
 
     // MARK: - NSEvent 鼠标监听（比 DragGesture 更顺滑）
@@ -89,30 +108,46 @@ final class AnnotationViewModel: ObservableObject {
     private func setupMouseMonitor(for window: NSWindow) {
         localMouseMonitor.map { NSEvent.removeMonitor($0) }
 
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            guard let self, event.window === window else { return event }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self, weak window] event in
+            guard let self, let window, self.inlineOCR == nil, event.window === window else { return event }
+            if event.type == .mouseMoved {
+                guard !self.isTextInput, self.editingNumberLayerID == nil,
+                      self.selectedLayerID != nil || self.resizeCursor != nil else { return event }
+            }
 
             let targetView = self.coordinateView ?? window.contentView
             guard let targetView else { return event }
             let localPoint = targetView.convert(event.locationInWindow, from: nil)
-            if event.type == .leftMouseDown {
-                guard targetView.bounds.contains(localPoint) else { return event }
-                if let hit = window.contentView?.hitTest(event.locationInWindow),
-                   hit !== targetView, !hit.isDescendant(of: targetView) { return event }
-            }
             let imagePoint = AnnotationCoordinateMapper.imagePoint(
                 from: localPoint,
                 boundsHeight: targetView.bounds.height,
                 isFlipped: targetView.isFlipped
             )
+            let hover = event.type == .mouseMoved ? self.resizeHit(at: imagePoint)?.handle : nil
+            if event.type == .leftMouseDown || hover != nil {
+                guard targetView.bounds.contains(localPoint) else {
+                    self.setResizeCursor(nil)
+                    return event
+                }
+                if let hit = window.contentView?.hitTest(event.locationInWindow),
+                   hit !== targetView, !hit.isDescendant(of: targetView) {
+                    self.setResizeCursor(nil)
+                    return event
+                }
+            }
 
             switch event.type {
+            case .mouseMoved:
+                self.setResizeCursor(hover)
             case .leftMouseDown:
-                self.onMouseDown(at: imagePoint, event: event)
+                self.beginInteraction(at: imagePoint, event: event)
             case .leftMouseDragged:
-                self.onMouseDragged(at: imagePoint, event: event)
+                if let handle = self.layerDrag?.handle { self.setResizeCursor(handle) }
+                self.updateInteraction(at: imagePoint, event: event)
             case .leftMouseUp:
-                self.onMouseUp(at: imagePoint, event: event)
+                let wasResizing = self.layerDrag?.handle != nil
+                self.endInteraction(at: imagePoint, event: event)
+                if wasResizing { self.setResizeCursor(self.resizeHit(at: imagePoint)?.handle) }
             default:
                 break
             }
@@ -120,54 +155,26 @@ final class AnnotationViewModel: ObservableObject {
         }
     }
 
-    private func onMouseDown(at point: CGPoint, event: NSEvent) {
-        // 文字标注编辑中 → 不处理鼠标
-        if editingTextLayerID != nil || editingNumberLayerID != nil { return }
+    /// 框选切入标注时直接转交首次按下，后续事件走与普通画布相同的交互。
+    func beginInteraction(at point: CGPoint, event: NSEvent) {
+        guard inlineOCR == nil, editingNumberLayerID == nil else { return }
         if isTextInput {
-            if !expandedTextInputRect.contains(point) {
-                textInputCommitHandler?()
+            if !textInputRect.contains(point) { commitPendingTextInput() }
+            return
+        }
+        let tool = annotationService.selectedTool
+        if let drag = layerHit(at: point, tool: tool),
+           !tool.isStroke || !drag.original.tool.isStroke || tool == drag.original.tool || selectedLayerID == drag.original.id {
+            // 换工具后从旧线条起笔仍可画新图形。单击则在松手时选中旧线条。
+            selectLayer(drag.original)
+            if event.clickCount >= 2, selectedTextLayerID != nil, !drag.movesCalloutTarget {
+                enterTextEdit()
+            } else {
+                layerDrag = drag
             }
             return
         }
-
-        // 移动/文字模式：检查是否点中了文字标注（可拖动/编辑）
-        if annotationService.selectedTool == .cursor || annotationService.selectedTool == .text || annotationService.selectedTool == .callout {
-            for layer in annotationService.layers.reversed() where layer.tool == .text || layer.tool == .callout {
-                if selectedTextLayerID == layer.id, let handle = textResizeHandle(at: point, in: layer.rect) {
-                    textTransformOriginal = layer
-                    selectedTextLayerID = layer.id
-                    resizingTextLayerID = layer.id
-                    resizingTextHandle = handle
-                    resizeStartRect = layer.rect
-                    resizeStartPoint = point
-                    isResizingTextLayer = true
-                    return
-                }
-
-                let moveHandle = CGRect(x: layer.rect.midX - 15, y: layer.rect.minY - 16, width: 30, height: 16)
-                if layer.rect.contains(point) || (selectedTextLayerID == layer.id && moveHandle.contains(point)) {
-                    selectTextLayer(layer)
-                    if event.clickCount >= 2 { enterTextEdit(); return }
-                    textTransformOriginal = layer
-                    startPoint = point
-                    textDragStartRect = layer.rect
-                    isDraggingTextLayer = true
-                    return
-                }
-            }
-            if annotationService.selectedTool == .cursor {
-                selectedTextLayerID = nil
-                if let hitLayer = hitTestGenericLayer(at: point) {
-                    selectGenericLayer(hitLayer)
-                    genericLayerOriginal = hitLayer
-                    startPoint = point
-                    isDraggingGenericLayer = true
-                    return
-                }
-                selectedLayerID = nil
-            }
-        }
-
+        clearSelection()
         isDrawing = true
         startPoint = point
         lastDragPoint = point
@@ -184,57 +191,18 @@ final class AnnotationViewModel: ObservableObject {
                 dragStartWindowOrigin = window.frame.origin
             }
         } else if annotationService.selectedTool == .text {
-            selectedLayerID = nil
             isPendingSmartText = true
             isDrawing = false
         } else if annotationService.selectedTool == .number {
-            if let layer = annotationService.layers.reversed().first(where: { $0.tool == .number && $0.rect.contains(point) }) {
-                selectGenericLayer(layer)
-                editingNumberLayerID = layer.id
-            } else {
-                selectedLayerID = nil
-                annotationService.addNumber(at: point)
-            }
+            annotationService.addNumber(at: point)
+            if let layer = annotationService.layers.last { selectLayer(layer) }
             isDrawing = false
-            return
-        } else {
-            selectedLayerID = nil
         }
     }
 
-    /// 框选阶段的第一次落笔发生在画布安装之前，显式转交该事件，避免丢失首个鼠标按下。
-    func beginInteraction(at point: CGPoint, event: NSEvent) {
-        onMouseDown(at: point, event: event)
-    }
-
-    private func onMouseDragged(at point: CGPoint, event: NSEvent) {
-        if isResizingTextLayer, let layerID = resizingTextLayerID {
-            resizeTextLayer(id: layerID, to: point)
-            return
-        }
-
-        // 拖拽文字标注
-        if isDraggingTextLayer, let layerID = selectedTextLayerID,
-           let index = annotationService.layers.firstIndex(where: { $0.id == layerID }) {
-            let dx = point.x - startPoint.x
-            let dy = point.y - startPoint.y
-            var layer = annotationService.layers[index]
-            layer.rect.origin = CGPoint(x: textDragStartRect.origin.x + dx, y: textDragStartRect.origin.y + dy)
-            annotationService.layers[index] = layer
-            return
-        }
-
-        // 拖拽通用标注图层（矩形/椭圆/箭头/直线/序号/马赛克）
-        if isDraggingGenericLayer, let original = genericLayerOriginal,
-           let index = annotationService.layers.firstIndex(where: { $0.id == original.id }) {
-            let dx = point.x - startPoint.x
-            let dy = point.y - startPoint.y
-            var moved = original
-            moved.rect.origin = CGPoint(x: original.rect.origin.x + dx, y: original.rect.origin.y + dy)
-            if let s = original.startPoint { moved.startPoint = CGPoint(x: s.x + dx, y: s.y + dy) }
-            if let e = original.endPoint { moved.endPoint = CGPoint(x: e.x + dx, y: e.y + dy) }
-            if let c = original.calloutRect { moved.calloutRect = CGRect(x: c.origin.x + dx, y: c.origin.y + dy, width: c.width, height: c.height) }
-            annotationService.layers[index] = moved
+    func updateInteraction(at point: CGPoint, event: NSEvent) {
+        if let layerDrag {
+            previewTransform(layerDrag, to: point, shiftHeld: event.modifierFlags.contains(.shift))
             return
         }
 
@@ -275,33 +243,20 @@ final class AnnotationViewModel: ObservableObject {
         updateCurrentDrawing()
     }
 
-    private func onMouseUp(at point: CGPoint, event: NSEvent) {
-        if isResizingTextLayer {
-            resizeTextLayer(id: resizingTextLayerID, to: point)
-            finishTextTransform()
-            isResizingTextLayer = false
-            resizingTextLayerID = nil
-            resizingTextHandle = nil
-            return
-        }
-
-        // 单击选中文字标注（双击编辑由外部处理）
-        if selectedTextLayerID != nil, !isDraggingTextLayer {
-            // 仅选中，不拖拽
-        }
-        if isDraggingTextLayer {
-            finishTextTransform()
-            isDraggingTextLayer = false
-            return
-        }
-
-        if isDraggingGenericLayer {
-            if let original = genericLayerOriginal,
-               let changed = annotationService.layers.first(where: { $0.id == original.id }) {
-                annotationService.commitLayerTransform(from: original, to: changed)
+    func endInteraction(at point: CGPoint, event: NSEvent) {
+        if let drag = layerDrag {
+            layerDrag = nil
+            if drag.original.tool == .number, annotationService.selectedTool == .number,
+               drag.handle == nil, hypot(point.x - drag.anchor.x, point.y - drag.anchor.y) <= 3 {
+                // 点击编辑序号，拖动则移动编号，避免输入框截获后续拖动。
+                previewTransform(drag, to: drag.anchor, shiftHeld: false)
+                editingNumberLayerID = drag.original.id
+                return
             }
-            genericLayerOriginal = nil
-            isDraggingGenericLayer = false
+            previewTransform(drag, to: point, shiftHeld: event.modifierFlags.contains(.shift))
+            if let changed = selectedLayer {
+                annotationService.commitLayerTransform(from: drag.original, to: changed)
+            }
             return
         }
 
@@ -314,10 +269,10 @@ final class AnnotationViewModel: ObservableObject {
                 beginCallout(target: rect, canvas: canvas)
             } else {
                 textInputPoint = startPoint
-                let fs = annotationService.fontSize
-                let initialWidth: CGFloat = max(fs * 8, 120)
-                let initialHeight: CGFloat = max(fs * 1.8, 30)
-                textInputRect = CGRect(x: startPoint.x, y: startPoint.y, width: initialWidth, height: initialHeight)
+                textInputAnchor = startPoint
+                let size = AnnotationTextLayout.size(for: "", fontSize: annotationService.fontSize,
+                                                     isCallout: false, maxWidth: canvasWidth)
+                textInputRect = CGRect(origin: startPoint, size: size)
                 isTextInput = true
             }
             return
@@ -334,46 +289,172 @@ final class AnnotationViewModel: ObservableObject {
         commitDrawing()
     }
 
-    private func selectTextLayer(_ layer: AnnotationLayer) {
-        selectedTextLayerID = layer.id
-        selectedLayerID = layer.id
-        annotationService.selectedTool = layer.tool
-        annotationService.fontSize = layer.fontSize
-        annotationService.selectedColor = layer.color
+    private var canvasWidth: CGFloat {
+        coordinateView?.bounds.width ?? window?.contentView?.bounds.width ?? .greatestFiniteMagnitude
     }
 
-    private func selectGenericLayer(_ layer: AnnotationLayer) {
-        selectedLayerID = layer.id
+    private var selectedLayer: AnnotationLayer? {
+        guard let id = selectedLayerID else { return nil }
+        return annotationService.layers.first { $0.id == id }
+    }
+
+    var activeStyleTool: AnnotationTool {
+        if isTextInput { return isCalloutTextInput ? .callout : .text }
+        return selectedLayer?.tool ?? annotationService.selectedTool
+    }
+
+    func clearSelection() {
+        setResizeCursor(nil)
+        if editingNumberLayerID != nil { editingNumberLayerID = nil }
+        selectedLayerID = nil
         selectedTextLayerID = nil
-        if layer.tool != .mosaic {
-            annotationService.selectedColor = layer.color
-        }
+    }
+
+    private func selectLayer(_ layer: AnnotationLayer) {
+        selectedLayerID = layer.id
+        selectedTextLayerID = layer.tool == .text || layer.tool == .callout ? layer.id : nil
+        if layer.tool != .mosaic { annotationService.selectedColor = layer.color }
         switch layer.tool {
-        case .rectangle, .ellipse, .arrow, .line, .callout:
+        case .rectangle, .ellipse, .arrow, .line:
             annotationService.lineWidth = layer.lineWidth
         case .number:
             annotationService.numberBadgeSize = layer.rect.width
         case .mosaic:
             annotationService.mosaicBlockSize = layer.lineWidth
-        case .text, .cursor:
+        case .text, .callout:
+            annotationService.fontSize = layer.fontSize
+            if layer.tool == .callout { annotationService.lineWidth = layer.lineWidth }
+        case .cursor:
             break
         }
     }
 
-    private func finishTextTransform() {
-        guard let original = textTransformOriginal,
-              let changed = annotationService.layers.first(where: { $0.id == original.id }) else { return }
-        textTransformOriginal = nil
-        annotationService.commitTextChange(from: original, to: changed)
+    private func setResizeCursor(_ handle: ResizeHandle?) {
+        guard let handle else {
+            if let resizeCursor, NSCursor.current === resizeCursor { NSCursor.arrow.set() }
+            resizeCursor = nil
+            return
+        }
+        let cursor = handle.cursor
+        if NSCursor.current !== cursor { cursor.set() }
+        resizeCursor = cursor
+    }
+
+    /// 悬停和鼠标按下共用同一组控制点及命中范围。
+    private func resizeHit(at point: CGPoint) -> LayerDrag? {
+        guard let layer = selectedLayer else { return nil }
+        switch layer.tool {
+        case .line, .arrow:
+            let start = layer.segmentStart, end = layer.segmentEnd
+            let a = hypot(start.x - point.x, start.y - point.y)
+            let b = hypot(end.x - point.x, end.y - point.y)
+            guard min(a, b) <= min(12, hypot(start.x - end.x, start.y - end.y) / 3) else { return nil }
+            return LayerDrag(original: layer, anchor: point, handle: a < b ? .start : .end, movesCalloutTarget: false)
+        case .rectangle, .ellipse, .text, .callout, .number, .mosaic:
+            if let handle = TextResizeHandle.hit(at: point, in: layer.rect) {
+                return LayerDrag(original: layer, anchor: point, handle: .box(handle), movesCalloutTarget: false)
+            }
+            if let target = layer.calloutRect, let handle = TextResizeHandle.hit(at: point, in: target) {
+                return LayerDrag(original: layer, anchor: point, handle: .box(handle), movesCalloutTarget: true)
+            }
+        default:
+            break
+        }
+        return nil
+    }
+
+    /// 控制点优先。相邻线条选距离最近的，距离相同则选顶层。
+    private func layerHit(at point: CGPoint, tool: AnnotationTool) -> LayerDrag? {
+        if let drag = resizeHit(at: point) { return drag }
+        let editsBox = tool == .rectangle || tool == .text || tool == .callout
+        var nearest: LayerDrag?
+        var bestDistance: CGFloat = .infinity
+        for layer in annotationService.layers.reversed() {
+            var target = false
+            var distance: CGFloat = 0
+            switch layer.tool {
+            case .text, .callout:
+                guard tool == .cursor || editsBox else { continue }
+                target = !layer.rect.contains(point)
+                if target {
+                    guard let rect = layer.calloutRect, hitsBorder(point, of: rect, width: layer.lineWidth) else { continue }
+                }
+            case .rectangle, .ellipse, .line, .arrow:
+                guard tool == .cursor || tool.isStroke || (editsBox && layer.tool == .rectangle),
+                      let gap = strokeDistance(to: layer, at: point) else { continue }
+                distance = gap
+            case .number, .mosaic:
+                guard tool == .cursor || tool == layer.tool, layer.rect.contains(point) else { continue }
+            case .cursor:
+                continue
+            }
+            guard distance < bestDistance else { continue }
+            bestDistance = distance
+            nearest = LayerDrag(original: layer, anchor: point, handle: nil, movesCalloutTarget: target)
+            if distance == 0 { break }
+        }
+        return nearest
+    }
+
+    private func previewTransform(_ drag: LayerDrag, to point: CGPoint, shiftHeld: Bool) {
+        let original = drag.original
+        guard let index = annotationService.layers.firstIndex(where: { $0.id == original.id }) else { return }
+        var changed = original
+        let rect = drag.movesCalloutTarget ? original.calloutRect ?? original.rect : original.rect
+        let updated: CGRect
+        let dx = point.x - drag.anchor.x
+        let dy = point.y - drag.anchor.y
+        switch drag.handle {
+        case .start, .end:
+            let movesStart = drag.handle == .start
+            let fixed = movesStart ? original.segmentEnd : original.segmentStart
+            let moving = movesStart ? original.segmentStart : original.segmentEnd
+            let next = snappedPoint(from: fixed, to: CGPoint(x: moving.x + dx, y: moving.y + dy),
+                                    tool: original.tool, shiftHeld: shiftHeld && (dx != 0 || dy != 0))
+            guard hypot(next.x - fixed.x, next.y - fixed.y) > 3 else { return }
+            changed.startPoint = movesStart ? next : fixed
+            changed.endPoint = movesStart ? fixed : next
+            updated = createRect(from: fixed, to: next)
+        case .box(let handle):
+            if original.tool == .number {
+                let center = handle.center(in: rect)
+                let x = center.x - rect.midX, y = center.y - rect.midY
+                let scale = 1 + (dx * x + dy * y) / max(1, x * x + y * y)
+                let size = min(48, max(20, (rect.width * scale).rounded()))
+                changed.resizeNumber(to: size)
+                updated = changed.rect
+                if annotationService.numberBadgeSize != size { annotationService.numberBadgeSize = size }
+            } else if !drag.movesCalloutTarget, original.tool == .text || original.tool == .callout {
+                let scaled = handle.resizedText(in: rect, fontSize: original.fontSize, from: drag.anchor, to: point)
+                updated = scaled.rect
+                changed.fontSize = scaled.fontSize
+                if annotationService.fontSize != scaled.fontSize { annotationService.fontSize = scaled.fontSize }
+            } else {
+                updated = handle.resizedRect(from: rect, startPoint: drag.anchor, currentPoint: point,
+                                             minSize: CGSize(width: min(rect.width, 8), height: min(rect.height, 8)))
+            }
+        case nil:
+            updated = rect.offsetBy(dx: dx, dy: dy)
+            if let p = original.startPoint { changed.startPoint = CGPoint(x: p.x + dx, y: p.y + dy) }
+            if let p = original.endPoint { changed.endPoint = CGPoint(x: p.x + dx, y: p.y + dy) }
+        }
+        if drag.movesCalloutTarget { changed.calloutRect = updated }
+        else { changed.rect = updated }
+        let current = annotationService.layers[index]
+        guard current.rect != changed.rect || current.calloutRect != changed.calloutRect ||
+              current.startPoint != changed.startPoint || current.endPoint != changed.endPoint ||
+              current.fontSize != changed.fontSize else { return }
+        annotationService.layers[index] = changed
     }
 
     /// 双击复用首次输入的原位编辑器，不再另开一张编辑卡片。
     func enterTextEdit() {
         guard !isTextInput, let layerID = selectedTextLayerID,
               let layer = annotationService.layers.first(where: { $0.id == layerID }) else { return }
-        selectTextLayer(layer)
-        isDraggingTextLayer = false
-        textTransformOriginal = nil
+        setResizeCursor(nil)
+        selectLayer(layer)
+        layerDrag = nil
+        textInputAnchor = CGPoint(x: layer.tool == .callout ? layer.rect.midX : layer.rect.minX, y: layer.rect.minY)
         editingTextLayerID = layerID
         textInputRect = layer.rect
         textInputPoint = layer.rect.origin
@@ -382,16 +463,6 @@ final class AnnotationViewModel: ObservableObject {
 
     var initialTextValue: String {
         annotationService.layers.first(where: { $0.id == editingTextLayerID })?.text ?? ""
-    }
-
-    func applySelectedTextStyle() {
-        guard !isTextInput, let id = selectedTextLayerID,
-              let original = annotationService.layers.first(where: { $0.id == id }),
-              annotationService.selectedTool == original.tool else { return }
-        var changed = original
-        changed.fontSize = annotationService.fontSize
-        changed.color = annotationService.selectedColor
-        annotationService.commitTextChange(from: original, to: changed)
     }
 
     // MARK: - 文字输入
@@ -410,36 +481,37 @@ final class AnnotationViewModel: ObservableObject {
            let original = annotationService.layers.first(where: { $0.id == id }) {
             var changed = original
             changed.text = trimmedText
-            if original.tool == .callout, let target = original.calloutRect {
-                changed.rect = tightenedCalloutRect(text: trimmedText, current: textInputRect, target: target, fontSize: annotationService.fontSize)
-            } else {
-                changed.rect = textInputRect
-            }
+            changed.rect = textInputRect
             changed.fontSize = annotationService.fontSize
             changed.color = annotationService.selectedColor
             annotationService.commitTextChange(from: original, to: changed)
         } else if let target = pendingCalloutRect {
-            let tightRect = tightenedCalloutRect(text: trimmedText, current: textInputRect, target: target, fontSize: annotationService.fontSize)
-            annotationService.addCallout(target: target, label: tightRect, text: trimmedText)
-        } else { annotationService.addText(in: textInputRect, text: trimmedText) }
+            annotationService.addCallout(target: target, label: textInputRect, text: trimmedText)
+        } else {
+            annotationService.addText(in: textInputRect, text: trimmedText)
+        }
+        let edited = editingTextLayerID == nil ? annotationService.layers.last : selectedLayer
         pendingCalloutRect = nil
         editingTextLayerID = nil
         annotationService.currentDrawingLayer = nil
-        selectedTextLayerID = nil
         isTextInput = false
+        if let edited { selectLayer(edited) }
     }
 
     func cancelTextInput() {
+        let original = editingTextLayerID == nil ? nil : selectedLayer
         editingTextLayerID = nil
         isTextInput = false
         pendingCalloutRect = nil
         annotationService.currentDrawingLayer = nil
+        if let original { selectLayer(original) }
     }
 
     func beginCallout(target: CGRect, canvas: CGSize) {
         pendingCalloutRect = target
         textInputRect = CalloutGeometry.textRect(for: target, canvas: canvas, fontSize: annotationService.fontSize)
         textInputPoint = textInputRect.origin
+        textInputAnchor = CGPoint(x: textInputRect.midX, y: textInputRect.minY)
         isTextInput = true
         updateCalloutPreview()
     }
@@ -454,66 +526,57 @@ final class AnnotationViewModel: ObservableObject {
 
     func cancelEditText() { cancelTextInput() }
 
-    private func tightenedCalloutRect(text: String, current: CGRect, target: CGRect, fontSize: CGFloat) -> CGRect {
-        let font = NSFont.systemFont(ofSize: fontSize)
-        let measured = (text as NSString).boundingRect(
-            with: CGSize(width: max(44, current.width), height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font]
-        )
-        let tightWidth = min(current.width, max(44, ceil(measured.width) + 16))
-        let tightHeight = max(28, ceil(measured.height) + 10)
-        var x = current.origin.x
-        if current.minX >= target.maxX {
-            x = current.minX
-        } else if current.maxX <= target.minX {
-            x = current.maxX - tightWidth
-        } else {
-            x = current.midX - tightWidth / 2
-        }
-        return CGRect(x: max(0, x), y: current.origin.y, width: tightWidth, height: tightHeight)
-    }
-
     func deleteSelectedTextLayer() {
         guard let id = selectedTextLayerID ?? selectedLayerID else { return }
         annotationService.removeLayer(id: id)
-        selectedTextLayerID = nil
-        selectedLayerID = nil
+        clearSelection()
     }
 
-    func applySelectedLayerStyle() {
-        guard !isTextInput, let id = selectedLayerID ?? selectedTextLayerID else { return }
-        annotationService.updateLayerStyle(
-            id: id,
-            color: annotationService.selectedColor,
-            lineWidth: annotationService.lineWidth,
-            fontSize: annotationService.fontSize,
-            numberBadgeSize: annotationService.numberBadgeSize,
-            mosaicBlockSize: annotationService.mosaicBlockSize
-        )
+    func hitTestGenericLayer(at point: CGPoint) -> AnnotationLayer? {
+        layerHit(at: point, tool: .cursor)?.original
     }
 
-    private func hitTestGenericLayer(at point: CGPoint) -> AnnotationLayer? {
-        for layer in annotationService.layers.reversed() {
-            switch layer.tool {
-            case .rectangle:
-                let outer = layer.rect.insetBy(dx: -6, dy: -6)
-                let inner = layer.rect.insetBy(dx: 8, dy: 8)
-                if outer.contains(point) && (inner.isEmpty || !inner.contains(point)) { return layer }
-            case .ellipse:
-                let outer = layer.rect.insetBy(dx: -6, dy: -6)
-                if outer.contains(point) { return layer }
-            case .line, .arrow:
-                let s = layer.startPoint ?? CGPoint(x: layer.rect.minX, y: layer.rect.minY)
-                let e = layer.endPoint ?? CGPoint(x: layer.rect.maxX, y: layer.rect.maxY)
-                if distanceFromPoint(point, toSegmentFrom: s, to: e) <= max(8, layer.lineWidth + 5) { return layer }
-            case .number, .mosaic:
-                if layer.rect.insetBy(dx: -4, dy: -4).contains(point) { return layer }
-            case .cursor, .text, .callout:
-                break
+    private func hitsBorder(_ point: CGPoint, of rect: CGRect, width: CGFloat) -> Bool {
+        let radius = max(6, width / 2 + 2)
+        guard rect.insetBy(dx: -radius, dy: -radius).contains(point) else { return false }
+        return rect.width <= 2 * radius || rect.height <= 2 * radius ||
+               !rect.insetBy(dx: radius, dy: radius).contains(point)
+    }
+
+    /// 只扩大鼠标命中带，不扩大可见线宽。椭圆按真实轮廓判断，避免占用空心区域和外接矩形四角。
+    private func strokeDistance(to layer: AnnotationLayer, at point: CGPoint) -> CGFloat? {
+        let margin: CGFloat = 14
+        let halfWidth = layer.lineWidth / 2
+        let radius = margin + halfWidth
+        let rect = layer.rect
+        guard point.x >= rect.minX - radius, point.x <= rect.maxX + radius,
+              point.y >= rect.minY - radius, point.y <= rect.maxY + radius else { return nil }
+        let distance: CGFloat
+        switch layer.tool {
+        case .rectangle:
+            let dx = abs(point.x - rect.midX) - rect.width / 2
+            let dy = abs(point.y - rect.midY) - rect.height / 2
+            distance = dx <= 0 && dy <= 0 ? -max(dx, dy) : hypot(max(0, dx), max(0, dy))
+        case .ellipse:
+            let path = CGPath(ellipseIn: rect, transform: nil)
+            func contains(_ band: CGFloat) -> Bool {
+                path.copy(strokingWithWidth: band * 2, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(point)
             }
+            guard contains(radius) else { return nil }
+            if contains(halfWidth) { return 0 }
+            // 仅在按下时对命中的椭圆求距离，精度小于一个逻辑点。
+            var low = halfWidth, high = radius
+            while high - low > 0.5 {
+                let mid = (low + high) / 2
+                if contains(mid) { high = mid } else { low = mid }
+            }
+            distance = high
+        case .line, .arrow:
+            distance = distanceFromPoint(point, toSegmentFrom: layer.segmentStart, to: layer.segmentEnd)
+        default:
+            return nil
         }
-        return nil
+        return distance <= radius ? max(0, distance - halfWidth) : nil
     }
 
     private func distanceFromPoint(_ p: CGPoint, toSegmentFrom a: CGPoint, to b: CGPoint) -> CGFloat {
@@ -585,10 +648,21 @@ final class AnnotationViewModel: ObservableObject {
 
     private func commitDrawing() {
         let rect = createRect(from: startPoint, to: currentPoint)
-        guard rect.width > 3 || rect.height > 3 else { return }
+        let tool = annotationService.selectedTool
+        let isSegment = tool == .line || tool == .arrow
+        if tool.isStroke, max(rect.width, rect.height) <= 3,
+           let hit = layerHit(at: startPoint, tool: tool) {
+            annotationService.currentDrawingLayer = nil
+            selectLayer(hit.original)
+            return
+        }
+        guard max(rect.width, rect.height) > 3, isSegment || min(rect.width, rect.height) > 0 else {
+            annotationService.currentDrawingLayer = nil
+            return
+        }
 
-        switch annotationService.selectedTool {
-        case .cursor, .text, .number: break
+        switch tool {
+        case .cursor, .text, .number: return
         case .callout:
             beginCallout(target: rect, canvas: coordinateView?.bounds.size ?? window?.contentView?.bounds.size ?? CGSize(width: rect.maxX + 200, height: rect.maxY + 100))
             return
@@ -600,6 +674,7 @@ final class AnnotationViewModel: ObservableObject {
         }
 
         annotationService.currentDrawingLayer = nil
+        if let layer = annotationService.layers.last { selectLayer(layer) }
     }
 
     func undo() {
@@ -613,6 +688,7 @@ final class AnnotationViewModel: ObservableObject {
     }
 
     private func syncSelectionAfterHistoryChange() {
+        if let layer = selectedLayer { selectLayer(layer) }
         let validIDs = Set(annotationService.layers.map(\.id))
         if let id = selectedLayerID, !validIDs.contains(id) {
             selectedLayerID = nil
@@ -642,16 +718,63 @@ final class AnnotationViewModel: ObservableObject {
             25: .callout,
         ]
         guard let tool = mapping[key] else { return false }
-        annotationService.selectedTool = tool
+        selectTool(tool)
         return true
+    }
+
+    func selectTool(_ tool: AnnotationTool) {
+        commitPendingTextInput()
+        clearSelection()
+        annotationService.selectedTool = tool
+    }
+
+    func setColor(_ color: NSColor) {
+        if editingNumberLayerID != nil { editingNumberLayerID = nil }
+        annotationService.selectedColor = color
+        if !isTextInput, let id = selectedLayerID {
+            annotationService.updateLayerStyle(id: id, color: color)
+        }
     }
 
     func cycleColorBackward() {
         annotationService.cyclePresetColorBackward()
+        setColor(annotationService.selectedColor)
     }
 
     func incrementStyleValue() {
-        annotationService.incrementStyleValue()
+        annotationService.incrementStyleValue(for: activeStyleTool)
+        applySelectedLayerStyle()
+    }
+
+    func decrementStyleValue() {
+        annotationService.decrementStyleValue(for: activeStyleTool)
+        applySelectedLayerStyle()
+    }
+
+    /// 只在用户主动调样式时回写，选择图层或撤销时同步工具栏不修改图层。
+    func applySelectedLayerStyle() {
+        guard !isTextInput, let layer = selectedLayer else { return }
+        switch layer.tool {
+        case .text, .callout:
+            let font = annotationService.fontSize
+            guard layer.fontSize != font else { return }
+            var changed = layer
+            changed.fontSize = font
+            let size = AnnotationTextLayout.size(for: layer.text ?? "", fontSize: font,
+                                                 isCallout: layer.tool == .callout, maxWidth: canvasWidth)
+            changed.rect.size = size
+            if layer.tool == .callout { changed.rect.origin.x = layer.rect.midX - size.width / 2 }
+            annotationService.commitTextChange(from: layer, to: changed)
+        case .number:
+            if editingNumberLayerID != nil { editingNumberLayerID = nil }
+            annotationService.updateLayerStyle(id: layer.id, numberBadgeSize: annotationService.numberBadgeSize)
+        case .mosaic:
+            annotationService.updateLayerStyle(id: layer.id, mosaicBlockSize: annotationService.mosaicBlockSize)
+        case .rectangle, .ellipse, .arrow, .line:
+            annotationService.updateLayerStyle(id: layer.id, lineWidth: annotationService.lineWidth)
+        case .cursor:
+            break
+        }
     }
 
     private func createRect(from: CGPoint, to: CGPoint) -> CGRect {
@@ -663,35 +786,12 @@ final class AnnotationViewModel: ObservableObject {
         )
     }
 
-    private var expandedTextInputRect: CGRect {
-        textInputRect.insetBy(dx: -16, dy: -16)
-    }
-
-    private func textResizeHandle(at point: CGPoint, in rect: CGRect) -> TextResizeHandle? {
-        let handles = [TextResizeHandle.bottomRight].map { handle in
-            (handle, handle.hitRect(in: rect, hitWidth: textResizeHitWidth))
-        }
-        return handles.first { $0.1.contains(point) }?.0
-    }
-
-    private func resizeTextLayer(id: UUID?, to point: CGPoint) {
-        guard let id, let resizingTextHandle else { return }
-        let minSize = CGSize(width: 40, height: 24)
-        let rect = resizingTextHandle.resizedRect(
-            from: resizeStartRect,
-            startPoint: resizeStartPoint,
-            currentPoint: point,
-            minSize: minSize
-        )
-        annotationService.updateTextLayer(id: id, rect: rect)
-    }
-
     private func screenPoint(for event: NSEvent, in window: NSWindow) -> CGPoint {
         window.convertPoint(toScreen: event.locationInWindow)
     }
 }
 
-private enum TextResizeHandle: CaseIterable {
+enum TextResizeHandle: CaseIterable, Hashable {
     case topLeft
     case top
     case topRight
@@ -701,7 +801,16 @@ private enum TextResizeHandle: CaseIterable {
     case bottomLeft
     case left
 
-    func hitRect(in rect: CGRect, hitWidth: CGFloat) -> CGRect {
+    @MainActor var cursor: NSCursor {
+        switch self {
+        case .left, .right: return .resizeLeftRight
+        case .top, .bottom: return .resizeUpDown
+        case .topLeft, .bottomRight: return .frameResize(position: .topLeft, directions: .all)
+        case .topRight, .bottomLeft: return .frameResize(position: .topRight, directions: .all)
+        }
+    }
+
+    func center(in rect: CGRect) -> CGPoint {
         let center: CGPoint
         switch self {
         case .topLeft: center = CGPoint(x: rect.minX, y: rect.minY)
@@ -713,12 +822,32 @@ private enum TextResizeHandle: CaseIterable {
         case .bottomLeft: center = CGPoint(x: rect.minX, y: rect.maxY)
         case .left: center = CGPoint(x: rect.minX, y: rect.midY)
         }
-        return CGRect(
-            x: center.x - hitWidth,
-            y: center.y - hitWidth,
-            width: hitWidth * 2,
-            height: hitWidth * 2
-        )
+        return center
+    }
+
+    static func hit(at point: CGPoint, in rect: CGRect) -> Self? {
+        let radius = min(11, rect.width / 3, rect.height / 3)
+        return allCases.first {
+            let center = $0.center(in: rect)
+            return abs(center.x - point.x) <= radius && abs(center.y - point.y) <= radius
+        }
+    }
+
+    /// 将拖拽投影到固定对边中点或对角点与手柄之间的轴上。字号和文字框同步等比变化。
+    func resizedText(in rect: CGRect, fontSize: CGFloat, from start: CGPoint, to point: CGPoint) -> (rect: CGRect, fontSize: CGFloat) {
+        let handle = center(in: rect)
+        let fixed = CGPoint(x: 2 * rect.midX - handle.x, y: 2 * rect.midY - handle.y)
+        let dx = handle.x - fixed.x
+        let dy = handle.y - fixed.y
+        let lengthSquared = dx * dx + dy * dy
+        guard fontSize > 0, lengthSquared > 0, start != point else { return (rect, fontSize) }
+        let delta = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared
+        let newFont = min(25, max(15, (fontSize * (1 + delta)).rounded()))
+        let scale = newFont / fontSize
+        let resized = CGRect(x: fixed.x + (rect.minX - fixed.x) * scale,
+                             y: fixed.y + (rect.minY - fixed.y) * scale,
+                             width: rect.width * scale, height: rect.height * scale)
+        return (resized, newFont)
     }
 
     func resizedRect(from rect: CGRect, startPoint: CGPoint, currentPoint: CGPoint, minSize: CGSize) -> CGRect {

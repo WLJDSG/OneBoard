@@ -22,13 +22,20 @@ extension AntigravityCLIService {
         var authRequired = false
         var timedOut = false
         var didEmitAuthURL = false
-        var started = false
-        var cancelledByTask = false
         var finished = false
+
+        func terminate() {
+            guard process.isRunning else { return }
+            process.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, process.isRunning else { return }
+                Darwin.kill(process.processIdentifier, SIGKILL)
+            }
+        }
     }
 
     /// 额度查询子进程的浏览器隔离：在 PATH 前置一个只含 `open`/`xdg-open` 空实现的临时目录。
-    /// 这是 `BROWSER` 环境变量之外的兜底；显式登录流程不会创建它。
+    /// 这是 `BROWSER` 环境变量之外的兜底，登录和刷新都由宿主控制是否开网页。
     final class BrowserLaunchGuard: @unchecked Sendable {
         let directory: URL?
         private let fileManager: FileManager
@@ -59,259 +66,150 @@ extension AntigravityCLIService {
         deinit { cleanup() }
     }
 
-    func runUsageCommand(
+    /// 显式登录通过管道收发链接和授权码，额度查询无交互、无浏览器。
+    func runCLICommand(
         binaryPath: String,
         homeDirectory: String?,
         timeout: TimeInterval,
-        terminateOnAuthPrompt: Bool,
-        onAuthorizationURL: (@Sendable (URL) -> Void)?,
-        registerLoginSession: Bool
+        onAuthorizationURL: (@Sendable (URL) -> Void)?
     ) async throws -> UsageCommandResult {
-        let browserGuard = terminateOnAuthPrompt ? BrowserLaunchGuard(fileManager: fileManager) : nil
-        defer { browserGuard?.cleanup() }
+        let isLogin = onAuthorizationURL != nil
+        let browserGuard = BrowserLaunchGuard(fileManager: fileManager)
+        defer { browserGuard.cleanup() }
         let state = UsageRunState()
+        let process = state.process
+        process.executableURL = URL(fileURLWithPath: binaryPath)
+        process.arguments = isLogin ? ["login", "--no-browser"] : ["usage", "--json"]
+        var env = Self.enrichedEnvironment(homeDirectory: homeDirectory)
+        env["BROWSER"] = "/usr/bin/true"
+        if let directory = browserGuard.directory {
+            env["PATH"] = "\(directory.path):\(env["PATH"] ?? "")"
+        }
+        process.environment = env
+        let session = isLogin ? ActiveLoginSession(process: process) : nil
+        if let session {
+            process.standardInput = session.stdinPipe
+            lock.withLock { activeLoginSession = session }
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
+        defer {
+            lock.withLock {
+                if activeLoginSession === session { activeLoginSession = nil }
+            }
+        }
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let process = state.process
-                process.executableURL = URL(fileURLWithPath: binaryPath)
-                process.arguments = ["--print", "/usage", "--output-format", "json"]
-                var env = Self.enrichedEnvironment(homeDirectory: homeDirectory)
-                if terminateOnAuthPrompt {
-                    // 额度查询时禁止 agy 自动拉起默认浏览器打开登录页。
-                    env["BROWSER"] = "/usr/bin/true"
-                    if let guardDirectory = browserGuard?.directory {
-                        env["PATH"] = "\(guardDirectory.path):\(env["PATH"] ?? "")"
-                    }
-                }
-                process.environment = env
-
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardOutput = stdoutPipe
-
-                let ioQueue = DispatchQueue(label: "com.oneboard.antigravity-cli.io")
-
-            func handleStderrChunk(_ chunk: Data) {
-                enum Action {
-                    case none
-                    case terminateAuth
-                    case emitURL(URL)
-                }
-                let action: Action = state.lock.withLock {
-                    state.stderrData.append(chunk)
-                    guard let text = String(data: state.stderrData, encoding: .utf8) else {
-                        return .none
-                    }
-                    let hasPrompt = Self.containsAuthenticationPrompt(text)
-                    if terminateOnAuthPrompt, hasPrompt {
-                        state.authRequired = true
-                        return .terminateAuth
-                    }
-                    if !terminateOnAuthPrompt,
-                       let url = Self.extractAuthorizationURL(from: text, requireTerminator: true),
-                       !state.didEmitAuthURL {
-                        state.didEmitAuthURL = true
-                        return .emitURL(url)
-                    }
-                    return .none
-                }
-                switch action {
-                case .none:
-                    break
-                case .terminateAuth:
-                    if process.isRunning { process.terminate() }
-                case .emitURL(let url):
-                    onAuthorizationURL?(url)
-                }
-            }
-
-            let loginSession: ActiveLoginSession?
-            var ptySlaveHandle: FileHandle?
-            var ptyReadSource: DispatchSourceRead?
-
-            if registerLoginSession {
-                var masterFD: Int32 = -1
-                var slaveFD: Int32 = -1
-                if Darwin.openpty(&masterFD, &slaveFD, nil, nil, nil) == 0 {
-                    let slaveHandle = FileHandle(fileDescriptor: slaveFD, closeOnDealloc: true)
-                    ptySlaveHandle = slaveHandle
-                    process.standardInput = slaveHandle
-                    process.standardError = slaveHandle
-
-                    let session = ActiveLoginSession(process: process, masterFD: masterFD)
-                    lock.withLock {
-                        activeLoginSession = session
-                    }
-                    loginSession = session
-
-                    let source = DispatchSource.makeReadSource(fileDescriptor: masterFD, queue: ioQueue)
-                    source.setEventHandler {
-                        var buffer = [UInt8](repeating: 0, count: 4096)
-                        let n = Darwin.read(masterFD, &buffer, buffer.count)
-                        if n > 0 {
-                            handleStderrChunk(Data(bytes: buffer, count: n))
-                        } else {
-                            source.cancel()
+            try Task.checkCancellation()
+            let result: UsageCommandResult = try await withCheckedThrowingContinuation { continuation in
+                let readers = DispatchGroup()
+                let queue = DispatchQueue.global(qos: .userInitiated)
+                process.terminationHandler = { terminated in
+                    state.lock.withLock { state.finished = true }
+                    readers.notify(queue: queue) {
+                        let (cancelled, submitted, writeFailed) = self.lock.withLock {
+                            (session?.isCancelled ?? false, session?.submitted ?? false, session?.writeFailed ?? false)
                         }
-                    }
-                    source.setCancelHandler {
-                        session.closeMaster()
-                    }
-                    source.resume()
-                    ptyReadSource = source
-                } else {
-                    process.standardError = stderrPipe
-                    let stdinPipe = Pipe()
-                    process.standardInput = stdinPipe
-                    let session = ActiveLoginSession(process: process, stdinPipe: stdinPipe)
-                    lock.withLock {
-                        activeLoginSession = session
-                    }
-                    loginSession = session
-                }
-            } else {
-                process.standardInput = FileHandle.nullDevice
-                process.standardError = stderrPipe
-                loginSession = nil
-            }
-
-            stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                ioQueue.async {
-                    let text: String? = state.lock.withLock {
-                        state.stdoutData.append(chunk)
-                        return String(data: state.stdoutData, encoding: .utf8)
-                    }
-                    guard terminateOnAuthPrompt, let text, Self.containsAuthenticationPrompt(text) else {
-                        return
-                    }
-                    let shouldTerminate = state.lock.withLock { () -> Bool in
-                        guard !state.finished else { return false }
-                        state.authRequired = true
-                        return true
-                    }
-                    if shouldTerminate, process.isRunning { process.terminate() }
-                }
-            }
-
-            if ptyReadSource == nil {
-                stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-                    let chunk = handle.availableData
-                    if chunk.isEmpty {
-                        handle.readabilityHandler = nil
-                        return
-                    }
-                    ioQueue.async {
-                        handleStderrChunk(chunk)
-                    }
-                }
-            }
-
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                let shouldTerminate = state.lock.withLock { () -> Bool in
-                    guard !state.finished else { return false }
-                    state.timedOut = true
-                    return true
-                }
-                if shouldTerminate, process.isRunning {
-                    process.terminate()
-                }
-            }
-
-            let activePtySource = ptyReadSource
-            process.terminationHandler = { terminated in
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
-
-                let remainingOut = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
-                let remainingErr = activePtySource == nil ? ((try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()) : Data()
-
-                ioQueue.async {
-                    activePtySource?.cancel()
-                    if let loginSession {
-                        self.lock.withLock {
-                            if self.activeLoginSession === loginSession {
-                                self.activeLoginSession = nil
+                        if isLogin, !cancelled {
+                            // 两个管道都可能输出错误。只向上层传递分类结果，不保留授权链接或回显。
+                            let failure = state.lock.withLock {
+                                Self.loginFailure(
+                                    stdout: state.stdoutData, stderr: state.stderrData,
+                                    exitCode: terminated.terminationStatus, submitted: submitted,
+                                    timedOut: state.timedOut, writeFailed: writeFailed
+                                )
+                            }
+                            if let failure {
+                                AppLogger.app.warning("[Antigravity] submitted=\(submitted) exit=\(terminated.terminationStatus) \(failure.localizedDescription)")
+                                continuation.resume(throwing: failure)
+                                return
                             }
                         }
-                    }
-                    let (result, cancelledByTask) = state.lock.withLock { () -> (UsageCommandResult, Bool) in
-                        state.finished = true
-                        state.stdoutData.append(remainingOut)
-                        state.stderrData.append(remainingErr)
-                        let cancelled = loginSession?.isCancelled ?? false
-                        let commandResult = UsageCommandResult(
-                            exitCode: terminated.terminationStatus,
-                            stdoutData: state.stdoutData,
-                            stderrData: state.stderrData,
-                            authRequired: state.authRequired,
-                            timedOut: state.timedOut,
-                            cancelled: cancelled
-                        )
-                        return (commandResult, state.cancelledByTask)
-                    }
-                    if cancelledByTask {
-                        continuation.resume(throwing: CancellationError())
-                    } else {
+                        let result = state.lock.withLock {
+                            UsageCommandResult(
+                                exitCode: terminated.terminationStatus,
+                                stdoutData: isLogin ? Data() : state.stdoutData,
+                                stderrData: isLogin ? Data() : state.stderrData,
+                                authRequired: state.authRequired,
+                                timedOut: state.timedOut,
+                                cancelled: cancelled
+                            )
+                        }
                         continuation.resume(returning: result)
                     }
                 }
-            }
 
-            let cancelledBeforeStart = state.lock.withLock { () -> Bool in
-                if state.cancelledByTask {
-                    state.finished = true
-                    return true
+                // 退出很快时也要等两个管道读到 EOF，避免漏掉末尾的登录提示。
+                readers.enter()
+                defer { readers.leave() }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: isLogin
+                        ? AntigravityCLIError.loginFailed(L10n.format("无法启动 Antigravity CLI（错误 %@）。", String((error as NSError).code)))
+                        : AntigravityCLIError.commandFailed(error.localizedDescription))
+                    return
                 }
-                state.started = true
-                return false
-            }
-            if cancelledBeforeStart {
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
-                ptyReadSource?.cancel()
-                try? ptySlaveHandle?.close()
-                if let loginSession {
-                    lock.withLock {
-                        if activeLoginSession === loginSession {
-                            activeLoginSession = nil
+                if Task.isCancelled || lock.withLock({ session?.isCancelled == true }) {
+                    state.terminate()
+                }
+                for pipe in [stdout, stderr] {
+                    queue.async(group: readers) {
+                        let handle = pipe.fileHandleForReading
+                        var buffer = [UInt8](repeating: 0, count: 8192)
+                        while true {
+                            let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+                            if count < 0, errno == EINTR { continue }
+                            guard count > 0 else { break }
+                            var url: URL?
+                            var stop = false
+                            state.lock.withLock {
+                                let isOutput = pipe === stdout
+                                let limit = 1024 * 1024
+                                guard state.stdoutData.count + state.stderrData.count + count <= limit else {
+                                    stop = true
+                                    return
+                                }
+                                if isOutput {
+                                    state.stdoutData.append(buffer, count: count)
+                                } else {
+                                    state.stderrData.append(buffer, count: count)
+                                }
+                                let data = isOutput ? state.stdoutData : state.stderrData
+                                let text = String(decoding: data, as: UTF8.self)
+                                if !isLogin, Self.containsAuthenticationPrompt(text) {
+                                    state.authRequired = true
+                                    stop = true
+                                } else if isLogin, !state.didEmitAuthURL, !state.finished,
+                                          let link = Self.extractAuthorizationURL(from: text, requireTerminator: true) {
+                                    state.didEmitAuthURL = true
+                                    url = link
+                                }
+                            }
+                            if stop { state.terminate(); break }
+                            if let url { onAuthorizationURL?(url) }
                         }
                     }
                 }
-                continuation.resume(throwing: CancellationError())
-                return
-            }
-
-            do {
-                try process.run()
-                try? ptySlaveHandle?.close()
-            } catch {
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
-                ptyReadSource?.cancel()
-                try? ptySlaveHandle?.close()
-                if let loginSession {
-                    lock.withLock {
-                        if activeLoginSession === loginSession {
-                            activeLoginSession = nil
-                        }
+                queue.asyncAfter(deadline: .now() + timeout) { [weak state] in
+                    guard let state else { return }
+                    let stop = state.lock.withLock {
+                        guard !state.finished else { return false }
+                        state.timedOut = true
+                        return true
                     }
+                    if stop { state.terminate() }
                 }
-                continuation.resume(throwing: AntigravityCLIError.commandFailed(error.localizedDescription))
             }
-        }
+            if !isLogin { try Task.checkCancellation() }
+            return result
         } onCancel: {
-            let shouldTerminate = state.lock.withLock { () -> Bool in
-                state.cancelledByTask = true
-                return state.started && !state.finished
-            }
-            if shouldTerminate, state.process.isRunning {
-                state.process.terminate()
-            }
+            state.terminate()
         }
     }
 

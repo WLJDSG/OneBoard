@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+#if !ONEBOARD_WIDGETS
 private enum OfficialAppIconCache {
     static let cache = NSCache<NSString, NSImage>()
 
@@ -17,6 +18,7 @@ private enum OfficialAppIconCache {
         return icon
     }
 }
+#endif
 
 enum AIVendorBrand: Equatable {
     case codex
@@ -48,7 +50,11 @@ enum AIVendorBrand: Equatable {
         case .antigravity: return Color(red: 0.31, green: 0.39, blue: 0.96)
         case .deepseek: return Color(red: 0.30, green: 0.42, blue: 1.00)
         case .workbuddy: return Color(red: 0.09, green: 0.57, blue: 0.96)
+        #if ONEBOARD_WIDGETS
+        case .generic: return .blue
+        #else
         case .generic: return FeaturePalette.accent
+        #endif
         }
     }
 }
@@ -75,6 +81,10 @@ struct AIVendorBrandIcon: View {
     }
 
     private var officialAppIcon: NSImage? {
+        #if ONEBOARD_WIDGETS
+        // 扩展使用内置矢量图，不查询本机应用或读取外部图标。
+        return nil
+        #else
         switch brand {
         case .antigravity:
             return OfficialAppIconCache.icon(bundleIdentifier: Constants.antigravityDesktopBundleIdentifier)
@@ -83,6 +93,7 @@ struct AIVendorBrandIcon: View {
         default:
             return nil
         }
+        #endif
     }
 
     private var vectorIcon: some View {

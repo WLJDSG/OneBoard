@@ -20,11 +20,12 @@ extension ScreenMemoryFileIndexer {
             release: nil,
             copyDescription: nil
         )
-        let callback: FSEventStreamCallback = { _, clientInfo, numEvents, eventPaths, _, _ in
+        let callback: FSEventStreamCallback = { _, clientInfo, numEvents, eventPaths, eventFlags, _ in
             guard let clientInfo else { return }
             let indexer = Unmanaged<ScreenMemoryFileIndexer>.fromOpaque(clientInfo).takeUnretainedValue()
             let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
-            indexer.enqueueWatchedPaths(Array(paths.prefix(Int(numEvents))))
+            guard paths.count == Int(numEvents) else { return }
+            indexer.enqueueWatchedPaths(paths, flags: eventFlags)
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
         guard let stream = FSEventStreamCreate(
@@ -37,7 +38,11 @@ extension ScreenMemoryFileIndexer {
             flags
         ) else { return }
         FSEventStreamSetDispatchQueue(stream, watcherQueue)
-        FSEventStreamStart(stream)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return
+        }
         fsEventStream = stream
     }
 
@@ -92,14 +97,19 @@ extension ScreenMemoryFileIndexer {
     func stopHotspotWatcher() {
         watcherLock.lock()
         defer { watcherLock.unlock() }
-        watchDebounceWork?.cancel()
-        watchDebounceWork = nil
-        pendingWatchPaths.removeAll()
         if let stream = fsEventStream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             fsEventStream = nil
+        }
+        // 与回调和写入批次在同一串行队列释放待办，避免更改目录时并发修改集合。
+        watcherQueue.async { [weak self] in
+            self?.watchDebounceWork?.cancel()
+            self?.watchDebounceWork = nil
+            self?.pendingWatchPaths.removeAll()
+            self?.watchRecovery.work?.cancel()
+            self?.watchRecovery = WatchRecovery()
         }
     }
 
@@ -107,7 +117,9 @@ extension ScreenMemoryFileIndexer {
 
     private static let periodicScanLock = NSLock()
     private static var periodicScanTimer: DispatchSourceTimer?
-    private static var isPeriodicScanRunning = false
+    // 遍历网络卷可能耗时数分钟，不能占用接收本机保存事件的队列。
+    private static let backgroundScanQueue = DispatchQueue(label: "com.oneboard.screenmemory.scan", qos: .utility)
+    private static var pendingScanLimit: Int?
 
     /// 插件激活或用户开启文件索引时启动：延迟 6 秒执行一次轻量增量扫描，之后每 30 分钟增量同步一次。
     func startPeriodicBackgroundScan() {
@@ -116,10 +128,10 @@ extension ScreenMemoryFileIndexer {
         defer { Self.periodicScanLock.unlock() }
         guard Self.periodicScanTimer == nil else { return }
 
-        let timer = DispatchSource.makeTimerSource(queue: watcherQueue)
+        let timer = DispatchSource.makeTimerSource(queue: Self.backgroundScanQueue)
         timer.schedule(deadline: .now() + 6, repeating: .seconds(1800), leeway: .seconds(30))
         timer.setEventHandler { [weak self] in
-            self?.runBackgroundScanPassIfNeeded(limit: 96)
+            self?.triggerBackgroundScanNow(limit: 96)
         }
         Self.periodicScanTimer = timer
         timer.resume()
@@ -130,101 +142,175 @@ extension ScreenMemoryFileIndexer {
         defer { Self.periodicScanLock.unlock() }
         Self.periodicScanTimer?.cancel()
         Self.periodicScanTimer = nil
+        Self.pendingScanLimit = nil
     }
 
-    /// 触发一次非阻塞后台增量扫描（带重入保护）。
+    /// 串行扫描，执行中最多保留一个待处理请求，采用请求中的最大额度。
     func triggerBackgroundScanNow(limit: Int = 128) {
         guard Self.isEnabled else { return }
-        watcherQueue.async { [weak self] in
-            self?.runBackgroundScanPassIfNeeded(limit: limit)
+        let enqueue = Self.periodicScanLock.withLock {
+            let pending = Self.pendingScanLimit
+            Self.pendingScanLimit = max(pending ?? 0, limit)
+            return pending == nil
+        }
+        guard enqueue else { return }
+        Self.backgroundScanQueue.async { [weak self] in
+            let pending = Self.periodicScanLock.withLock {
+                defer { Self.pendingScanLimit = nil }
+                return Self.pendingScanLimit
+            }
+            guard let self, let pending, Self.isEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            self.runBackgroundScanPassIfNeeded(limit: pending)
         }
     }
 
     private func runBackgroundScanPassIfNeeded(limit: Int) {
-        guard Self.isEnabled else { return }
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        Self.periodicScanLock.lock()
-        if Self.isPeriodicScanRunning {
-            Self.periodicScanLock.unlock()
-            return
-        }
-        Self.isPeriodicScanRunning = true
-        Self.periodicScanLock.unlock()
-        defer {
-            Self.periodicScanLock.lock()
-            Self.isPeriodicScanRunning = false
-            Self.periodicScanLock.unlock()
-        }
-
         do {
             let added = try scanIncremental(limit: limit, fullList: false)
             if added > 0 {
                 AppLogger.shared.info("[FileIndexer] 后台增量扫描完成，新增/更新 \(added) 份文件")
             }
+        } catch is CancellationError {
+            return
         } catch {
             AppLogger.shared.error("[FileIndexer] 后台增量扫描失败: \(error.localizedDescription)")
         }
     }
 
-    private func enqueueWatchedPaths(_ paths: [String]) {
+    private func enqueueWatchedPaths(_ paths: [String], flags: UnsafePointer<FSEventStreamEventFlags>? = nil) {
         guard Self.isEnabled else { return }
-        watcherQueue.async { [weak self] in
-            guard let self else { return }
-            let allowed = Self.activeSupportedExtensions
-            for path in paths {
-                let url = URL(fileURLWithPath: path)
-                guard !Self.isRuntimeLog(path), !Self.shouldExcludeFile(url: url) else { continue }
-                let ext = url.pathExtension.lowercased()
-                guard allowed.contains(ext) else { continue }
-                if self.pendingWatchPaths.count >= 512 { break }
-                self.pendingWatchPaths.insert(path)
+        // FSEventStream 已在 watcherQueue 回调。先筛扩展名和重复项，避免为无关路径创建 URL。
+        let allowed = Self.activeSupportedExtensions
+        let dropped = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs |
+                                              kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped)
+        var previous: DirectoryRules?
+        for (index, path) in paths.enumerated() {
+            let event = flags?[index] ?? 0
+            if event & dropped != 0 {
+                noteMissingEvents(in: path)
+                continue
             }
-            guard !self.pendingWatchPaths.isEmpty else { return }
-            self.watchDebounceWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                self?.flushWatchedPaths()
+            guard event & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) == 0,
+                  !pendingWatchPaths.contains(path),
+                  let dot = path.lastIndex(of: "."), allowed.contains(path[path.index(after: dot)...].lowercased()),
+                  !Self.isRuntimeLog(path) else { continue }
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            guard !Self.shouldExcludeFile(url: url, previous: &previous) else { continue }
+            if pendingWatchPaths.count < 512 {
+                pendingWatchPaths.insert(path)
+            } else {
+                noteMissingEvents(in: url.deletingLastPathComponent().path)
             }
-            self.watchDebounceWork = work
-            self.watcherQueue.asyncAfter(deadline: .now() + 2.5, execute: work)
+        }
+        // 以首个有效事件为准。连续保存或无关事件均不能推迟已经安排的刷新。
+        scheduleWatchFlush(after: 2.5)
+    }
+
+    private func scheduleWatchFlush(after seconds: TimeInterval) {
+        guard !pendingWatchPaths.isEmpty, watchDebounceWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.watchDebounceWork = nil
+            self?.flushWatchedPaths()
+        }
+        watchDebounceWork = work
+        watcherQueue.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// 不重复枚举主目录。范围收窄后，队列里尚未写入的旧路径也必须失效。
+    private static func currentWatchPrefixes() -> [String] {
+        var roots = configuredDirectories
+        if scopeMode == .fullHome { roots.append(contentsOf: customDirectories) }
+        if let archive = WebArchiveService.archiveDirectoryURL { roots.append(archive) }
+        return roots.map {
+            let path = $0.standardizedFileURL.path
+            return path.hasSuffix("/") ? path : path + "/"
         }
     }
 
-    private func flushWatchedPaths() {
-        let batch = Array(pendingWatchPaths.prefix(16))
-        for path in batch {
-            pendingWatchPaths.remove(path)
+    /// 以下状态仅由 watcherQueue 访问。事件风暴最多保留一份定向补扫，不重复排队扫描整个范围。
+    struct WatchRecovery {
+        var directories = Set<String>()
+        var work: DispatchWorkItem?
+        var nextAllowed: DispatchTime = .now()
+        let generation = UUID()
+    }
+
+    private func noteMissingEvents(in directory: String) {
+        // 根路径和超大范围变更交给既有周期扫描。拒绝把事件溢出升级成全盘扫描。
+        guard directory != "/", directory != FileManager.default.homeDirectoryForCurrentUser.path,
+              watchRecovery.directories.count < 32,
+              watchRecovery.directories.insert(directory).inserted,
+              watchRecovery.work == nil else { return }
+        let generation = watchRecovery.generation
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let pending: Set<String> = self.watcherQueue.sync {
+                guard self.watchRecovery.generation == generation else { return [] }
+                let paths = self.watchRecovery.directories
+                self.watchRecovery.directories.removeAll()
+                self.watchRecovery.work = nil
+                self.watchRecovery.nextAllowed = .now() + 300
+                return paths
+            }
+            guard !pending.isEmpty, Self.isEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            let prefixes = Self.currentWatchPrefixes()
+            let directories = pending.compactMap { path -> URL? in
+                let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+                let prefix = url.path + "/"
+                guard prefixes.contains(where: { prefix.hasPrefix($0) }),
+                      !DirectoryRules(prefix).excluded else { return nil }
+                return url
+            }
+            guard !directories.isEmpty else { return }
+            _ = try? self.scanIncremental(dirs: directories, limit: 128, fullList: false)
         }
+        watchRecovery.work = work
+        Self.backgroundScanQueue.asyncAfter(deadline: max(.now() + 2.5, watchRecovery.nextAllowed), execute: work)
+    }
+
+    private func flushWatchedPaths() {
+        guard Self.isEnabled else { pendingWatchPaths.removeAll(); return }
+        let batch = Array(pendingWatchPaths.prefix(16))
+        pendingWatchPaths.subtract(batch)
+        defer { scheduleWatchFlush(after: 1) }
+        let prefixes = Self.currentWatchPrefixes()
+        let allowed = Self.activeSupportedExtensions
+        guard let metadata = try? store.indexedMetadata(paths: batch) else { return }
         for path in batch {
-            let url = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: path) else {
-                try? store.deleteFileIndex(path: path)
+            guard Self.isEnabled else { return }
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            let ext = url.pathExtension.lowercased()
+            // FSEvents 可能给出 /private/var 等卷上的真实路径，范围设置保存的是标准化路径。
+            let scopedPath = url.standardizedFileURL.path
+            guard allowed.contains(ext), prefixes.contains(where: { scopedPath.hasPrefix($0) }) else { continue }
+            let prior = metadata[path]?.time
+            guard !Self.shouldExcludeFile(url: url) else { continue }
+            let values: URLResourceValues
+            do {
+                values = try url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
+            } catch {
+                // 网络卷断开、无权限或临时读取失败不能推断文件已删除。
+                if prior != nil, (error as? CocoaError)?.code == .fileReadNoSuchFile,
+                   FileManager.default.isReadableFile(atPath: url.deletingLastPathComponent().path) {
+                    try? store.deleteFileIndex(path: path)
+                }
                 continue
             }
-            guard !Self.shouldExcludeFile(url: url) else {
-                try? store.deleteFileIndex(path: path)
-                continue
-            }
-            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]),
-                  values.isDirectory != true,
-                  let size = values.fileSize, UInt64(size) > 0, UInt64(size) <= Self.maxFileSizeBytes,
-                  let mtime = values.contentModificationDate?.timeIntervalSince1970, mtime > 0 else { continue }
-            if (try? store.fileFrameExists(path: path, modifiedAt: mtime)) == true { continue }
-            if ScreenMemoryImageIndex.extensions.contains(url.pathExtension.lowercased()) {
-                _ = try? indexImage(url, modifiedAt: mtime)
+            guard values.isDirectory != true,
+                  let size = values.fileSize, size > 0, UInt64(size) <= Self.maxFileSizeBytes,
+                  let mtime = values.contentModificationDate?.timeIntervalSince1970, mtime > 0,
+                  prior != mtime else { continue }
+            if ScreenMemoryImageIndex.extensions.contains(ext) {
+                _ = try? indexImage(url, modifiedAt: mtime, snapshot: .init(modifiedAt: prior))
                 continue
             }
             guard let text = Self.extractText(from: url), !text.isEmpty else { continue }
-            let ext = url.pathExtension.lowercased()
             let maxChunks = Self.documentExtensions.contains(ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
             let chunks = Self.chunkText(text, maxChunks: maxChunks)
-            try? store.saveFileChunks(path: path, fileName: url.lastPathComponent, modifiedAt: mtime, chunks: chunks)
-        }
-        if !pendingWatchPaths.isEmpty {
-            let nextWork = DispatchWorkItem { [weak self] in
-                self?.flushWatchedPaths()
-            }
-            watchDebounceWork = nextWork
-            watcherQueue.asyncAfter(deadline: .now() + 1.0, execute: nextWork)
+            guard Self.isEnabled, Self.activeSupportedExtensions.contains(ext),
+                  Self.currentWatchPrefixes().contains(where: { scopedPath.hasPrefix($0) }) else { continue }
+            _ = try? store.saveFileChunks(path: path, fileName: url.lastPathComponent, modifiedAt: mtime, chunks: chunks,
+                                          snapshot: .init(modifiedAt: prior))
         }
     }
 }

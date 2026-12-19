@@ -1276,6 +1276,8 @@ struct SettingsView: View {
             permissionRow(title: L10n.tr("通知"), icon: "bell.fill", iconColor: .red, description: summary, isGranted: systemCapabilities.notificationGranted, isRequesting: systemCapabilities.permissionRequestingKind == .notifications, onRequest: { todoShowNotifications = true; systemCapabilities.setNotificationEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .notifications) })
         case .calendar:
             permissionRow(title: L10n.tr("日历"), icon: "calendar", iconColor: .red, description: summary, isGranted: systemCapabilities.calendarGranted, isRequesting: systemCapabilities.permissionRequestingKind == .calendar, onRequest: { systemCapabilities.setCalendarEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .calendar) })
+        case .location:
+            WeatherLocationAuthorizationRow()
         case .reminders:
             permissionRow(title: L10n.tr("提醒事项"), icon: "checklist", iconColor: .orange, description: summary, isGranted: systemCapabilities.remindersGranted, isRequesting: systemCapabilities.permissionRequestingKind == .reminders, onRequest: { systemCapabilities.setRemindersEnabled(true) }, onRevoke: { PermissionManager.shared.openPrivacySetting(for: .reminders) })
         case .fullDiskAccess:
@@ -1307,7 +1309,7 @@ struct SettingsView: View {
             FolderPreviewAuthorizationRow()
         case .appManagement:
             appManagementRow(detail: summary)
-        case .accessibility, .screenRecording, .notifications, .calendar, .reminders, .fullDiskAccess, .automation:
+        case .accessibility, .screenRecording, .notifications, .calendar, .location, .reminders, .fullDiskAccess, .automation:
             EmptyView()
         }
     }
@@ -1418,3 +1420,19 @@ struct SettingsView: View {
 
 }
 
+
+@MainActor
+private struct WeatherLocationAuthorizationRow: View {
+    @ObservedObject private var location = LocationAuthorization.shared
+
+    var body: some View {
+        AuthorizationRow(title: "定位服务", icon: "location.fill", iconColor: .blue,
+                         detail: "日历天气 · 自动识别所在城市",
+                         status: location.granted ? "已授权" : location.canRequest ? "未请求" : "未授权",
+                         connected: location.granted) {
+            Button(location.canRequest ? L10n.tr("申请授权") : L10n.tr("管理")) {
+                location.requestOrManage()
+            }.buttonStyle(SettingsActionStyle(prominent: !location.granted))
+        }
+    }
+}

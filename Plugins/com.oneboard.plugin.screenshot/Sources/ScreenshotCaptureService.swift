@@ -12,8 +12,25 @@ struct ScreenshotDisplayCapturePlan: Equatable {
     }
 }
 
-private final class ScreenshotOverlayWindow: NSWindow {
+/// 截图期间只接管键盘。创建时即指定非激活面板，避免微信等应用因失去前台而收起窗口。
+final class ScreenshotOverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    convenience init(screenFrame: CGRect) {
+        self.init(contentRect: screenFrame, styleMask: [.borderless, .nonactivatingPanel],
+                  backing: .buffered, defer: false)
+        animationBehavior = .none
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = false
+        level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isOpaque = true
+        backgroundColor = .black
+        hasShadow = false
+        acceptsMouseMovedEvents = true
+        isReleasedWhenClosed = false
+    }
 }
 
 /// 截图捕获服务 — 自定义全屏遮罩 + 框选区域
@@ -23,9 +40,19 @@ final class ScreenshotCaptureService: NSObject {
     private var overlayWindows: [NSWindow] = []
     private var pointerMonitor: Any?
     private var overlayEventManagers: [OverlayEventManager] = []
+    private var cancelSelection: (() -> Void)?
+    private var generation = 0
+    private var previousWindowsDismissed: ContinuousClock.Instant?
 
     /// 捕获屏幕截图（静默全屏截图 → 自定义遮罩框选）
     func captureRegion() async -> ScreenshotResult? {
+        let started = ProcessInfo.processInfo.systemUptime
+        let session = generation
+        // 只在旧窗口需要退出合成时等待。快速连按不能让过期请求再次铺一层遮罩。
+        if let dismissed = previousWindowsDismissed {
+            try? await Task.sleep(until: dismissed.advanced(by: .milliseconds(80)), clock: .continuous)
+        }
+        guard session == generation, !Task.isCancelled else { return nil }
         // 每块显示器独立截图，避免混合 Retina/非 Retina 像素后按主屏尺寸误裁。
         let windowFrames = ScreenshotWindowCandidate.snapshot()
         async let pendingOutlineSource = ScreenshotWindowOutlineSource.make(targets: windowFrames)
@@ -40,6 +67,7 @@ final class ScreenshotCaptureService: NSObject {
         }
         // 所有捕获都完成后才激活遮罩，保留临时菜单的真实轮廓。
         let outlineSource = await pendingOutlineSource
+        guard generation == session, !Task.isCancelled else { return nil }
         guard !captures.isEmpty else {
             AppLogger.screenshot.error("[Screenshot] 所有显示器截图均失败")
             return nil
@@ -49,17 +77,18 @@ final class ScreenshotCaptureService: NSObject {
         // 每块显示器各放一个遮罩窗口；在哪块屏幕框选，就裁哪块屏幕的截图。
         let result: ScreenshotResult? = await withCheckedContinuation { continuation in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { continuation.resume(returning: nil); return }
+                guard let self, self.generation == session else { continuation.resume(returning: nil); return }
                 var didResume = false
                 let finish: (ScreenshotResult?) -> Void = { [weak self] result in
                     guard !didResume else { return }
                     didResume = true
                     DispatchQueue.main.async {
-                        self?.closeOverlay()
+                        if self?.generation == session { self?.closeOverlay() }
                         continuation.resume(returning: result)
                     }
                 }
 
+                self.cancelSelection = { finish(nil) }
                 for capture in captures {
                     let eventManager = OverlayEventManager()
                     let overlayView = ScreenshotOverlayContentView(
@@ -85,24 +114,10 @@ final class ScreenshotCaptureService: NSObject {
                     }
                     overlayView.onCancel = { finish(nil) }
 
-                    let window = ScreenshotOverlayWindow(
-                        contentRect: capture.plan.screenFrame,
-                        styleMask: .borderless,
-                        backing: .buffered,
-                        defer: false
-                    )
-                    window.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 1)
-                    window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-                    window.isOpaque = true
-                    window.backgroundColor = .black
-                    window.hasShadow = false
-                    window.acceptsMouseMovedEvents = true
-                    window.isReleasedWhenClosed = false
+                    let window = ScreenshotOverlayPanel(screenFrame: capture.plan.screenFrame)
                     overlayView.frame = NSRect(origin: .zero, size: capture.plan.screenFrame.size)
                     overlayView.autoresizingMask = [.width, .height]
                     window.contentView = overlayView
-                    window.orderFrontRegardless()
-
                     self.overlayWindows.append(window)
                     self.overlayEventManagers.append(eventManager)
                 }
@@ -111,18 +126,39 @@ final class ScreenshotCaptureService: NSObject {
                     self?.refreshPointer()
                     return event
                 }
-                let mouseLocation = NSEvent.mouseLocation
-                let activeWindow = self.overlayWindows.first { ScreenshotWindowCandidate.containsInclusive($0.frame, point: mouseLocation) }
-                    ?? self.overlayWindows.first
-                NSApp.activate(ignoringOtherApps: true)
-                activeWindow?.makeKeyAndOrderFront(nil)
-                if let overlay = activeWindow?.contentView as? ScreenshotOverlayContentView {
-                    activeWindow?.makeFirstResponder(overlay)
-                    overlay.refreshPointerHover()
-                }
+                Self.presentOverlays(self.overlayWindows, at: NSEvent.mouseLocation)
+                let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                AppLogger.screenshot.info("[Screenshot] 捕获至遮罩显示 \(ms, privacy: .public) ms")
             }
         }
         return result
+    }
+
+    static func presentOverlays(_ windows: [NSWindow], at point: CGPoint) {
+        let activeWindow = pointerWindow(at: point, in: windows) ?? windows.first
+        // 用同一个鼠标位置准备各屏首帧。面板可见时已经包含背景、窗口轮廓和放大镜。
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            for window in windows {
+                guard let view = window.contentView as? ScreenshotOverlayContentView else { continue }
+                view.layoutSubtreeIfNeeded()
+                let local = window === activeWindow ? view.convert(window.convertPoint(fromScreen: point), from: nil) : nil
+                view.updatePointer(at: local)
+                view.displayIfNeeded()
+            }
+            windows.forEach { $0.orderFrontRegardless() }
+            activeWindow?.makeKey()
+            if let overlay = activeWindow?.contentView as? ScreenshotOverlayContentView {
+                activeWindow?.makeFirstResponder(overlay)
+            }
+        }
+    }
+
+    private static func pointerWindow(at point: CGPoint, in windows: [NSWindow]) -> NSWindow? {
+        // 先按半开区间确定拼接屏幕的唯一归属，再兼容最外侧边缘。
+        windows.first { $0.frame.contains(point) }
+            ?? windows.first { ScreenshotWindowCandidate.containsInclusive($0.frame, point: point) }
     }
 
     private func refreshPointer() {
@@ -131,6 +167,7 @@ final class ScreenshotCaptureService: NSObject {
 
     /// 一次更新整个会话，不能依赖不同屏幕的 entered/exited 事件到达顺序。
     static func routePointer(at point: CGPoint, windows: [NSWindow]) {
+        let activeWindow = pointerWindow(at: point, in: windows)
         let views = windows.compactMap { $0.contentView as? ScreenshotOverlayContentView }
         let isDragging = views.contains { $0.isPointerPressed }
         let hasSelection = views.contains { $0.hasCompletedSelection }
@@ -141,13 +178,21 @@ final class ScreenshotCaptureService: NSObject {
                 view.suppressesHint = anyActiveOrSelected
                 view.needsDisplay = true
             }
-            if ScreenshotWindowCandidate.containsInclusive(window.frame, point: point) && !hasSelection {
-                view.updatePointer(at: view.convert(window.convertPoint(fromScreen: point), from: nil), allowsHover: !isDragging)
-                if !isDragging && !window.isKeyWindow { window.makeKey(); window.makeFirstResponder(view) }
+            if window === activeWindow {
+                let local = view.convert(window.convertPoint(fromScreen: point), from: nil)
+                if hasSelection {
+                    // 框选完成只跟踪调整指针，不能重新预选窗口或唤起放大镜。
+                    if view.hasCompletedSelection { view.updateSelectionCursor(at: local) }
+                    else { view.updatePointer(at: nil); NSCursor.arrow.set() }
+                } else {
+                    view.updatePointer(at: local, allowsHover: !isDragging)
+                    if !isDragging && !window.isKeyWindow { window.makeKey(); window.makeFirstResponder(view) }
+                }
             } else {
                 view.updatePointer(at: nil)
             }
         }
+        if activeWindow == nil { NSCursor.arrow.set() }
     }
 
     /// 同时启动各屏捕获，并按屏幕顺序收集结果；失败不能改变屏幕与位图的对应关系。
@@ -163,34 +208,38 @@ final class ScreenshotCaptureService: NSObject {
 
     /// 标注阶段仍复用原框选遮罩；完成或取消整个截图会话时统一关闭。
     func closeOverlay() {
+        if NSApp.windows.contains(where: { $0.isVisible }) {
+            previousWindowsDismissed = .now
+        }
+        generation &+= 1
+        cancelSelection?()
+        cancelSelection = nil
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         pointerMonitor = nil
         overlayWindows.forEach { ($0.contentView as? ScreenshotOverlayContentView)?.onPointerRefresh = nil }
         ScreenshotColorSampler.shared.surfaces = []
         overlayEventManagers.forEach { $0.cleanup() }
         overlayEventManagers.removeAll()
-        overlayWindows.forEach { $0.close() }
+        overlayWindows.forEach { window in
+            if let overlay = window.contentView as? ScreenshotOverlayContentView { overlay.closeOverlayWindow() }
+            else { window.close() }
+        }
         overlayWindows.removeAll()
     }
 
     /// `screencapture -D` 的编号与 `NSScreen.screens` 顺序一致：主屏为 1，其余屏幕依次递增。
     func captureDisplay(displayNumber: Int) async -> NSImage? {
         let tmpPath = NSTemporaryDirectory() + "oneboard_display_\(displayNumber)_\(UUID().uuidString).png"
-        let exitCode = await Task.detached(priority: .userInitiated) {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            task.arguments = ["-x", "-D", "\(displayNumber)", "-t", "png", tmpPath]
-            do {
-                try task.run()
-            } catch {
-                return Int32(-1)
-            }
-            task.waitUntilExit()
-            return task.terminationStatus
+        let (exitCode, data) = await Task.detached(priority: .userInitiated) { () -> (Int32, Data?) in
+            let url = URL(fileURLWithPath: tmpPath)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let result = ProcessRunner.run(executablePath: "/usr/sbin/screencapture",
+                                           arguments: ["-x", "-D", "\(displayNumber)", "-t", "png", tmpPath],
+                                           timeout: 10)
+            guard result.exitCode == 0 else { return (result.exitCode, nil) }
+            return (0, try? Data(contentsOf: url, options: .mappedIfSafe))
         }.value
-        defer { try? FileManager.default.removeItem(atPath: tmpPath) }
-        guard exitCode == 0,
-              let image = NSImage(contentsOf: URL(fileURLWithPath: tmpPath)) else {
+        guard let data, let image = NSImage(data: data) else {
             AppLogger.screenshot.error("[Screenshot] 显示器 \(displayNumber) 截图失败, exitCode=\(exitCode)")
             return nil
         }

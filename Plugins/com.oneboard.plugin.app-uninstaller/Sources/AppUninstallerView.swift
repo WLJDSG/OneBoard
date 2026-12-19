@@ -469,6 +469,8 @@ public struct AppUninstallerSettingsCard: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 6)
+                    Button(PluginHostBridge.localize("应用管理…")) { ApplicationManager.shared.show() }
+                        .controlSize(.small)
                     Text(sentinelEnabled ? PluginHostBridge.localize("监听中") : PluginHostBridge.localize("已暂停"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(sentinelEnabled ? Color(nsColor: .systemTeal) : .secondary)

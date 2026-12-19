@@ -1,11 +1,46 @@
 import AppKit
 import Carbon
+import CoreLocation
 import EventKit
 import FinderSync
 import ScreenCaptureKit
 import SQLite3
 import SwiftUI
 import UserNotifications
+
+/// 只在授权页或插件权限检查时读取授权状态，不启动定位。
+@MainActor
+final class LocationAuthorization: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
+    static let shared = LocationAuthorization()
+    private let manager = CLLocationManager()
+    @Published private(set) var status: CLAuthorizationStatus = .notDetermined
+    var granted: Bool { status == .authorizedAlways }
+    var canRequest: Bool { status == .notDetermined }
+
+    override private init() {
+        super.init()
+        status = manager.authorizationStatus
+        manager.delegate = self
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        status = manager.authorizationStatus
+    }
+
+    func requestOrManage() {
+        if manager.authorizationStatus == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+        } else {
+            openSettings()
+        }
+    }
+
+    func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
 
 // MARK: - 权限管理器
 
@@ -465,11 +500,14 @@ final class PermissionManager {
     }
 
     func hasNotificationPermission() async -> Bool {
+        // 命令行和独立渲染进程没有应用代理，创建通知中心会抛出 Objective-C 异常。
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return false }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
     func requestNotificationAccess() async -> Bool {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return false }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {

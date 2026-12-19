@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuickLookThumbnailing
 
 @MainActor
 final class FileProcessingWindowManager {
@@ -27,7 +28,7 @@ final class FileProcessingWindowManager {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 560, height: 340)
+        window.minSize = NSSize(width: 620, height: 380)
         window.contentView = NSHostingView(rootView: FileProcessingView(model: .shared))
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -39,46 +40,21 @@ final class FileProcessingWindowManager {
         window = nil
     }
 
-    /// 窗口是否在前台：暂存区据此决定要不要兜底弹错误框。
-    var isVisible: Bool { window?.isVisible == true }
 }
 
-/// 暂存文件的批量处理工作区：选文件 → 点一个动作 → 结果直接拖出或另存。
+@MainActor
 struct FileProcessingView: View {
-    @ObservedObject var model: FileStagingViewModel
-    @State private var selectedIDs: Set<Int64> = []
-    @State private var statusLine: String?
-    @State private var statusIsError = false
+    @ObservedObject var model: FileProcessingModel
     @State private var dropTargeted = false
-
-    private var selectedURLs: [URL] {
-        model.stagedFiles
-            .filter { $0.id.map(selectedIDs.contains) ?? false }
-            .map { URL(fileURLWithPath: $0.fileURL) }
-    }
-
-    private var selectedHasImages: Bool {
-        selectedURLs.contains { StagedFileBatchProcessor.isSupportedImageURL($0) }
-    }
-
-    private var selectedHasMedia: Bool {
-        selectedURLs.contains {
-            StagedFileBatchProcessor.isSupportedVideoURL($0) || StagedFileBatchProcessor.isSupportedAudioURL($0)
-        }
-    }
-
-    private var selectedHasPDFOrImages: Bool {
-        selectedURLs.contains {
-            StagedFileBatchProcessor.isSupportedPDFURL($0) || StagedFileBatchProcessor.isSupportedImageURL($0)
-        }
-    }
+    private var selectedURLs: [URL] { model.urls }
+    private var selectedFiles: [URL] { selectedURLs.filter { !$0.hasDirectoryPath } }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             VStack(alignment: .leading, spacing: 14) {
-                fileStrip
-                actionRow
+                fileStrip.disabled(model.isBatchProcessing)
+                actionRow.disabled(model.isBatchProcessing)
                 outputCard
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -87,18 +63,17 @@ struct FileProcessingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             footer
         }
-        .frame(minWidth: 560, minHeight: 340)
+        .frame(minWidth: 620, minHeight: 380)
         .background(SettingsPalette.canvas)
         .tint(SettingsPalette.accent)
         .buttonStyle(SettingsActionStyle())
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL else { return }
-                    Task { @MainActor in model.addFile(url: url) }
-                }
-            }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !model.isBatchProcessing, urls.allSatisfy(\.isFileURL) else { return false }
+            model.add(urls)
             return true
+        } isTargeted: { dropTargeted = $0 }
+        .sheet(item: $model.sheet, onDismiss: { if model.sheet == nil { model.dismiss() } }) { kind in
+            ProcessingOptionsView(model: model, kind: kind)
         }
         .overlay {
             if dropTargeted {
@@ -107,12 +82,6 @@ struct FileProcessingView: View {
                     .padding(8)
                     .allowsHitTesting(false)
             }
-        }
-        .onAppear { selectAll() }
-        .onChange(of: model.stagedFiles.map(\.id)) { _, ids in
-            let valid = Set(ids.compactMap { $0 })
-            let added = valid.subtracting(selectedIDs)
-            selectedIDs = selectedIDs.intersection(valid).union(added)
         }
         .alert(L10n.tr("处理失败"), isPresented: Binding(
             get: { model.stagingError != nil },
@@ -128,11 +97,11 @@ struct FileProcessingView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            SettingsBadgeIcon(symbol: "wand.and.stars", color: .orange, size: 26)
+            FileToolBadge(size: 28)
             Text(L10n.tr("文件处理"))
                 .font(.system(size: 14, weight: .semibold))
-            if !model.stagedFiles.isEmpty {
-                Text("\(selectedURLs.count)/\(model.stagedFiles.count)")
+            if !model.inputs.isEmpty {
+                Text("\(selectedURLs.count)/\(model.inputs.count)")
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -141,11 +110,14 @@ struct FileProcessingView: View {
                     .background(Color.primary.opacity(0.06), in: Capsule())
                     .help(L10n.tr("已选中的文件数量"))
                 Button(isAllSelected ? L10n.tr("取消全选") : L10n.tr("全选")) {
-                    if isAllSelected { selectedIDs.removeAll() } else { selectAll() }
+                    if isAllSelected { model.selection.removeAll() } else { selectAll() }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(SettingsPalette.accent)
+                .disabled(model.isBatchProcessing)
+                Button(L10n.tr("清空列表")) { model.inputs = []; model.selection = [] }
+                    .font(.system(size: 11.5)).buttonStyle(.plain).disabled(model.isBatchProcessing)
             }
             Spacer(minLength: 8)
             Button(L10n.tr("收起")) { FileProcessingWindowManager.shared.close() }
@@ -158,21 +130,21 @@ struct FileProcessingView: View {
     // MARK: - 文件条
 
     private var isAllSelected: Bool {
-        !model.stagedFiles.isEmpty && selectedIDs.count == model.stagedFiles.count
+        !model.inputs.isEmpty && model.selection.count == model.inputs.count
     }
 
     private func selectAll() {
-        selectedIDs = Set(model.stagedFiles.compactMap(\.id))
+        model.selection = Set(model.inputs.compactMap(\.id))
     }
 
     /// 文件横排成条：一屏先看到“处理什么”，点卡片切换是否参与处理，按住可以直接拖到桌面。
     private var fileStrip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                if model.stagedFiles.isEmpty {
+            LazyHStack(spacing: 8) {
+                if model.inputs.isEmpty {
                     emptyFileChip
                 } else {
-                    ForEach(model.stagedFiles) { file in
+                    ForEach(model.inputs) { file in
                         fileChip(file)
                     }
                 }
@@ -192,29 +164,29 @@ struct FileProcessingView: View {
             }
             .padding(.vertical, 1)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.hidden).hideAppKitScrollIndicators()
         .frame(height: 44)
     }
 
-    private func fileChip(_ file: StagedFile) -> some View {
-        let id = file.id ?? -1
-        let isOn = selectedIDs.contains(id)
+    private func fileChip(_ file: ProcessingInput) -> some View {
+        let id = file.id
+        let isOn = model.selection.contains(id)
         return Button {
-            if isOn { selectedIDs.remove(id) } else { selectedIDs.insert(id) }
+            if isOn { model.selection.remove(id) } else { model.selection.insert(id) }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
                     .foregroundStyle(isOn ? SettingsPalette.accent : Color.secondary.opacity(0.5))
-                FileStagingImage(file: file, usesThumbnail: true)
+                ProcessingThumbnail(url: file.url)
                     .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(file.fileName)
+                    Text(file.url.lastPathComponent)
                         .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(SettingsPalette.ink)
-                    Text(ByteCountFormatter.string(fromByteCount: file.fileSize, countStyle: .file))
+                    Text(file.url.hasDirectoryPath ? L10n.tr("文件夹") : ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -233,10 +205,31 @@ struct FileProcessingView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.tr("点一下切换是否处理，按住可以拖到桌面"))
-        .onDrag {
-            let url = URL(fileURLWithPath: file.fileURL)
-            guard FileManager.default.fileExists(atPath: url.path) else { return NSItemProvider() }
-            return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+        .onDrag { NSItemProvider(object: file.url as NSURL) }
+        .contextMenu {
+            let targets = isOn ? selectedURLs : [file.url]
+            let packages = targets.filter(ArchiveSelection.isArchive)
+            if targets.count > packages.count {
+                Button(L10n.tr("压缩为…")) {
+                    model.selection = Set(targets)
+                    model.present(.pack)
+                }
+            }
+            if !packages.isEmpty {
+                Button(L10n.tr("解压…")) {
+                    model.selection = Set(targets)
+                    model.present(.extract)
+                }
+                Button(L10n.tr("查看压缩包")) {
+                    model.selection = Set(targets)
+                    model.present(.preview)
+                }
+            }
+            Divider()
+            Button(L10n.tr("从列表移除")) {
+                model.selection.remove(id)
+                model.inputs.removeAll { $0.id == id }
+            }
         }
     }
 
@@ -245,7 +238,7 @@ struct FileProcessingView: View {
             Image(systemName: "tray.and.arrow.down")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
-            Text(L10n.tr("把文件拖到屏幕顶部暂存区，或直接拖进本窗口"))
+            Text(L10n.tr("拖入文件或文件夹，或点右侧加号添加"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -263,96 +256,114 @@ struct FileProcessingView: View {
     private func pickFiles() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = L10n.tr("添加")
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls { model.addFile(url: url) }
+        model.add(panel.urls)
     }
 
     // MARK: - 处理动作
 
-    private var canRun: Bool {
-        !model.isBatchProcessing && !selectedURLs.isEmpty
-    }
+    private typealias Batch = StagedFileBatchProcessor
 
-    /// 五个动作并排：图标在上、标题在下，不再带一句解释，说明放到悬停提示里。
-    private var actionRow: some View {
-        HStack(spacing: 6) {
-            // 不能用 Menu + borderlessButton：macOS 会丢掉 label 的卡片背景，只剩图标浮在画布上。
-            Button { showCompressionMenu() } label: {
-                ActionTile(
-                    icon: "arrow.down.right.and.arrow.up.left",
-                    title: L10n.tr("压缩体积"),
-                    tint: .blue,
-                    enabled: canRun
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!canRun)
-            .help(L10n.tr("图片、视频、PDF 一起变小"))
-
-            actionButton(icon: "waveform", title: L10n.tr("抽取音频"), tint: .purple,
-                         hint: L10n.tr("把视频里的声音存成 M4A"),
-                         enabled: canRun && selectedHasMedia) { urls in
-                model.extractAudioFromStagedMedia(urls: urls)
-            }
-
-            actionButton(icon: "doc.on.doc", title: L10n.tr("合并 PDF"), tint: .indigo,
-                         hint: L10n.tr("多张图片或 PDF 合成一份"),
-                         enabled: canRun && selectedHasPDFOrImages && selectedURLs.count >= 2) { urls in
-                model.mergeStagedToPDF(urls: urls)
-            }
-
-            actionButton(icon: "archivebox", title: L10n.tr("打包 ZIP"), tint: .orange,
-                         hint: L10n.tr("把选中的文件收进一个压缩包"),
-                         enabled: canRun) { urls in
-                model.packStagedFilesAsZip(urls: urls)
-            }
-
-            actionButton(icon: "eye.slash", title: L10n.tr("清除 EXIF"), tint: .teal,
-                         hint: L10n.tr("去掉照片里的位置与拍摄信息"),
-                         enabled: canRun && selectedHasImages) { urls in
-                model.stripStagedImagesMetadata(urls: urls)
-            }
+    private func tile(_ icon: String, _ name: String, _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ActionTile(icon: icon, title: name, tint: tint, enabled: !selectedURLs.isEmpty)
         }
-    }
-
-    private func actionButton(
-        icon: String,
-        title: String,
-        tint: Color,
-        hint: String,
-        enabled: Bool,
-        perform: @escaping ([URL]) -> Void
-    ) -> some View {
-        Button {
-            run(perform)
-        } label: {
-            ActionTile(icon: icon, title: title, tint: tint, enabled: enabled)
-        }
-        .disabled(!enabled)
         .buttonStyle(.plain)
-        .help(hint)
+        .disabled(selectedURLs.isEmpty)
     }
 
-    private func run(_ perform: @escaping ([URL]) -> Void) {
-        let urls = selectedURLs
-        guard !urls.isEmpty else { return }
-        statusLine = nil
-        statusIsError = false
-        perform(urls)
+    private func menu(_ options: [(String, () -> Void)]) {
+        let popup = NSMenu()
+        for (name, action) in options { popup.addItem(ClosureMenuItem(title: name, handler: action)) }
+        popup.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    /// 压缩分三档，用原生菜单在鼠标处弹出，样式不受 Menu 的 label 剥离影响。
-    private func showCompressionMenu() {
-        let menu = NSMenu()
-        for preset in StagedCompressionPreset.allCases {
-            menu.addItem(ClosureMenuItem(title: L10n.tr(preset.rawValue)) {
-                run { model.compressStagedFiles(preset: preset, urls: $0) }
-            })
+    private var actionRow: some View {
+        let files = selectedFiles
+        let images = files.filter(Batch.isSupportedImageURL)
+        let videos = files.filter(Batch.isSupportedVideoURL)
+        let pdfs = files.filter(Batch.isSupportedPDFURL)
+        let media = files.filter { Batch.isSupportedVideoURL($0) || Batch.isSupportedAudioURL($0) }
+        let packages = model.archives
+        let ordinary = selectedURLs.filter { !ArchiveSelection.isArchive($0) }
+        let cleanable = images + pdfs + videos
+        return ScrollView(.horizontal) {
+            HStack(spacing: 7) {
+                if !ordinary.isEmpty || selectedURLs.isEmpty {
+                    tile("doc.zipper", packages.isEmpty ? L10n.tr("压缩为…") : L10n.tr("压缩全部"), .orange) {
+                        model.present(.pack)
+                    }
+                }
+                if !packages.isEmpty {
+                    tile("folder.badge.plus", packages.count > 1 ? L10n.format("解压 %@ 个包", String(packages.count)) : L10n.tr("解压"), .teal) {
+                        model.present(.extract)
+                    }
+                    tile("doc.text.magnifyingglass", L10n.tr("压缩包预览"), .blue) { model.present(.preview) }
+                }
+                if !cleanable.isEmpty || !media.isEmpty || files.contains(where: Batch.isSupportedGIFURL) {
+                    tile("arrow.down.right.and.arrow.up.left", L10n.tr("压缩体积"), .blue) {
+                        menu(StagedCompressionPreset.allCases.map { preset in
+                            (L10n.tr(preset.rawValue), { model.process(.compress(preset), ordinary) })
+                        })
+                    }
+                }
+                if !media.isEmpty {
+                    tile("waveform", L10n.tr("抽取音频"), .purple) { model.process(.audio,media) }
+                }
+                if !videos.isEmpty {
+                    tile("film", L10n.tr("视频处理"), .indigo) {
+                        var choices: [(String, () -> Void)] = [
+                            (L10n.tr("转为 MP4"), { model.process(.video(.mp4),videos) }),
+                            (L10n.tr("导出 GIF"), { model.process(.video(.gif),videos) })
+                        ]
+                        if videos.count == 1 {
+                            choices.append((L10n.tr("裁剪视频…"), { model.present(.trim) }))
+                        }
+                        menu(choices)
+                    }
+                }
+                if !images.isEmpty {
+                    tile("photo", L10n.tr("图片转换"), .cyan) {
+                        menu(StagedImageFormat.supportedFormats().map { format in
+                            (format.rawValue, { model.process(.convert(format), images) })
+                        })
+                    }
+                }
+                if !images.isEmpty || !pdfs.isEmpty {
+                    tile("doc.on.doc", L10n.tr("PDF 工具"), .indigo) {
+                        let targets = files.filter { images.contains($0) || pdfs.contains($0) }
+                        var choices: [(String, () -> Void)] = []
+                        if targets.count > 1 || !images.isEmpty {
+                            choices.append((L10n.tr("合并为 PDF"), { model.process(.merge,targets) }))
+                        }
+                        if !pdfs.isEmpty {
+                            choices += [
+                                (L10n.tr("按页拆分"), { model.process(.pdf(.split),pdfs) }),
+                                (L10n.tr("逐页转 PNG"), { model.process(.pdf(.png),pdfs) }),
+                                (L10n.tr("压缩 PDF"), { model.process(.compress(.balanced),pdfs) })
+                            ]
+                        }
+                        menu(choices)
+                    }
+                }
+                tile("pencil.line", L10n.tr("批量重命名"), .indigo) { model.present(.rename) }
+                if !cleanable.isEmpty {
+                    tile("eye.slash", L10n.tr("隐私清理"), .teal) {
+                        var choices: [(String, () -> Void)] = []
+                        if !images.isEmpty { choices.append((L10n.tr("清除图片 EXIF 和定位"), { model.process(.privacy,images) })) }
+                        if !pdfs.isEmpty { choices.append((L10n.tr("清除 PDF 文档属性"), { model.process(.privacy,pdfs) })) }
+                        if !videos.isEmpty { choices.append((L10n.tr("清除视频容器元数据"), { model.process(.privacy,videos) })) }
+                        menu(choices)
+                    }
+                }
+            }
+            .frame(minWidth: 580)
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        .scrollIndicators(.hidden).hideAppKitScrollIndicators()
+        .frame(height: 72)
     }
 
     // MARK: - 处理结果
@@ -373,18 +384,23 @@ struct FileProcessingView: View {
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
                 Spacer()
-                if !model.processingOutputs.isEmpty {
-                    Button {
-                        LanDropWindowManager.shared.show(files: model.processingOutputs.map(\.url))
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
-                            Text(L10n.tr("传给手机")).font(.system(size: 11, weight: .medium))
+                if !model.processingOutputs.isEmpty && !model.isBatchProcessing {
+                    if PluginHostBridge.isPluginEnabled("com.oneboard.plugin.file-staging") {
+                        let files = model.processingOutputs.map(\.url)
+                        let needsZIP = files.contains(where: \.hasDirectoryPath)
+                        Button {
+                            if needsZIP { model.process(.pack(.init()), files, send: true) }
+                            else { model.transfer(files) }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
+                                Text(needsZIP ? L10n.tr("打包传给手机") : L10n.tr("传给手机")).font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(SettingsPalette.accent)
                         }
-                        .foregroundStyle(SettingsPalette.accent)
+                        .buttonStyle(.plain)
+                        Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
-                    Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                     Button(L10n.tr("保存全部…")) { saveAll() }
                         .buttonStyle(.plain)
                         .font(.system(size: 11))
@@ -406,15 +422,15 @@ struct FileProcessingView: View {
                     .padding(.vertical, 12)
             } else {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.processingOutputs.enumerated()), id: \.element.id) { index, output in
-                            if index > 0 { Divider().opacity(0.3).padding(.leading, 42) }
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.processingOutputs) { output in
+                            if output.id != model.processingOutputs.first?.id { Divider().opacity(0.3).padding(.leading, 42) }
                             outputRow(output)
                         }
                     }
                     .padding(.vertical, 2)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.hidden).hideAppKitScrollIndicators()
                 Divider().opacity(0.3)
                 dragHint
                     .padding(.vertical, 7)
@@ -455,7 +471,7 @@ struct FileProcessingView: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(ByteCountFormatter.string(fromByteCount: output.byteCount, countStyle: .file))
+            Text(output.url.hasDirectoryPath ? L10n.tr("文件夹") : ByteCountFormatter.string(fromByteCount: output.byteCount, countStyle: .file))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
@@ -482,77 +498,36 @@ struct FileProcessingView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .onDrag {
-            guard FileManager.default.fileExists(atPath: output.url.path) else { return NSItemProvider() }
-            return NSItemProvider(contentsOf: output.url) ?? NSItemProvider()
-        }
+        .onDrag { NSItemProvider(object: output.url as NSURL) }
+        .disabled(model.isBatchProcessing)
     }
 
     private func iconName(for output: StagedProcessingOutput) -> String {
-        switch output.url.pathExtension.lowercased() {
-        case "zip", "xz": return "archivebox"
-        case "m4a", "mp3", "wav": return "waveform"
-        case "pdf": return "doc.richtext"
-        case "mp4", "mov": return "film"
-        case "gif": return "photo.stack"
-        default: return "photo"
-        }
+        if output.url.hasDirectoryPath { return "folder.fill" }
+        if ArchiveSelection.isArchive(output.url) { return "archivebox" }
+        if Batch.isSupportedAudioURL(output.url) { return "waveform" }
+        if Batch.isSupportedVideoURL(output.url) { return "film" }
+        if Batch.isSupportedImageURL(output.url) { return "photo" }
+        return "doc"
     }
 
     private func save(_ output: StagedProcessingOutput) {
+        if output.url.hasDirectoryPath { saveAll([output.url]); return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = output.title
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do {
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.copyItem(at: output.url, to: destination)
-            statusIsError = false
-            statusLine = L10n.format("已保存到 %@", destination.lastPathComponent)
-        } catch {
-            statusIsError = true
-            statusLine = error.localizedDescription
-        }
+        model.save([output.url], to: destination.deletingLastPathComponent(), name: destination.lastPathComponent)
     }
 
-    /// 结果只有一两份时逐个另存太慢，批量落到用户选的文件夹里。
-    private func saveAll() {
+    private func saveAll(_ files: [URL]? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
         panel.prompt = L10n.tr("保存到")
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        var saved = 0
-        for output in model.processingOutputs {
-            let destination = uniqueURL(in: folder, name: output.title)
-            do {
-                try FileManager.default.copyItem(at: output.url, to: destination)
-                saved += 1
-            } catch {
-                statusIsError = true
-                statusLine = error.localizedDescription
-                return
-            }
-        }
-        statusIsError = false
-        statusLine = L10n.format("已保存 %@ 个文件到「%@」", String(saved), folder.lastPathComponent)
-    }
-
-    private func uniqueURL(in folder: URL, name: String) -> URL {
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var candidate = folder.appendingPathComponent(name)
-        var index = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            let fileName = ext.isEmpty ? "\(base) \(index)" : "\(base) \(index).\(ext)"
-            candidate = folder.appendingPathComponent(fileName)
-            index += 1
-        }
-        return candidate
+        model.save(files ?? model.processingOutputs.map(\.url), to: folder)
     }
 
     // MARK: - 底部状态
@@ -564,10 +539,11 @@ struct FileProcessingView: View {
                 Text(model.batchStatusText ?? L10n.tr("正在处理…"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
-            } else if let line = statusLine ?? model.batchStatusText {
-                Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Button(L10n.tr("取消")) { model.cancel() }
+            } else if let line = model.batchStatusText {
+                Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11))
-                    .foregroundStyle(statusIsError ? Color.orange : Color.green)
+                    .foregroundStyle(Color.green)
                 Text(line)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
@@ -601,7 +577,7 @@ private final class ClosureMenuItem: NSMenuItem {
     @objc private func fire() { handler() }
 }
 
-/// 动作按钮：40pt 圆角底 + 图标，标题在下方，五个并排时不挤。
+/// 工具图标与整行浅色底共享强调色。
 private struct ActionTile: View {
     let icon: String
     let title: String
@@ -611,29 +587,64 @@ private struct ActionTile: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(tint.opacity(enabled ? 0.13 : 0.07))
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(enabled ? tint : Color.secondary.opacity(0.55))
-            }
-            .frame(width: 40, height: 40)
-
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .medium))
+                .frame(height: 24)
+                .foregroundStyle(enabled ? tint : Color.secondary)
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(enabled ? SettingsPalette.ink : Color.secondary.opacity(0.7))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(enabled ? SettingsPalette.ink : Color.secondary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(hovered && enabled ? SettingsPalette.accent.opacity(0.45) : SettingsPalette.border)
-        )
+        .frame(minWidth: 88, maxWidth: .infinity).frame(height: 69)
+        .background(tint.opacity(hovered && enabled ? 0.14 : 0.075), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(hovered && enabled ? 0.38 : 0.13)))
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.14), value: hovered)
+    }
+}
+
+@MainActor
+private final class ThumbnailRequest {
+    let value: QLThumbnailGenerator.Request
+    init(url: URL) {
+        value = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 22, height: 22),
+                                             scale: 2, representationTypes: .thumbnail)
+    }
+    func cancel() { QLThumbnailGenerator.shared.cancel(value) }
+}
+
+/// Only visible chips request a small preview. Cancel the Quick Look request when a chip disappears.
+@MainActor
+private struct ProcessingThumbnail: View {
+    let url: URL
+    @State private var image: NSImage?
+    private static let queue = ResourceManager.BoundedTaskScheduler(capacity: ResourceManager.shared.cpu.maxBackgroundConcurrency)
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: url.hasDirectoryPath ? "folder.fill" : (ArchiveSelection.isArchive(url) ? "doc.zipper" : "doc.fill"))
+                    .foregroundStyle(ArchiveSelection.isArchive(url) ? Color.orange : Color.blue)
+            }
+        }
+        .task(id: url) {
+            guard !url.hasDirectoryPath, !ArchiveSelection.isArchive(url) else { return }
+            while !Self.queue.tryEnqueue(taskId: url.path) {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            defer { _ = Self.queue.dequeue() }
+            guard !Task.isCancelled else { return }
+            let request = ThumbnailRequest(url: url)
+            let result = await withTaskCancellationHandler {
+                try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request.value)
+            } onCancel: {
+                Task { @MainActor in request.cancel() }
+            }
+            if !Task.isCancelled { image = result?.nsImage }
+        }
     }
 }

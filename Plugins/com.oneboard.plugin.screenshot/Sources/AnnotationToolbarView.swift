@@ -46,12 +46,14 @@ struct AnnotationToolbarView: View {
         VStack(spacing: 6) {
             if styleBarAbove, showsStyleBar {
                 secondaryStyleBar
+                    .disabled(viewModel.inlineOCR != nil)
                     .fixedSize(horizontal: true, vertical: true)
             }
             primaryBar
                 .fixedSize(horizontal: true, vertical: true)
             if !styleBarAbove, showsStyleBar {
                 secondaryStyleBar
+                    .disabled(viewModel.inlineOCR != nil)
                     .fixedSize(horizontal: true, vertical: true)
             }
         }
@@ -65,6 +67,7 @@ struct AnnotationToolbarView: View {
             toolGroup
             Divider().frame(height: 18)
             historyGroup
+                .disabled(viewModel.inlineOCR != nil)
             Divider().frame(height: 18)
             outputGroup
         }
@@ -97,7 +100,7 @@ struct AnnotationToolbarView: View {
             HStack(spacing: 5) {
                 ForEach(quickColors, id: \.self) { color in
                     Button {
-                        annotationService.selectedColor = color
+                        viewModel.setColor(color)
                     } label: {
                         Circle()
                             .fill(Color(nsColor: color))
@@ -124,13 +127,13 @@ struct AnnotationToolbarView: View {
             HStack(spacing: 2) {
                 Text(Self.styleLabel(for: activeStyleTool))
                     .font(.system(size: 10)).foregroundStyle(.secondary).padding(.leading, 4)
-                Button(action: { annotationService.decrementStyleValue() }) {
+                Button(action: { viewModel.decrementStyleValue() }) {
                     AnnotationVectorIcon(kind: .minus, size: 11)
                         .frame(width: 22, height: 28)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).help(L10n.format("减小%@", String(describing: Self.styleLabel(for: activeStyleTool))))
                 Text(styleValueText).font(.system(size: 11, weight: .medium, design: .monospaced)).frame(width: 24, height: 28)
-                Button(action: { annotationService.incrementStyleValue() }) {
+                Button(action: { viewModel.incrementStyleValue() }) {
                     AnnotationVectorIcon(kind: .plus, size: 11)
                         .frame(width: 22, height: 28)
                         .contentShape(Rectangle())
@@ -146,13 +149,7 @@ struct AnnotationToolbarView: View {
         .shadow(color: OneBoardShadow.md.color, radius: OneBoardShadow.md.radius, x: 0, y: OneBoardShadow.md.y)
     }
 
-    private var activeStyleTool: AnnotationTool {
-        if let id = viewModel.selectedLayerID,
-           let layer = annotationService.layers.first(where: { $0.id == id }) {
-            return layer.tool
-        }
-        return annotationService.selectedTool
-    }
+    private var activeStyleTool: AnnotationTool { viewModel.activeStyleTool }
 
     private var thicknessPresets: some View {
         HStack(spacing: 2) {
@@ -209,6 +206,7 @@ struct AnnotationToolbarView: View {
         default:
             annotationService.lineWidth = [2, 4, 7][level]
         }
+        viewModel.applySelectedLayerStyle()
     }
 
     static func showsInlineStyleControls(for tool: AnnotationTool) -> Bool {
@@ -267,8 +265,8 @@ struct AnnotationToolbarView: View {
             .disabled(!annotationService.canRedo)
 
             Button {
-                viewModel.selectedLayerID = nil
-                viewModel.selectedTextLayerID = nil
+                viewModel.cancelTextInput()
+                viewModel.clearSelection()
                 annotationService.clearAllWithUndo()
             } label: {
                 HStack(spacing: 3) {
@@ -302,6 +300,8 @@ struct AnnotationToolbarView: View {
         HStack(spacing: 4) {
             if let onLongCapture {
                 iconActionButton(L10n.tr("长截图"), icon: .longCapture) { onLongCapture() }
+                    .disabled(!annotationService.layers.isEmpty || viewModel.isTextInput ||
+                              viewModel.inlineOCR != nil || annotationService.currentDrawingLayer != nil)
             }
             iconActionButton(L10n.tr("保存到桌面 Cmd+S"), icon: .save) {
                 viewModel.commitPendingTextInput()
@@ -313,16 +313,27 @@ struct AnnotationToolbarView: View {
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 onPin(rendered)
-                onClose()
             }
 
-            iconActionButton("OCR", icon: .ocr) {
+            iconActionButton(L10n.tr("识别文字"), icon: .ocr, selected: viewModel.inlineOCR != nil) {
+                if viewModel.inlineOCR != nil {
+                    viewModel.endInlineOCR()
+                    return
+                }
                 viewModel.commitPendingTextInput()
-                let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
+                let rendered = annotationService.layers.isEmpty
+                    ? baseImage
+                    : annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 handleOCROutput(rendered)
             }
 
             Button {
+                if let text = viewModel.inlineOCR?.textForAction, !text.isEmpty {
+                    viewModel.endInlineOCR()
+                    onClose()
+                    DispatchQueue.main.async { TranslationPanelWindowManager.shared.show(sourceText: text) }
+                    return
+                }
                 viewModel.commitPendingTextInput()
                 let rendered = annotationService.renderToImage(baseImage: baseImage, displaySize: displaySize)
                 handleTranslationOutput(rendered)
@@ -366,14 +377,12 @@ struct AnnotationToolbarView: View {
     // MARK: - 工具按钮
 
     private func toolButton(_ tool: AnnotationTool) -> some View {
-        let isSelected = annotationService.selectedTool == tool
+        let isSelected = viewModel.inlineOCR == nil && annotationService.selectedTool == tool
         return Button(action: {
+            viewModel.endInlineOCR()
             let nextTool: AnnotationTool = (isSelected && tool != .cursor) ? .cursor : tool
-            if let onToolSelected {
-                onToolSelected(nextTool)
-            } else {
-                annotationService.selectedTool = nextTool
-            }
+            viewModel.selectTool(nextTool)
+            onToolSelected?(nextTool)
         }) {
             AnnotationVectorIcon(kind: tool.vectorIconKind, size: 15)
                 .frame(width: 30, height: 30)
@@ -422,7 +431,7 @@ struct AnnotationToolbarView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 5), spacing: 6) {
                 ForEach(annotationService.presetColors, id: \.self) { color in
                     Button(action: {
-                        annotationService.selectedColor = color
+                        viewModel.setColor(color)
                         showColorPicker = false
                     }) {
                         Circle()
@@ -457,7 +466,7 @@ struct AnnotationToolbarView: View {
 
     private func showSystemColorPanel() {
         let panel = NSColorPanel.shared
-        let coordinator = Coordinator(annotationService: annotationService)
+        let coordinator = Coordinator(viewModel: viewModel)
 
         panel.color = annotationService.selectedColor
         panel.isContinuous = true
@@ -470,12 +479,12 @@ struct AnnotationToolbarView: View {
     }
 
     private class Coordinator: NSObject {
-        weak var annotationService: AnnotationService?
-        init(annotationService: AnnotationService) {
-            self.annotationService = annotationService
+        weak var viewModel: AnnotationViewModel?
+        init(viewModel: AnnotationViewModel) {
+            self.viewModel = viewModel
         }
         @MainActor @objc func colorPanelDidChange(_ sender: NSColorPanel) {
-            annotationService?.selectedColor = sender.color
+            viewModel?.setColor(sender.color)
         }
     }
 
@@ -484,6 +493,7 @@ struct AnnotationToolbarView: View {
         icon: AnnotationVectorKind,
         prominent: Bool = false,
         muted: Bool = false,
+        selected: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let radius = prominent ? OneBoardRadius.lg : OneBoardRadius.sm
@@ -492,14 +502,14 @@ struct AnnotationToolbarView: View {
                 .frame(width: prominent ? 36 : 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: radius)
-                        .fill(buttonBackgroundColor(prominent: prominent, muted: muted))
+                        .fill(selected ? OneBoardColors.accent.opacity(0.15) : buttonBackgroundColor(prominent: prominent, muted: muted))
                 )
-                .foregroundColor(prominent ? SettingsPalette.onAccent : Color.primary.opacity(muted ? 0.55 : 0.85))
+                .foregroundColor(selected ? FeaturePalette.accent : (prominent ? SettingsPalette.onAccent : Color.primary.opacity(muted ? 0.55 : 0.85)))
                 .contentShape(RoundedRectangle(cornerRadius: radius))
         }
         .buttonStyle(.plain)
         .contentShape(RoundedRectangle(cornerRadius: radius))
-        .modifier(ToolbarIconHoverHighlight(cornerRadius: radius, active: !prominent))
+        .modifier(ToolbarIconHoverHighlight(cornerRadius: radius, active: !prominent && !selected))
         .help(label)
     }
 

@@ -188,6 +188,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
     @MainActor func openScreenshotHistoryFromPopover() { closeMainMenuPanel(); _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "openHistory") }
     @MainActor func openScreenRecordingFromPopover() { closeMainMenuPanel(); _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "startScreenRecording") }
+    @MainActor func openFileProcessingFromPopover() {
+        closeMainMenuPanel()
+        openFileProcessing()
+    }
     @MainActor func openSettingsFromPopover() { closeMainMenuPanel(); openSettings() }
     @MainActor func quitFromPopover() { closeMainMenuPanel(); quitApp() }
 
@@ -287,7 +291,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     /// 原生菜单负责快捷操作，配置和维护集中放在末尾。
-    func makeMainMenu() -> NSMenu {
+    @MainActor func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
         let tools = actionItem(L10n.tr("工具箱"), icon: "curlybraces", action: #selector(openTextTools))
         menu.addItem(actionItem(L10n.tr("剪贴板历史…"), icon: "doc.on.clipboard", action: #selector(openClipboard)))
@@ -303,7 +307,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         desktop.image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)
         menu.addItem(actionItem(L10n.tr("日程…"), icon: "calendar.badge.clock", action: #selector(openTodoPanel)))
         menu.addItem(tools)
-        menu.addItem(actionItem(L10n.tr("文件处理…"), icon: "wand.and.stars", action: #selector(openFileProcessing)))
+        if FeaturePluginRegistry.shared.isActive(OneBoardPluginID.fileProcessing) {
+            menu.addItem(actionItem(L10n.tr("文件处理…"), icon: "square.stack.3d.up.fill", action: #selector(openFileProcessing)))
+        }
         menu.addItem(actionItem(L10n.tr("网络抓包…"), icon: "network", action: #selector(openNetworkCapture)))
         menu.addItem(desktop)
         menu.addItem(.separator())
@@ -382,8 +388,8 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openFileProcessing() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.fileStaging) else { return }
-            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging, action: "openFileProcessing")
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.fileProcessing) else { return }
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
         }
     }
 

@@ -61,6 +61,11 @@ final class InstalledAppIndex: ObservableObject {
         return didPrune
     }
 
+    func scheduleLaunchpadRefresh() {
+        guard scanTask == nil, Date().timeIntervalSince(lastScanAt) > 15 else { return }
+        refreshNow()
+    }
+
     func refreshNow() {
         scanTask?.cancel()
         lastScanAt = Date()
@@ -89,6 +94,20 @@ final class InstalledAppIndex: ObservableObject {
         icon.size = NSSize(width: 128, height: 128)
         iconCache.setObject(icon, forKey: key, cost: 128 * 128 * 4)
         return icon
+    }
+
+    func trimIdleIcons(keeping items: [LaunchpadItem]) {
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        let retained = Set(items.flatMap { item -> [String] in
+            switch item {
+            case .app(let id): return [id]
+            case .folder(let folder): return Array(folder.appBundleIDs.prefix(9))
+            }
+        })
+        for entry in apps where !retained.contains(entry.bundleID) {
+            iconCache.removeObject(forKey: entry.appURL.path as NSString)
+        }
     }
 
     private func prewarmIcons(for entries: [InstalledAppEntry]) {
@@ -206,7 +225,7 @@ final class InstalledAppIndex: ObservableObject {
 
                 let searchEntry = SearchIndexEntry(text: finalLocalized)
                 let englishSearchEntry = finalEnglish == finalLocalized ? searchEntry : SearchIndexEntry(text: finalEnglish)
-                results.append(InstalledAppEntry(
+                var indexed = InstalledAppEntry(
                     bundleID: rawBundleID,
                     appURL: appURL,
                     localizedName: finalLocalized,
@@ -214,7 +233,9 @@ final class InstalledAppIndex: ObservableObject {
                     isUtility: isUtility,
                     searchEntry: searchEntry,
                     englishSearchEntry: englishSearchEntry
-                ))
+                )
+                indexed.removable = PluginApplicationPolicy.canTrash(appURL, id: rawBundleID)
+                results.append(indexed)
             }
         }
 

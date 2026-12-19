@@ -255,18 +255,21 @@ private struct LiveTextImageContainerView: NSViewRepresentable {
 }
 
 @MainActor
-private final class LiveTextHostNSView: NSView {
+final class LiveTextHostNSView: NSView {
     private let imageView = NSImageView()
-    private let overlayView = ImageAnalysisOverlayView()
+    let overlayView = ImageAnalysisOverlayView()
     private let onTranscriptReady: (String) -> Void
     private var analysisTask: Task<Void, Never>?
 
-    init(image: NSImage, onOverlayReady: (ImageAnalysisOverlayView) -> Void, onTranscriptReady: @escaping (String) -> Void) {
+    init(image: NSImage, showsImage: Bool = true, onOverlayReady: (ImageAnalysisOverlayView) -> Void = { _ in },
+         onTranscriptReady: @escaping (String) -> Void) {
         self.onTranscriptReady = onTranscriptReady
         super.init(frame: .zero)
 
         imageView.image = image
-        imageView.imageScaling = .scaleProportionallyUpOrDown
+        // 在截图选区中沿用原有像素，透明的同尺寸视图只为 VisionKit 提供坐标。
+        imageView.imageScaling = showsImage ? .scaleProportionallyUpOrDown : .scaleAxesIndependently
+        imageView.alphaValue = showsImage ? 1 : 0
         imageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(imageView)
 
@@ -297,6 +300,13 @@ private final class LiveTextHostNSView: NSView {
 
     deinit {
         analysisTask?.cancel()
+    }
+
+    func stopAnalysis() {
+        analysisTask?.cancel()
+        analysisTask = nil
+        overlayView.analysis = nil
+        imageView.image = nil
     }
 
     private func analyze(image: NSImage) {

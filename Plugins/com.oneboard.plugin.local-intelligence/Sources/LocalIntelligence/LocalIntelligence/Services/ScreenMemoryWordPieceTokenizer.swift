@@ -45,17 +45,18 @@ public struct ScreenMemoryWordPieceTokenizer: Sendable {
         clsID = cls
         sepID = sep
         padID = table["[PAD]"] ?? 0
-        self.maxSequenceLength = maxSequenceLength
+        self.maxSequenceLength = max(2, maxSequenceLength)
     }
 
     /// 编码单句：返回模型输入 token 序列与注意力掩码。
     public func encode(_ text: String) -> EncodedInput {
-        let pieces = wordPieceTokens(for: text)
-        let budget = maxSequenceLength - 2
         var ids: [Int32] = [clsID]
-        for piece in pieces.prefix(budget) {
-            ids.append(vocab[piece] ?? unkID)
+        for word in basicTokens(for: text) {
+            if ids.count >= maxSequenceLength - 1 { break }
+            appendWord(word, to: &ids)
         }
+        // 整个词匹配失败时需要回退到单个 UNK，必须在词结束后才能截断。
+        if ids.count > maxSequenceLength - 1 { ids.removeSubrange((maxSequenceLength - 1)...) }
         ids.append(sepID)
         return EncodedInput(tokenIDs: ids, attentionMask: [Int32](repeating: 1, count: ids.count))
     }
@@ -120,42 +121,39 @@ public struct ScreenMemoryWordPieceTokenizer: Sendable {
 
     // MARK: - WordPiece
 
-    private func wordPieceTokens(for text: String) -> [String] {
-        var output: [String] = []
-        for word in basicTokens(for: text) {
-            let chars = Array(word)
-            guard chars.count <= Self.maxWordChars else {
-                output.append("[UNK]")
-                continue
-            }
-            var start = 0
-            var pieces: [String] = []
-            var failed = false
-            while start < chars.count {
-                var end = chars.count
-                var match: String?
-                while start < end {
-                    var candidate = String(chars[start..<end])
-                    if start > 0 { candidate = "##" + candidate }
-                    if vocab[candidate] != nil {
-                        match = candidate
-                        break
-                    }
-                    end -= 1
-                }
-                guard let matched = match else {
-                    failed = true
+    /// 单字或整词命中直接写 ID，避免为每个中文字符构造数组并再次查表。
+    private func appendWord(_ word: String, to ids: inout [Int32]) {
+        guard word.count <= Self.maxWordChars else {
+            ids.append(unkID)
+            return
+        }
+        if let id = vocab[word] {
+            ids.append(id)
+            return
+        }
+
+        let chars = Array(word)
+        let initialCount = ids.count
+        var start = 0
+        while start < chars.count {
+            var end = chars.count
+            var match: Int32?
+            while start < end {
+                var candidate = String(chars[start..<end])
+                if start > 0 { candidate = "##" + candidate }
+                if let id = vocab[candidate] {
+                    match = id
                     break
                 }
-                pieces.append(matched)
-                start = end
+                end -= 1
             }
-            if failed {
-                output.append("[UNK]")
-            } else {
-                output.append(contentsOf: pieces)
+            guard let id = match else {
+                ids.removeSubrange(initialCount...)
+                ids.append(unkID)
+                return
             }
+            ids.append(id)
+            start = end
         }
-        return output
     }
 }

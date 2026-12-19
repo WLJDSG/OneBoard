@@ -3,6 +3,7 @@ import Combine
 import Foundation
 
 enum IslandContextMode: Equatable {
+    case stepGuide(Int)
     case recording
     case media
     case idle
@@ -42,6 +43,7 @@ final class DynamicIslandStateStore: ObservableObject {
     @Published var isPomodoroRunning: Bool = false
     @Published var isRecording: Bool = false
     @Published var recordingElapsed: String = "00:00"
+    @Published private(set) var guideCount: Int?
     @Published var currentTimeText: String = ""
 
     private static let clockFormatter: DateFormatter = {
@@ -61,7 +63,22 @@ final class DynamicIslandStateStore: ObservableObject {
     }
 
     var contextMode: IslandContextMode {
-        Self.resolveContextMode(isRecording: isRecording, hasActiveMedia: media.hasActiveTrack)
+        if let guideCount { return .stepGuide(guideCount) }
+        return Self.resolveContextMode(isRecording: isRecording, hasActiveMedia: media.hasActiveTrack)
+    }
+
+    func updateGuideCount(_ count: Int?) {
+        let changed = (guideCount == nil) != (count == nil)
+        guideCount = count
+        guard changed else { return }
+        NotchPomodoroPillWindowManager.shared.updateVisibility()
+        if count != nil { FileStagingViewModel.shared.syncGuideShelf() }
+    }
+
+    func stopGuide() {
+        PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.screenshot",
+                                             action: "stopStepGuideAndOpenEditor")
+        FileStagingViewModel.shared.hideFloatingShelf()
     }
 
     static func resolveContextMode(isRecording: Bool, hasActiveMedia: Bool) -> IslandContextMode {

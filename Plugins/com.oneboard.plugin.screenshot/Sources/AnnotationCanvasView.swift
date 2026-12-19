@@ -17,11 +17,6 @@ struct AnnotationCanvasView: View {
     @State private var keyMonitor: Any?
     @State private var canvasWindow: NSWindow?
     @State private var pressedOptionKeyCodes: Set<UInt16> = []
-    @State private var textFieldValue: String = ""
-    @State private var textInputResizeStartRect: CGRect?
-    @State private var textInputResizeHandle: CanvasResizeHandle?
-    @State private var isResizingTextInput: Bool = false
-    @FocusState private var isTextFieldFocused: Bool
 
     var body: some View {
         ZStack {
@@ -42,6 +37,7 @@ struct AnnotationCanvasView: View {
             }
             .padding(8)
             .allowsHitTesting(false)
+            .opacity(viewModel.inlineOCR == nil && !viewModel.isTextInput ? 1 : 0)
 
 
             // 文字标注输入浮层（新增文字）
@@ -68,37 +64,16 @@ struct AnnotationCanvasView: View {
             canvasWindow = window
         })
         .onAppear {
-            viewModel.setTextInputCommitHandler {
-                viewModel.commitText(textFieldValue)
-                textFieldValue = ""
-                isTextFieldFocused = false
-            }
-
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .rightMouseDown]) { event in
                 handleKeyboardEvent(event)
             }
         }
         .onDisappear {
+            viewModel.endInlineOCR()
             if let keyMonitor {
                 NSEvent.removeMonitor(keyMonitor)
                 self.keyMonitor = nil
             }
-        }
-        .onChange(of: annotationService.fontSize) { _, _ in
-            viewModel.applySelectedTextStyle()
-            viewModel.applySelectedLayerStyle()
-        }
-        .onChange(of: annotationService.selectedColor) { _, _ in
-            viewModel.applySelectedTextStyle()
-            viewModel.applySelectedLayerStyle()
-        }
-        .onChange(of: annotationService.lineWidth) { _, _ in viewModel.applySelectedLayerStyle() }
-        .onChange(of: annotationService.numberBadgeSize) { _, _ in viewModel.applySelectedLayerStyle() }
-        .onChange(of: annotationService.mosaicBlockSize) { _, _ in viewModel.applySelectedLayerStyle() }
-        .onChange(of: annotationService.selectedTool) { _, tool in
-            guard viewModel.isTextInput, tool != .text, tool != .callout else { return }
-            viewModel.commitText(textFieldValue)
-            textFieldValue = ""
         }
     }
 
@@ -119,16 +94,12 @@ struct AnnotationCanvasView: View {
                     // 标注图层
                     ForEach(annotationService.layers) { layer in
                         AnnotationLayerView(
-                            layer: layer,
-                            isSelected: (viewModel.selectedTextLayerID == layer.id || viewModel.selectedLayerID == layer.id) && viewModel.editingTextLayerID != layer.id,
+                            layer: previewLayer(layer),
+                            isSelected: viewModel.inlineOCR == nil && !viewModel.isTextInput
+                                && (viewModel.selectedTextLayerID == layer.id || viewModel.selectedLayerID == layer.id),
                             mosaicImage: baseImage,
-                            hidesText: viewModel.editingTextLayerID == layer.id,
-                            onDoubleTap: {
-                                if layer.tool == .text || layer.tool == .callout {
-                                    viewModel.selectedTextLayerID = layer.id
-                                    viewModel.enterTextEdit()
-                                }
-                            }
+                            mosaicDisplaySize: displaySize,
+                            hidesText: viewModel.editingTextLayerID == layer.id
                         )
                     }
 
@@ -138,9 +109,8 @@ struct AnnotationCanvasView: View {
                             layer: drawingLayer,
                             isSelected: false,
                             mosaicImage: baseImage,
-                            onDoubleTap: {}
+                            mosaicDisplaySize: displaySize
                         )
-                        .opacity(drawingLayer.tool == .mosaic ? 1 : 0.7)
                     }
                 }
                 .frame(width: fitted.width, height: fitted.height)
@@ -150,113 +120,25 @@ struct AnnotationCanvasView: View {
         }
     }
 
-    // MARK: - 文字输入浮层 (微信风格)
+    // MARK: - 原位文字输入
+
+    private func previewLayer(_ layer: AnnotationLayer) -> AnnotationLayer {
+        guard layer.tool == .callout, layer.id == viewModel.editingTextLayerID else { return layer }
+        var preview = layer
+        preview.rect = viewModel.textInputRect
+        preview.color = annotationService.selectedColor
+        return preview
+    }
 
     private var textInputOverlay: some View {
         let rect = viewModel.textInputRect
-        let fontSize = annotationService.fontSize
-        let color = Color(nsColor: annotationService.selectedColor)
-
-        return ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.clear)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                )
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 3, coordinateSpace: .named("annotationCanvas"))
-                        .onChanged { value in
-                            isResizingTextInput = true
-                            if textInputResizeStartRect == nil {
-                                textInputResizeStartRect = viewModel.textInputRect
-                            }
-                            let startRect = textInputResizeStartRect ?? rect
-                            viewModel.textInputRect.origin = CGPoint(
-                                x: startRect.origin.x + value.translation.width,
-                                y: startRect.origin.y + value.translation.height
-                            )
-                        }
-                        .onEnded { _ in
-                            textInputResizeStartRect = nil
-                            isResizingTextInput = false
-                            DispatchQueue.main.async {
-                                isTextFieldFocused = true
-                            }
-                        }
-                )
-
-            TextField(L10n.tr("输入文字…"), text: $textFieldValue)
-                .textFieldStyle(.plain)
-                .multilineTextAlignment(viewModel.isCalloutTextInput ? .center : .leading)
-                .font(.system(size: fontSize, weight: .medium))
-                .foregroundColor(color)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(width: rect.width, height: rect.height, alignment: viewModel.isCalloutTextInput ? .center : .topLeading)
-                .focused($isTextFieldFocused)
-                .onSubmit {
-                    viewModel.commitText(textFieldValue)
-                    textFieldValue = ""
-                }
-                .onAppear {
-                    textFieldValue = viewModel.initialTextValue
-                    DispatchQueue.main.async {
-                        isTextFieldFocused = true
-                    }
-                }
-                .onChange(of: annotationService.fontSize) { _, newSize in
-                    if !isResizingTextInput {
-                        viewModel.textInputRect.size.height = max(newSize * 1.8, 30)
-                    }
-                }
-                .onChange(of: isTextFieldFocused) { _, focused in
-                    if !focused, !isResizingTextInput {
-                        viewModel.commitText(textFieldValue)
-                        textFieldValue = ""
-                    }
-                }
-
-            // 缩放手柄
-            ForEach([CanvasResizeHandle.bottomRight], id: \.self) { handle in
-                Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().stroke(color, lineWidth: 1.8))
-                    .frame(width: 8, height: 8)
-                    .shadow(color: .black.opacity(0.18), radius: 2)
-                    .position(handle.position(in: CGRect(origin: .zero, size: rect.size)))
-                    .contentShape(Rectangle().size(width: 20, height: 20))
-                    .gesture(
-                        DragGesture(minimumDistance: 0, coordinateSpace: .named("annotationCanvas"))
-                            .onChanged { value in
-                                isResizingTextInput = true
-                                if textInputResizeStartRect == nil {
-                                    textInputResizeStartRect = viewModel.textInputRect
-                                    textInputResizeHandle = handle
-                                }
-                                let startRect = textInputResizeStartRect ?? rect
-                                let activeHandle = textInputResizeHandle ?? handle
-                                viewModel.textInputRect = activeHandle.resizedRect(
-                                    from: startRect,
-                                    translation: value.translation,
-                                    minSize: CGSize(width: 40, height: 24)
-                                )
-                            }
-                            .onEnded { _ in
-                                textInputResizeStartRect = nil
-                                textInputResizeHandle = nil
-                                isResizingTextInput = false
-                                DispatchQueue.main.async {
-                                    isTextFieldFocused = true
-                                }
-                            }
-                    )
-            }
-        }
+        return AnnotationTextEditor(
+            model: viewModel, canvas: displaySize, fontSize: annotationService.fontSize,
+            color: annotationService.selectedColor, isCallout: viewModel.isCalloutTextInput
+        )
+        .id(viewModel.editingTextLayerID)
         .frame(width: rect.width, height: rect.height)
         .position(x: rect.midX, y: rect.midY)
-        .onChange(of: viewModel.textInputRect) { _, _ in viewModel.updateCalloutPreview() }
     }
 
     // MARK: - 布局
@@ -276,21 +158,28 @@ struct AnnotationCanvasView: View {
 
     private func handleKeyboardEvent(_ event: NSEvent) -> NSEvent? {
         guard event.window === canvasWindow else { return event }
+        if viewModel.inlineOCR != nil {
+            return viewModel.handleInlineOCREvent(event) ? nil : event
+        }
 
         if viewModel.editingNumberLayerID != nil {
             if event.type == .keyDown, event.keyCode == 53 { viewModel.editingNumberLayerID = nil; return nil }
             return event
         }
         if viewModel.isTextInput || viewModel.editingTextLayerID != nil {
-            if event.type == .keyDown, event.keyCode == 53 {
-                if viewModel.isTextInput {
-                    viewModel.cancelTextInput()
-                } else {
-                    viewModel.cancelEditText()
-                }
+            guard event.type == .keyDown else { return event }
+            // 中文输入法先接收回车和 Esc，避免选词时提前结束整条标注。
+            if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
+            switch event.keyCode {
+            case 53:
+                viewModel.cancelTextInput()
                 return nil
+            case 36, 76:
+                viewModel.commitPendingTextInput()
+                return nil
+            default:
+                return event
             }
-            return event
         }
 
         if event.type == .flagsChanged {
@@ -330,7 +219,8 @@ struct AnnotationCanvasView: View {
             viewModel.deleteSelectedTextLayer()
             return nil
         default:
-            if viewModel.selectTool(forNumberKey: event.keyCode) {
+            if flags.intersection([.command, .control, .option, .shift]).isEmpty,
+               viewModel.selectTool(forNumberKey: event.keyCode) {
                 return nil
             }
             return event
@@ -384,23 +274,34 @@ struct AnnotationLayerView: View {
     let layer: AnnotationLayer
     let isSelected: Bool
     var mosaicImage: NSImage? = nil
+    var mosaicDisplaySize: CGSize? = nil
     var hidesText = false
-    let onDoubleTap: () -> Void
 
     var body: some View {
         ZStack {
             layerContent
-            if isSelected && layer.tool != .text && layer.tool != .callout {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(FeaturePalette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
-                    .frame(width: max(18, layer.rect.width + 10), height: max(18, layer.rect.height + 10))
-                    .position(x: layer.rect.midX, y: layer.rect.midY)
-                    .allowsHitTesting(false)
+            if isSelected {
+                switch layer.tool {
+                case .rectangle, .ellipse, .text, .callout:
+                    AnnotationResizePoints(rect: layer.rect)
+                    if let target = layer.calloutRect {
+                        AnnotationResizePoints(rect: target)
+                    }
+                case .line, .arrow:
+                    AnnotationControlPoint().position(layer.segmentStart)
+                    AnnotationControlPoint().position(layer.segmentEnd)
+                case .number, .mosaic:
+                    Rectangle()
+                        .strokeBorder(FeaturePalette.accent, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .frame(width: layer.rect.width, height: layer.rect.height)
+                        .position(x: layer.rect.midX, y: layer.rect.midY)
+                    AnnotationResizePoints(rect: layer.rect)
+                case .cursor:
+                    EmptyView()
+                }
             }
         }
-        .onTapGesture(count: 2) {
-            onDoubleTap()
-        }
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -422,8 +323,8 @@ struct AnnotationLayerView: View {
                 .allowsHitTesting(false)
         case .line, .arrow:
             Path { path in
-                let start = layer.startPoint ?? CGPoint(x: layer.rect.minX, y: layer.rect.minY)
-                let end = layer.endPoint ?? CGPoint(x: layer.rect.maxX, y: layer.rect.maxY)
+                let start = layer.segmentStart
+                let end = layer.segmentEnd
                 path.move(to: start)
                 path.addLine(to: end)
                 if layer.tool == .arrow {
@@ -457,38 +358,21 @@ struct AnnotationLayerView: View {
         case .number:
             numberLayerView
         case .mosaic:
-            MosaicPreview(image: mosaicImage, rect: layer.rect, blockSize: layer.lineWidth)
+            MosaicPreview(image: mosaicImage, displaySize: mosaicDisplaySize, rect: layer.rect, blockSize: layer.lineWidth)
                 .frame(width: layer.rect.width, height: layer.rect.height)
                 .position(x: layer.rect.midX, y: layer.rect.midY)
                 .allowsHitTesting(false)
         }
     }
 
+    @ViewBuilder
     private var textLayerView: some View {
-        let color = Color(nsColor: layer.color)
-        return ZStack {
-            Text(layer.text ?? "")
-                .multilineTextAlignment(layer.tool == .callout ? .center : .leading)
-                .font(.system(size: layer.fontSize, weight: layer.tool == .callout ? .medium : .regular))
-                .foregroundColor(color)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .frame(width: layer.rect.width, height: layer.rect.height, alignment: layer.tool == .callout ? .center : .topLeading)
-                .fixedSize(horizontal: false, vertical: false)
-                .opacity(hidesText ? 0 : 1)
-
-            if isSelected {
-                TextControlFrame(
-                    rect: CGRect(origin: .zero, size: layer.rect.size),
-                    color: Color(nsColor: layer.color),
-                    showsHandles: true
-                )
+        if !hidesText, let text = layer.text, !text.isEmpty {
+            AnnotationTextPreview(text: text, color: layer.color, fontSize: layer.fontSize, isCallout: layer.tool == .callout)
+                .frame(width: layer.rect.width, height: layer.rect.height)
+                .position(x: layer.rect.midX, y: layer.rect.midY)
                 .allowsHitTesting(false)
-            }
         }
-        .frame(width: layer.rect.width, height: layer.rect.height)
-        .position(x: layer.rect.midX, y: layer.rect.midY)
-        .contentShape(Rectangle())
     }
 
     private var numberLayerView: some View {
@@ -514,114 +398,34 @@ struct AnnotationLayerView: View {
     }
 }
 
-private struct TextControlFrame: View {
+private struct AnnotationResizePoints: View {
     let rect: CGRect
-    let color: Color
-    let showsHandles: Bool
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(color.opacity(0.35)).frame(height: 1)
-                .position(x: rect.midX, y: rect.maxY)
-            if showsHandles {
-                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                    .font(.system(size: 10)).foregroundStyle(color)
-                    .frame(width: 30, height: 16).background(.regularMaterial, in: Capsule())
-                    .position(x: rect.midX, y: -8)
-                Circle().fill(color).frame(width: 6, height: 6)
-                    .position(x: rect.maxX, y: rect.maxY)
-            }
+        ForEach(TextResizeHandle.allCases, id: \.self) { handle in
+            AnnotationControlPoint().position(handle.center(in: rect))
         }
-        .frame(width: rect.width, height: rect.height)
     }
 }
 
-private enum CanvasResizeHandle: CaseIterable {
-    case topLeft
-    case top
-    case topRight
-    case right
-    case bottomRight
-    case bottom
-    case bottomLeft
-    case left
-
-    func position(in rect: CGRect) -> CGPoint {
-        switch self {
-        case .topLeft: return CGPoint(x: rect.minX, y: rect.minY)
-        case .top: return CGPoint(x: rect.midX, y: rect.minY)
-        case .topRight: return CGPoint(x: rect.maxX, y: rect.minY)
-        case .right: return CGPoint(x: rect.maxX, y: rect.midY)
-        case .bottomRight: return CGPoint(x: rect.maxX, y: rect.maxY)
-        case .bottom: return CGPoint(x: rect.midX, y: rect.maxY)
-        case .bottomLeft: return CGPoint(x: rect.minX, y: rect.maxY)
-        case .left: return CGPoint(x: rect.minX, y: rect.midY)
-        }
-    }
-
-    func resizedRect(from rect: CGRect, translation: CGSize, minSize: CGSize) -> CGRect {
-        var minX = rect.minX
-        var minY = rect.minY
-        var maxX = rect.maxX
-        var maxY = rect.maxY
-
-        switch self {
-        case .topLeft:
-            minX += translation.width
-            minY += translation.height
-        case .top:
-            minY += translation.height
-        case .topRight:
-            maxX += translation.width
-            minY += translation.height
-        case .right:
-            maxX += translation.width
-        case .bottomRight:
-            maxX += translation.width
-            maxY += translation.height
-        case .bottom:
-            maxY += translation.height
-        case .bottomLeft:
-            minX += translation.width
-            maxY += translation.height
-        case .left:
-            minX += translation.width
-        }
-
-        if maxX - minX < minSize.width {
-            if adjustsLeftEdge {
-                minX = maxX - minSize.width
-            } else {
-                maxX = minX + minSize.width
-            }
-        }
-
-        if maxY - minY < minSize.height {
-            if adjustsTopEdge {
-                minY = maxY - minSize.height
-            } else {
-                maxY = minY + minSize.height
-            }
-        }
-
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
-    private var adjustsLeftEdge: Bool {
-        self == .topLeft || self == .bottomLeft || self == .left
-    }
-
-    private var adjustsTopEdge: Bool {
-        self == .topLeft || self == .top || self == .topRight
+private struct AnnotationControlPoint: View {
+    var body: some View {
+        Circle()
+            .fill(.white)
+            .overlay(Circle().strokeBorder(Color.blue, lineWidth: 1.4))
+            .frame(width: 10, height: 10)
+            .allowsHitTesting(false)
     }
 }
 
 private struct MosaicPreview: View {
     let image: NSImage?
+    let displaySize: CGSize?
     let rect: CGRect
     let blockSize: CGFloat
     var body: some View {
-        if let image, let pixels = MosaicPixels.make(image: image, displaySize: image.size, rect: rect, blockSize: blockSize) {
+        if let image, let pixels = MosaicPixels.make(image: image, displaySize: displaySize ?? image.size,
+                                                     rect: rect, blockSize: blockSize) {
             Image(decorative: pixels, scale: 1).interpolation(.none).resizable()
         } else {
             Rectangle().fill(Color.gray)
@@ -649,5 +453,241 @@ private struct NumberAnnotationEditor: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
             .help(L10n.format("输入 1 到 %@，其他序号自动调整", String(describing: maximum)))
             .onAppear { focused = true }
+    }
+}
+/// 原位输入、图层预览和位图输出统一以画布逻辑点排版，导出时只缩放绘图上下文。
+@MainActor
+enum AnnotationTextLayout {
+    static func inset(for fontSize: CGFloat) -> CGSize {
+        CGSize(width: fontSize / 3, height: fontSize / 6)
+    }
+    private static let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+    static func attributes(fontSize: CGFloat, color: NSColor, isCallout: Bool) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = isCallout ? .center : .left
+        paragraph.lineBreakMode = .byWordWrapping
+        return [
+            .font: NSFont.systemFont(ofSize: fontSize, weight: isCallout ? .medium : .regular),
+            .foregroundColor: color,
+            .paragraphStyle: paragraph
+        ]
+    }
+
+    static func size(for text: String, fontSize: CGFloat, isCallout: Bool, maxWidth: CGFloat) -> CGSize {
+        let inset = inset(for: fontSize)
+        let available = max(1, maxWidth - inset.width * 2)
+        let attrs = attributes(fontSize: fontSize, color: .black, isCallout: isCallout)
+        let value = (text.isEmpty || text.hasSuffix("\n") ? text + " " : text) as NSString
+        let box = value.boundingRect(with: CGSize(width: available, height: .greatestFiniteMagnitude),
+                                     options: options, attributes: attrs)
+        return CGSize(width: min(maxWidth, max(24, ceil(box.width) + inset.width * 2 + 2)),
+                      height: max(24, ceil(box.height) + inset.height * 2))
+    }
+
+    static func draw(_ text: String, fontSize: CGFloat, color: NSColor, isCallout: Bool, in rect: CGRect) {
+        let inset = inset(for: fontSize)
+        // 字形高度在不同字号下会有像素取整差异，底部留白也可用于容纳最后一行。
+        let area = CGRect(x: rect.minX + inset.width, y: rect.minY, width: rect.width - 2 * inset.width,
+                          height: rect.height - inset.height)
+        guard !area.isEmpty else { return }
+        (text as NSString).draw(with: area, options: options,
+                                 attributes: attributes(fontSize: fontSize, color: color, isCallout: isCallout))
+    }
+}
+
+/// 不可编辑的标注也使用 AppKit 排版，避免在输入和预览间换用不同的行高与换行规则。
+private struct AnnotationTextPreview: NSViewRepresentable {
+    let text: String
+    let color: NSColor
+    let fontSize: CGFloat
+    let isCallout: Bool
+
+    final class Label: NSView {
+        var content: AnnotationTextPreview?
+        override func draw(_ dirtyRect: NSRect) {
+            guard let content else { return }
+            AnnotationTextLayout.draw(content.text, fontSize: content.fontSize, color: content.color,
+                                      isCallout: content.isCallout, in: bounds)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Label {
+        Label(frame: .zero)
+    }
+
+    func updateNSView(_ view: Label, context: Context) {
+        if let old = view.content, old.text == text, old.fontSize == fontSize,
+           old.color == color, old.isCallout == isCallout { return }
+        view.content = self
+        view.needsDisplay = true
+    }
+}
+
+/// 编辑期间让 NSTextView 自己持有草稿、光标和输入法组合串。工具栏改变样式不替换文字。
+private struct AnnotationTextEditor: NSViewRepresentable {
+    let model: AnnotationViewModel
+    let canvas: CGSize
+    let fontSize: CGFloat
+    let color: NSColor
+    let isCallout: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(owner: self) }
+
+    private final class DraftView: NSTextView {
+        // 输入法更新组合串时不一定触发 textDidChange。
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            (delegate as? Coordinator)?.resize()
+        }
+    }
+
+    func makeNSView(context: Context) -> NSTextView {
+        let editor = DraftView(frame: CGRect(origin: .zero, size: model.textInputRect.size))
+        editor.isRichText = false
+        editor.drawsBackground = false
+        editor.focusRingType = .none
+        editor.allowsUndo = true
+        editor.isHorizontallyResizable = false
+        editor.isVerticallyResizable = false
+        editor.isContinuousSpellCheckingEnabled = false
+        editor.isGrammarCheckingEnabled = false
+        editor.isAutomaticTextCompletionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.minSize = .zero
+        editor.maxSize = canvas
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainer?.widthTracksTextView = false
+        editor.textContainer?.heightTracksTextView = false
+        editor.markedTextAttributes = [.underlineStyle: 0]
+        editor.string = model.initialTextValue
+        let coordinator = context.coordinator
+        coordinator.editor = editor
+        coordinator.applyStyle(fontSize: fontSize, color: color)
+        editor.delegate = coordinator
+        model.setTextInputCommitHandler { [weak coordinator] in coordinator?.commit() }
+        DispatchQueue.main.async { [weak coordinator] in
+            guard let coordinator, let editor = coordinator.editor, let window = editor.window,
+                  coordinator.model?.isTextInput == true else { return }
+            coordinator.resize()
+            window.makeFirstResponder(editor)
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        }
+        return editor
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        model.textInputRect.size
+    }
+
+    func updateNSView(_ editor: NSTextView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.fontSize != fontSize || coordinator.color != color else { return }
+        DispatchQueue.main.async { [weak coordinator] in
+            guard let coordinator, let editor = coordinator.editor, coordinator.model?.isTextInput == true else { return }
+            coordinator.applyStyle(fontSize: fontSize, color: color)
+            coordinator.resize()
+            if !editor.hasMarkedText() { editor.window?.makeFirstResponder(editor) }
+        }
+    }
+
+    static func dismantleNSView(_ editor: NSTextView, coordinator: Coordinator) {
+        editor.delegate = nil
+        coordinator.editor = nil
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        weak var model: AnnotationViewModel?
+        weak var editor: NSTextView?
+        let anchor: CGPoint
+        let original: AnnotationLayer?
+        let canvas: CGSize
+        let isCallout: Bool
+        var fontSize: CGFloat = 0
+        var color = NSColor.clear
+
+        init(owner: AnnotationTextEditor) {
+            model = owner.model
+            anchor = owner.model.textInputAnchor
+            original = owner.model.annotationService.layers.first { $0.id == owner.model.editingTextLayerID }
+            canvas = owner.canvas
+            isCallout = owner.isCallout
+        }
+
+        func applyStyle(fontSize: CGFloat, color: NSColor) {
+            guard let editor, !editor.hasMarkedText() else { return }
+            self.fontSize = fontSize
+            self.color = color
+            let attrs = AnnotationTextLayout.attributes(fontSize: fontSize, color: color, isCallout: isCallout)
+            editor.textContainerInset = AnnotationTextLayout.inset(for: fontSize)
+            editor.font = attrs[.font] as? NSFont
+            editor.textColor = color
+            editor.alignment = isCallout ? .center : .left
+            editor.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle
+            editor.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: (editor.string as NSString).length))
+            editor.typingAttributes = attrs
+            editor.insertionPointColor = color
+        }
+
+        func resize() {
+            guard let model, model.isTextInput, let editor else { return }
+            let size: CGSize
+            if let original, original.text == editor.string, original.fontSize == fontSize {
+                // 双击后未改文字时保留用户手动缩放的框。
+                size = original.rect.size
+            } else {
+                let available = isCallout ? canvas.width : min(canvas.width, max(fontSize * 2, canvas.width - anchor.x))
+                size = AnnotationTextLayout.size(for: editor.string, fontSize: fontSize, isCallout: isCallout, maxWidth: available)
+            }
+            let width = min(canvas.width, size.width)
+            let height = min(canvas.height, size.height)
+            let x = isCallout ? anchor.x - width / 2 : anchor.x
+            let rect = CGRect(x: max(0, min(x, canvas.width - width)),
+                              y: max(0, min(anchor.y, canvas.height - height)),
+                              width: width, height: height)
+            // TextKit 会在 SwiftUI 更新 frame 之前查询插入点，须在本次输入内同步排版宽度。
+            if let container = editor.textContainer {
+                let contentWidth = max(1, width - 2 * editor.textContainerInset.width)
+                if container.size.width != contentWidth {
+                    container.size = CGSize(width: contentWidth, height: container.size.height)
+                }
+            }
+            guard model.textInputRect != rect else { return }
+            model.textInputRect = rect
+            model.updateCalloutPreview()
+        }
+
+        func textDidChange(_ notification: Notification) {
+            if let service = model?.annotationService, fontSize != service.fontSize || color != service.selectedColor {
+                applyStyle(fontSize: service.fontSize, color: service.selectedColor)
+            }
+            resize()
+        }
+
+        func commit() {
+            guard let model, let editor, model.isTextInput else { return }
+            if editor.hasMarkedText() { editor.unmarkText() }
+            resize()
+            model.commitText(editor.string)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)):
+                commit()
+            case #selector(NSResponder.cancelOperation(_:)):
+                model?.cancelTextInput()
+            default:
+                return false
+            }
+            return true
+        }
     }
 }

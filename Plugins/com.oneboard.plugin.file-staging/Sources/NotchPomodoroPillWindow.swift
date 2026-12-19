@@ -15,7 +15,7 @@ final class NotchPomodoroPillWindowManager {
 
     func updateVisibility() {
         let island = DynamicIslandStateStore.shared
-        let shouldShow = island.isPomodoroActive && !FileStagingViewModel.shared.isShelfVisible
+        let shouldShow = island.guideCount == nil && island.isPomodoroActive && !FileStagingViewModel.shared.isShelfVisible
         if shouldShow {
             show()
         } else {

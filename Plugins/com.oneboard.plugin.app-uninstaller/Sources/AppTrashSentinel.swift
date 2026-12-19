@@ -169,7 +169,7 @@ public final class AppTrashSentinel: ObservableObject {
                     }
                 }
                 if !updates.isEmpty {
-                    await MainActor.run {
+                    await MainActor.run { [updates] in
                         for (k, v) in updates {
                             AppTrashSentinel.shared.installedAppsIndex[k] = v
                         }
@@ -198,6 +198,11 @@ public final class AppTrashSentinel: ObservableObject {
                 scheduleInspection(for: appFileName, cachedInfo: installedAppsIndex[key])
             }
         }
+    }
+
+    func markManaged(_ id: String) {
+        recentTriggeredKeys = recentTriggeredKeys.filter { Date().timeIntervalSince($0.value) < 5 }
+        recentTriggeredKeys[id.lowercased()] = Date()
     }
 
     private func scheduleInspection(for appFileName: String, cachedInfo: TrashedAppInfo?) {
@@ -273,7 +278,7 @@ public final class AppTrashSentinel: ObservableObject {
             if let last = self.recentTriggeredKeys[dedupKey], now.timeIntervalSince(last) < 5 {
                 return
             }
-            self.recentTriggeredKeys[dedupKey] = now
+            self.markManaged(dedupKey)
 
             sentinelLogger.info(
                 "[AppTrashSentinel] 检测到卸载应用 \(scanResult.app.primaryTitle)：\(scanResult.leftovers.count) 处残留，\(scanResult.permissions.count) 项权限"

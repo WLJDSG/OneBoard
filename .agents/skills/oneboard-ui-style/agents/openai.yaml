@@ -1,0 +1,4 @@
+interface:
+  display_name: "OneBoard 界面样式规范"
+  short_description: "统一 OneBoard 宿主和插件的布局、主题、组件、动效与原型验收"
+  default_prompt: "使用 $oneboard-ui-style 按项目规范设计或审查当前 OneBoard 界面。"

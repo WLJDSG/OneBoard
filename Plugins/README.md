@@ -19,10 +19,11 @@
 | [com.oneboard.plugin.network-capture](com.oneboard.plugin.network-capture/README.md) | 原生 `.bundle` | HTTP/HTTPS 实时抓包、断点调试与 Mock 工作台 |
 | [com.oneboard.plugin.system-status](com.oneboard.plugin.system-status/README.md) | 原生 `.bundle` | 菜单栏实时网速、CPU/内存、端口急救箱与多设备电量 |
 | [com.oneboard.plugin.todo](com.oneboard.plugin.todo/README.md) | 原生 `.bundle` | 待办事项、到期提醒与 Apple 提醒事项同步 |
-| [com.oneboard.plugin.calendar](com.oneboard.plugin.calendar/README.md) | 原生 `.bundle` | 菜单栏日历、农历与节假日、倒数日与系统日历同步 |
+| [com.oneboard.plugin.calendar](com.oneboard.plugin.calendar/README.md) | 原生 `.bundle` | 菜单栏日历、7 天天气、农历与节假日、倒数日与系统日历同步 |
 | [com.oneboard.plugin.text-tools](com.oneboard.plugin.text-tools/README.md) | 原生 `.bundle` | AI 文本处理、JSON、时间戳、编解码、密码运算、JWT 与本机 IP |
 | [com.oneboard.plugin.clipboard](com.oneboard.plugin.clipboard/README.md) | 原生 `.bundle` | 剪贴板历史、图片 OCR、常用模板与顶部速览条 |
-| [com.oneboard.plugin.file-staging](com.oneboard.plugin.file-staging/README.md) | 原生 `.bundle` | 灵动岛文件暂存区、批量文件处理与扫码局域网互传 |
+| [com.oneboard.plugin.file-staging](com.oneboard.plugin.file-staging/README.md) | 原生 `.bundle` | 灵动岛文件暂存区与扫码局域网互传 |
+| [com.oneboard.plugin.file-processing](com.oneboard.plugin.file-processing/README.md) | 原生 `.bundle` | 归档、批量命名、图片、PDF、影音与隐私清理 |
 | [com.oneboard.plugin.screenshot](com.oneboard.plugin.screenshot/README.md) | 原生 `.bundle` | 区域/窗口/长截图与标注、OCR 文字识别、划词与面板翻译、屏幕录制与操作指南导出 |
 | [com.oneboard.plugin.launcher](com.oneboard.plugin.launcher/README.md) | 原生 `.bundle` | 全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势 |
 | [com.oneboard.plugin.ai-hub](com.oneboard.plugin.ai-hub/README.md) | 原生 `.bundle` | AI 模型供应商、本地 Rust 代理运行时与 Codex / Gemini / Claude / DeepSeek / WorkBuddy 官方账号 |

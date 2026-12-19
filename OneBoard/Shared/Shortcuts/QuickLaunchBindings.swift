@@ -164,7 +164,7 @@ enum QuickLaunchBindings {
         ("translate", L10n.tr("翻译"), "character.bubble.fill"),
         ("gateway", L10n.tr("网关"), "network"),
         ("networkCapture", L10n.tr("网络抓包"), "antenna.radiowaves.left.and.right"),
-        ("fileProcessing", L10n.tr("文件处理"), "doc.badge.gearshape.fill"),
+        ("fileProcessing", L10n.tr("文件处理"), "square.stack.3d.up.fill"),
         ("todo", L10n.tr("日程"), "calendar.badge.clock"),
         ("addTodo", L10n.tr("选文到待办"), "plus.circle.fill"),
         ("calendar", L10n.tr("日程日历"), "calendar"),
@@ -218,7 +218,7 @@ enum QuickLaunchBindings {
             return OneBoardPluginID.textTools
         case "gateway": return OneBoardPluginID.gateway
         case "networkCapture": return OneBoardPluginID.networkCapture
-        case "fileProcessing": return OneBoardPluginID.fileStaging
+        case "fileProcessing": return OneBoardPluginID.fileProcessing
         case "todo", "addTodo": return OneBoardPluginID.todo
         case "calendar": return OneBoardPluginID.calendar
         case "status": return OneBoardPluginID.systemStatus
@@ -230,25 +230,6 @@ enum QuickLaunchBindings {
     static func isToolEnabled(_ target: String) -> Bool {
         guard let pluginID = pluginID(forTool: target) else { return true }
         return FeaturePluginRegistry.shared.isActive(pluginID)
-    }
-
-    static func pinyinInitials(for text: String) -> String {
-        let camelSpaced = text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
-        let mutable = NSMutableString(string: camelSpaced) as CFMutableString
-        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
-        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
-        let latin = (mutable as String).lowercased()
-        let words = latin.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-        return words.compactMap { $0.first.map(String.init) }.joined()
-    }
-
-    static func matchesSearchQuery(_ text: String, query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return true }
-        if text.localizedCaseInsensitiveContains(trimmed) { return true }
-        let normalizedQuery = trimmed.lowercased().replacingOccurrences(of: " ", with: "")
-        guard !normalizedQuery.isEmpty else { return true }
-        return pinyinInitials(for: text).contains(normalizedQuery)
     }
 
     static func toolVisual(for target: String) -> (symbol: String, color: Color) {
@@ -264,7 +245,7 @@ enum QuickLaunchBindings {
         case "translate": return ("character.bubble.fill", .teal)
         case "gateway": return ("network", .cyan)
         case "networkCapture": return ("antenna.radiowaves.left.and.right", .teal)
-        case "fileProcessing": return ("doc.badge.gearshape.fill", .orange)
+        case "fileProcessing": return ("square.stack.3d.up.fill", .blue)
         case "todo": return ("calendar.badge.clock", .green)
         case "addTodo": return ("plus.circle.fill", .mint)
         case "calendar": return ("calendar", .red)
@@ -481,19 +462,19 @@ enum QuickLaunchBindings {
     }
 
     private static var localMonitor: Any?
-    /// 安全输入会阻止 Carbon 全局热键，应用内事件仍经过此处；只消费已绑定的当前速启修饰键。
+    /// 仅在安全输入且键码、修饰键匹配后才读取绑定，避免普通输入与点击解码整份配置。
     static func localBinding(
         for event: NSEvent,
-        bindings: [String: QuickLaunchBinding],
+        bindings: @autoclosure () -> [String: QuickLaunchBinding],
         preset: QuickLaunchModifierPreset = QuickLaunchModifierPreset.current()
     ) -> QuickLaunchBinding? {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == preset.modifierFlags,
               let index = keys.firstIndex(where: { $0.rawValue == Int(event.keyCode) }) else { return nil }
-        return bindings[allKeyIDs[index]]
+        return bindings()[allKeyIDs[index]]
     }
 
-    static func handleSecureInputEvent(_ event: NSEvent, in targetWindow: NSWindow? = nil, bindings: [String: QuickLaunchBinding],
+    static func handleSecureInputEvent(_ event: NSEvent, in targetWindow: NSWindow? = nil, bindings: @autoclosure () -> [String: QuickLaunchBinding],
                                        perform: (QuickLaunchBinding) -> Void) -> NSEvent? {
         guard let window = targetWindow ?? event.window,
               let editor = window.firstResponder as? NSTextView,
@@ -508,7 +489,7 @@ enum QuickLaunchBindings {
             window.makeFirstResponder(nil)
             return event
         }
-        guard let binding = localBinding(for: event, bindings: bindings) else { return event }
+        guard let binding = localBinding(for: event, bindings: bindings()) else { return event }
         if !event.isARepeat {
             window.makeFirstResponder(nil)
             perform(binding)
@@ -669,7 +650,7 @@ enum QuickLaunchBindings {
             case "fileIndex": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"files\"}")
             case "webArchive": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")
             case "networkCapture": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "show")
-            case "fileProcessing": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging, action: "openFileProcessing")
+            case "fileProcessing": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
             case "commandPalette": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleCommandPalette")
             case "launchpad": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleLaunchpad")
             default: break

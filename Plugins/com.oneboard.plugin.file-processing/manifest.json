@@ -1,0 +1,28 @@
+{
+  "id": "com.oneboard.plugin.file-processing",
+  "name": "文件处理",
+  "version": "1.0.1",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.20",
+  "kind": "nativeBundle",
+  "entry": "FileProcessing.bundle",
+  "author": "OneBoard",
+  "summary": "压缩与解压、批量重命名、图片转换、PDF 工具、视频处理与隐私清理",
+  "category": "dailyTools",
+  "icon": "square.stack.3d.up.fill",
+  "permissions": ["filesystem.selected"],
+  "providedCapabilities": [
+    "oneboard.capability.file-processing"
+  ],
+  "systemPermissions": [],
+  "highlights": [
+    "预览压缩包并提取指定内容，支持加密与分卷",
+    "批量重命名、转换图片、清理图片和 PDF 元数据",
+    "合并、拆分与转换 PDF，裁剪视频、抽取音频或导出 GIF"
+  ],
+  "usageSteps": [
+    "从菜单栏打开「文件处理」，拖入文件或文件夹",
+    "选择处理方式，拖出结果或保存到指定位置",
+    "在访达右键压缩文件或查看压缩包内容"
+  ]
+}

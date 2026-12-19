@@ -23,8 +23,59 @@ struct LaunchpadPendingFolderSession: Equatable {
 final class LaunchpadViewModel: ObservableObject {
     static let shared = LaunchpadViewModel()
 
-    @Published var layoutState = LaunchpadLayoutState()
+    @Published var layoutState = LaunchpadLayoutState() {
+        didSet { if !applyingSort { tileKeys.removeAll() } }
+    }
+    // 只保留当前页和左右相邻页的视图标识，不复制图标或布局。
+    private(set) var tileKeys: [Int: [String]] = [:]
+    private var applyingSort = false
+    private(set) var sortRevision = 0
+
+    func presentSortedLayout(_ next: LaunchpadLayoutState) {
+        var keys: [Int: [String]] = [:]
+        sortRevision &+= 1
+        if !listMode, searchQuery.isEmpty {
+            for page in (currentPage - 1)...(currentPage + 1)
+                where layoutState.pages.indices.contains(page) && next.pages.indices.contains(page) {
+                let old = layoutState.pages[page]
+                let ids = tileKeys[page] ?? old.map(\.id)
+                if page == currentPage {
+                    let previous = Dictionary(zip(old.map(\.id), ids), uniquingKeysWith: min)
+                    keys[page] = next.pages[page].map { previous[$0.id] ?? "\(sortRevision):\($0.id)" }
+                } else if ids.count == next.pages[page].count {
+                    // 屏幕外按位置复用图块，避免为每个跨页应用重新创建手势和菜单。
+                    keys[page] = ids
+                }
+            }
+        }
+        tileKeys = keys
+        applyingSort = true
+        layoutState = next
+        applyingSort = false
+    }
     @Published var currentPage: Int = 0
+    @Published private(set) var pagingAnchor: Int?
+    private var pageTransition = 0
+
+    func settlePage(_ target: Int, animation: Animation) {
+        let page = min(max(0, target), pageCount - 1)
+        pageTransition &+= 1
+        let transition = pageTransition
+        let previous = currentPage
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
+            if previous != page { pagingAnchor = previous }
+            setPage(page)
+            motion.pageOffsetX = 0
+        } completion: { [weak self] in
+            guard let self, self.pageTransition == transition, self.pagingAnchor != nil else { return }
+            self.pagingAnchor = nil
+        }
+    }
+
+    func finishPaging() {
+        pageTransition &+= 1
+        if pagingAnchor != nil { pagingAnchor = nil }
+    }
     @Published var searchQuery: String = ""
     @Published var openedFolderID: UUID?
     @Published var folderCurrentPage: Int = 0
@@ -40,17 +91,43 @@ final class LaunchpadViewModel: ObservableObject {
     @Published var selectedIDs = Set<String>()
     @Published var selectedItemID: String?
     @Published var selectedFolderAppBundleID: String?
-    @Published private(set) var focusSearchTrigger = UUID()
+    weak var searchField: LaunchpadSearchField?
+    @Published var editingSearch = false
+    @Published var expandedMatches = false
     @Published private(set) var focusFolderTitleTrigger = UUID()
 
     let motion = LaunchpadMotionState()
 
     var onDismiss: (() -> Void)?
 
-    private let appIndex: InstalledAppIndex
-    private let store: LauncherStore
+    @Published var dialog: LaunchpadDialog?
+    @Published var listMode = UserDefaults.standard.bool(forKey: "launcher.listMode") {
+        didSet { UserDefaults.standard.set(listMode, forKey: "launcher.listMode") }
+    }
+    @Published var numbered = UserDefaults.standard.object(forKey: "launcher.numbered") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(numbered, forKey: "launcher.numbered") }
+    }
+    @Published var wallpaper = UserDefaults.standard.string(forKey: "launcher.wallpaper") ?? "" {
+        didSet { UserDefaults.standard.set(wallpaper, forKey: "launcher.wallpaper"); LaunchpadWindowController.shared.wallpaperChanged() }
+    }
+    @Published var category = LaunchpadCategory.all
+    @Published var matches: [LaunchpadHit] = []
+    @Published var fileHits: [LaunchpadHit] = []
+    @Published var findingFiles = false
+    var fileService: SpotlightFileSearchService?
+    var providers: CommandPaletteProviders?
+    var fileTask: Task<Void, Never>?
+    var sortTask: Task<Void, Never>?
+    @Published var regroupAll = false
+    var groupingSnapshot: LaunchpadLayoutState?
+    @Published var groupingModels: [PluginAIModelOption] = []
+    @Published var groupingSelection = ""
+    @Published var groupingError: String?
+    var groupingHubDisabled = false
+    var aiTask: Task<Void, Never>?
+    let appIndex: InstalledAppIndex
+    let store: LauncherStore
     private var cancellables: Set<AnyCancellable> = []
-    private var runningBundleIDs: Set<String> = []
     private var folderOpenTask: Task<Void, Never>?
     private var folderCloseTask: Task<Void, Never>?
 
@@ -94,23 +171,6 @@ final class LaunchpadViewModel: ObservableObject {
         return max(1, Int(ceil(Double(max(1, total)) / Double(Self.folderItemsPerPage))))
     }
 
-    var filteredApps: [InstalledAppEntry] {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let hidden = layoutState.hiddenBundleIDs
-        return appIndex.apps
-            .filter { !hidden.contains($0.bundleID) }
-            .compactMap { entry -> (InstalledAppEntry, Double)? in
-                let score = FuzzyPinyinMatcher.matchScore(
-                    query: trimmed,
-                    against: [entry.searchEntry, SearchIndexEntry(text: entry.englishName)]
-                )
-                return score > 0 ? (entry, score) : nil
-            }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
-    }
-
     var openedFolder: LaunchpadFolder? {
         guard let openedFolderID else { return nil }
         for page in layoutState.pages {
@@ -143,6 +203,7 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func prepareForDisplay() {
+        finishPaging()
         if pendingFolderSession?.isSettled == true {
             commitPendingFolderSession()
         }
@@ -150,32 +211,31 @@ final class LaunchpadViewModel: ObservableObject {
         folderOpenTask = nil
         folderCloseTask?.cancel()
         folderCloseTask = nil
-        searchQuery = ""
-        openedFolderID = nil
-        folderCurrentPage = 0
-        pendingFolderSession = nil
-        isClosingFolder = false
-        folderSourceAnchor = nil
-        draggingItemID = nil
-        selectedIDs = []
-        selectedItemID = nil
-        selectedFolderAppBundleID = nil
-        motion.pageOffsetX = 0
-        motion.isDraggingPage = false
-        motion.pageSnapVelocity = 0
-        motion.folderPaging.pageOffsetX = 0
-        motion.folderPaging.isDraggingPage = false
-        motion.folderProgress = 0
-        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let didPrune = appIndex.refreshIfStale()
-        if (didPrune || layoutState.pages.isEmpty) && !appIndex.apps.isEmpty {
+        if !searchQuery.isEmpty { searchQuery = "" }
+        if category != .all { category = .all }
+        if openedFolderID != nil { openedFolderID = nil }
+        if folderCurrentPage != 0 { folderCurrentPage = 0 }
+        if pendingFolderSession != nil { pendingFolderSession = nil }
+        if isClosingFolder { isClosingFolder = false }
+        if folderSourceAnchor != nil { folderSourceAnchor = nil }
+        if draggingItemID != nil { draggingItemID = nil }
+        if !selectedIDs.isEmpty { selectedIDs = [] }
+        if selectedItemID != nil { selectedItemID = nil }
+        if selectedFolderAppBundleID != nil { selectedFolderAppBundleID = nil }
+        if motion.pageOffsetX != 0 { motion.pageOffsetX = 0 }
+        if motion.isDraggingPage { motion.isDraggingPage = false }
+        if motion.pageSnapVelocity != 0 { motion.pageSnapVelocity = 0 }
+        if motion.folderPaging.pageOffsetX != 0 { motion.folderPaging.pageOffsetX = 0 }
+        if motion.folderPaging.isDraggingPage { motion.folderPaging.isDraggingPage = false }
+        if motion.folderProgress != 0 { motion.folderProgress = 0 }
+        appIndex.scheduleLaunchpadRefresh()
+        if layoutState.pages.isEmpty && !appIndex.apps.isEmpty {
             reconcileWithApps(appIndex.apps)
         }
         pruneEmptyPages()
         if currentPage >= pageCount {
             currentPage = max(0, pageCount - 1)
         }
-        focusSearchTrigger = UUID()
     }
 
     func openFolder(_ folder: LaunchpadFolder, anchor: CGPoint? = nil) {
@@ -381,22 +441,8 @@ final class LaunchpadViewModel: ObservableObject {
         if selectedIDs != ids { selectedIDs = ids }
     }
 
-    func requestSearchFocus() {
-        focusSearchTrigger = UUID()
-    }
-
     func requestFolderTitleEdit() {
         focusFolderTitleTrigger = UUID()
-    }
-
-    func syncSelectionForSearchQuery() {
-        if !selectedIDs.isEmpty { selectedIDs = [] }
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            selectedItemID = filteredApps.first.map { "app:\($0.bundleID)" }
-        } else {
-            selectedItemID = nil
-        }
     }
 
     func moveSelection(_ direction: LaunchpadNavigationDirection) {
@@ -422,15 +468,24 @@ final class LaunchpadViewModel: ObservableObject {
 
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            let items = filteredApps
-            guard !items.isEmpty else { return }
-            let ids = items.map { "app:\($0.bundleID)" }
-            let currentIndex = selectedItemID.flatMap { ids.firstIndex(of: $0) } ?? 0
-            let nextIndex = Self.nextGridIndex(current: currentIndex, count: ids.count, columns: max(1, columns), direction: direction)
-            selectedItemID = ids[nextIndex]
+            let ids = displayedHits.map(\.id)
+            guard !ids.isEmpty else { return }
+            let i = selectedItemID.flatMap { ids.firstIndex(of: $0) } ?? 0
+            let split = visiblePrimary.count
+            let width = listMode ? 2 : columns
+            let next: Int
+            if direction == .down && i < split && i + width >= split && split < ids.count {
+                next = min(ids.count - 1, split + i % width)
+            } else if direction == .up && i >= split && i < split + width && split > 0 {
+                next = min(split - 1, ((split - 1) / width) * width + i - split)
+            } else {
+                next = Self.nextGridIndex(current: i, count: ids.count, columns: width, direction: direction)
+            }
+            selectedItemID = ids[next]
             return
         }
 
+        if listMode { moveInDirectory(direction); return }
         let items = currentPageItems
         guard !items.isEmpty else { return }
         let ids = items.map(\.id)
@@ -465,15 +520,14 @@ final class LaunchpadViewModel: ObservableObject {
 
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            let apps = filteredApps
-            guard !apps.isEmpty else { return false }
-            let target = apps.first(where: { "app:\($0.bundleID)" == selectedItemID }) ?? apps[0]
-            launchApp(bundleID: target.bundleID)
+            let hits = displayedHits
+            guard let target = hits.first(where: { $0.id == selectedItemID }) ?? hits.first else { return false }
+            activate(target)
             return true
         }
 
         guard let selectedItemID else { return false }
-        let items = currentPageItems
+        let items = browsableItems
         guard let target = items.first(where: { $0.id == selectedItemID }) else { return false }
         switch target {
         case .app(let bundleID):
@@ -484,7 +538,7 @@ final class LaunchpadViewModel: ObservableObject {
         return true
     }
 
-    private var currentPageItems: [LaunchpadItem] {
+    var currentPageItems: [LaunchpadItem] {
         guard layoutState.pages.indices.contains(currentPage) else { return [] }
         return layoutState.pages[currentPage]
     }
@@ -565,11 +619,10 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func isAppRunning(bundleID: String) -> Bool {
-        runningBundleIDs.contains(bundleID)
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
     func quitApp(bundleID: String) {
-        runningBundleIDs.remove(bundleID)
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
             app.terminate()
         }
@@ -579,12 +632,14 @@ final class LaunchpadViewModel: ObservableObject {
         selectedIDs = []
         layoutState.hiddenBundleIDs.insert(bundleID)
         removeAppFromPages(bundleID: bundleID)
+        if !searchQuery.isEmpty { syncSelectionForSearchQuery() }
         persistLayout()
     }
 
     func unhideApp(bundleID: String) {
         layoutState.hiddenBundleIDs.remove(bundleID)
-        reconcileWithApps(appIndex.apps)
+        layoutState = LauncherStore.reconcileLayout(layoutState, apps: appIndex.apps, columns: columns, rows: rows)
+        persistLayout()
     }
 
     func renameFolder(id: UUID, newName: String) {
@@ -662,6 +717,7 @@ final class LaunchpadViewModel: ObservableObject {
                 pages[index].insert(contentsOf: overflow, at: 0)
             }
         }
+        markCustomOrder()
         layoutState.pages = pages
         if currentPage != targetPage { currentPage = targetPage }
 
@@ -686,7 +742,16 @@ final class LaunchpadViewModel: ObservableObject {
         }
     }
 
+    func markCustomOrder() {
+        if layoutState.customOrder != nil {
+            layoutState.customOrder = nil
+            layoutState.sortMode = .custom
+            layoutState.sortDescending = nil
+        }
+    }
+
     func commitLayoutChanges() {
+        markCustomOrder()
         pruneEmptyPages()
         persistLayout()
     }
@@ -737,6 +802,7 @@ final class LaunchpadViewModel: ObservableObject {
         pages[target.page][target.index] = .folder(folder)
         pages[source.page].removeAll { ids.contains($0.id) }
         let destination = pages.prefix(target.page).filter { !$0.isEmpty }.count
+        markCustomOrder()
         layoutState.pages = pages.filter { !$0.isEmpty }
         if currentPage != destination { currentPage = destination }
         if !selectedIDs.isEmpty { selectedIDs = [] }
@@ -795,7 +861,7 @@ final class LaunchpadViewModel: ObservableObject {
         }
     }
 
-    private func persistLayout() {
+    func persistLayout() {
         store.saveLayoutAsync(layoutState)
     }
 

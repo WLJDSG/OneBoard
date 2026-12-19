@@ -15,7 +15,8 @@ extension CommandPaletteProviders {
         if trimmed.hasPrefix("?") || trimmed.hasPrefix("？") { return false }
 
         let lower = trimmed.lowercased()
-        let reservedPrefixes = ["todo ", "待办 ", "tr ", "翻译 ", "sh ", "cmd ", "cb ", "ai ", "gw ", "f ", "step", "步骤"]
+        if isStepGuideQuery(trimmed) { return false }
+        let reservedPrefixes = ["todo ", "待办 ", "tr ", "翻译 ", "sh ", "cmd ", "cb ", "ai ", "gw ", "f "]
         if reservedPrefixes.contains(where: { lower.hasPrefix($0) }) { return false }
         if ["ai", "gw", "cb", "sh", "cmd"].contains(lower) { return false }
         return true
@@ -211,9 +212,11 @@ extension CommandPaletteProviders {
             let snippet = Self.screenMemorySnippet(for: hit, keywords: keywords)
             let imageURL = ScreenMemoryStore.framesDirectory.appendingPathComponent(frame.imageRelPath)
             let hasImage = !frame.imageRelPath.isEmpty && FileManager.default.fileExists(atPath: imageURL.path)
-            let localFileURL: URL? = (frame.sourceType == 1 && frame.urlOrPath.map { FileManager.default.fileExists(atPath: $0) } == true)
-                ? URL(fileURLWithPath: frame.urlOrPath!)
-                : nil
+            // NAS 路径可能暂时不可达。展示候选无需探测磁盘，打开失败再回到回想。
+            let localFileURL = frame.urlOrPath.flatMap { path -> URL? in
+                guard frame.sourceType == 1, path.hasPrefix("/") else { return nil }
+                return URL(fileURLWithPath: path, isDirectory: false)
+            }
             let (title, subtitle) = Self.screenMemoryDisplayTitleAndSubtitle(
                 frame: frame,
                 timeLabel: timeLabel,
@@ -245,11 +248,8 @@ extension CommandPaletteProviders {
                 fileURL: localFileURL ?? (hasImage ? imageURL : nil),
                 execute: {
                     dismissPalette()
-                    if let localFileURL {
-                        NSWorkspace.shared.open(localFileURL)
-                    } else {
-                        ScreenMemoryWindowManager.shared.show(initialQuery: query, focusFrameID: frame.id)
-                    }
+                    if let localFileURL, NSWorkspace.shared.open(localFileURL) { return }
+                    ScreenMemoryWindowManager.shared.show(initialQuery: query, focusFrameID: frame.id)
                 },
                 sectionHeader: index == 0 ? L10n.format("回想记忆 · 命中 %@ 条", String(totalCount)) : nil
             ))
@@ -285,7 +285,7 @@ extension CommandPaletteProviders {
         case 1: // 文件记忆
             let fileName: String = {
                 if let path = frame.urlOrPath, !path.isEmpty {
-                    return URL(fileURLWithPath: path).lastPathComponent
+                    return URL(fileURLWithPath: path, isDirectory: false).lastPathComponent
                 }
                 return frame.windowTitle.isEmpty ? frame.appName : frame.windowTitle
             }()

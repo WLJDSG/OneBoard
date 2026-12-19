@@ -3,6 +3,50 @@ import XCTest
 
 @MainActor
 final class SystemCapabilityViewModelTests: XCTestCase {
+    func testWeatherLocationIsOptionalPrivacyPermission() throws {
+        let json = Data(#"{"kind":"location","isRequired":false,"reason":"日历天气"}"#.utf8)
+        let permission = try JSONDecoder().decode(OneBoardPluginSystemPermissionRequirement.self, from: json)
+        XCTAssertEqual(permission.kind, .location)
+        XCTAssertTrue(permission.kind.isPrivacyPermission)
+        XCTAssertFalse(permission.isRequired)
+    }
+
+    func testUnbundledProcessHasNoNotificationCenter() async throws {
+        guard Bundle.main.bundleURL.pathExtension != "app" else {
+            throw XCTSkip("由独立 XCTest 进程覆盖")
+        }
+        let status = await PermissionManager.shared.hasNotificationPermission()
+        let requested = await PermissionManager.shared.requestNotificationAccess()
+        XCTAssertFalse(status)
+        XCTAssertFalse(requested)
+    }
+
+    func testBurstRefreshCoalescesProbesBeforeFirstRun() async {
+        let helper = BackgroundProbeHelper()
+        let model = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper, launchAtLogin: StubLaunchAtLoginProvider(enabled: false))
+        for _ in 0..<15 { model.refresh() }
+        await waitUntil { model.gatewayHelperInstalled }
+        XCTAssertTrue(model.gatewayHelperInstalled)
+        XCTAssertEqual(helper.probeCount, 1)
+    }
+
+    func testBurstRefreshDuringProbeRereadsLatestStateOnce() async {
+        let gate = DispatchSemaphore(value: 0)
+        let helper = BackgroundProbeHelper(firstProbeGate: gate)
+        let model = SystemCapabilityViewModel(
+            permissions: StubPermissionProvider(accessibility: true, screenRecording: true),
+            gatewayHelper: helper, launchAtLogin: StubLaunchAtLoginProvider(enabled: false))
+        await waitUntil { helper.probeCount == 1 }
+        XCTAssertEqual(helper.probeCount, 1)
+        for _ in 0..<15 { model.refresh() }
+        gate.signal()
+        await waitUntil { model.gatewayHelperInstalled }
+        XCTAssertTrue(model.gatewayHelperInstalled)
+        XCTAssertEqual(helper.probeCount, 2)
+    }
+
     func testSettingsInitializationNeverRunsHelperProbeOnMainThread() async {
         let helper = BackgroundProbeHelper()
         let model = SystemCapabilityViewModel(
@@ -502,9 +546,21 @@ private final class StubSensitiveOperationAuthorizer: SensitiveOperationAuthoriz
 private final class BackgroundProbeHelper: GatewayHelperStatusProviding, @unchecked Sendable {
     private let lock = NSLock()
     private var mainThread = false
+    private var calls = 0
+    private let firstProbeGate: DispatchSemaphore?
+    init(firstProbeGate: DispatchSemaphore? = nil) { self.firstProbeGate = firstProbeGate }
+    var probeCount: Int { lock.withLock { calls } }
     var calledOnMainThread: Bool { lock.withLock { mainThread } }
     func isHelperInstalled() -> Bool {
-        lock.withLock { mainThread = mainThread || Thread.isMainThread }
+        let first = lock.withLock {
+            mainThread = mainThread || Thread.isMainThread
+            calls += 1
+            return calls == 1
+        }
+        if first, let firstProbeGate {
+            _ = firstProbeGate.wait(timeout: .now() + 2)
+            return false
+        }
         return true
     }
     func installHelper() throws {}

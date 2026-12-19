@@ -96,6 +96,10 @@ enum AntigravityCLIError: LocalizedError, Equatable {
     case notInstalled
     case authenticationRequired
     case installFailed(String)
+    case loginFailed(String)
+    case verificationRequired(URL?)
+    case loginUnsupported
+    case loginNetworkFailure
     case loginCancelled
     case loginTimedOut
     case sessionAccountMismatch(expected: String, actual: String)
@@ -110,6 +114,14 @@ enum AntigravityCLIError: LocalizedError, Equatable {
             return L10n.tr("Antigravity CLI 尚未登录，请点击该账号的“重新登录”完成授权；自动刷新不会打开浏览器。")
         case .installFailed(let reason):
             return L10n.format("安装 Antigravity CLI 失败：%@", reason)
+        case .verificationRequired:
+            return L10n.tr("Google 要求验证账号，请在 Antigravity 中完成验证后重试。")
+        case .loginUnsupported:
+            return L10n.tr("请更新 Antigravity CLI 后重新登录。")
+        case .loginNetworkFailure:
+            return L10n.tr("无法连接 Google 登录服务，请检查网络后重试。")
+        case .loginFailed(let reason):
+            return reason
         case .loginCancelled:
             return L10n.tr("已取消 Antigravity CLI 登录。")
         case .loginTimedOut:
@@ -136,21 +148,10 @@ protocol AntigravityCLIProviding: Sendable {
     func fetchUsage(homeDirectory: String?, expectedEmail: String?) async throws -> AntigravityQuotaSnapshot
     func loginWithBrowser(
         homeDirectory: String?,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot
-    func loginWithBrowser(
-        homeDirectory: String?,
-        clearKeychainBeforeLogin: Bool,
-        expectedEmail: String?,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot
-    func loginWithBrowser(
-        homeDirectory: String?,
-        clearKeychainBeforeLogin: Bool,
         expectedEmail: String?,
         restoreOriginalKeychainAfterSuccess: Bool,
         onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot
+    ) async throws -> String
     func submitAuthorizationCode(_ code: String)
     func cancelBrowserLogin()
     func captureCurrentTokenIntoAccount(homeDirectory: String) throws
@@ -173,36 +174,6 @@ extension AntigravityCLIProviding {
 
     func fetchUsage(homeDirectory: String?, expectedEmail: String?) async throws -> AntigravityQuotaSnapshot {
         try await fetchUsage(homeDirectory: homeDirectory)
-    }
-
-    func loginWithBrowser(
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        try await loginWithBrowser(homeDirectory: nil, onAuthorizationURL: onAuthorizationURL)
-    }
-
-    func loginWithBrowser(
-        homeDirectory: String?,
-        clearKeychainBeforeLogin: Bool,
-        expectedEmail: String?,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        try await loginWithBrowser(homeDirectory: homeDirectory, onAuthorizationURL: onAuthorizationURL)
-    }
-
-    func loginWithBrowser(
-        homeDirectory: String?,
-        clearKeychainBeforeLogin: Bool,
-        expectedEmail: String?,
-        restoreOriginalKeychainAfterSuccess: Bool,
-        onAuthorizationURL: @escaping @Sendable (URL) -> Void
-    ) async throws -> AntigravityQuotaSnapshot {
-        try await loginWithBrowser(
-            homeDirectory: homeDirectory,
-            clearKeychainBeforeLogin: clearKeychainBeforeLogin,
-            expectedEmail: expectedEmail,
-            onAuthorizationURL: onAuthorizationURL
-        )
     }
 
     func captureCurrentTokenIntoAccount(homeDirectory: String) throws {}

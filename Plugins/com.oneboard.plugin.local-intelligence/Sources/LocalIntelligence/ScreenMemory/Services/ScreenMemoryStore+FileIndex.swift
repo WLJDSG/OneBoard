@@ -159,12 +159,27 @@ extension ScreenMemoryStore {
         try saveFileChunks(path: path, fileName: fileName, modifiedAt: modifiedAt, chunks: [text])
     }
 
+    /// 慢扫描期间可能收到实时修改或删除事件。在写事务内比对读取候选时的版本。
+    struct FileIndexSnapshot {
+        let modifiedAt: TimeInterval?
+
+        func matches(_ db: Database, path: String) throws -> Bool {
+            let current = try Double.fetchOne(db, sql: """
+                SELECT MAX(capturedAt) FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?
+                """, arguments: [path])
+            return current == modifiedAt
+        }
+    }
+
     /// 写入/更新文件分块索引条目（sourceType=1，无图片，ocrStatus 直接 1 免 OCR 队列）。
-    func saveFileChunks(path: String, fileName: String, modifiedAt: TimeInterval, chunks: [String], imageDigest: Data? = nil) throws {
+    @discardableResult
+    func saveFileChunks(path: String, fileName: String, modifiedAt: TimeInterval, chunks: [String],
+                        imageDigest: Data? = nil, snapshot: FileIndexSnapshot? = nil) throws -> Bool {
         let validChunks = chunks.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard !validChunks.isEmpty else { return }
+        guard !validChunks.isEmpty else { return false }
         let writer = try dbProvider()
-        try writer.write { db in
+        let saved = try writer.write { db -> Bool in
+            if let snapshot, try !snapshot.matches(db, path: path) { return false }
             // frameId 在 FTS5 中未建立普通索引。一个文档的旧片段只扫描一次。
             let oldIDs = try String.fetchAll(db,
                 sql: "SELECT id FROM screen_memory_frames WHERE sourceType = 1 AND urlOrPath = ?",
@@ -221,42 +236,62 @@ extension ScreenMemoryStore {
                     }
                 }
             }
+            return true
         }
-        Self.notifyChange()
+        if saved { Self.notifyChange() }
+        return saved
     }
 
-    /// 按路径判定一次，分批清理关联数据，避免每个片段都全扫 FTS。
+    /// 只读路径索引。收满一批后先释放游标，再在同一事务中清理，不在遍历中修改表。
     private func pruneFileFrames(where shouldRemove: (String) -> Bool) throws -> Int {
         let writer = try dbProvider()
         let removed = try writer.write { db -> Int in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT urlOrPath, id FROM screen_memory_frames
-                WHERE sourceType = 1 AND urlOrPath IS NOT NULL ORDER BY urlOrPath
-                """)
-            var previous: String?
-            var remove = false
-            var ids: [String] = []
-            for row in rows {
-                let path: String = row["urlOrPath"]
-                if path != previous {
-                    previous = path
-                    remove = shouldRemove(path)
+            let batchSize = 400
+            func nextBatch(after lastPath: String?) throws -> [String] {
+                let condition = lastPath == nil ? "IS NOT NULL" : "> ?"
+                let paths = try String.fetchCursor(db, sql: """
+                    SELECT DISTINCT urlOrPath FROM screen_memory_frames
+                    WHERE sourceType = 1 AND urlOrPath \(condition) ORDER BY urlOrPath
+                    """, arguments: StatementArguments(lastPath.map { [$0] } ?? []))
+                var batch: [String] = []
+                while batch.count < batchSize, let path = try paths.next() {
+                    try Task.checkCancellation()
+                    if shouldRemove(path) { batch.append(path) }
                 }
-                if remove { ids.append(row["id"]) }
+                return batch
             }
-            for start in stride(from: 0, to: ids.count, by: 400) {
-                let batch = Array(ids[start...].prefix(400))
-                let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
-                for table in ["screen_memory_fts", "screen_memory_vectors", "memory_entities", "screen_memory_frames"] {
-                    let key = table == "screen_memory_frames" ? "id" : "frameId"
-                    try db.execute(sql: "DELETE FROM \(table) WHERE \(key) IN (\(placeholders))",
-                                   arguments: StatementArguments(batch))
-                }
+
+            var lastPath: String?
+            var count = 0
+            while true {
+                let batch = try nextBatch(after: lastPath)
+                guard !batch.isEmpty else { break }
+                count += try Self.deleteFileFrames(db, paths: batch)
+                guard batch.count == batchSize else { break }
+                lastPath = batch.last
             }
-            return ids.count
+            try Task.checkCancellation()
+            return count
         }
         if removed > 0 { Self.notifyChange() }
         return removed
+    }
+
+    /// 文件监听和范围清理共用同一写事务内的删除顺序。FTS5 的 frameId 未建索引，按路径批量删除。
+    static func deleteFileFrames(_ db: Database, paths: [String]) throws -> Int {
+        guard !paths.isEmpty else { return 0 }
+        let placeholders = Array(repeating: "?", count: paths.count).joined(separator: ",")
+        let filter = "sourceType = 1 AND urlOrPath IN (\(placeholders))"
+        let arguments = StatementArguments(paths)
+        guard try Int.fetchOne(db, sql: "SELECT 1 FROM screen_memory_frames WHERE \(filter) LIMIT 1",
+                               arguments: arguments) != nil else { return 0 }
+        for table in ["screen_memory_fts", "screen_memory_vectors", "memory_entities"] {
+            try db.execute(sql: """
+                DELETE FROM \(table) WHERE frameId IN (SELECT id FROM screen_memory_frames WHERE \(filter))
+                """, arguments: arguments)
+        }
+        try db.execute(sql: "DELETE FROM screen_memory_frames WHERE \(filter)", arguments: arguments)
+        return db.changesCount
     }
 
     @discardableResult
@@ -269,11 +304,14 @@ extension ScreenMemoryStore {
 
     @discardableResult
     func pruneExcludedFileFrames(includeCodeFiles: Bool, documentExtensions: Set<String>) throws -> Int {
-        try pruneFileFrames { path in
+        var previous: ScreenMemoryFileIndexer.DirectoryRules?
+        return try pruneFileFrames { path in
             let url = URL(fileURLWithPath: path, isDirectory: false)
-            let ext = url.pathExtension.lowercased()
-            return ScreenMemoryFileIndexer.shouldExcludeFile(url: url)
-                || (!includeCodeFiles && !documentExtensions.contains(ext) && !ScreenMemoryImageIndex.extensions.contains(ext))
+            if !includeCodeFiles {
+                let ext = url.pathExtension.lowercased()
+                if !documentExtensions.contains(ext) && !ScreenMemoryImageIndex.extensions.contains(ext) { return true }
+            }
+            return ScreenMemoryFileIndexer.shouldExcludeFile(url: url, previous: &previous)
         }
     }
 
@@ -291,7 +329,7 @@ extension ScreenMemoryStore {
     func indexedFilesSummary() throws -> ScreenMemoryFileIndexSummary {
         let writer = try dbProvider()
         return try writer.read { db in
-            let rows = try Row.fetchAll(
+            let rows = try Row.fetchCursor(
                 db,
                 sql: """
                     SELECT urlOrPath, COUNT(*) AS chunks, MAX(capturedAt) AS latestAt
@@ -301,10 +339,10 @@ extension ScreenMemoryStore {
                     """
             )
             var summary = ScreenMemoryFileIndexSummary()
-            summary.totalFiles = rows.count
             var extMap: [String: Int] = [:]
             var latest: TimeInterval? = nil
-            for row in rows {
+            while let row = try rows.next() {
+                summary.totalFiles += 1
                 let path: String = row["urlOrPath"] ?? ""
                 let chunks: Int = row["chunks"] ?? 1
                 let at: Double = row["latestAt"] ?? 0

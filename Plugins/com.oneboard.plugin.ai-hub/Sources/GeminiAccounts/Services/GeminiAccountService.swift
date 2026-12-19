@@ -291,17 +291,16 @@ final class GeminiAccountService {
         id: UUID,
         title: String,
         agyHomePath: String,
-        snapshot: AntigravityQuotaSnapshot
+        snapshot: AntigravityQuotaSnapshot? = nil,
+        authenticatedEmail: String? = nil
     ) -> GeminiAccountProfile {
-        let status = GeminiAccountStatusSnapshot(
-            buckets: [],
-            tierID: nil,
-            tierName: nil,
-            projectID: nil,
-            fetchedAt: snapshot.fetchedAt,
-            antigravityBuckets: snapshot.buckets
-        )
-        let resolvedEmail = GeminiAccountProfile.clean(snapshot.accountEmail) ?? ""
+        let status = snapshot.map {
+            GeminiAccountStatusSnapshot(
+                buckets: [], tierID: nil, tierName: nil, projectID: nil,
+                fetchedAt: $0.fetchedAt, antigravityBuckets: $0.buckets
+            )
+        }
+        let resolvedEmail = GeminiAccountProfile.clean(authenticatedEmail ?? snapshot?.accountEmail) ?? ""
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let matchedByID = profiles.first(where: { $0.id == id })
@@ -326,7 +325,7 @@ final class GeminiAccountService {
             } else {
                 existing.agyHomePath = GeminiAccountProfile.cleanPreservingEmpty(agyHomePath)
             }
-            existing.status = status
+            if let status { existing.status = status }
             existing.statusError = nil
             existing.updatedAt = now()
             store.update(existing)

@@ -4,10 +4,12 @@ members = [
     "crates/oneboard-contracts",
     "crates/oneboard-text-core",
     "crates/oneboard-data-core",
+    "crates/oneboard-weather",
     "crates/oneboard-sync-core",
     "crates/oneboard-ffi",
     "engines/oneboard-capture",
     "engines/oneboard-indexer",
+    "engines/oneboard-files",
     "benches",
 ]
 exclude = [

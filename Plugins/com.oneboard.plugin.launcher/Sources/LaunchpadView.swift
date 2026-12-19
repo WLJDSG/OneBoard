@@ -5,7 +5,6 @@ import SwiftUI
 struct LaunchpadView: View {
     @ObservedObject var viewModel: LaunchpadViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @FocusState var isSearchFocused: Bool
     @State var rootContainerSize: CGSize = CGSize(width: 1440, height: 900)
     @State var gridContainerSize: CGSize = CGSize(width: 1440, height: 734)
     @State var gridTopOffset: CGFloat = 112
@@ -20,6 +19,7 @@ struct LaunchpadView: View {
                     viewModel.onDismiss?()
                 }
             }
+            .contextMenu { LaunchpadOptions(model: viewModel) }
 
             LaunchpadMainContentWrapper(
                 motion: viewModel.motion,
@@ -28,6 +28,11 @@ struct LaunchpadView: View {
             ) {
                 VStack(spacing: 0) {
                     topSearchPill
+                        .overlay(alignment: .trailing) {
+                            Menu { LaunchpadOptions(model: viewModel) } label: {
+                                Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(.white)
+                            }.menuStyle(.borderlessButton).environment(\.colorScheme, .dark).fixedSize().offset(x: 54)
+                        }
                         .padding(.top, 42)
                         .padding(.bottom, 20)
 
@@ -40,6 +45,9 @@ struct LaunchpadView: View {
                 .coordinateSpace(name: "launchpadContent")
             }
 
+            if let dialog = viewModel.dialog {
+                LaunchpadDialogView(model: viewModel, dialog: dialog).zIndex(30)
+            }
             if let folder = viewModel.activeFolder {
                 LaunchpadFolderOverlayView(
                     viewModel: viewModel,
@@ -89,24 +97,8 @@ struct LaunchpadView: View {
                     .onChange(of: rootGeo.size) { _, newSize in rootContainerSize = newSize }
             }
         )
-        .onAppear {
-            DispatchQueue.main.async {
-                isSearchFocused = true
-            }
-        }
-        .onChange(of: viewModel.focusSearchTrigger) { _, _ in
-            DispatchQueue.main.async {
-                isSearchFocused = true
-            }
-        }
-        .onChange(of: viewModel.openedFolderID) { _, newValue in
-            if newValue != nil {
-                isSearchFocused = false
-            } else if viewModel.pendingFolderSession == nil {
-                DispatchQueue.main.async {
-                    isSearchFocused = true
-                }
-            }
+        .onChange(of: viewModel.openedFolderID) { _, folder in
+            if folder != nil { viewModel.searchField?.endSearchEditing() }
         }
         .onChange(of: viewModel.searchQuery) { _, _ in
             viewModel.syncSelectionForSearchQuery()
@@ -130,19 +122,11 @@ struct LaunchpadView: View {
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.76))
 
-            TextField("", text: $viewModel.searchQuery, prompt: Text(L10n.tr("搜索")).foregroundStyle(.white.opacity(0.56)))
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .foregroundStyle(.white)
-                .focused($isSearchFocused)
-                .onSubmit {
-                    if let first = viewModel.filteredApps.first {
-                        viewModel.launchApp(bundleID: first.bundleID)
-                    }
-                }
+            LaunchpadInput(model: viewModel, query: viewModel.searchQuery).frame(height: 22)
 
             if !viewModel.searchQuery.isEmpty {
                 Button {
+                    viewModel.searchField?.endSearchEditing()
                     viewModel.searchQuery = ""
                 } label: {
                     Image(systemName: "xmark")
@@ -155,7 +139,7 @@ struct LaunchpadView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(width: 280, height: 36)
+        .frame(width: 400, height: 42)
         .background(
             ZStack {
                 Capsule(style: .continuous)
@@ -192,16 +176,9 @@ struct LaunchpadView: View {
 
             let contentMinY = geo.frame(in: .named("launchpadContent")).minY
             Group {
-                if !trimmed.isEmpty {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        searchResultsGrid(
-                            items: viewModel.filteredApps.map { .app(bundleID: $0.bundleID) },
-                            geometry: geometry
-                        )
-                        .padding(.vertical, 12)
-                    }
-                    .scrollIndicators(.hidden)
-                    .hideAppKitScrollIndicators()
+                if !trimmed.isEmpty || viewModel.listMode {
+                    LaunchpadResults(model: viewModel, searching: !trimmed.isEmpty, geometry: geometry)
+                        .contextMenu { LaunchpadOptions(model: viewModel) }
                 } else {
                     LaunchpadPagerView(
                         viewModel: viewModel,
@@ -260,36 +237,10 @@ struct LaunchpadView: View {
         viewModel.openFolder(folder, anchor: anchor)
     }
 
-    func searchResultsGrid(items: [LaunchpadItem], geometry: LaunchpadGridGeometry) -> some View {
-        let columns = Array(
-            repeating: GridItem(.flexible(minimum: 56, maximum: geometry.cellWidth), spacing: 14, alignment: .top),
-            count: geometry.columns
-        )
-        return LazyVGrid(columns: columns, spacing: geometry.rowSpacing) {
-            ForEach(items) { item in
-                let props = LaunchpadTileView.makeProps(viewModel: viewModel, item: item)
-                LaunchpadTileView(
-                    viewModel: viewModel,
-                    item: item,
-                    title: props.title,
-                    icon: props.icon,
-                    folderPreviewIcons: props.folderPreviewIcons,
-                    iconSize: geometry.iconSize,
-                    isSelected: viewModel.selectedItemID == item.id,
-                    isMergeHighlighted: false,
-                    onOpenFolder: { _ in }
-                )
-                .equatable()
-            }
-        }
-        .frame(width: geometry.gridWidth)
-        .frame(maxWidth: .infinity)
-    }
-
     @ViewBuilder
     var bottomPageDots: some View {
         let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty, viewModel.pageCount > 1 {
+        if trimmed.isEmpty, !viewModel.listMode, viewModel.pageCount > 1 {
             HStack(spacing: 10) {
                 ForEach(0..<viewModel.pageCount, id: \.self) { index in
                     Button {
@@ -311,3 +262,69 @@ struct LaunchpadView: View {
     }
 }
 
+
+/// 默认让启动台处理编号，收到首个文本按键后才把原事件交给系统输入法。
+final class LaunchpadSearchField: NSTextField, NSTextFieldDelegate {
+    weak var model: LaunchpadViewModel?
+    private var acceptsInput = false
+    override var acceptsFirstResponder: Bool { acceptsInput }
+
+    override func mouseDown(with event: NSEvent) {
+        acceptsInput = true
+        super.mouseDown(with: event)
+        if currentEditor() != nil { model?.editingSearch = true }
+    }
+
+    func beginSearch(with event: NSEvent) -> Bool {
+        acceptsInput = true
+        guard window?.makeFirstResponder(self) == true, let editor = currentEditor() else {
+            acceptsInput = false
+            return false
+        }
+        model?.editingSearch = true
+        editor.selectedRange = NSRange(location: (stringValue as NSString).length, length: 0)
+        editor.keyDown(with: event)
+        return true
+    }
+
+    func endSearchEditing() {
+        acceptsInput = false
+        if currentEditor() != nil { window?.makeFirstResponder(nil) }
+        if model?.editingSearch == true { model?.editingSearch = false }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        model?.searchQuery = stringValue
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        acceptsInput = false
+        if model?.editingSearch == true { model?.editingSearch = false }
+    }
+}
+
+private struct LaunchpadInput: NSViewRepresentable {
+    let model: LaunchpadViewModel
+    let query: String
+
+    func makeNSView(context: Context) -> LaunchpadSearchField {
+        let field = LaunchpadSearchField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 16)
+        field.textColor = .white
+        field.placeholderAttributedString = NSAttributedString(string: L10n.tr("搜索"),
+            attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.6)])
+        field.delegate = field
+        field.model = model
+        model.searchField = field
+        return field
+    }
+
+    func updateNSView(_ field: LaunchpadSearchField, context: Context) {
+        if field.stringValue != query && (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            field.stringValue = query
+        }
+    }
+}

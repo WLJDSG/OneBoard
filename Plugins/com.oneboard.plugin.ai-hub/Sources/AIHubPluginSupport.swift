@@ -216,6 +216,7 @@ private struct PluginWidgetQuotaRingItem: Codable {
     let percent: Int
     let isDisabled: Bool
     let resetText: String?
+    var window: String? = nil
 }
 
 private struct PluginWidgetQuotaVendorItem: Codable {
@@ -248,7 +249,8 @@ final class WidgetSnapshotPublisher: @unchecked Sendable {
                         label: "5 小时",
                         percent: five.remainingPercent,
                         isDisabled: five.remainingPercent <= 0,
-                        resetText: five.resetAt.map(Self.shortReset)
+                        resetText: five.resetAt.map(Self.shortReset),
+                        window: "5h"
                     ))
                 }
                 if let week = codex.status?.weekly {
@@ -257,14 +259,15 @@ final class WidgetSnapshotPublisher: @unchecked Sendable {
                         label: "7 天",
                         percent: week.remainingPercent,
                         isDisabled: week.remainingPercent <= 0,
-                        resetText: week.resetAt.map(Self.shortReset)
+                        resetText: week.resetAt.map(Self.shortReset),
+                        window: "weekly"
                     ))
                 }
                 items.append(PluginWidgetQuotaVendorItem(
                     id: "codex-\(codex.id.uuidString)",
                     vendorKey: "codex",
                     vendorTitle: "OpenAI",
-                    accountTitle: codex.displayTitle,
+                    accountTitle: CodexCredentialIdentity.clean(codex.email) ?? codex.title,
                     isActive: codex.id == CodexAccountViewModel.shared.activeAccountID,
                     rings: rings,
                     badgeText: codex.planType,
@@ -280,17 +283,18 @@ final class WidgetSnapshotPublisher: @unchecked Sendable {
                         label: bucket.groupName,
                         percent: bucket.remainingPercent,
                         isDisabled: bucket.isDisabled,
-                        resetText: bucket.resetAt.map(Self.shortReset)
+                        resetText: bucket.resetAt.map(Self.shortReset),
+                        window: bucket.window
                     )
                 }
                 items.append(PluginWidgetQuotaVendorItem(
                     id: "gemini-\(gemini.id.uuidString)",
                     vendorKey: "gemini",
                     vendorTitle: "Google",
-                    accountTitle: gemini.displayTitle,
+                    accountTitle: gemini.email.isEmpty ? gemini.primaryDisplayTitle : gemini.email,
                     isActive: gemini.id == GeminiAccountViewModel.shared.activeAccountID,
                     rings: rings,
-                    badgeText: gemini.tierName,
+                    badgeText: gemini.tierBadgeText,
                     balanceText: nil
                 ))
             }

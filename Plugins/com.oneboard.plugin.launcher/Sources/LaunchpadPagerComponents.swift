@@ -82,8 +82,10 @@ struct LaunchpadPagerView: View {
 
     var body: some View {
         let pages = viewModel.layoutState.pages
-        let minPage = max(0, viewModel.currentPage - 1)
-        let maxPage = min(pages.count - 1, viewModel.currentPage + 1)
+        // 吸附时保留手势开始时的页面，动画结束后再替换相邻页。
+        let anchor = viewModel.pagingAnchor.flatMap { abs($0 - viewModel.currentPage) == 1 ? $0 : nil } ?? viewModel.currentPage
+        let minPage = max(0, min(viewModel.currentPage, anchor - 1))
+        let maxPage = min(pages.count - 1, max(viewModel.currentPage, anchor + 1))
 
         LaunchpadHorizontalOffsetLayer(paging: paging) {
             ZStack(alignment: .top) {
@@ -130,6 +132,7 @@ private struct LaunchpadSelectionBackground: View {
                         .allowsHitTesting(false)
                 }
             }
+            .contextMenu { LaunchpadOptions(model: viewModel) }
             .gesture(DragGesture(minimumDistance: 5)
                 .updating($marquee) { drag, rect, _ in
                     rect = CGRect(origin: drag.startLocation, size: drag.translation).standardized
@@ -162,7 +165,7 @@ private struct LaunchpadTilePlacement: ViewModifier {
             .opacity(!isBeingDragged && slot < geometry.rows * geometry.columns ? 1 : 0)
             .allowsHitTesting(!isBeingDragged)
             .position(geometry.tileCenter(at: slot))
-            .animation(reduceMotion || isBeingDragged ? nil : .smooth(duration: 0.18), value: slot)
+            .animation(reduceMotion || isBeingDragged ? nil : .smooth(duration: 0.18), value: preview?.slot(for: index))
     }
 }
 
@@ -178,11 +181,26 @@ struct LaunchpadPageGridView: View {
     let onFinishDrag: (LaunchpadItem) -> Void
     let onOpenFolder: (LaunchpadFolder) -> Void
 
+    private struct Tile: Identifiable {
+        let id: String
+        let index: Int
+        let item: LaunchpadItem
+    }
+
+    private var tiles: [Tile] {
+        let keys = viewModel.tileKeys[page].flatMap { $0.count == items.count ? $0 : nil }
+        return items.enumerated().map { index, item in
+            Tile(id: keys?[index] ?? item.id, index: index, item: item)
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             LaunchpadSelectionBackground(viewModel: viewModel, geometry: geometry)
                 .allowsHitTesting(canDrag)
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(tiles) { tile in
+                let index = tile.index
+                let item = tile.item
                 let selected = viewModel.selectedIDs.contains(item.id)
                 let isMergeLit = mergeHighlightState.targetID == item.id
                 let props = LaunchpadTileView.makeProps(viewModel: viewModel, item: item)
@@ -199,6 +217,11 @@ struct LaunchpadPageGridView: View {
                     onOpenFolder: onOpenFolder
                 )
                 .equatable()
+                .overlay(alignment: .topTrailing) {
+                    if viewModel.numbered && index < 9 {
+                        LaunchpadNumber(number: index + 1, editing: viewModel.editingSearch)
+                    }
+                }
                 .frame(width: geometry.tileWidth, height: geometry.tileHeight)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -215,8 +238,12 @@ struct LaunchpadPageGridView: View {
                 .modifier(LaunchpadTilePlacement(state: mergeHighlightState.placement,
                     dragState: viewModel.dragState, id: item.id, selected: selected,
                     page: page, index: index, geometry: geometry, reduceMotion: reduceMotion))
+                .transition(.asymmetric(insertion: .offset(x: geometry.cellWidth * 0.32, y: 0).combined(with: .opacity),
+                                        removal: .offset(x: -geometry.cellWidth * 0.18, y: 0).combined(with: .opacity)))
             }
         }
+        .animation(reduceMotion || page != viewModel.currentPage ? nil :
+                    .timingCurve(0.22, 0.78, 0.22, 1, duration: 0.40), value: viewModel.sortRevision)
         .frame(width: geometry.containerSize.width, height: geometry.containerSize.height)
     }
 }

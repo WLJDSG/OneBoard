@@ -4,10 +4,29 @@
 
 ## 应用与构建回归
 
+- [file_staging_drag.swift](file_staging_drag.swift) 与文件暂存插件、SDK 和 SQLite 封装共同编译，检查刘海步数与状态恢复、横向滚动列表中拖出区域、移除按钮的独立命中和文件 URL。
+- [step_guide_export.swift](step_guide_export.swift) 与截图插件和 SDK 共同编译，检查有无刘海的状态条布局、空闲状态、重复停止及合成步骤的 Markdown 图片和 PDF 页数。
+- [screenshot_overlay_focus.swift](screenshot_overlay_focus.swift) 是截图交互检查入口。与插件 SDK、截图插件源码及以下三份检查一同编译，在图形会话中测试双屏焦点、边角指针、受保护窗口跳过、选区快捷键、长截图入口、PNG 保存重名、重绘和取消。
+- [screenshot_inline_ocr.swift](screenshot_inline_ocr.swift) 用合成文字和独立剪贴板测试原位选字、复制、退出、标注保留和再次置顶。
+- [screenshot_pin_edit.swift](screenshot_pin_edit.swift) 检查贴图菜单、阴影、裁剪边界、像素比例、标注偏移和取消恢复。
+- [screenshot_annotations.swift](screenshot_annotations.swift) 在屏外画布检查红框、文字和框选标注的移动、八向缩放、样式调整、改字与撤销，并校验跨工具重选、邻近线条命中、椭圆缩放与空心区域、线段端点、逐字与输入法组合光标、编号顺序和 1×/2× 导出打码边界。
+- [benchmark_screenshot_history.py](benchmark_screenshot_history.py) 在图形会话离屏打开 100 条合成截图的历史面板，测量首开、重开和首批缩略图就绪时间。默认运行工作树，可用 --baseline 指定对比提交。
+
 - [translation_panel_regression.swift](translation_panel_regression.swift) 与插件 SDK 和截图插件源码共同编译，检查 Apple 翻译方向及已安装的本地模型。
 
+- [benchmark_host.py](benchmark_host.py) 对正在运行的安装版主进程采样，默认 150 秒，分别报告单核 CPU、RSS 和物理内存。
+- [test_semantic_embedding.py](test_semantic_embedding.py) 运行独立 Release 插件和本机已安装的语义模型，检查单句、混合批次、查询与卸载。可用 `--baseline <旧版动态库目录>` 对比向量和排序，`--idle` 校验空闲释放。
+- [test_capture_scheduler.py](test_capture_scheduler.py) 用合成位图和临时目录检查同日与跨日写入预算、采集停启和识别队列顺序、满载与异常恢复。
+- [test_index_progress.py](test_index_progress.py) 在合成 SQLite 空库和大表上核对七项进度统计、联合索引覆盖、迁移幂等性与 CPU 开销。
+- [test_screen_memory_status.py](test_screen_memory_status.py) 用合成快照检查回想状态行的中英文百分比、搜索命中数和索引完成后隐藏进度。
+- [test_screen_memory_overlap.py](test_screen_memory_overlap.py) 比较 20 帧窗口的去重决策、阈值边界和 CPU 时间。`--baseline` 可指定旧版 ScreenMemoryTextIndex.swift。
+- [test_file_image_worker.py](test_file_image_worker.py) 用合成图校验图片分类、中英文屏幕帧与空白帧识别、进程复用、空闲退出和超时恢复，`--benchmark` 对比宿主与助手的合计 CPU 和物理内存。
+- [test_file_index_events.py](test_file_index_events.py) 用临时目录和真实 FSEvents 检查慢扫描期间保存、范围切换、重复事件合并、删除保护及队列溢出补扫。
+- [test_file_index_pass.py](test_file_index_pass.py) 用临时本机与模拟网络目录、内存存储检查实际扫描循环、图文配额、未变文件跳过和离线重试。支持 `--benchmark`、`--baseline-dir <旧版仓库根目录或插件目录>` 和 `--paced`，`--deep` 检查多层路径规则、超深回退及嵌套根。
+- [test_file_index_scan.py](test_file_index_scan.py) 在合成目录验证文件候选、排序、排除规则、自选范围、扫描时间预算和文件重试，支持 `--benchmark`、`--baseline <提交>` 对比。`--watcher` 模拟慢扫描和连续请求。插件 Release 构建后使用 `--store` 额外验证版本冲突、分块统计、批量清理和离线目录保留。
+- [benchmark_quick_launch.py](benchmark_quick_launch.py) 对照快捷键搜索结果与普通按键转发行为，记录计算时间、CPU 和 P95。
 - [test_office_index.py](test_office_index.py) 检查大输出管道、超时和乱序 PPTX 页面的完整提取。
-- [test_launcher_knowledge.py](test_launcher_knowledge.py) 编译并运行 [launcher_knowledge_regression.swift](launcher_knowledge_regression.swift)，覆盖鼠标翻页、单格让位预览、图标批量移动和合并、长段落问答证据截取及回答标题清理。
+- [test_launcher_knowledge.py](test_launcher_knowledge.py) 编译并运行 [launcher_knowledge_regression.swift](launcher_knowledge_regression.swift)，覆盖全局搜索请求取消、同词过期回调、旧版知识库兼容、标签页搜索排序、鼠标翻页、单格让位预览、图标批量移动和合并、长段落问答证据截取及回答标题清理。
 
 - [antigravity_accounts_regression.swift](antigravity_accounts_regression.swift) — 验证 Antigravity 隔离账号切换不回退、手动刷新覆盖全部账号、后台刷新去重与子进程树解析
 - [folder_activation.swift](folder_activation.swift) — 离屏检查文件夹预览激活请求，初始/导航/重载不抢占键盘
@@ -46,3 +65,6 @@
 - [test_capture_runtime.py](test_capture_runtime.py) — 真实 mitmdump 回环夹具
 
 [返回脚本入口](../README.md) · [工程结构](../../OneBoard/README.md)
+
+- [file_archive_roundtrip.py](file_archive_roundtrip.py) 以构建后的 FileProcessing.bundle 为参数，验证常见归档往返、分卷加密、目录预览、选择提取、路径限制与命名冲突。
+- [file_processing_regression.swift](file_processing_regression.swift) 与文件处理插件源码、共享 SDK、视频导出和资源调度共同编译，传入含音轨的短视频，验证图片转换、隐私清理、PDF、视频和副本保存。

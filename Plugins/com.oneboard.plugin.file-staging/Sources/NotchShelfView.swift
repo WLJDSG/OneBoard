@@ -40,9 +40,8 @@ struct NotchShelfView: View {
         .environment(\.colorScheme, .dark)
         .clipShape(NotchShelfShape())
         .ignoresSafeArea()
-        // 处理失败由「文件处理」窗口自己弹框；这里只在窗口没打开时兜底，避免同一错误弹两次。
         .alert(L10n.tr("文件暂存"), isPresented: Binding(
-            get: { viewModel.stagingError != nil && !FileProcessingWindowManager.shared.isVisible },
+            get: { viewModel.stagingError != nil },
             set: { if !$0 { viewModel.stagingError = nil } }
         )) {
             Button(L10n.tr("好")) { viewModel.stagingError = nil }
@@ -52,12 +51,14 @@ struct NotchShelfView: View {
         } message: { Text(viewModel.sharingError ?? "") }
     }
 
-    // MARK: - 左半区：上下文自适应（录屏 > 媒体播放器 > 极简时钟 + 番茄专注钟）
+    // MARK: - 左半区：上下文自适应（操作指南 > 录屏 > 媒体播放器 > 极简时钟 + 番茄专注钟）
 
     @ViewBuilder
     private var contextAdaptiveLeftColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch island.contextMode {
+            case .stepGuide(let count):
+                guideCard(count)
             case .recording:
                 recordingCard
             case .media:
@@ -73,6 +74,32 @@ struct NotchShelfView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(.white.opacity(0.12), lineWidth: 0.8)
         )
+    }
+
+    private func guideCard(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(.red).frame(width: 8, height: 8)
+                Text(L10n.tr("正在录制操作指南")).font(.system(size: 12.5, weight: .semibold))
+            }
+            Spacer(minLength: 0)
+            Text(L10n.format("%@ 步", String(count)))
+                .font(.system(size: 28, weight: .semibold)).monospacedDigit()
+            Spacer(minLength: 0)
+            HStack {
+                Text(L10n.tr("点击时自动截图")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.72))
+                Spacer()
+                Button(action: island.stopGuide) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stop.fill").font(.system(size: 10)).foregroundStyle(.red)
+                        Text(L10n.tr("停止并编辑")).font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(.white.opacity(0.12), in: Capsule())
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
     }
 
     private var recordingCard: some View {
@@ -312,18 +339,20 @@ struct NotchShelfView: View {
                     .hideAppKitScrollIndicators()
 
                     HStack(spacing: 6) {
-                        Button {
-                            FileProcessingWindowManager.shared.show()
-                        } label: {
-                            Label(L10n.tr("文件处理"), systemImage: "wand.and.stars")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(FeaturePalette.accent.opacity(0.9), in: Capsule())
+                        if PluginHostBridge.isPluginEnabled("com.oneboard.plugin.file-processing") {
+                            Button {
+                                viewModel.openProcessing()
+                            } label: {
+                                Label(L10n.tr("文件处理"), systemImage: "wand.and.stars")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(FeaturePalette.accent.opacity(0.9), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.tr("压缩、抽音频、打包与清除 EXIF"))
                         }
-                        .buttonStyle(.plain)
-                        .help(L10n.tr("压缩、抽音频、打包与清除 EXIF"))
 
                         Button {
                             let urls: [URL] = viewModel.stagedFiles.map { item in
@@ -345,12 +374,6 @@ struct NotchShelfView: View {
 
                         Spacer(minLength: 4)
 
-                        if let status = viewModel.batchStatusText {
-                            Text(status)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white.opacity(0.6))
-                                .lineLimit(1)
-                        }
                     }
                 }
                 .frame(maxHeight: .infinity)

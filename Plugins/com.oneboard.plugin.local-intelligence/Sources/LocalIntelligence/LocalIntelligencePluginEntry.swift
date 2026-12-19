@@ -7,6 +7,14 @@ import SwiftUI
 public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativePluginEntryPoint {
     private var bridgeCancellables = Set<AnyCancellable>()
     private var hostBridgeWired = false
+    @MainActor private var paletteWorker: Task<Void, Never>?
+    @MainActor private var activePaletteID: UUID?
+    @MainActor private var pendingPaletteRequest: PaletteRequest?
+
+    private struct PaletteRequest: Decodable, Sendable {
+        let id: UUID
+        let query: String
+    }
 
     public required override init() {
         super.init()
@@ -32,6 +40,8 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
 
     @MainActor
     public func deactivate() {
+        pendingPaletteRequest = nil
+        paletteWorker?.cancel()
         ScreenMemoryCaptureScheduler.shared.stop()
         ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
         ScreenMemoryFileIndexer.shared.stopPeriodicBackgroundScan()
@@ -103,6 +113,20 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
         case "triggerArchive":
             WebArchiveHUDController.shared.triggerArchive()
             return "{\"ok\":true}"
+        case "searchPaletteAsync":
+            guard let payloadJSON,
+                  let request = try? JSONDecoder().decode(PaletteRequest.self, from: Data(payloadJSON.utf8)),
+                  request.query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return nil }
+            // 最多一次数据库读取在途。取消尚未退出时，只保留最新一次请求。
+            paletteWorker?.cancel()
+            pendingPaletteRequest = request
+            startPendingPaletteSearch()
+            return request.id.uuidString
+        case "cancelPaletteSearch":
+            guard let payloadJSON, let id = UUID(uuidString: payloadJSON) else { return nil }
+            if pendingPaletteRequest?.id == id { pendingPaletteRequest = nil }
+            if activePaletteID == id { paletteWorker?.cancel() }
+            return nil
         case "searchMemory":
             guard let payloadJSON,
                   let data = payloadJSON.data(using: .utf8),
@@ -167,6 +191,56 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
         default:
             return nil
         }
+    }
+
+    @MainActor
+    private func startPendingPaletteSearch() {
+        guard paletteWorker == nil, let request = pendingPaletteRequest else { return }
+        pendingPaletteRequest = nil
+        activePaletteID = request.id
+        paletteWorker = Task { [weak self] in
+            let reply = await Self.paletteResults(for: request)
+            guard let self else { return }
+            self.paletteWorker = nil
+            self.activePaletteID = nil
+            if !Task.isCancelled, let reply {
+                // 定向回传，避免将个人检索结果广播给其他插件。
+                _ = PluginHostBridge.performPluginAction(
+                    pluginID: "com.oneboard.plugin.launcher", action: "receivePaletteResults", payloadJSON: reply
+                )
+            }
+            self.startPendingPaletteSearch()
+        }
+    }
+
+    // Swift 5 非隔离 async 在通用执行器上运行，数据库查询和结果裁剪均不占用主线程。
+    private nonisolated static func paletteResults(for request: PaletteRequest) async -> String? {
+        guard !Task.isCancelled else { return nil }
+        let store = ScreenMemoryStore.shared
+        let hits = (try? store.search(query: request.query, limit: 6, sourceTypes: [1])) ?? []
+        guard !Task.isCancelled else { return nil }
+        let facts = (try? store.searchRelevantFacts(query: request.query, limit: 3)) ?? []
+        guard !Task.isCancelled else { return nil }
+
+        // 只传面板展示所需的文件摘要，不跨插件传递全文、向量或知识来源。
+        let files: [[String: Any]] = hits.filter { $0.frame.sourceType == 1 }.map { hit in
+            let frame = hit.frame
+            var file: [String: Any] = [
+                "id": frame.id, "capturedAt": frame.capturedAt, "appBundleID": frame.appBundleID,
+                "appName": frame.appName, "windowTitle": frame.windowTitle, "sourceType": frame.sourceType,
+                "imageRelPath": "", "isEncrypted": frame.isEncrypted
+            ]
+            file["urlOrPath"] = frame.urlOrPath
+            let snippet = hit.matchedSnippet ?? frame.ocrText ?? ""
+            return ["frame": file, "matchedSnippet": String(snippet.prefix(320)), "score": hit.score]
+        }
+        let knowledge: [[String: Any]] = facts.map { fact in
+            ["id": fact.id, "subject": fact.subject, "fact": String(fact.fact.prefix(320)),
+             "category": fact.category, "evidenceCount": fact.evidenceCount, "updatedAt": fact.lastConfirmedAt]
+        }
+        let reply: [String: Any] = ["id": request.id.uuidString, "hits": files, "facts": knowledge]
+        guard let data = try? JSONSerialization.data(withJSONObject: reply) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     @MainActor

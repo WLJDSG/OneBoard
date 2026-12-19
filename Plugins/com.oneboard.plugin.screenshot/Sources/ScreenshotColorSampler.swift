@@ -12,7 +12,7 @@ struct ScreenshotSampledColor: Equatable {
 /// 坐标采用 AppKit 屏幕坐标；像素采样使用原始截图，避免吸到遮罩或取色提示自身。
 struct ScreenshotColorSurface {
     let image: NSImage
-    let frame: CGRect
+    private(set) var frame: CGRect
     private let pixels: CGContext
     private let normalized: CGImage
 
@@ -27,6 +27,13 @@ struct ScreenshotColorSurface {
         self.image = image; self.frame = frame
         self.pixels = context
         self.normalized = normalized
+    }
+
+    /// 取色器用全局坐标，放大镜用屏幕内坐标。两者只读同一个 sRGB 像素缓冲区。
+    func inFrame(_ frame: CGRect) -> Self {
+        var copy = self
+        copy.frame = frame
+        return copy
     }
 
     func pixelPosition(at point: CGPoint) -> CGPoint? {

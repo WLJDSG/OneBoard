@@ -72,8 +72,6 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     @Published private(set) var notchTopInset: CGFloat = 36
     @Published var sharingError: String?
     @Published var stagingError: String?
-    @Published var isBatchProcessing = false
-    @Published var batchStatusText: String?
     /// 从暂存区向外拖文件时置位，避免鼠标离开面板后 0.15 秒自动收起中断拖拽会话。
     @Published var isDraggingOut = false
 
@@ -269,137 +267,33 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         do {
             try await repository.delete(id: id)
             thumbnailQueue.cancel(id: id)
-            StagedFileBatchProcessor.cleanupManagedOutputIfNeeded(for: URL(fileURLWithPath: file.fileURL))
             await reloadFiles()
         } catch {
             AppLogger.fileStaging.error("[FileStaging] 删除失败: \(error)")
         }
     }
 
-    // MARK: - 多格式快压与媒体提取（图片/视频/音频/PDF/GIF/ZIP/.tar.xz/清 EXIF）
-
-    var hasStagedImages: Bool {
-        stagedFiles.contains { StagedFileBatchProcessor.isSupportedImageURL(URL(fileURLWithPath: $0.fileURL)) }
-    }
-
-    var hasStagedMedia: Bool {
-        stagedFiles.contains {
-            let url = URL(fileURLWithPath: $0.fileURL)
-            return StagedFileBatchProcessor.isSupportedVideoURL(url) || StagedFileBatchProcessor.isSupportedAudioURL(url)
+    func openProcessing() {
+        let paths = stagedFiles.map { file in
+            file.fileURL.hasPrefix("file://") ? (URL(string: file.fileURL)?.path ?? file.fileURL) : file.fileURL
         }
-    }
-
-    var hasStagedPDFOrImages: Bool {
-        stagedFiles.contains {
-            let url = URL(fileURLWithPath: $0.fileURL)
-            return StagedFileBatchProcessor.isSupportedPDFURL(url) || StagedFileBatchProcessor.isSupportedImageURL(url)
-        }
-    }
-
-    var stagedURLs: [URL] {
-        stagedFiles.map { URL(fileURLWithPath: $0.fileURL) }
-    }
-
-    /// 批处理产物单独成列，不再混入“拖入的暂存文件”，窗口关闭后仍可回到这里取用。
-    @Published private(set) var processingOutputs: [StagedProcessingOutput] = []
-
-    func clearProcessingOutputs() {
-        for output in processingOutputs {
-            StagedFileBatchProcessor.cleanupManagedOutputIfNeeded(for: output.url)
-        }
-        processingOutputs.removeAll()
-    }
-
-    private func runBatch(workingText: String, operation: @escaping () async throws -> StagedBatchResult) {
-        guard !isBatchProcessing else { return }
-        isBatchProcessing = true
-        batchStatusText = workingText
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.isBatchProcessing = false }
-            do {
-                let result = try await operation()
-                self.record(result)
-            } catch {
-                self.batchStatusText = nil
-                self.stagingError = error.localizedDescription
-            }
-        }
-    }
-
-    private func record(_ result: StagedBatchResult) {
-        batchStatusText = result.summaryText
-        var known = Set(processingOutputs.map { $0.url.standardizedFileURL.path })
-        for url in result.outputURLs {
-            let path = url.standardizedFileURL.path
-            guard !known.contains(path) else { continue }
-            known.insert(path)
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
-            processingOutputs.insert(
-                StagedProcessingOutput(url: url, title: url.lastPathComponent, byteCount: bytes, createdAt: Date()),
-                at: 0
-            )
-        }
-        if processingOutputs.count > 24 {
-            processingOutputs.removeLast(processingOutputs.count - 24)
-        }
-    }
-
-    func compressStagedFiles(preset: StagedCompressionPreset, urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.format("正在%@…", L10n.tr(preset.rawValue))) {
-            try await StagedFileBatchProcessor.compressMixedFiles(from: targets, preset: preset)
-        }
-    }
-
-    func extractAudioFromStagedMedia(urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.tr("正在抽取 M4A 音频…")) {
-            try await StagedFileBatchProcessor.extractAudioToM4A(from: targets)
-        }
-    }
-
-    func mergeStagedToPDF(urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.tr("正在合并 PDF…")) {
-            try await Task.detached(priority: .userInitiated) {
-                try StagedFileBatchProcessor.mergeToPDF(from: targets)
-            }.value
-        }
-    }
-
-    func packStagedFilesAsZip(urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.tr("正在打包 ZIP…")) {
-            try await StagedFileBatchProcessor.createZipArchive(from: targets)
-        }
-    }
-
-    func compressStagedImages(format: StagedImageFormat = .jpeg, quality: Double = 0.78, urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.format("正在转换为 %@…", format.rawValue)) {
-            try await Task.detached(priority: .userInitiated) {
-                try StagedFileBatchProcessor.convertImages(from: targets, format: format, quality: quality)
-            }.value
-        }
-    }
-
-    func stripStagedImagesMetadata(urls: [URL]? = nil) {
-        let targets = urls ?? stagedURLs
-        guard !targets.isEmpty else { return }
-        runBatch(workingText: L10n.tr("正在清除 EXIF 隐私信息…")) {
-            try await Task.detached(priority: .userInitiated) {
-                try StagedFileBatchProcessor.stripImageMetadata(from: targets)
-            }.value
+        guard PluginHostBridge.isPluginEnabled("com.oneboard.plugin.file-processing"),
+              let data = try? JSONEncoder().encode(["paths": paths]),
+              PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.file-processing",
+                  action: "openFileProcessing", payloadJSON: String(decoding: data, as: UTF8.self)) != nil else {
+            stagingError = L10n.tr("请在插件市场安装并启用「文件处理」")
+            return
         }
     }
 
     // MARK: - 悬浮窗口
+
+    func syncGuideShelf() {
+        guard DynamicIslandStateStore.shared.guideCount != nil else { return }
+        let number = isShelfVisible ? floatingWindow?.windowNumber : nil
+        PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.screenshot",
+            action: "stepGuideShelfChanged", payloadJSON: number.map { "{\"window\":\($0)}" } ?? "{}")
+    }
 
     func toggleFloatingShelf() {
         if isShelfVisible {
@@ -416,6 +310,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         isShelfExpanded = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NotchPomodoroPillWindowManager.shared.updateVisibility()
         createOrShowFloatingWindow()
+        syncGuideShelf()
         Task { [weak self] in
             guard let self else { return }
             await self.reloadFiles()
@@ -424,6 +319,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
 
     func hideFloatingShelf() {
         isShelfVisible = false
+        syncGuideShelf()
         hoverState = NotchShelfHoverState()
         animationGeneration += 1
         let generation = animationGeneration

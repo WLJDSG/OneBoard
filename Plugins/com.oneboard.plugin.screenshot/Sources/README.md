@@ -12,11 +12,13 @@ com.oneboard.plugin.screenshot/Sources 目录源码与资源。
 - `AnnotationViewModel.swift`
 - `CalloutGeometry.swift`
 - `ConfiguredAITranslationService.swift`
+- `InlineScreenshotOCR.swift` 在已有选区上提供实况文本选择、复制和退出后的画布恢复。
 - `LiveTextOCRWindow.swift`
 - `LongScreenshotCaptureService.swift`
 - `MosaicPixels.swift`
 - `OCRBubbleWindowManager.swift`
 - `OCRService.swift`
+- `PinnedScreenshotEditor.swift` 在已截图片内恢复框选和标注，处理裁剪坐标及取消。
 - `PinnedScreenshotWindow.swift`
 - `RecordingPostProcessService.swift`
 - `RecordingPreviewPopupView.swift`
@@ -44,6 +46,7 @@ com.oneboard.plugin.screenshot/Sources 目录源码与资源。
 - `StepGuideEditorWindow.swift`
 - `StepGuideExporter.swift`
 - `StepGuideRecorder.swift`
+- `StepGuideStatusPanel.swift` · 操作指南的刘海步数、停止按钮及录制控件排除。
 - `TranslationLanguage.swift`
 - `TranslationPanelView.swift`
 - `TranslationPanelViewModel.swift`

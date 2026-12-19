@@ -110,11 +110,22 @@ enum FinderOCRMode: String, CaseIterable, Equatable, Identifiable {
     }
 }
 
+enum FinderActionKind: String, CaseIterable, Identifiable {
+    case terminal, copyPath, newFile, ocr, pack, extract, archivePreview, knowledgeBase
+    var id: Self { self }
+
+    static func normalized(_ stored: [String]) -> [Self] {
+        var seen = Set<Self>()
+        return (stored.compactMap(Self.init(rawValue:)) + allCases).filter { seen.insert($0).inserted }
+    }
+}
+
 struct FinderContextMenuSettings: Equatable {
     static let appGroupID = "group.com.oneboard.mac"
     static let defaultFileTypes = ["txt", "docx", "xlsx"]
 
     enum Keys {
+        static let actionOrder = "finder_menu_action_order_v1"
         static let masterEnabled = "finder_menu_master_enabled"
         static let newFileEnabled = "finder_menu_new_file_enabled"
         static let terminalEnabled = "finder_menu_terminal_enabled"
@@ -125,9 +136,15 @@ struct FinderContextMenuSettings: Equatable {
         static let ocrMode = "finder_menu_ocr_mode"
         static let knowledgeBaseEnabled = "finder_menu_kb_enabled"
         static let knowledgeBaseAutoIndex = "finder_menu_kb_auto_index"
+        static let grouped = "finder_menu_grouped"
+        static let showIcons = "finder_menu_show_icons"
+        static let packEnabled = "finder_menu_pack_enabled"
+        static let extractEnabled = "finder_menu_extract_enabled"
+        static let archivePreviewEnabled = "finder_menu_archive_preview_enabled"
         static let enabledFileTypes = "enabled_file_types"
     }
 
+    var actionOrder = FinderActionKind.allCases
     var masterEnabled: Bool = true
     var newFileEnabled: Bool = true
     var terminalEnabled: Bool = true
@@ -138,17 +155,28 @@ struct FinderContextMenuSettings: Equatable {
     var ocrMode: FinderOCRMode = .recognize
     var knowledgeBaseEnabled: Bool = true
     var knowledgeBaseAutoIndex: Bool = true
+    var grouped: Bool = false
+    var showIcons: Bool = true
+    var packEnabled: Bool = true
+    var extractEnabled: Bool = true
+    var archivePreviewEnabled: Bool = true
     var enabledFileTypes: [String] = FinderContextMenuSettings.defaultFileTypes
 
-    var enabledActionCount: Int {
-        guard masterEnabled else { return 0 }
-        return [
-            newFileEnabled,
-            terminalEnabled,
-            copyPathEnabled,
-            ocrEnabled,
-            knowledgeBaseEnabled,
-        ].filter { $0 }.count
+    func actionCounts(ocr: Bool, knowledgeBase: Bool, fileProcessing: Bool) -> (enabled: Int, total: Int) {
+        var visible = [newFileEnabled, terminalEnabled, copyPathEnabled]
+        if ocr { visible.append(ocrEnabled) }
+        if knowledgeBase { visible.append(knowledgeBaseEnabled) }
+        if fileProcessing { visible += [packEnabled, extractEnabled, archivePreviewEnabled] }
+        return (masterEnabled ? visible.filter { $0 }.count : 0, visible.count)
+    }
+
+    func allowsArchiveAction(_ operation: ArchiveSelection.Operation) -> Bool {
+        guard masterEnabled else { return false }
+        switch operation {
+        case .zip, .pack: return packEnabled
+        case .extract: return extractEnabled
+        case .preview: return archivePreviewEnabled
+        }
     }
 
     static func load(from defaults: UserDefaults? = UserDefaults(suiteName: appGroupID)) -> FinderContextMenuSettings {
@@ -157,6 +185,7 @@ struct FinderContextMenuSettings: Equatable {
             defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
         }
         return FinderContextMenuSettings(
+            actionOrder: FinderActionKind.normalized(defaults.stringArray(forKey: Keys.actionOrder) ?? []),
             masterEnabled: bool(Keys.masterEnabled, default: true),
             newFileEnabled: bool(Keys.newFileEnabled, default: true),
             terminalEnabled: bool(Keys.terminalEnabled, default: true),
@@ -167,12 +196,18 @@ struct FinderContextMenuSettings: Equatable {
             ocrMode: defaults.string(forKey: Keys.ocrMode).flatMap(FinderOCRMode.init(rawValue:)) ?? .recognize,
             knowledgeBaseEnabled: bool(Keys.knowledgeBaseEnabled, default: true),
             knowledgeBaseAutoIndex: bool(Keys.knowledgeBaseAutoIndex, default: true),
+            grouped: bool(Keys.grouped, default: false),
+            showIcons: bool(Keys.showIcons, default: true),
+            packEnabled: bool(Keys.packEnabled, default: true),
+            extractEnabled: bool(Keys.extractEnabled, default: true),
+            archivePreviewEnabled: bool(Keys.archivePreviewEnabled, default: true),
             enabledFileTypes: defaults.stringArray(forKey: Keys.enabledFileTypes) ?? defaultFileTypes
         )
     }
 
     func save(to defaults: UserDefaults? = UserDefaults(suiteName: appGroupID)) {
         guard let defaults else { return }
+        defaults.set(actionOrder.map(\.rawValue), forKey: Keys.actionOrder)
         defaults.set(masterEnabled, forKey: Keys.masterEnabled)
         defaults.set(newFileEnabled, forKey: Keys.newFileEnabled)
         defaults.set(terminalEnabled, forKey: Keys.terminalEnabled)
@@ -183,11 +218,16 @@ struct FinderContextMenuSettings: Equatable {
         defaults.set(ocrMode.rawValue, forKey: Keys.ocrMode)
         defaults.set(knowledgeBaseEnabled, forKey: Keys.knowledgeBaseEnabled)
         defaults.set(knowledgeBaseAutoIndex, forKey: Keys.knowledgeBaseAutoIndex)
+        defaults.set(grouped, forKey: Keys.grouped)
+        defaults.set(showIcons, forKey: Keys.showIcons)
+        defaults.set(packEnabled, forKey: Keys.packEnabled)
+        defaults.set(extractEnabled, forKey: Keys.extractEnabled)
+        defaults.set(archivePreviewEnabled, forKey: Keys.archivePreviewEnabled)
         defaults.set(enabledFileTypes, forKey: Keys.enabledFileTypes)
     }
 }
 
-/// Finder 的 targetedURL 是菜单作用的目录，selectedItemURLs 是选中的文件或目录；在菜单创建时保存，点击时不再查询 Finder。
+/// 在构造菜单时捕获 Finder 上下文，区分选中项、侧边栏和空白处。
 struct FinderMenuContext {
     static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp", "gif"
@@ -196,12 +236,27 @@ struct FinderMenuContext {
     let directoryURL: URL?
     let selectedItemURLs: [URL]
 
-    init(targetedURL: URL?, selectedItemURLs: [URL]? = nil) {
-        // targetedURL 由 Finder 提供目录语义，不通过扩展的沙盒权限猜测文件类型。
-        directoryURL = targetedURL.flatMap { $0.isFileURL ? URL(fileURLWithPath: $0.path, isDirectory: true) : nil }
-        self.selectedItemURLs = (selectedItemURLs ?? [])
-            .filter(\.isFileURL)
-            .map(\.standardizedFileURL)
+    enum Location { case items, background, sidebar, toolbar }
+
+    init(targetedURL: URL?, selectedItemURLs: [URL]? = nil, location: Location = .items) {
+        let target = targetedURL.flatMap { $0.isFileURL ? $0.standardizedFileURL : nil }
+        var items = (selectedItemURLs ?? []).filter(\.isFileURL).map(\.standardizedFileURL)
+        switch location {
+        case .background: items = []
+        case .sidebar:
+            items = target.map { [URL(fileURLWithPath: $0.path, isDirectory: true)] } ?? []
+        case .items, .toolbar: break
+        }
+        self.selectedItemURLs = items
+        // Finder sometimes omits the containing directory for a selected cloud folder.
+        // Use the URL's directory hint, without probing the sandbox or downloading the item.
+        if items.count == 1, let first = items.first, first.hasDirectoryPath {
+            directoryURL = first
+        } else if let target, !items.contains(where: { $0.path == target.path }) {
+            directoryURL = URL(fileURLWithPath: target.path, isDirectory: true)
+        } else {
+            directoryURL = items.first?.deletingLastPathComponent()
+        }
     }
 
     var copyTargetURLs: [URL] {
@@ -230,6 +285,7 @@ struct FinderMenuContext {
 
 enum FinderMenuAction: Equatable {
     case hostCommand(URL)
+    case process(FinderProcessingRequest)
     case copyPaths([URL], FinderCopyPathFormat)
 }
 
@@ -268,6 +324,7 @@ struct FinderFileCreationRequest: Equatable {
 
     let directoryURL: URL
     let kind: FinderFileKind
+    let selectedChild: String?
 
     var commandURL: URL? {
         var components = URLComponents()
@@ -277,12 +334,30 @@ struct FinderFileCreationRequest: Equatable {
             URLQueryItem(name: "directory", value: directoryURL.path),
             URLQueryItem(name: "type", value: kind.rawValue)
         ]
+        if let selectedChild {
+            components.queryItems?.append(URLQueryItem(name: "child", value: selectedChild))
+        }
         return components.url
     }
 
-    init(directoryURL: URL, kind: FinderFileKind) {
+    init(directoryURL: URL, kind: FinderFileKind, selectedChild: String? = nil) {
         self.directoryURL = directoryURL.standardizedFileURL
         self.kind = kind
+        if let child = selectedChild, !child.isEmpty, child != ".", child != "..",
+           !child.contains("/"), !child.contains("\0") {
+            self.selectedChild = child
+        } else { self.selectedChild = nil }
+    }
+
+    /// Resolve ambiguous folder hints in the host, after the user selects a template.
+    func creationDirectory() throws -> URL {
+        guard let selectedChild else { return directoryURL }
+        let child = directoryURL.appendingPathComponent(selectedChild, isDirectory: false)
+        let info = try child.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey])
+        if info.isDirectory == true && info.isPackage != true && info.isSymbolicLink != true {
+            return URL(fileURLWithPath: child.path, isDirectory: true)
+        }
+        return directoryURL
     }
 
     init?(commandURL: URL) {
@@ -297,7 +372,8 @@ struct FinderFileCreationRequest: Equatable {
         }
         self.init(
             directoryURL: URL(fileURLWithPath: directoryPath, isDirectory: true),
-            kind: kind
+            kind: kind,
+            selectedChild: components.queryItems?.first(where: { $0.name == "child" })?.value
         )
     }
 
@@ -306,6 +382,10 @@ struct FinderFileCreationRequest: Equatable {
             URL(fileURLWithPath: "/", isDirectory: true),
             homeURL,
             homeURL.appendingPathComponent("Desktop", isDirectory: true),
+            homeURL.appendingPathComponent("Documents", isDirectory: true),
+            homeURL.appendingPathComponent("Library/CloudStorage", isDirectory: true),
+            homeURL.appendingPathComponent("Library/Mobile Documents", isDirectory: true),
+            homeURL.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Documents", isDirectory: true),
             homeURL.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true),
             homeURL.appendingPathComponent(
                 "Library/Mobile Documents/com~apple~CloudDocs/Desktop",
@@ -566,4 +646,38 @@ enum FinderFileCreator {
         <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>
         """
     ]
+}
+
+/// Only the short-lived ticket crosses LaunchServices. Never act on paths supplied by a URL.
+struct FinderProcessingRequest: Codable, Equatable {
+    let operation: ArchiveSelection.Operation
+    let paths: [String]
+    private let created: Date
+    private static let key = "finder.processing.pending"
+    private let token: UUID
+
+    init(operation: ArchiveSelection.Operation, urls: [URL]) {
+        self.operation = operation
+        paths = urls.map(\.path)
+        created = Date()
+        token = UUID()
+    }
+
+    func issue(in defaults: UserDefaults) -> URL? {
+        guard let data = try? JSONEncoder().encode(self), data.count < 512 * 1024 else { return nil }
+        defaults.set(data, forKey: Self.key)
+        return URL(string: "oneboard://finder-processing/\(token.uuidString)")
+    }
+
+    static func consume(_ url: URL, in defaults: UserDefaults) -> Self? {
+        guard url.scheme == "oneboard", url.host == "finder-processing",
+              let data = defaults.data(forKey: key),
+              let request = try? JSONDecoder().decode(Self.self, from: data),
+              request.token == UUID(uuidString: url.lastPathComponent) else { return nil }
+        defaults.removeObject(forKey: key)
+        guard (0...60).contains(-request.created.timeIntervalSinceNow),
+              (1...512).contains(request.paths.count),
+              request.paths.allSatisfy({ $0.hasPrefix("/") && $0 != "/" }) else { return nil }
+        return request
+    }
 }

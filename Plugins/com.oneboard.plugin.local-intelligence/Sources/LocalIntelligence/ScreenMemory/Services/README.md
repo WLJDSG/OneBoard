@@ -4,6 +4,8 @@ com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Se
 
 ## 内容
 
+- [FileImageChannel.swift](FileImageChannel.swift) 用带长度限制和超时的本地套接字传输图片及文字。
+- [FileImageWorkerClient.swift](FileImageWorkerClient.swift) 管理识别进程的启动、批内复用和超时恢复。
 - `ScreenMemoryCaptureScheduler.swift`
 - `ScreenMemoryClipboardBridge.swift`
 - `ScreenMemoryEntityExtractor.swift`

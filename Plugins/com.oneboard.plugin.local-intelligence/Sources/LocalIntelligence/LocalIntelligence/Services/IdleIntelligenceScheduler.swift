@@ -4,7 +4,6 @@ import CoreGraphics
 import Foundation
 import IOKit
 import IOKit.ps
-import Vision
 
 /// 电脑空闲自动分析调度器：
 /// - 零输入监控权限：使用 CGEventSource.secondsSinceLastEventType 判断键鼠静默时长
@@ -183,10 +182,15 @@ final class IdleIntelligenceScheduler: ObservableObject {
             // -0.5 文件索引器增量扫描（P1#5）：纯本地解析，不耗模型配额；插电时单轮放宽到 64 个文件。
             if ScreenMemoryFileIndexer.isEnabled {
                 let fileScanLimit = (Self.isPowerPluggedIn() && ProcessInfo.processInfo.thermalState == .nominal) ? 64 : 24
-                let indexedFiles = await Task.detached(priority: .utility) {
-                    (try? ScreenMemoryFileIndexer.shared.scanIncremental(limit: fileScanLimit)) ?? 0
-                }.value
-                processed += indexedFiles
+                let scan = Task.detached(priority: .utility) {
+                    (try? ScreenMemoryFileIndexer.shared.scanIncremental(limit: fileScanLimit, idlePass: !ignoreIdleCheck)) ?? 0
+                }
+                processed += await withTaskCancellationHandler {
+                    await scan.value
+                } onCancel: {
+                    scan.cancel()
+                }
+                guard !Task.isCancelled else { return }
             }
 
             // 0. 先补跑采集高峰被积压跳过的帧识别（ocrStatus=3，纯本地 Vision，不耗模型配额），
@@ -210,7 +214,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
                     continue
                 }
                 do {
-                    let text = try await Self.recognizeVisionText(in: image)
+                    let text = try await ScreenMemoryVisionOCR.recognizeText(in: image)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     let combined = "\(frame.appName) \(frame.windowTitle)\n\(text)"
                     let embedding = text.isEmpty ? nil : LightweightTextEmbedder.embed(combined)
@@ -561,21 +565,6 @@ final class IdleIntelligenceScheduler: ObservableObject {
         }
         source.resume()
         self.memoryPressureSource = source
-    }
-
-    private nonisolated static func recognizeVisionText(in image: NSImage) async throws -> String {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
-        return try await Task.detached(priority: .utility) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.usesLanguageCorrection = true
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([request])
-            return (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-                .joined(separator: "\n")
-        }.value
     }
 
     /// 零权限只读接口：返回距离上次键鼠交互的秒数。

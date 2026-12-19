@@ -210,6 +210,7 @@ struct MainMenuPopoverView: View {
         plugins.isActive(OneBoardPluginID.clipboard)
             || plugins.isActive(OneBoardPluginID.todo)
             || plugins.isActive(OneBoardPluginID.textTools)
+            || plugins.isActive(OneBoardPluginID.fileProcessing)
             || plugins.isActive(OneBoardPluginID.networkCapture)
     }
 
@@ -246,6 +247,17 @@ struct MainMenuPopoverView: View {
                     color: .gray
                 ) {
                     MenuBarManager.shared.openTextToolsFromPopover()
+                }
+            }
+
+            if plugins.isActive(OneBoardPluginID.fileProcessing) {
+                PopoverQuickTile(
+                    title: L10n.tr("文件处理"),
+                    subtitle: L10n.tr("压缩、解压与转换"),
+                    icon: "square.stack.3d.up.fill",
+                    color: .blue
+                ) {
+                    MenuBarManager.shared.openFileProcessingFromPopover()
                 }
             }
 

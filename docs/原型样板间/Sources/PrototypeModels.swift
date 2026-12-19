@@ -38,6 +38,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
     case networkAndCapture = "networkAndCapture"
     case appUninstaller = "appUninstaller"
     case quickLook = "quickLook"
+    case remoteDesktop
 
     var id: String { rawValue }
 
@@ -54,6 +55,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
         case .networkAndCapture: return "网络抓包"
         case .appUninstaller: return "卸载清理"
         case .quickLook: return "快速预览"
+        case .remoteDesktop: return "远程桌面"
         }
     }
 
@@ -70,6 +72,7 @@ enum PrototypeSurface: String, CaseIterable, Identifiable {
         case .networkAndCapture: return "antenna.radiowaves.left.and.right"
         case .appUninstaller: return "trash.slash.fill"
         case .quickLook: return "doc.richtext"
+        case .remoteDesktop: return "display.2"
         }
     }
 }
@@ -515,19 +518,29 @@ final class PrototypeState: ObservableObject {
     @Published var ocrLanguage = "中文（简体）"
     @Published var translationService = "AI 翻译"
     @Published var ocrService = "Apple Vision（离线）"
+    @Published var weatherLocationGranted = false
     @Published var calendarWeekStart = "周一"
     @Published var calendarShowInMenuBar = true
     @Published var calendarSyncApple = false
     @Published var todoRetentionDays = -1
     @Published var todoNotifyEnabled = true
-    @Published var todoSyncReminders = false
+    @Published var todoSyncReminders = true
     @Published var commandPaletteEnabled = true
     @Published var launchpadEnabled = true
     @Published var fileSearchEnabled = true
     @Published var fileSearchScope = "主目录（~）"
     @Published var pinchEnabled = true
     @Published var gridPreset = "标准 7×5"
+    @Published var toolOrder = ["terminal", "link", "plus.square", "text.viewfinder", "doc.zipper", "folder.badge.plus", "doc.text.magnifyingglass", "book.closed"]
     @Published var contextMenuMasterEnabled = true
+    @Published var contextMenuGrouped = false
+    @Published var contextMenuIcons = true
+    @Published var contextMenuPackEnabled = true
+    @Published var contextMenuExtractEnabled = true
+    @Published var contextMenuArchivePreviewEnabled = true
+    var finderProcessingAvailable: Bool {
+        pluginItems.contains { $0.id == "com.oneboard.plugin.file-processing" && $0.isInstalled && $0.isEnabled }
+    }
     @Published var contextMenuExtensionInstalled = true
     @Published var contextMenuNewFileEnabled = true
     @Published var contextMenuTerminalEnabled = true
@@ -609,7 +622,7 @@ final class PrototypeState: ObservableObject {
             color: .teal,
             pinned: false,
             title: "AirPods 三端电量独立展示",
-            summary: "桌面小组件采用上仓下双耳开口圆环，状态面板拆分左耳/右耳/耳机仓进度条",
+            summary: "桌面小组件使用单环，左右耳电量不同时分别标明读数，充电仓电量显示在名称下方",
             detail: "过滤蓝牙采集负值异常，结构化快照同步至 WidgetKit，并在低电量通知中标明具体单耳或充电仓。",
             source: "CHANGELOG.md"
         ),
@@ -723,6 +736,7 @@ final class PrototypeState: ObservableObject {
     // 插件与插件市场（迭代中）
     @Published var pluginSectionTab: ProtoPluginSectionTab = .installed
     @Published var pluginInstalledFilter = "全部"
+    @Published var installedPluginQuery = ""
     @Published var pluginSearchQuery = ""
     @Published var pluginMarketCategory = "全部"
     @Published var selectedMarketplaceSourceID = "official"
@@ -754,8 +768,9 @@ final class PrototypeState: ObservableObject {
         .init(id: "com.oneboard.plugin.clipboard", name: "剪贴板", summary: "剪贴板历史、图片 OCR、常用模板与顶部速览条", icon: "doc.on.clipboard.fill", color: .indigo, iconTheme: .indigo, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.603, permissions: ["辅助功能", "剪贴板"], highlights: ["自动记录文本、图片、文件与富文本剪贴板历史", "内置离线 OCR 识别图片文字并支持变量模板", "顶部速览条与快捷键极速粘贴回当前应用"], usageSteps: ["按 ⌥V 呼出顶部剪贴板浮窗，支持关键词与 OCR 文字秒搜", "选中条目按 Enter 直接粘贴到当前聚焦输入框", "在历史记录设置页可调整保留天数与最大条目容量"], previewCaptions: ["剪贴板历史与 OCR 搜索", "变量模板与快捷粘贴"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),
         .init(id: "com.oneboard.plugin.screenshot", name: "截图、OCR、翻译与录屏", summary: "区域/窗口/长截图与标注、离线与 AI 识别、划词翻译与录屏", icon: "character.bubble.fill", color: .teal, iconTheme: .teal, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 1.3, permissions: ["屏幕录制", "辅助功能"], highlights: ["支持区域截图、窗口吸附、滚动长截图与桌面贴图", "集成离线 Vision OCR 与 AI 多语种划词翻译", "支持高亮按键录屏、时间轴裁剪与导出高清 GIF"], usageSteps: ["按 ⌥A 框选截图区域，内置马赛克、箭头与序号标注", "按 ⌥T 划词即时翻译，或框选区域后直接识别图片文字", "按 ⌥1 录制屏幕区域并支持时间轴裁剪导出 GIF"], previewCaptions: ["截图标注与贴图", "划词翻译与识图", "录屏时间轴裁剪"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),
         .init(id: "com.oneboard.plugin.launcher", name: "全局搜索与启动台", summary: "全局命令面板（⌘Space）、全屏启动台、拼音模糊搜索与手势", icon: "square.grid.3x3.fill", color: .indigo, iconTheme: .indigo, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.93, permissions: ["辅助功能"], highlights: ["全局命令面板支持拼音首字母与应用模糊搜索", "内置计算器、汇率/单位换算与终端命令速查", "支持四指捏合呼出全屏启动台与快捷动作直达"], usageSteps: ["按 ⌥Space 或开启「替代系统聚焦搜索 (⌘Space)」呼出命令面板", "输入应用名、本机文件、sh 终端指令或数学表达式直达结果", "在触控板四指/五指捏合展开全屏启动台"], previewCaptions: ["全局命令面板与终端速查", "全屏启动台与密度设置", "快捷键触发配置"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
-        .init(id: "com.oneboard.plugin.file-staging", name: "文件暂存", summary: "灵动岛文件暂存区、拖曳中转、批量文件处理与扫码局域网互传", icon: "tray.and.arrow.down.fill", color: .orange, iconTheme: .amber, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.748, permissions: ["辅助功能", "本地网络"], highlights: ["屏幕顶部灵动岛拖拽暂存多批文件跨应用投递", "内置批量压缩、格式转换、重命名与 PDF 工具", "局域网扫码极速互传文件，无需登录账号"], usageSteps: ["将文件拖曳至屏幕顶部边缘即可展开灵动岛暂存区", "点击「文件处理」可批量压缩媒体或导出 PDF", "打开「扫码互传」在手机浏览器扫码收发文件"], previewCaptions: ["顶部灵动岛暂存区", "批量文件处理窗口", "局域网扫码互传"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
-        .init(id: "com.oneboard.plugin.calendar", name: "日历", summary: "菜单栏日历、农历与节假日、倒数日及系统日历同步", icon: "calendar.badge.clock", color: .red, iconTheme: .coral, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.855, permissions: ["日历"], highlights: ["菜单栏即点即看月历，完整支持农历与调休节假日", "内置重要事件倒数日与纪念日进度条卡片", "双向同步 macOS 系统日历并支持桌面小组件"], usageSteps: ["点击菜单栏日期图标展开月历与今日日程", "在设置页开启「同步系统日历」并完成一次授权即可双向同步", "可添加倒数日卡片并固定到桌面小组件"], previewCaptions: ["菜单栏月历与农历节假日", "倒数日与系统日程同步"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.file-staging", name: "文件暂存", summary: "灵动岛文件暂存区、拖曳中转与扫码局域网互传", icon: "tray.and.arrow.down.fill", color: .orange, iconTheme: .amber, version: "1.0.5", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.748, permissions: ["辅助功能", "本地网络"], highlights: ["屏幕顶部灵动岛拖拽暂存多批文件跨应用投递", "可将暂存文件交给「文件处理」插件", "局域网扫码极速互传文件，无需登录账号"], usageSteps: ["将文件拖曳至屏幕顶部边缘即可展开灵动岛暂存区", "启用「文件处理」后可将暂存文件送入处理窗口", "打开「扫码互传」在手机浏览器扫码收发文件"], previewCaptions: ["顶部灵动岛暂存区", "局域网扫码互传"], hasPreviewVideo: true, isInstalled: false, isEnabled: false),
+        .init(id: "com.oneboard.plugin.file-processing", name: "文件处理", summary: "压缩与解压、批量重命名、图片转换、PDF 工具、视频处理与隐私清理", icon: "square.stack.3d.up.fill", color: .blue, iconTheme: .azure, version: "1.0.1", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 7.4, permissions: ["读写已选文件"], highlights: ["预览压缩包并提取指定内容，支持加密与分卷", "批量重命名、转换图片、处理 PDF 和视频"], usageSteps: ["从菜单栏打开文件处理，拖入文件或文件夹", "在访达右键压缩文件或查看压缩包内容"], previewCaptions: [], hasPreviewVideo: false, isInstalled: true, isEnabled: true),
+        .init(id: "com.oneboard.plugin.calendar", name: "日历", summary: "菜单栏日历、7 天天气、农历与节假日、倒数日及系统日历同步", icon: "calendar.badge.clock", color: .red, iconTheme: .coral, version: "1.0.4", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.855, permissions: ["日历", "网络", "定位服务（可选）"], highlights: ["自动定位或一键切换常用城市，查看 7 天天气，点击天气卡片查看逐小时预报", "菜单栏即点即看月历，完整支持农历与调休节假日", "内置重要事件倒数日与纪念日进度条卡片", "双向同步 macOS 系统日历并支持桌面小组件"], usageSteps: ["点击菜单栏日期图标展开月历与今日日程", "在设置页开启「同步系统日历」并完成一次授权即可双向同步", "可添加倒数日卡片并固定到桌面小组件"], previewCaptions: ["菜单栏月历与农历节假日", "倒数日与系统日程同步"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
         .init(id: "com.oneboard.plugin.todo", name: "待办", summary: "待办事项、到期提醒与 Apple 提醒事项同步", icon: "checklist", color: .green, iconTheme: .emerald, version: "1.0.0", latestVersion: nil, runtime: .native, category: "日常效率", sourceID: "official", isOfficial: true, sizeMB: 0.548, permissions: ["通知", "提醒事项"], highlights: ["选中任意应用文本通过系统服务一键收入待办", "支持自然语言解析到期时间与系统级提醒通知", "双向同步 Apple 提醒事项与交互式桌面小组件"], usageSteps: ["在菜单栏「日程」面板直接创建待办与设置优先级", "开启「同步系统提醒事项」后支持与 iPhone/iPad 自动同步", "在桌面添加 OneBoard 待办小组件随时勾选完成"], previewCaptions: ["日程待办面板", "交互式桌面小组件"], hasPreviewVideo: false, isInstalled: false, isEnabled: false),
 
         .init(id: "com.oneboard.plugin.finder-enhancements", name: "访达增强", summary: "访达右键新建文件、打开终端、复制路径与文件夹预览", icon: "tray.full.fill", color: .orange, iconTheme: .amber, version: "1.0.0", latestVersion: nil, runtime: .builtin, category: "系统增强", sourceID: "official", isOfficial: true, sizeMB: 0.0, permissions: ["访达扩展", "文件夹预览"], highlights: ["访达右键一键新建 Markdown、代码或自定义模板文件", "在当前目录快速打开 Terminal / iTerm / Warp / VS Code", "空格键 Quick Look 直接渲染格式化文档并统计文件夹体积"], usageSteps: ["在「授权」页开启「访达扩展」与「文件夹预览」系统扩展", "在访达空白处右键即可新建文件、打开终端或复制路径", "在访达选中文件夹或 Markdown/JSON 按空格直接预览效果"], previewCaptions: ["访达右键与新建类型", "QuickLook 文档渲染与文件夹大小"], hasPreviewVideo: true, isInstalled: true, isEnabled: true),

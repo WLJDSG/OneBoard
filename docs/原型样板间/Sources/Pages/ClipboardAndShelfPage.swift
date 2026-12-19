@@ -217,22 +217,164 @@ struct NotchShelfPrototypeView: View {
 
     private let accent = Color(red: 0.43, green: 0.76, blue: 0.69)
 
+    @State private var guideCount = 3
+    @State private var editingGuide = false
+    @State private var guideTitle = "操作步骤指南"
+    @State private var usePDF = false
+
+    private var showsGuide: Binding<Bool> {
+        Binding(get: { state.showcaseOverlay == "stepGuide" },
+                set: { state.showcaseOverlay = $0 ? "stepGuide" : "" })
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text("屏幕顶部 · 鼠标停留 0.5 秒展开（下方同步预览 Mac 扫码互传浮窗与手机端 H5）")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            shelf
-                .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
-
-            HStack(alignment: .top, spacing: 18) {
-                lanDropMacSheetCard
-                lanDropMobileH5Card
+        VStack(spacing: 10) {
+            SettingsSegmentedPicker(selection: showsGuide, options: [
+                SettingsPickerOption(false, "文件暂存与互传"),
+                SettingsPickerOption(true, "录制操作指南")
+            ], compact: true)
+            if showsGuide.wrappedValue {
+                guideFlow
+            } else {
+                Text("屏幕顶部 · 鼠标停留 0.5 秒展开（下方同步预览 Mac 扫码互传浮窗与手机端 H5）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                shelf
+                    .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+                HStack(alignment: .top, spacing: 18) {
+                    lanDropMacSheetCard
+                    lanDropMobileH5Card
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.vertical, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var guideFlow: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("打开录屏", systemImage: "1.circle.fill")
+                Spacer()
+                Text("直接拖选录视频，或点右侧按钮开始记录步骤").foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12, weight: .medium))
+            HStack(spacing: 14) {
+                Label("拖选区域或点选窗口录制视频", systemImage: "rectangle.dashed")
+                    .font(.system(size: 12))
+                Divider().frame(height: 22).overlay(.white.opacity(0.15))
+                Button {
+                    editingGuide = false
+                    guideCount = 0
+                } label: {
+                    Label("录制操作指南", systemImage: "list.number")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(accent, in: Capsule()).foregroundStyle(.black)
+                }.buttonStyle(.plain)
+                .help("每次点击截取所在屏幕，自动标注点击位置")
+            }
+            .foregroundStyle(.white)
+            .padding(.leading, 18).padding(.trailing, 8).frame(height: 46)
+            .background(Color(white: 0.13), in: Capsule())
+            .frame(maxWidth: .infinity).frame(height: 84)
+            .background(Color(white: 0.37), in: RoundedRectangle(cornerRadius: 12))
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+            if editingGuide {
+                guideEditor
+            } else {
+                HStack {
+                    Label("录制中", systemImage: "2.circle.fill")
+                    Spacer()
+                    Button("模拟一次点击") { guideCount += 1 }
+                    Text("每次点击截取所在屏幕并标注位置").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12, weight: .medium))
+                ZStack(alignment: .top) {
+                    Color.clear.frame(height: 48)
+                    Color.black.frame(width: 184, height: 32).clipShape(NotchShelfPrototypeShape())
+                    HStack(spacing: 6) {
+                        Circle().fill(.red).frame(width: 6, height: 6)
+                        Text("指南 · \(guideCount) 步").monospacedDigit()
+                        Divider().frame(height: 12).overlay(.white.opacity(0.3))
+                        stopGuideButton(compact: true)
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).frame(height: 26)
+                    .background(.black, in: Capsule()).offset(x: 158, y: 4)
+                }
+                .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                Text("鼠标悬停展开").font(.system(size: 11)).foregroundStyle(.secondary)
+                shelf
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                Label("停止后进入编辑器，可导出 Markdown + 图片或图文 PDF", systemImage: "3.circle.fill")
+                    .font(.system(size: 12, weight: .medium))
+            }
+        }
+        .padding(20).frame(width: 680)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(SettingsPalette.border))
+    }
+
+    private func stopGuideButton(compact: Bool) -> some View {
+        Button { editingGuide = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "stop.fill").font(.system(size: 10)).foregroundStyle(.red)
+                Text(compact ? "停止" : "停止并编辑")
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+            }
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(height: compact ? 26 : 30)
+            .background(.white.opacity(compact ? 0 : 0.12), in: Capsule())
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var guideCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(.red).frame(width: 8, height: 8)
+                Text("正在录制操作指南").font(.system(size: 12.5, weight: .semibold))
+            }
+            Spacer(minLength: 0)
+            Text("\(guideCount) 步").font(.system(size: 28, weight: .semibold)).monospacedDigit()
+            Spacer(minLength: 0)
+            HStack {
+                Text("点击时自动截图").font(.system(size: 11)).foregroundStyle(.white.opacity(0.72))
+                Spacer()
+                stopGuideButton(compact: false)
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
+    }
+
+    private var guideEditor: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("编辑与导出", systemImage: "3.circle.fill").font(.headline)
+            HStack {
+                TextField("指南标题", text: $guideTitle).textFieldStyle(.plain).font(.title3.bold())
+                SettingsSegmentedPicker(selection: $usePDF, options: [
+                    SettingsPickerOption(false, "Markdown + 图片"), SettingsPickerOption(true, "图文 PDF")
+                ], compact: true)
+                Text(usePDF ? "导出 PDF" : "导出 Markdown")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(SettingsPalette.accent, in: RoundedRectangle(cornerRadius: 8))
+            }
+            Text("已捕获 \(guideCount) 个步骤").foregroundStyle(.secondary)
+            if guideCount > 0 {
+                ForEach(0..<min(guideCount, 3), id: \.self) { index in
+                    Label(["打开文件处理", "选择文件", "开始压缩"][index], systemImage: "\(index + 1).circle.fill")
+                        .font(.system(size: 13, weight: .medium))
+                }
+            }
+            Button("返回录制预览") { editingGuide = false }
+        }
+        .padding(.vertical, 14)
     }
 
     private var shelf: some View {
@@ -240,8 +382,10 @@ struct NotchShelfPrototypeView: View {
             Color.clear.frame(height: 36)
 
             HStack(alignment: .top, spacing: 14) {
-                idleClockCard
-                    .frame(width: 280, height: 158)
+                Group {
+                    if showsGuide.wrappedValue { guideCard } else { idleClockCard }
+                }
+                .frame(width: 280, height: 158)
                 rightColumn
                     .frame(maxWidth: .infinity, maxHeight: 158)
             }
@@ -807,32 +951,142 @@ private struct NotchShelfPrototypeShape: Shape {
     }
 }
 
-/// 独立“文件处理”窗口：选文件 → 选动作 → 结果拖出。
-/// 文件处理窗口：A = 动作在前（文件条 + 一排动作），B = 左文件右动作。
-/// 文件处理窗口（620×440）：与 FileProcessingView 同构——文件横条、五个动作图标、结果列表。
+/// 独立文件处理插件。只操作样例，访达与面板共用同一组选中项。
 struct FileProcessingPrototypeView: View {
     @ObservedObject var state: PrototypeState
 
-    private let files: [(name: String, size: String, icon: String)] = [
-        ("产品截图.png", "6.8 MB", "photo"),
-        ("录屏演示.mp4", "84.2 MB", "film"),
-        ("报销合同.pdf", "18.4 MB", "doc.richtext"),
+    private typealias Item = (name: String, size: String, icon: String)
+    @State private var files: [Item] = [
+        ("项目文档", "文件夹", "folder.fill"),
+        ("拍摄素材.7z", "84.2 MB", "doc.zipper"),
+        ("设计稿.rar", "18.4 MB", "doc.zipper"),
     ]
+    private let formats = ["ZIP", "7Z", "TAR", "TAR.GZ", "TAR.XZ", "TAR.BZ2", "TAR.ZST"]
+    @State private var selected: Set<Int> = [1, 2]
+    @State private var outputs: [Item] = [
+        ("拍摄素材", "12 项", "folder.fill"),
+        ("设计稿", "6 项", "folder.fill"),
+    ]
+    @State private var feedback = ""
+    @State private var active: ProcessingSheet?
+    @State private var demoPair = false
+    @State private var draft = FileToolDraft()
+    @State private var pairedDraft = FileToolDraft()
+    @State private var withShelf = false
 
-    private let outputs: [(name: String, size: String, icon: String)] = [
-        ("产品截图.heic", "1.1 MB", "photo"),
-        ("录屏演示.mp4", "14.1 MB", "film"),
-    ]
-
-    private let actions: [(icon: String, title: String, tint: Color)] = [
-        ("arrow.down.right.and.arrow.up.left", "压缩体积", .blue),
-        ("waveform", "抽取音频", .purple),
-        ("doc.on.doc", "合并 PDF", .indigo),
-        ("archivebox", "打包 ZIP", .orange),
-        ("eye.slash", "清除 EXIF", .teal),
-    ]
+    // 样例预先标注类型，避免依赖图标或在原型中实现文件识别。
+    private let archiveIndices: Set<Int> = [1, 2]
+    private var archives: [Int] { selected.intersection(archiveIndices).sorted() }
+    private var canPack: Bool { selected.count > archives.count }
+    private var packName: String {
+        guard selected.count == 1, let index = selected.first else { return "归档" }
+        return (files[index].name as NSString).deletingPathExtension
+    }
+    private var extractTitle: String {
+        archives.count == 1 ? "解压" : "解压 \(archives.count) 个压缩包"
+    }
 
     var body: some View {
+        VStack(spacing: 26) {
+            HStack(spacing: 6) {
+                Button("工作区") { active = nil; demoPair = false }
+                ForEach(ProcessingSheet.allCases) { kind in
+                    Button(kind.title) { choose(kind) }
+                }
+                Button("并排查看") { active = .preview; demoPair = true; draft = .init(); pairedDraft = .init() }
+            }
+            .buttonStyle(SettingsActionStyle())
+            if let active {
+                HStack(alignment: .center, spacing: 24) {
+                    sample(active, $draft)
+                    if demoPair { sample(active == .preview ? .rename : .extract, $pairedDraft) }
+                }
+            } else { workspace }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            let demo = state.showcaseOverlay
+            if demo == "pair" || demo == "packing" {
+                choose(demo == "pair" ? .preview : .pack)
+                demoPair = true
+                pairedDraft = .init()
+                draft.split = true
+                draft.encrypted = true
+            } else if let kind = ProcessingSheet(rawValue: demo) { choose(kind) }
+        }
+    }
+
+    private func choose(_ kind: ProcessingSheet) {
+        demoPair = false
+        draft = .init()
+        draft.end = 23
+        active = kind
+    }
+
+    private func sample(_ kind: ProcessingSheet, _ edit: Binding<FileToolDraft>) -> some View {
+        let value = edit.wrappedValue
+        let filenames = ["项目需求说明书.pdf", "界面设计稿.png", "上线检查清单.pdf"]
+        let names = kind == .trim ? ["操作演示.mp4"] : (kind == .rename || kind == .pack ? filenames : ["产品交付资料.zip"])
+        let items = ["原始设计稿/", "产品体验报告.pdf", "启动页.jpg", "功能演示.mp4"]
+        let titles = filenames.enumerated().map { index, name -> String in
+            let path = name as NSString
+            let base = value.rule == 0 || value.find.isEmpty ? path.deletingPathExtension :
+                path.deletingPathExtension.replacingOccurrences(of: value.find, with: value.replacement)
+            return value.template.replacingOccurrences(of: "{name}", with: base)
+                .replacingOccurrences(of: "{n}", with: String(format: "%03d", value.start + index))
+                .replacingOccurrences(of: "{date}", with: "2026-12-20") + "." + path.pathExtension
+        }
+        let shown = state.showcaseOverlay == "single" ? Array(items[1...1]) : items
+        return FileToolPanel(kind: kind, names: names, draft: edit, rows: kind == .rename ? titles : shown,
+                             duration: 38, read: {}, submit: {
+            switch kind {
+            case .rename: outputs = titles.map { ($0, "副本", "doc") }
+            case .preview, .extract: outputs = [(value.member.isEmpty ? "产品交付资料" : value.member, "已提取", "folder.fill")]
+            case .pack: pack(value.format)
+            case .trim: outputs = [("操作演示.mp4", "片段", "film")]
+            }
+            active = nil
+        }, cancel: { active = nil })
+        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(SettingsPalette.border))
+        .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    private var workspace: some View {
+        HStack(alignment: .top, spacing: 36) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("文件处理 · 独立插件", systemImage: "square.stack.3d.up.fill")
+                    Spacer()
+                    Toggle("同时启用文件暂存", isOn: $withShelf)
+                        .toggleStyle(.switch).controlSize(.small)
+                }
+                .frame(width: 620)
+                panel
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                Label("访达右键菜单", systemImage: "cursorarrow.click.2")
+                    .frame(height: 20)
+                finderPreview
+            }
+            .frame(width: 290)
+            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            switch state.showcaseOverlay {
+            case "folder": select([0]); pack("ZIP")
+            case "file": addVideo(); pack("ZIP")
+            case "archive": select([1]); extract(archives)
+            case "mixed": select([0, 1, 2])
+            default: break
+            }
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             header
             VStack(alignment: .leading, spacing: 14) {
@@ -850,22 +1104,24 @@ struct FileProcessingPrototypeView: View {
         .background(SettingsPalette.canvas)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SettingsPalette.border))
-        .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .shadow(color: .black.opacity(0.14), radius: 20, y: 8)
     }
 
     private var header: some View {
         HStack(spacing: 9) {
-            SettingsBadgeIcon(symbol: "wand.and.stars", color: .orange, size: 26)
+            FileToolBadge(size: 28)
             Text("文件处理").font(.system(size: 14, weight: .semibold))
-            Text("3/3")
+            Text("\(selected.count)/\(files.count)")
                 .font(.system(size: 10.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1.5)
                 .background(Color.primary.opacity(0.06), in: Capsule())
-            Text("取消全选").font(.system(size: 11.5)).foregroundStyle(SettingsPalette.accent)
+            Button(selected.count == files.count ? "取消全选" : "全选") {
+                select(selected.count == files.count ? [] : Set(files.indices))
+            }
+            .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(SettingsPalette.accent)
             Spacer(minLength: 8)
             Text("收起").font(.system(size: 11.5)).foregroundStyle(.secondary)
         }
@@ -874,73 +1130,222 @@ struct FileProcessingPrototypeView: View {
         .padding(.bottom, 12)
     }
 
+    private func addVideo() {
+        if files.count == 3 { files.append(("演示.mp4", "1.7 MB", "film")) }
+        select([3])
+    }
+
+    private func select(_ indices: Set<Int>) {
+        selected = indices
+        feedback = ""
+        active = nil
+    }
+
+    private func pack(_ format: String) {
+        outputs = [("\(packName).\(format.lowercased())", "\(selected.count) 项", "archivebox.fill")]
+        feedback = "已打包 \(selected.count) 项"
+    }
+
+    private func extract(_ indices: [Int]) {
+        outputs = indices.map { index in
+            ((files[index].name as NSString).deletingPathExtension, index == 1 ? "12 项" : "6 项", "folder.fill")
+        }
+        feedback = "已解压到 \(indices.count) 个同名文件夹"
+    }
+
     private var fileStrip: some View {
         HStack(spacing: 8) {
-            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SettingsPalette.accent)
-                    Image(systemName: file.icon)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(file.name)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(file.size).font(.system(size: 10)).foregroundStyle(.secondary)
+            ForEach(files.indices, id: \.self) { index in
+                let file = files[index]
+                let checked = selected.contains(index)
+                Button { select(selected.symmetricDifference([index])) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(checked ? SettingsPalette.accent : Color.secondary)
+                        Image(systemName: file.icon)
+                            .font(.system(size: 19))
+                            .foregroundStyle(file.icon == "doc.zipper" ? Color.orange : .cyan)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(file.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                            Text(file.size).font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 10)
+                    .frame(height: 44)
+                    .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(checked ? SettingsPalette.accent.opacity(0.6) : SettingsPalette.border))
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .frame(width: 172, alignment: .leading)
-                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(SettingsPalette.accent.opacity(0.4))
-                )
+                .buttonStyle(.plain)
+                .contextMenu {
+                    let targets = checked ? selected : [index]
+                    let packages = targets.intersection(archiveIndices).sorted()
+                    if targets.count > packages.count {
+                        Menu("压缩为…") {
+                            ForEach(formats, id: \.self) { format in
+                                Button(format) { select(targets); pack(format) }
+                            }
+                        }
+                    }
+                    if !packages.isEmpty {
+                        Button("解压 \(packages.count) 个压缩包") { select(targets); extract(packages) }
+                    }
+                }
             }
-
-            Image(systemName: "plus")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 42)
-                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(SettingsPalette.border)
-                )
-            Spacer(minLength: 0)
+            if files.count == 3 {
+                Button { addVideo() } label: {
+                    Image(systemName: "plus")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 42)
+                        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .help("添加示例文件「演示.mp4」")
+            }
         }
     }
 
     private var actionRow: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                VStack(spacing: 7) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(action.tint.opacity(0.13))
-                        Image(systemName: action.icon)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(action.tint)
-                    }
-                    .frame(width: 40, height: 40)
-                    Text(action.title)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(SettingsPalette.ink)
+        HStack(spacing: 8) {
+            if canPack || selected.isEmpty {
+                Button { choose(.pack) } label: {
+                    tile("doc.zipper", archives.isEmpty ? "压缩为…" : "压缩全部", .orange)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(SettingsPalette.border)
-                )
+                .disabled(selected.isEmpty)
             }
+            if !archives.isEmpty {
+                Button { choose(.extract) } label: {
+                    tile("folder.badge.plus", extractTitle, .teal)
+                }
+                Button { choose(.preview) } label: {
+                    tile("doc.text.magnifyingglass", "压缩包预览", .blue)
+                }
+            }
+            if selected.contains(3) {
+                Button { outputs = [("演示.mp4", "1.2 MB", "film")] } label: {
+                    tile("arrow.down.right.and.arrow.up.left", "压缩体积", .blue)
+                }
+                Button { outputs = [("演示.m4a", "125 KB", "waveform")] } label: {
+                    tile("waveform", "抽取音频", .purple)
+                }
+                Menu {
+                    Button("转为 MP4") { outputs = [("演示_converted.mp4", "1.6 MB", "film")] }
+                    Button("导出 GIF") { outputs = [("演示.gif", "2.4 MB", "photo")] }
+                    Button("裁剪视频…") { choose(.trim) }
+                } label: { tile("film", "视频处理", .indigo) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            }
+            Button { choose(.rename) } label: { tile("pencil.line", "批量重命名", .indigo) }
+            .disabled(selected.isEmpty)
+            if selected.contains(3) {
+                Button { outputs = [("演示_clean.mp4", "1.7 MB", "film")] } label: {
+                    tile("eye.slash", "隐私清理", .teal)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+    }
+
+    private func tile(_ icon: String, _ title: String, _ tint: Color) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 20, weight: .medium)).foregroundStyle(tint).frame(height: 24)
+            Text(title).font(.system(size: 12, weight: .medium))
+        }
+        .frame(maxWidth: .infinity).frame(height: 69)
+        .background(tint.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.13)))
+        .contentShape(Rectangle())
+    }
+
+    private var finderPreview: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("选中项目").foregroundStyle(.secondary)
+            ForEach(files.indices, id: \.self) { i in
+                Button { select([i]) } label: {
+                    HStack {
+                        Image(systemName: files[i].icon).frame(width: 20)
+                        Text(files[i].name)
+                        Spacer()
+                        Text(files[i].size).font(.caption)
+                    }
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .foregroundStyle(selected.contains(i) ? (state.darkMode ? Color.black : .white) : SettingsPalette.ink)
+                    .background(selected.contains(i) ? SettingsPalette.accent : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 5) {
+                if !state.contextMenuMasterEnabled || !state.contextMenuExtensionInstalled {
+                    Text("未启用访达右键菜单").foregroundStyle(.secondary)
+                } else if state.contextMenuGrouped {
+                    Menu { previewCommands } label: {
+                        Label("OneBoard", systemImage: "square.stack.3d.up")
+                    }.menuStyle(.borderlessButton).padding(6)
+                } else { previewCommands }
+            }
+            .labelStyle(PreviewLabelStyle(icons: state.contextMenuIcons))
+            .font(.system(size: 13))
+            .padding(8)
+            .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
+            Spacer(minLength: 0)
+            Text("点选右侧单项，或在左侧勾选多项试用菜单。")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .padding(16)
+        .frame(height: 440)
+        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsPalette.border))
+    }
+
+    private struct PreviewLabelStyle: LabelStyle {
+        let icons: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 8) {
+                if icons { configuration.icon.frame(width: 16) }
+                configuration.title
+            }
+        }
+    }
+
+    @ViewBuilder private var previewCommands: some View {
+        let active = state.contextMenuMasterEnabled && state.contextMenuExtensionInstalled
+        let processing = active && state.finderProcessingAvailable
+        if active && state.contextMenuCopyPathEnabled {
+            Label(selected.count > 1 ? "复制 \(selected.count) 个路径" : "复制路径", systemImage: "link").padding(6)
+        }
+        if processing && state.contextMenuPackEnabled && canPack {
+            Button { pack("ZIP") } label: {
+                Label("压缩为「\(packName).zip」", systemImage: "doc.zipper")
+            }
+            .padding(6)
+            Menu {
+                ForEach(formats, id: \.self) { format in
+                    Button(format) { pack(format) }
+                }
+            } label: { Label("其他压缩格式", systemImage: "slider.horizontal.3") }
+            .menuStyle(.borderlessButton).fixedSize().padding(6)
+        }
+        if processing && state.contextMenuExtractEnabled && !archives.isEmpty {
+            Button { extract(archives) } label: {
+                Label(archives.count == 1 ? "解压到「\((files[archives[0]].name as NSString).deletingPathExtension)」" : "分别解压到同名文件夹",
+                      systemImage: "folder.badge.plus")
+            }
+            .padding(6)
+        }
+        if processing && state.contextMenuArchivePreviewEnabled && !archives.isEmpty {
+            Button { choose(.preview) } label: {
+                Label("查看压缩包内容…", systemImage: "doc.text.magnifyingglass")
+            }
+            .padding(6)
+        }
+        if active && state.contextMenuNewFileEnabled && (selected.isEmpty || selected == [0]) {
+            Divider()
+            Label("新建文件", systemImage: "plus.square").padding(6)
         }
     }
 
@@ -950,28 +1355,36 @@ struct FileProcessingPrototypeView: View {
                 Text("处理结果")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text("2")
+                Text("\(outputs.count)")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(Color.primary.opacity(0.06), in: Capsule())
                 Spacer()
-                Button {
-                    state.lanDropActive = true
-                    state.lanDropActionFeedback = "已带入处理结果 2 项"
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
-                        Text("传给手机").font(.system(size: 11, weight: .medium))
+                if withShelf && !outputs.isEmpty {
+                    let needsZIP = outputs.contains { $0.icon == "folder.fill" }
+                    Button {
+                        state.lanDropActive = true
+                        state.lanDropActionFeedback = needsZIP ? "已带入处理结果.zip" : "已带入处理结果 \(outputs.count) 项"
+                        state.showcaseOverlay = ""
+                        state.surface = .notchShelf
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10))
+                            Text(needsZIP ? "打包传给手机" : "传给手机").font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(SettingsPalette.accent)
                     }
-                    .foregroundStyle(SettingsPalette.accent)
+                    .buttonStyle(.plain)
+                    Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
-                Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
-                Text("保存全部…").font(.system(size: 11)).foregroundStyle(SettingsPalette.accent)
-                Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
-                Text("清空").font(.system(size: 11)).foregroundStyle(.secondary)
+                if !outputs.isEmpty {
+                    Text("保存全部…").font(.system(size: 11)).foregroundStyle(SettingsPalette.accent)
+                    Text("·").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    Button("清空") { outputs = []; feedback = "" }
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -1027,7 +1440,7 @@ struct FileProcessingPrototypeView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text("所有处理都不会改动原文件")
+            Text(feedback.isEmpty ? "保留原文件，重名时自动编号" : feedback)
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             Spacer()

@@ -4,17 +4,20 @@ import SwiftUI
 /// 置顶贴图宿主视图：由 AppKit 直接处理左键拖动窗口、双击关闭与滚轮/捏合等比缩放，
 /// 避免 SwiftUI 的 onTapGesture 拦截 mouseDown 或 scaleEffect 裁切窗口内容。
 final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
-    private let onClose: () -> Void
+    enum Action: Int {
+        case copy, saveAs, shadow, edit, close
+    }
+
+    let document: PinnedScreenshotDocument
+    private let onAction: (Action) -> Void
     private let baseSize: CGSize
     private(set) var currentScale: CGFloat = 1.0
 
-    init(image: NSImage, onClose: @escaping () -> Void) {
-        self.onClose = onClose
-        self.baseSize = CGSize(
-            width: max(1, image.size.width),
-            height: max(1, image.size.height)
-        )
-        super.init(rootView: PinnedScreenshotView(image: image, onClose: onClose))
+    init(document: PinnedScreenshotDocument, onAction: @escaping (Action) -> Void) {
+        self.document = document
+        self.onAction = onAction
+        self.baseSize = document.displaySize
+        super.init(rootView: PinnedScreenshotView(image: document.image))
     }
 
     @available(*, unavailable)
@@ -31,9 +34,46 @@ final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu() }
+
+    override func rightMouseDown(with event: NSEvent) {
+        NSMenu.popUpContextMenu(makeContextMenu(), with: event, for: self)
+    }
+
+    func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        // NSHostingView 的默认菜单验证只认识 SwiftUI 命令，会禁用这里的 AppKit 动作。
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Action) {
+            let item = menu.addItem(withTitle: title, action: #selector(performAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = action.rawValue
+            if action == .shadow { item.state = window?.hasShadow == true ? .on : .off }
+        }
+        add(L10n.tr("复制图片"), .copy)
+        add(L10n.tr("另存为…"), .saveAs)
+        menu.addItem(.separator())
+        add(L10n.tr("窗口阴影"), .shadow)
+        add(L10n.tr("重新编辑"), .edit)
+        menu.addItem(.separator())
+        add(L10n.tr("关闭"), .close)
+        return menu
+    }
+
+    @objc private func performAction(_ item: NSMenuItem) {
+        guard let action = Action(rawValue: item.tag) else { return }
+        if action == .shadow, let window {
+            window.hasShadow.toggle()
+            window.invalidateShadow()
+            item.state = window.hasShadow ? .on : .off
+        } else {
+            onAction(action)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         if event.clickCount >= 2 {
-            onClose()
+            onAction(.close)
             return
         }
         window?.performDrag(with: event)
@@ -86,12 +126,10 @@ final class PinnedScreenshotHostingView: NSHostingView<PinnedScreenshotView> {
 /// 置顶贴图视图
 struct PinnedScreenshotView: View {
     let image: NSImage
-    let onClose: () -> Void
     private let sourcePixels: CGImage?
 
-    init(image: NSImage, onClose: @escaping () -> Void) {
+    init(image: NSImage) {
         self.image = image
-        self.onClose = onClose
         // 保留原始位图，避免 SwiftUI 按逻辑尺寸重新选择低分辨率 representation。
         self.sourcePixels = image.representations.compactMap { $0 as? NSBitmapImageRep }
             .max { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }?.cgImage

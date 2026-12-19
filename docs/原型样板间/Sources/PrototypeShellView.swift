@@ -6,11 +6,16 @@ struct PrototypeShellView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                SettingsSegmentedPicker(
-                    selection: $state.surface,
-                    options: PrototypeSurface.allCases.map { SettingsPickerOption($0, $0.shortTitle) },
-                    compact: true
-                )
+                ViewThatFits(in: .horizontal) {
+                    SettingsSegmentedPicker(
+                        selection: $state.surface,
+                        options: PrototypeSurface.allCases.map { SettingsPickerOption($0, $0.shortTitle) },
+                        compact: true
+                    )
+                    Picker("样板间", selection: $state.surface) {
+                        ForEach(PrototypeSurface.allCases) { Text($0.shortTitle).tag($0) }
+                    }.frame(width: 200)
+                }
                 if state.surface == .networkAndCapture {
                     SettingsSegmentedPicker(
                         selection: $state.captureSubTab,
@@ -24,8 +29,8 @@ struct PrototypeShellView: View {
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
-                    Circle().fill(Color.green).frame(width: 6, height: 6)
-                    Text("v\(state.appVersion) 已上线基线")
+                    Circle().fill(state.surface == .remoteDesktop ? Color.orange : .green).frame(width: 6, height: 6)
+                    Text(state.surface == .remoteDesktop ? "规划中" : "v\(state.appVersion) 已上线基线")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -79,6 +84,8 @@ struct PrototypeShellView: View {
                     AppUninstallerPrototypeView(state: state)
                 case .quickLook:
                     QuickLookShowcasePrototypeView(state: state)
+                case .remoteDesktop:
+                    RemoteDesktopPrototypeView(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

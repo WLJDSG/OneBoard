@@ -67,6 +67,9 @@ struct LaunchpadGridGeometry: Equatable, Sendable {
         self.gridOriginY = topPadding
     }
 
+    /// 相对网格左边缘的偏移，与第一列图标边缘对齐。
+    var firstIconInset: CGFloat { max(0, (cellWidth - iconSize) / 2) }
+
     func tileCenter(at index: Int) -> CGPoint {
         let safeIndex = max(0, index)
         let row = safeIndex / columns

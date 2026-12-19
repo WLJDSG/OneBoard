@@ -16,6 +16,13 @@ enum AnnotationTool: String, CaseIterable, Codable {
         .rectangle, .ellipse, .arrow, .line, .text, .number, .mosaic
     ]
 
+    var isStroke: Bool {
+        switch self {
+        case .rectangle, .ellipse, .line, .arrow: return true
+        default: return false
+        }
+    }
+
     var displayName: String {
         switch self {
         case .cursor: return "移动"
@@ -132,6 +139,15 @@ struct AnnotationLayer: Identifiable {
         self.startPoint = startPoint
         self.endPoint = endPoint
         self.calloutRect = calloutRect
+    }
+
+    var segmentStart: CGPoint { startPoint ?? CGPoint(x: rect.minX, y: rect.minY) }
+    var segmentEnd: CGPoint { endPoint ?? CGPoint(x: rect.maxX, y: rect.maxY) }
+
+    mutating func resizeNumber(to diameter: CGFloat) {
+        rect = CGRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2,
+                      width: diameter, height: diameter)
+        fontSize = max(12, diameter * 0.52)
     }
 
     func persisted() -> PersistedAnnotationLayer {

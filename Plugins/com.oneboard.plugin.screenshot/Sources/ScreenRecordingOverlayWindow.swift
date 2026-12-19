@@ -83,6 +83,10 @@ final class ScreenRecordingOverlayController {
     }
 
     func toggleOrStart() {
+        if StepGuideRecorder.shared.isRecording {
+            StepGuideRecorder.shared.stopRecordingAndOpenEditor()
+            return
+        }
         let engine = ScreenRecordingEngine.shared
         switch engine.state {
         case .recording:
@@ -180,6 +184,11 @@ final class ScreenRecordingOverlayController {
                 screenFrame: screen.frame,
                 candidates: candidates,
                 initialHoveredCandidate: initialCandidate,
+                onStartGuide: { [weak self] in
+                    guard let self, case .selecting = ScreenRecordingEngine.shared.state else { return }
+                    self.cancelSelection()
+                    StepGuideRecorder.shared.startRecording()
+                },
                 onSelectionFinished: { [weak self] rect in
                     self?.didFinishSelection(rect, on: displayID)
                 },

@@ -120,6 +120,11 @@ struct ScreenshotSelectionModel {
     private(set) var phase: ScreenshotSelectionPhase
     private var dragOperation: DragOperation?
 
+    var resizingHandle: ScreenshotResizeHandle? {
+        if case .resizing(let handle, _) = dragOperation { return handle }
+        return nil
+    }
+
     init(rect: CGRect? = nil) {
         self.rect = rect
         self.phase = rect == nil ? .selecting : .adjusting
