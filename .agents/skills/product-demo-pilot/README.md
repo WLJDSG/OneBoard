@@ -4,10 +4,12 @@
 
 ## 文件
 
-- [SKILL.md](SKILL.md)：技能入口，规定真实素材、小样到成片和检查交付的流程。
+- [SKILL.md](SKILL.md)：触发条件与资料入口。
 - [agents/](agents/README.md)：执行配置目录。
 - [agents/openai.yaml](agents/openai.yaml)：技能显示名称、简短描述与隐式调用开关。
 
 普通截图、代码修复和已确认方案的简单剪辑不触发本技能。
+
+- [references/](references/README.md)：验收依据。
 
 [返回仓库根](../../../README.md)

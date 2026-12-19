@@ -56,6 +56,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             updateBackgroundActivityAssertion(enabled: true)
         }
         setupWidgetRefreshObservers()
+        WidgetSnapshotPublisher.shared.handleExternalSnapshotChange()
         setupDefaultSettings()
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in

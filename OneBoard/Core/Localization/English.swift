@@ -1528,6 +1528,7 @@ public extension L10n {
         "鼠标侧键 %@": "Side button %@",
         "轻按确认，长按 1 秒打开": "Tap to check, hold 1s to open",
         "Esc 取消": "Esc to cancel",
+        "快捷键已被占用，请换一个组合键": "Shortcut already in use. Choose another combination.",
         "松开 %@ 关闭": "Release %@ to close",
         "离开密码输入框或重启对应应用后自动恢复。": "Leave the password field or restart the app to resume.",
         "速启触发修饰键": "Quick Launch Modifier",

@@ -1,3 +1,4 @@
+import OneBoardCore
 import Foundation
 import WidgetKit
 
@@ -41,6 +42,10 @@ final class WidgetSnapshotPublisher {
     /// 主应用被唤醒或激活时补一次重载：前台请求通常不计入后台预算，
     /// 可把休眠期间排队的最后一次变化立即反映到小组件。
     func reloadWidgetsIfNeeded() {
+        handleExternalSnapshotChange(flush: true)
+    }
+
+    private func flushPendingChanges() {
         if lastBatterySignature != reloadedBatterySignature {
             performBatteryReload()
         }
@@ -53,12 +58,30 @@ final class WidgetSnapshotPublisher {
     }
 
     /// 插件写入 App Group 快照后统一走签名去重与 20 分钟预算节流，避免高频轮询打穿 WidgetKit 每日配额。
-    func handleExternalSnapshotChange() {
-        handleExternalSnapshots(
-            battery: WidgetSnapshotStore.loadBattery(),
-            quota: WidgetSnapshotStore.loadQuota(),
-            schedule: WidgetSnapshotStore.loadSchedule()
-        )
+    // 一个读任务和一个合并的尾随请求。激活时也读盘，恢复插件静默写入的快照。
+    private let pendingReads = ResourceManager.BoundedTaskScheduler(capacity: 1)
+    private var reading = false
+    private var shouldFlush = false
+
+    func handleExternalSnapshotChange(flush: Bool = false) {
+        shouldFlush = shouldFlush || flush
+        pendingReads.tryEnqueue(taskId: "widget.external.snapshots")
+        guard !reading else { return }
+        reading = true
+        Task {
+            while pendingReads.dequeue() != nil {
+                let snapshots = await Self.readSnapshots()
+                guard pendingReads.pendingCount == 0 else { continue }
+                handleExternalSnapshots(battery: snapshots.0, quota: snapshots.1, schedule: snapshots.2)
+                if shouldFlush { flushPendingChanges() }
+                shouldFlush = false
+            }
+            reading = false
+        }
+    }
+
+    private nonisolated static func readSnapshots() async -> (WidgetBatterySnapshot?, WidgetQuotaSnapshot?, WidgetScheduleSnapshot?) {
+        (WidgetSnapshotStore.loadBattery(), WidgetSnapshotStore.loadQuota(), WidgetSnapshotStore.loadSchedule())
     }
 
     func handleExternalSnapshots(
@@ -95,8 +118,6 @@ final class WidgetSnapshotPublisher {
         guard signature != lastScheduleSignature || immediate else { return }
         lastScheduleSignature = signature
         if immediate {
-            scheduleReloadTask?.cancel()
-            scheduleReloadTask = nil
             performScheduleReload()
         } else {
             requestScheduleReloadIfNeeded()
@@ -147,6 +168,8 @@ final class WidgetSnapshotPublisher {
     }
 
     private func performScheduleReload() {
+        scheduleReloadTask?.cancel()
+        scheduleReloadTask = nil
         lastScheduleReloadAt = Date()
         reloadedScheduleSignature = lastScheduleSignature
         WidgetCenter.shared.reloadTimelines(ofKind: Self.scheduleKind)
@@ -170,6 +193,8 @@ final class WidgetSnapshotPublisher {
     }
 
     private func performBatteryReload() {
+        batteryReloadTask?.cancel()
+        batteryReloadTask = nil
         lastBatteryReloadAt = Date()
         reloadedBatterySignature = lastBatterySignature
         WidgetCenter.shared.reloadTimelines(ofKind: Self.batteryKind)
@@ -212,6 +237,8 @@ final class WidgetSnapshotPublisher {
     }
 
     private func performQuotaReload() {
+        quotaReloadTask?.cancel()
+        quotaReloadTask = nil
         lastQuotaReloadAt = Date()
         reloadedQuotaSignature = lastQuotaSignature
         WidgetCenter.shared.reloadTimelines(ofKind: Self.quotaKind)

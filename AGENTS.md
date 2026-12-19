@@ -3,7 +3,7 @@
 ## 默认规则
 
 - 开工确认 cwd、仓库、分支及已有改动；仅修改请求范围，不覆盖未提交工作，不顺带清理用户数据。
-- 动手改代码前，先排查与当前修改、新增或删除功能有关联性的全部功能与入口（如侧边栏、菜单栏、快捷键、快捷搜索、本地化文案、测试与文档），避免漏掉关联部分。
+- 根据改动影响检查相关入口、调用方、本地化、测试和文档；涉及共享能力或跨模块行为时扩大检查范围。
 - 沿用 SwiftUI/AppKit、SwiftPM、GRDB 和现有命名；UI 遵循 `@MainActor`，数据库沿用异步接口与事务，保留迁移和协议兼容。
 - 生产代码日志统一使用 `AppLogger`（不新增裸 `print()`）；常驻 `Timer` 必须按需启停并设置 `tolerance`，禁止在主线程执行同步文件读取或子进程 `waitUntilExit`，外部子进程优先使用带超时保护的 `ProcessRunner`。
 - SwiftPM 根目录为 `OneBoard/`，正式 Bundle ID 为 `com.oneboard.mac`。主目标 macOS 15，资源仍有 14 声明，不能据此宣称兼容 14。
@@ -12,11 +12,7 @@
 - 可逆且已授权的常规选择自行推进；无法确定的业务语义、数据安全或外部影响只暂停相关步骤。禁止把卸载或清空配置作为常规验证前置。
 - **高可用原型先行与上线收口**：修改本项目 UI 或页面布局前，优先直接在现有高可用原型样板间（`docs/原型样板间/`，运行 `bash docs/原型样板间/run-preview.sh` 交互预览或 `--render-all` 导出高清图）中增量更新并直接呈现给用户确认，不再另起一次性临时预览；用户不确定方向时可在原型中给出对比方案供选择，确认后再改 `OneBoard/` 源码。迭代期间仅对本次改动项标注 `.iterating` / `.planned` 状态；**修复或新功能开发完成并上线后，必须把样板间对应模块同步更新并收口为「已上线」（`.launched`）基线**，移除临时高亮与过时方案开关，避免状态持续堆叠。
 - **紧凑界面与全局隐藏滚动条**：界面布局保持紧凑、减少无意义留白；所有可滚动视图统一隐藏系统滚动条（`.hideAppKitScrollIndicators()`）。
-- **UI 图标与组件优先查库复用**：遇到图标或 UI 组件设计需求时，先从下表开源图标库与组件库中检索设计规范、动效或 SVG 资源（检索清单见 [UI 组件库与图标库参考](docs/架构与技术/UI图标与组件库.md)），仅在无合适方案时再自行绘制或实现（引入外部 SwiftPM 依赖仍需先确认）：
-  - **AI 品牌图标**：`Lobe Icons`（`github.com/lobehub/lobe-icons`，OpenAI/Claude/Gemini/DeepSeek 等矢量 SVG）
-  - **通用矢量图标**：`Hugeicons`（`hugeicons.com/icons`）、`Phosphor Icons`（`phosphoricons.com`）、`Lucide`（`lucide.dev`）、`Remix Icon`（`remixicon.com`）、`Tabler Icons`（`tabler.io/icons`）
-  - **SwiftUI / macOS 组件与动效**：`Pow`（`github.com/EmergeTools/Pow`，微交互/转场动效）、`SwiftUIX`（`github.com/SwiftUIX/SwiftUIX`，macOS 扩展组件）
-  - **Agent / 仪表盘设计参考**：`HeroUI`（`heroui.com`）、`beUI`（`beui.dev`）、`BoardUI`（`boardui.com`）、`shadcn/ui`（`ui.shadcn.com`）、`Watermelon UI`（`ui.watermelon.sh`）
+- 设计或替换图标、组件与动效时，优先复用已有资源，查阅 [UI 组件库与图标库参考](docs/架构与技术/UI图标与组件库.md)，没有合适方案再自行实现。新增外部 SwiftPM 依赖需先确认。
 
 ## 跨平台复用与性能资源纪律
 

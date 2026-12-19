@@ -31,6 +31,7 @@
 ## 开发
 
 - [工程结构与模块职责](OneBoard/README.md) · [官方外部插件](Plugins/README.md)
+- [本地智能插件升级交接记录](HANDOFF_LOCAL_INTELLIGENCE.md)
 - [开发约定](AGENTS.md) · [开发流程](docs/开发与发布/开发流程.md)
 - [打包与验证](docs/开发与发布/打包与发布流程.md) · [脚本说明](script/README.md)
 - [文档导航](docs/README.md) · [开发日志](docs/开发日志/README.md)

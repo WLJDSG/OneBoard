@@ -2,6 +2,12 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.16] - 2026-12-19
+
+### 修复
+
+- 截图、OCR、翻译与录屏（`com.oneboard.plugin.screenshot` v1.0.6）修复 Apple 翻译自动检测时将 AGENTS 等英文原文翻译成英文导致失败的问题。中英文同语种时自动切换翻译方向，保留手动指定的源语言。
+
 ## [1.0.15] - 2026-12-19
 
 ### 新增与优化

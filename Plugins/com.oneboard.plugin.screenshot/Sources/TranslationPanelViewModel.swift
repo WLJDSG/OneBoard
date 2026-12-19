@@ -69,10 +69,20 @@ final class TranslationPanelViewModel: ObservableObject {
     func translate() async {
         activeTranslation?.cancel(); activeTranslation = nil
         translationRequestID += 1
-        let requestID = translationRequestID
         let trimmedText = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedSourceText = trimmedText
         let requestedSourceLanguage = sourceLanguage
+        // 自动调整会取消旧请求，先同步面板，再记录本次请求的标识和语言。
+        let inferSource = translationServiceType == .apple && !usesInjectedTranslationService && sourceLanguage == .auto
+        let inferredSource = inferSource ? TranslationLanguage.inferredSource(for: trimmedText) : nil
+        if inferredSource == targetLanguage {
+            switch targetLanguage {
+            case .english: targetLanguage = .simplifiedChinese
+            case .simplifiedChinese, .traditionalChinese: targetLanguage = .english
+            default: break
+            }
+        }
+        let requestID = translationRequestID
         let requestedTargetLanguage = targetLanguage
         let requestedServiceType = translationServiceType
         let effectiveSelection: String
@@ -105,9 +115,7 @@ final class TranslationPanelViewModel: ObservableObject {
         let translationService: TranslationServiceProtocol = requestedServiceType == .deepSeek && !usesInjectedTranslationService
             ? ConfiguredAITranslationService(selection: effectiveSelection)
             : translationServiceProvider(requestedServiceType)
-        let shouldInferAppleSource = requestedServiceType == .apple && !usesInjectedTranslationService
-        let inferredSourceLanguage = shouldInferAppleSource ? TranslationLanguage.inferredSource(for: trimmedText) : nil
-        let effectiveSourceLanguage = sourceLanguage == .auto ? inferredSourceLanguage : sourceLanguage
+        let effectiveSourceLanguage = sourceLanguage == .auto ? inferredSource : sourceLanguage
         let sourceCode = effectiveSourceLanguage?.rawValue
         let targetCode = targetLanguage.rawValue
 
@@ -122,6 +130,12 @@ final class TranslationPanelViewModel: ObservableObject {
         errorMessage = nil
 
         if requestedServiceType == .apple, !usesInjectedTranslationService {
+            guard effectiveSourceLanguage != targetLanguage else {
+                translatedText = ""
+                errorMessage = "原文和目标语言相同，请选择其他目标语言。"
+                isTranslating = false
+                return
+            }
             pendingAppleRequest = TranslationRequestSnapshot(
                 requestID: requestID,
                 text: requestedSourceText,

@@ -735,7 +735,8 @@ struct ScheduleProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
         let snapshot = WidgetSnapshotStore.loadSchedule() ?? Self.sampleSnapshot
-        completion(ScheduleEntry(date: Date(), snapshot: snapshot))
+        let now = Date()
+        completion(ScheduleEntry(date: now, snapshot: snapshot.forDisplay(at: now)))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
@@ -747,9 +748,12 @@ struct ScheduleProvider: TimelineProvider {
             pendingCount: 0,
             updatedAt: Date()
         )
-        let entry = ScheduleEntry(date: Date(), snapshot: snapshot)
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
-        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        let now = Date()
+        var entries = [ScheduleEntry(date: now, snapshot: snapshot.forDisplay(at: now))]
+        if let midnight = Calendar.current.dateInterval(of: .day, for: now)?.end {
+            entries.append(ScheduleEntry(date: midnight, snapshot: snapshot.forDisplay(at: midnight)))
+        }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(1800))))
     }
 
     private static func todayText() -> String {

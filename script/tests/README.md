@@ -4,6 +4,8 @@
 
 ## 应用与构建回归
 
+- [translation_panel_regression.swift](translation_panel_regression.swift) 与插件 SDK 和截图插件源码共同编译，检查 Apple 翻译方向及已安装的本地模型。
+
 - [test_office_index.py](test_office_index.py) 检查大输出管道、超时和乱序 PPTX 页面的完整提取。
 - [test_launcher_knowledge.py](test_launcher_knowledge.py) 编译并运行 [launcher_knowledge_regression.swift](launcher_knowledge_regression.swift)，覆盖鼠标翻页、单格让位预览、图标批量移动和合并、长段落问答证据截取及回答标题清理。
 

@@ -2,6 +2,21 @@ import XCTest
 @testable import OneBoardKit
 
 final class WidgetSnapshotTests: XCTestCase {
+    func testScheduleAdvancesAcrossMidnightWithoutPluginWrite() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8)))
+        let snapshot = WidgetScheduleSnapshot(todayDateText: "旧日期", lunarText: "昨日",
+            countdowns: [.init(id: "a", title: "A", daysRemaining: 99, targetDateText: "2026/03/09")],
+            todos: [], pendingCount: 0, updatedAt: now)
+        let today = snapshot.forDisplay(at: now, calendar: calendar)
+        XCTAssertTrue(today.todayDateText.contains("3月8日"))
+        XCTAssertEqual(today.lunarText, "")
+        XCTAssertEqual(today.countdowns.first?.daysRemaining, 1)
+        let midnight = try XCTUnwrap(calendar.dateInterval(of: .day, for: now)?.end)
+        XCTAssertEqual(snapshot.forDisplay(at: midnight, calendar: calendar).countdowns.first?.daysRemaining, 0)
+    }
+
     func testBatterySnapshotRoundTripCodable() throws {
         let snapshot = WidgetBatterySnapshot(
             devices: [

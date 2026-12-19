@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// 翻译面板支持的语言选项。
 enum TranslationLanguage: String, Identifiable, Equatable, CaseIterable {
@@ -74,17 +75,18 @@ enum TranslationLanguage: String, Identifiable, Equatable, CaseIterable {
         }
         guard !scalars.isEmpty else { return nil }
 
-        if scalars.contains(where: { (0x4E00...0x9FFF).contains(Int($0.value)) }) {
-            return .simplifiedChinese
-        }
         if scalars.contains(where: { (0x3040...0x30FF).contains(Int($0.value)) }) {
             return .japanese
+        }
+        if scalars.contains(where: { (0x4E00...0x9FFF).contains(Int($0.value)) }) {
+            return .simplifiedChinese
         }
         if scalars.contains(where: { (0xAC00...0xD7AF).contains(Int($0.value)) }) {
             return .korean
         }
         if scalars.contains(where: { CharacterSet.letters.contains($0) }) {
-            return .english
+            guard let language = NLLanguageRecognizer.dominantLanguage(for: text) else { return nil }
+            return TranslationLanguage(rawValue: language.rawValue)
         }
         return nil
     }

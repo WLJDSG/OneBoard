@@ -1,8 +1,10 @@
 # 参考资料
 
-存放技能按需读取的补充资料，不替代 `SKILL.md` 的主流程。
+存放技能按需读取的补充资料，由 `SKILL.md` 按场景引导。
 
 ## 文件
+
+- [regression.md](regression.md)：OneBoard 真实场景回归验收的场景与验收依据。
 
 - [capture-scenarios.md](capture-scenarios.md)：抓包、大 JSON 与滚动回归的固定材料、操作预期与证据最小集。
 

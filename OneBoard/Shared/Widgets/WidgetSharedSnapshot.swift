@@ -153,7 +153,25 @@ struct WidgetScheduleSnapshot: Codable, Equatable, Sendable {
     let pendingCount: Int
     let updatedAt: Date
 
-    /// 忽略 `updatedAt`，用于判断是否需要请求 WidgetKit 重载。
+    /// 时间线跨日时按目标日期重算，保留原始快照的更新时间。
+    func forDisplay(at date: Date, calendar: Calendar = .current) -> Self {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "M月d日 EEEE"
+        let title = formatter.string(from: date)
+        formatter.dateFormat = "yyyy/MM/dd"
+        let today = calendar.startOfDay(for: date)
+        let adjusted = countdowns.map { item -> WidgetCountdownItem in
+            guard let target = formatter.date(from: item.targetDateText),
+                  let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: target)).day else { return item }
+            return WidgetCountdownItem(id: item.id, title: item.title, daysRemaining: days, targetDateText: item.targetDateText)
+        }.sorted { abs($0.daysRemaining) < abs($1.daysRemaining) }
+        return Self(todayDateText: title, lunarText: title == todayDateText ? lunarText : "",
+                    countdowns: adjusted, todos: todos, pendingCount: pendingCount, updatedAt: updatedAt)
+    }
+
     var displaySignature: String {
         let countdownPart = countdowns.map {
             [$0.id, $0.title, String($0.daysRemaining), $0.targetDateText].joined(separator: "\u{1F}")

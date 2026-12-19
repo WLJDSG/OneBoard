@@ -4,7 +4,7 @@
 
 ## 文件
 
-- [SKILL.md](SKILL.md)：技能入口，规定场景提取、证据采集与验收状态口径。
+- [SKILL.md](SKILL.md)：触发条件与资料入口。
 - [agents/](agents/README.md)：执行配置目录。
 - [references/](references/README.md)：参考资料目录。
 - [references/capture-scenarios.md](references/capture-scenarios.md)：抓包、大 JSON 与滚动的固定操作与预期。
