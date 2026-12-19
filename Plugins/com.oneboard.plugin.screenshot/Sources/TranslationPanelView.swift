@@ -76,7 +76,7 @@ struct TranslationPanelView: View {
     private var controlBar: some View {
         HStack(spacing: 8) {
             SettingsDropdownPicker(
-                selection: $viewModel.sourceLanguage,
+                selection: Binding(get: { viewModel.sourceLanguage }, set: viewModel.selectSourceLanguage),
                 options: TranslationLanguage.sourceOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
                 width: 118,
                 compact: true
@@ -84,7 +84,7 @@ struct TranslationPanelView: View {
             FeaturePanelIconButton(icon: "arrow.left.arrow.right", title: L10n.tr("交换原文与译文")) { viewModel.swapLanguages() }
                 .disabled(viewModel.sourceLanguage == .auto || viewModel.translatedText.isEmpty || viewModel.isTranslating)
             SettingsDropdownPicker(
-                selection: $viewModel.targetLanguage,
+                selection: Binding(get: { viewModel.targetLanguage }, set: viewModel.selectTargetLanguage),
                 options: TranslationLanguage.targetOptions.map { SettingsPickerOption($0, L10n.tr($0.displayName)) },
                 width: 126,
                 compact: true
@@ -105,7 +105,6 @@ struct TranslationPanelView: View {
         }
         .frame(height: 32)
         .controlSize(.regular)
-        .disabled(viewModel.isTranslating)
     }
 
     private var sourceSection: some View {
@@ -121,7 +120,7 @@ struct TranslationPanelView: View {
                 FeaturePanelIconButton(icon: "trash", title: L10n.tr("清空原文")) { viewModel.clearSourceText() }.disabled(viewModel.sourceText.isEmpty)
             }.padding(.horizontal, 12).frame(height: 38)
             Divider()
-            TextEditor(text: $viewModel.sourceText)
+            TextEditor(text: Binding(get: { viewModel.sourceText }, set: viewModel.editSourceText))
                 .font(.system(size: 13.5)).lineSpacing(5)
                 .scrollContentBackground(.hidden).focused($sourceFocused)
                 .padding(12).frame(minHeight: 112, maxHeight: .infinity)

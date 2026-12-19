@@ -85,8 +85,15 @@ enum TranslationLanguage: String, Identifiable, Equatable, CaseIterable {
             return .korean
         }
         if scalars.contains(where: { CharacterSet.letters.contains($0) }) {
-            guard let language = NLLanguageRecognizer.dominantLanguage(for: text) else { return nil }
-            return TranslationLanguage(rawValue: language.rawValue)
+            if let language = NLLanguageRecognizer.dominantLanguage(for: text),
+               let supported = TranslationLanguage(rawValue: language.rawValue) {
+                return supported
+            }
+            // Apple 等孤立单词可能被判为面板不支持的语种。仅对单个短英文词回退。
+            let word = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            if !word.isEmpty, word.utf8.count <= 32, word.allSatisfy({ $0.isASCII && $0.isLetter }) {
+                return .english
+            }
         }
         return nil
     }

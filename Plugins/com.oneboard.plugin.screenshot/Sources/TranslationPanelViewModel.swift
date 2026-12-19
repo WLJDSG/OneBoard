@@ -21,10 +21,15 @@ final class TranslationPanelViewModel: ObservableObject {
     private var activeTranslation: Task<String, Error>?
     private var translationRequestID = 0
 
+    private var scheduledTranslation: Task<Void, Never>?
+
     func cancelTranslation() {
+        scheduledTranslation?.cancel()
+        scheduledTranslation = nil
         activeTranslation?.cancel(); activeTranslation = nil
         translationRequestID += 1
         pendingAppleRequest = nil
+        appleTranslationConfiguration = nil
         isTranslating = false
     }
     private var pendingAppleRequest: TranslationRequestSnapshot?
@@ -66,7 +71,40 @@ final class TranslationPanelViewModel: ObservableObject {
         )
     }
 
+    // 只对用户编辑排队，避免自动调整目标语言、交换译文时重复请求。
+    func editSourceText(_ text: String) {
+        guard text != sourceText else { return }
+        sourceText = text
+        scheduleTranslation(after: 600)
+    }
+
+    func selectSourceLanguage(_ language: TranslationLanguage) {
+        guard sourceLanguage != language else { return }
+        sourceLanguage = language
+        scheduleTranslation(after: 250)
+    }
+
+    func selectTargetLanguage(_ language: TranslationLanguage) {
+        guard targetLanguage != language else { return }
+        targetLanguage = language
+        scheduleTranslation(after: 250)
+    }
+
+    private func scheduleTranslation(after milliseconds: Int) {
+        translatedText = ""
+        errorMessage = nil
+        guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        scheduledTranslation = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.scheduledTranslation = nil
+            await self.translate()
+        }
+    }
+
     func translate() async {
+        scheduledTranslation?.cancel()
+        scheduledTranslation = nil
         activeTranslation?.cancel(); activeTranslation = nil
         translationRequestID += 1
         let trimmedText = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -192,8 +230,6 @@ final class TranslationPanelViewModel: ObservableObject {
 
     func clearSourceText() {
         cancelTranslation()
-        pendingAppleRequest = nil
-        appleTranslationConfiguration = nil
         sourceText = ""
         translatedText = ""
         errorMessage = nil
@@ -227,6 +263,12 @@ final class TranslationPanelViewModel: ObservableObject {
 
     func translateWithAppleSession(_ session: TranslationSession) async {
         guard let request = pendingAppleRequest else { return }
+        defer {
+            if request.requestID == translationRequestID {
+                pendingAppleRequest = nil
+                isTranslating = false
+            }
+        }
 
         do {
             let response = try await session.translate(request.text)
@@ -242,12 +284,9 @@ final class TranslationPanelViewModel: ObservableObject {
             }
             translatedText = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
             errorMessage = translatedText.isEmpty ? "Apple Translation 返回了空翻译结果" : nil
-        } catch is CancellationError {
-            guard request.requestID == translationRequestID else { return }
-            isTranslating = false
-            return
         } catch {
-            guard !Task.isCancelled, request.requestID == translationRequestID else { return }
+            guard !Task.isCancelled, request.requestID == translationRequestID,
+                  !Self.isAppleCancellation(error) else { return }
             guard requestStillMatches(
                 sourceText: request.text,
                 sourceLanguage: request.sourceLanguage,
@@ -260,9 +299,12 @@ final class TranslationPanelViewModel: ObservableObject {
             translatedText = ""
             errorMessage = appleTranslationErrorMessage(error)
         }
+    }
 
-        pendingAppleRequest = nil
-        isTranslating = false
+    static func isAppleCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if #available(macOS 26, *), TranslationError.alreadyCancelled ~= error { return true }
+        return (error as? CocoaError)?.code == .userCancelled || (error as? URLError)?.code == .cancelled
     }
 
     func swapLanguages() {
