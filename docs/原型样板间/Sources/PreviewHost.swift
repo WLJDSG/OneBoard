@@ -116,10 +116,15 @@ struct OneBoardPrototypeApp {
         }
 
         let isRendering = args.contains("--render")
-        let width: CGFloat = 1280
-        let height: CGFloat = 820
+        let desk = isRendering && state.surface == .remoteDesktop && state.showcaseOverlay.hasPrefix("desk-")
+        var width: CGFloat = 1280
+        var height: CGFloat = 820
         let rootView = Group {
-            if isRendering && state.surface == .remoteDesktop {
+            if desk {
+                RemoteDeviceCenter(overlay: state.showcaseOverlay)
+                    .fixedSize().padding(18).background(SettingsPalette.surface)
+                    .environment(\.colorScheme, state.darkMode ? .dark : .light)
+            } else if isRendering && state.surface == .remoteDesktop {
                 RemoteDesktopPrototypeView(state: state)
             } else if state.surface == .launcherAndMenu && state.showcaseOverlay.hasPrefix("launchpad") {
                 LauncherAndMenuBarPrototypeView(state: state)
@@ -127,8 +132,13 @@ struct OneBoardPrototypeApp {
                 PrototypeShellView(state: state)
             }
         }
-        .frame(width: isRendering ? width : nil, height: isRendering ? height : nil)
+        .frame(width: isRendering && !desk ? width : nil, height: isRendering && !desk ? height : nil)
         let hosting = NSHostingView(rootView: rootView)
+        if desk {
+            let fit = hosting.fittingSize
+            width = ceil(fit.width)
+            height = ceil(fit.height)
+        }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -139,7 +149,7 @@ struct OneBoardPrototypeApp {
         window.contentView = hosting
         window.setContentSize(NSSize(width: width, height: height))
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        window.minSize = NSSize(width: 1040, height: 700)
+        window.minSize = desk ? .zero : NSSize(width: 1040, height: 700)
         window.center()
         window.appearance = NSAppearance(named: state.darkMode ? .darkAqua : .aqua)
 

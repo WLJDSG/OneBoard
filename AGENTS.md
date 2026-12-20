@@ -59,7 +59,7 @@
 ## Git 远程与推送授权
 
 - `OneBoard/` 是主程序 SwiftPM 工程目录；独立官方外部插件源码统一放在仓库根目录 `Plugins/`，与主程序物理隔离。发本体（`script/release_github.sh` → `WLJDSG/OneBoard-Releases`）不编译外部插件；发插件（`script/release_plugins.sh` → `WLJDSG/OneBoard-Plugins`）支持按目录增量打包与 Ed25519 签名（公钥配置在 `OneBoard/Resources/Info.plist` 的 `OneBoardPluginMarketplacePublicKey`），未改动插件自动沿用线上 `catalog.json` 历史链接。
-- `origin` 为 `https://github.com/WLJDSG/OneBoard.git`，已确认归用户所有，是本项目源码、测试和文档的可信推送目的地；2026-09-11 已核验仓库 `WLJDSG/OneBoard`（PRIVATE、ADMIN）。公开纯发布仓库为 `WLJDSG/OneBoard-Releases`（主程序 DMG）与 `WLJDSG/OneBoard-Plugins`（官方插件目录与安装包）。远程地址变化时重新核对。
+- `origin` 为 `https://github.com/WLJDSG/OneBoard.git`，已确认归用户所有，是本项目源码、测试和文档的可信推送目的地；2026-12-21 已核验仓库 `WLJDSG/OneBoard`（PUBLIC、ADMIN），可见性以 GitHub 实时状态为准。公开纯发布仓库为 `WLJDSG/OneBoard-Releases`（主程序 DMG）与 `WLJDSG/OneBoard-Plugins`（官方插件目录与安装包）。远程地址变化时重新核对。
 - 用户要求 `commit+push` 或推送时，即授权提交并推送到该远程当前分支，无需重复确认归属；不包含强制推送、改写历史或更改远程地址。未要求提交或推送时只保留本地改动。
 
 ## 按需阅读

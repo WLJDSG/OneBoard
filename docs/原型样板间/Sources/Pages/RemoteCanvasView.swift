@@ -113,8 +113,17 @@ private struct RemoteEditor: View {
 @MainActor
 struct RemoteCanvasView: View {
     @ObservedObject var session: RemoteDemo
-    @State private var basePan: CGSize?
+    @State private var pinch: (zoom: CGFloat, pan: CGSize)?
+    @State private var contact: Contact?
     var mouse = false
+
+    private struct Contact {
+        let start: CGPoint
+        let time: Date
+        let pan: CGSize
+        var panning = false
+        var dragging = false
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -143,29 +152,17 @@ struct RemoteCanvasView: View {
                     .offset(x: session.pan.width * size.width, y: session.pan.height * size.height)
             }
             .clipped().contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if zoom > 1 {
-                        let start = basePan ?? session.pan
-                        basePan = start
-                        let limit = (zoom - 1) / 2
-                        session.pan = CGSize(
-                            width: min(limit, max(-limit, start.width + value.translation.width / size.width)),
-                            height: min(limit, max(-limit, start.height + value.translation.height / size.height)))
-                    } else if session.direct {
-                        setPointer(value.location, size: size)
-                    }
-                }
-                .onEnded { value in
-                    basePan = nil
-                    guard abs(value.translation.width) + abs(value.translation.height) < 6 else { return }
-                    if session.direct {
-                        setPointer(value.location, size: size)
-                        session.click()
-                    } else if zoom == 1 {
-                        session.hint("切到「触屏」可直接点按")
-                    }
-                }, including: mouse ? .none : .all)
+            .gesture(touch(in: size), including: mouse ? .none : .all)
+            .gesture(magnification, including: mouse ? .none : .all)
+            .task(id: contact?.time) {
+                guard let press = contact else { return }
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard contact?.time == press.time, contact?.panning == false else { return }
+                contact?.dragging = true
+                setPointer(press.start, size: size)
+                if session.gestures { session.hint("正在拖动") }
+            }
+            .onChange(of: size) { _, _ in contact = nil; pinch = nil }
             .overlay { if mouse { RemoteMacInput(session: session) } }
         }
         .aspectRatio(1.6, contentMode: .fit)
@@ -179,7 +176,56 @@ struct RemoteCanvasView: View {
         }
     }
 
+    private func touch(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard pinch == nil, size.width > 0, size.height > 0 else { return }
+                if contact == nil {
+                    contact = Contact(start: value.startLocation, time: value.time, pan: session.pan)
+                }
+                guard let start = contact else { return }
+                if start.dragging {
+                    setPointer(value.location, size: size)
+                } else if start.panning || hypot(value.translation.width, value.translation.height) > 8 {
+                    contact?.panning = true
+                    constrainPan(x: start.pan.width + value.translation.width / size.width,
+                                 y: start.pan.height + value.translation.height / size.height)
+                }
+            }
+            .onEnded { value in
+                defer { contact = nil }
+                guard let start = contact, !start.panning, pinch == nil else { return }
+                setPointer(value.location, size: size)
+                if start.dragging {
+                    if session.gestures { session.hint("已松开") }
+                } else {
+                    session.click()
+                }
+            }
+    }
+
+    private var magnification: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                contact = nil
+                if pinch == nil { pinch = (session.zoom, session.pan) }
+                guard let pinch else { return }
+                session.zoom = min(4, max(1, pinch.zoom * value.magnification))
+                let ratio = session.zoom / pinch.zoom
+                let anchor = value.startAnchor
+                constrainPan(x: pinch.pan.width * ratio + (anchor.x - 0.5) * (1 - ratio),
+                             y: pinch.pan.height * ratio + (anchor.y - 0.5) * (1 - ratio))
+            }
+            .onEnded { _ in pinch = nil }
+    }
+
+    private func constrainPan(x: CGFloat, y: CGFloat) {
+        let limit = (session.zoom - 1) / 2
+        session.pan = CGSize(width: min(limit, max(-limit, x)), height: min(limit, max(-limit, y)))
+    }
+
     private func setPointer(_ location: CGPoint, size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
         let x = (location.x / size.width - 0.5 - session.pan.width) / session.zoom + 0.5
         let y = (location.y / size.height - 0.5 - session.pan.height) / session.zoom + 0.5
         session.move(x: x, y: y)

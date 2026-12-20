@@ -1,0 +1,503 @@
+import Foundation
+@preconcurrency import WebRTC
+
+private final class PacketSlots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func reserve() -> Bool {
+        lock.withLock {
+            guard count < 128 else { return false }
+            count += 1
+            return true
+        }
+    }
+    func release() { lock.withLock { count -= 1 } }
+}
+
+@MainActor
+final class RemotePeer: NSObject {
+    static let factory: RTCPeerConnectionFactory = {
+        RTCInitializeSSL()
+        return RTCPeerConnectionFactory(encoderFactory: RemoteH264EncoderFactory(),
+                                        decoderFactory: RemoteH264DecoderFactory())
+    }()
+    private let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+    private let id: UUID
+    private let host: Bool
+    private let wan: Bool
+    private let usingWorker: Bool
+    var directICEServers: [String] {
+        // Public IPv6 and other routable host candidates need no external address lookup.
+        wan && usingWorker ? ["stun:stun.cloudflare.com:3478"] : []
+    }
+    private nonisolated let slots = PacketSlots()
+    private var connection: RTCPeerConnection?
+    private var events: RTCDataChannel?
+    private var files: RTCDataChannel?
+    private var early: [RTCIceCandidate] = []
+    private var remoteSet = false
+    private var setting = false
+    private var ready = false
+    private var sawTrack = false
+    private var timeout: Task<Void,Never>?
+    private var coordinator: RelayCoordinator?
+    private var generation: UInt64 = 1
+    private var source: RemoteFrames?
+    private var output: RemoteFrames.Output?
+    private var sender: RTCRtpSender?
+    private(set) var smoothVideo = false
+    private(set) var quality = RemoteVideoQuality.p1080
+    private(set) var videoBitrateLimit: Int?
+    private var usingGrant = false
+    private var transportLimit: Task<Void, Never>?
+    private var disconnected: Task<Void, Never>?
+    private var budgetStart = ContinuousClock.now
+    private var eventBytes = 0
+    var keepsSignaling: Bool { coordinator?.signalingNeeded == true }
+    // After exchanging both session descriptions, LAN ICE can finish with
+    // the candidates it already has. The original media deadline stays armed.
+    var canFinishWithoutSignaling: Bool {
+        guard !wan, !keepsSignaling, remoteSet, let connection else { return false }
+        return connection.localDescription != nil && connection.remoteDescription != nil
+    }
+    var signal: (SignalPacket) -> Void = { _ in }
+    var track: (RTCVideoTrack) -> Void = { _ in }
+    var opened: () -> Void = {}
+    var onEvent: (Data) -> Void = { _ in }
+    var onFile: (Data) -> Void = { _ in }
+    var onRoute: (String) -> Void = { _ in }
+    var failed: (String) -> Void = { _ in }
+    var buffered: UInt64 { files?.bufferedAmount ?? .max }
+
+    init(id: UUID, host: Bool, wan: Bool, usingWorker: Bool = false) {
+        self.id = id
+        self.host = host
+        self.wan = wan
+        self.usingWorker = usingWorker
+    }
+
+    func configureRelay(mailbox: WorkerMailbox, authorization: RelayCoordinator.Authorization?,
+                        beginICE: @escaping (UInt64) -> Bool, willSwitch: @escaping () -> Void) {
+        guard wan, usingWorker, connection == nil, coordinator == nil, let authorization else { return }
+        coordinator = RelayCoordinator(mailbox: mailbox, authorization: authorization, peer: self,
+                                       session: id, host: host, beginICE: beginICE, willSwitch: willSwitch)
+    }
+
+    func retryDirect() { coordinator?.retryDirect() }
+
+    func releaseRelay() async {
+        tearDownTransport()
+        await coordinator?.release()
+    }
+
+    func relayStopped() { fail("无法确认中继授权或账户用量，连接已停止。") }
+
+    // Detach this sender only. The shared source and other viewers remain live.
+    func setVideoPaused(_ paused: Bool) {
+        guard host, ready, let sender, let frames = source else { return }
+        if paused, let output {
+            sender.track = nil
+            frames.detach(output)
+            self.output = nil
+        } else if !paused, output == nil, let feed = attachOutput(frames) {
+            output = feed
+            sender.track = Self.factory.videoTrack(with: feed.source, trackId: "display-" + UUID().uuidString)
+            videoBitrateLimit = nil
+            applyVideoQuality(quality)
+        }
+    }
+
+    func start(frames: RemoteFrames?) {
+        guard connection == nil, host == (frames != nil) else { return }
+        source = frames
+        startTransport(grant: nil)
+    }
+
+    func replaceTransport(generation: UInt64, grant: RelayLease.Grant?) {
+        guard connection != nil, keepsSignaling || grant == nil, generation == self.generation + 1 else {
+            relayStopped()
+            return
+        }
+        tearDownTransport()
+        self.generation = generation
+        startTransport(grant: grant)
+    }
+
+    private func startTransport(grant: RelayLease.Grant?) {
+        let config = RTCConfiguration()
+        config.sdpSemantics = .unifiedPlan
+        config.bundlePolicy = .maxBundle
+        config.rtcpMuxPolicy = .require
+        config.iceServers = directICEServers.map { RTCIceServer(urlStrings: [$0]) }
+        usingGrant = grant != nil
+        if let grant {
+            // Keep direct candidates available on each fresh gathering round.
+            config.iceServers += [RTCIceServer(urlStrings: grant.urls, username: grant.username,
+                                               credential: grant.credential)]
+            config.iceTransportPolicy = .all
+        }
+        guard let pc = Self.factory.peerConnection(with: config, constraints: constraints, delegate: self) else {
+            close(); failed("无法建立视频通道"); return
+        }
+        connection = pc
+        if let grant {
+            let validFor = grant.expiresAt.timeIntervalSinceNow - 2
+            guard validFor > 0,
+                  pc.setBweMinBitrateBps(nil, currentBitrateBps: nil, maxBitrateBps: 4_000_000) else {
+                relayStopped()
+                return
+            }
+            // The lease manager can already hold a renewal while the previous
+            // transport is still negotiating. Enforce its own deadline as well.
+            transportLimit = Task { [weak self, weak pc = pc] in
+                do { try await Task.sleep(for: .seconds(validFor)) } catch { return }
+                guard let self, let pc, self.connection === pc, !Task.isCancelled else { return }
+                self.relayStopped()
+            }
+        }
+        let wait = keepsSignaling ? 20 : (wan ? 55 : 20)
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.iceFailure("连接超时，请检查两端网络。") }
+        }
+        guard let frames = source else { return }
+        guard let feed = attachOutput(frames) else { fail("无法添加显示器"); return }
+        output = feed
+        let video = Self.factory.videoTrack(with: feed.source, trackId: "display")
+        guard let sender = pc.add(video, streamIds: ["oneboard"]) else { fail("无法添加显示器"); return }
+        self.sender = sender
+        let options = RTCDataChannelConfiguration()
+        options.isOrdered = true
+        for label in ["events", "files"] {
+            guard let channel = pc.dataChannel(forLabel: label, configuration: options) else {
+                fail("无法创建数据通道"); return
+            }
+            register(channel)
+        }
+        describe(offer: true)
+    }
+
+    // Keep a stable input format for each encoder. Only replace the local
+    // source of this sender when the actual pixel dimensions have changed.
+    private func attachOutput(_ frames: RemoteFrames) -> RemoteFrames.Output? {
+        frames.attach(quality: quality) { [weak self] previous in
+            guard let self, self.output === previous, let frames = self.source, let sender = self.sender else { return }
+            frames.detach(previous)
+            guard let feed = self.attachOutput(frames) else { self.fail("无法添加显示器"); return }
+            self.output = feed
+            sender.track = nil
+            sender.track = Self.factory.videoTrack(with: feed.source, trackId: "display-" + UUID().uuidString)
+            self.videoBitrateLimit = nil
+            self.applyVideoQuality(self.quality)
+        }
+    }
+
+    /// The frame cap and encoder parameters belong to this transport only.
+    /// A quality change never renegotiates ICE, restarts capture or touches the control lease.
+    @discardableResult
+    func applyVideoQuality(_ requested: RemoteVideoQuality) -> Bool {
+        guard host, ready, let pc = connection, let sender, let source, let output else { return false }
+        let params = sender.parameters
+        let profile = params.codecs.first { $0.name.lowercased() == "h264" }?.parameters["profile-level-id"] as? String
+        let level = profile.flatMap { UInt8($0.suffix(2), radix: 16) } ?? 0
+        let value: RemoteVideoQuality = level < 40 ? .p720 :
+            (requested == .detail && (level < 51 || wan || usingGrant) ? .p1080 : requested)
+        let smooth = level >= 51 && !wan && !usingGrant
+        let ceiling = value.bitrate(relay: usingGrant, smooth: smooth)
+        if quality == value && videoBitrateLimit == ceiling { return true }
+        guard !params.encodings.isEmpty else { return false }
+        for encoding in params.encodings {
+            encoding.maxBitrateBps = NSNumber(value: ceiling)
+            encoding.maxFramerate = NSNumber(value: smooth ? 60 : 30)
+        }
+        params.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+        sender.parameters = params
+        let actual = sender.parameters.encodings
+        guard !actual.isEmpty, actual.allSatisfy({ $0.maxBitrateBps?.intValue == ceiling }) else {
+            videoBitrateLimit = nil
+            return false
+        }
+        if !usingGrant {
+            // Seed the estimate after SDP/ICE, when the transport exists. A tiny
+            // initial frame can otherwise leave an HD keyframe starved of bandwidth.
+            // Leave the minimum unset so congestion control can still back off.
+            let initial = !wan && (videoBitrateLimit == nil || value.rawValue > quality.rawValue)
+            guard pc.setBweMinBitrateBps(nil, currentBitrateBps: initial ? NSNumber(value: ceiling * 2 / 3) : nil,
+                                         maxBitrateBps: NSNumber(value: ceiling)) else {
+                videoBitrateLimit = nil
+                return false
+            }
+        }
+        source.select(value, for: output)
+        smoothVideo = smooth
+        quality = value
+        videoBitrateLimit = ceiling
+        return true
+    }
+
+    private func describe(offer: Bool) {
+        guard let pc = connection else { return }
+        let done: @Sendable (RTCSessionDescription?,Error?) -> Void = { [weak self, weak pc] sdp, error in
+            DispatchQueue.main.async {
+                guard let self, let pc, self.connection === pc else { return }
+                guard error == nil, let sdp else { self.fail("视频协商失败"); return }
+                pc.setLocalDescription(sdp) { [weak self] err in
+                    DispatchQueue.main.async {
+                        guard let self, self.connection === pc else { return }
+                        guard err == nil else { self.fail("无法确认本机视频参数"); return }
+                        self.signal(SignalPacket(session: self.id, kind: offer ? .offer : .answer,
+                                                 value: sdp.sdp, generation: self.generation))
+                    }
+                }
+            }
+        }
+        if offer { pc.offer(for: constraints, completionHandler: done) }
+        else { pc.answer(for: constraints, completionHandler: done) }
+    }
+
+    func receive(_ packet: SignalPacket) {
+        guard packet.session == id, packet.generation == generation, let pc = connection else { return }
+        if packet.kind == .relay {
+            guard remoteSet else { return }
+            coordinator?.receive(packet)
+            return
+        }
+        let fields = packet.value.lowercased().split(whereSeparator: \.isWhitespace)
+        guard usingGrant || !fields.contains("relay") else { fail("此会话未启用中继"); return }
+        if packet.kind == .candidate {
+            guard packet.value.hasPrefix("candidate:"), packet.value.utf8.count < 4096,
+                  (0...3).contains(packet.line), (packet.mid?.utf8.count ?? 0) <= 32 else { return }
+            let ice = RTCIceCandidate(sdp: packet.value, sdpMLineIndex: packet.line, sdpMid: packet.mid)
+            if remoteSet { pc.add(ice) { _ in } }
+            else if early.count < 64 { early.append(ice) }
+            return
+        }
+        guard !setting, !remoteSet, packet.kind == (host ? .answer : .offer),
+              !packet.value.contains("m=audio"), packet.value.contains("a=fingerprint:"),
+              packet.value.contains("H264/90000") else { return }
+        setting = true
+        let sdp = RTCSessionDescription(type: host ? .answer : .offer, sdp: packet.value)
+        pc.setRemoteDescription(sdp) { [weak self, weak pc] err in
+            DispatchQueue.main.async {
+                guard let self, let pc, self.connection === pc else { return }
+                guard err == nil else { self.fail("对方的视频参数不兼容"); return }
+                self.remoteSet = true
+                for candidate in self.early { pc.add(candidate) { _ in } }
+                self.early.removeAll()
+                if !self.host { self.describe(offer: false) }
+            }
+        }
+    }
+
+    private func register(_ channel: RTCDataChannel) {
+        guard channel.isOrdered else { channel.close(); return }
+        switch channel.label {
+        case "events" where events == nil: events = channel
+        case "files" where files == nil: files = channel
+        default: channel.close(); return
+        }
+        channel.delegate = self
+        update()
+    }
+    private func update() {
+        guard connection != nil, coordinator?.switching != true else { return }
+        if events?.readyState == .closed || files?.readyState == .closed { fail("数据通道已断开"); return }
+        guard !ready, events?.readyState == .open, files?.readyState == .open, host || sawTrack else { return }
+        ready = true
+        timeout?.cancel()
+        if host { applyVideoQuality(quality) }
+        opened()
+        readRoute()
+    }
+    func readRoute() {
+        guard let pc = connection else { return }
+        pc.statistics { [weak self, weak pc] report in
+            let stats = report.statistics
+            guard let pairID = stats.values.first(where: { $0.type == "transport" })?.values["selectedCandidatePairId"] as? String,
+                  let pair = stats[pairID],
+                  let a = pair.values["localCandidateId"] as? String, let b = pair.values["remoteCandidateId"] as? String,
+                  let local = stats[a], let remote = stats[b] else { return }
+            let relay = [local,remote].contains { ($0.values["candidateType"] as? String) == "relay" }
+            let address = local.values["address"] as? String
+            DispatchQueue.main.async {
+                guard let self, let pc, self.connection === pc else { return }
+                if relay {
+                    guard self.usingGrant, self.keepsSignaling else { self.fail("未允许的中继路径"); return }
+                    self.onRoute("Cloudflare 加密中继")
+                    return
+                }
+                if self.usingGrant, self.ready { self.retryDirect() }
+                let flags: UInt32 = self.wan ? 6 | (address?.contains(":") == true ? 8 : 16) : 5
+                switch ob_remote_route_v1(flags) {
+                case 1: self.onRoute("局域网直连")
+                case 2: self.onRoute("IPv6 直连")
+                case 3: self.onRoute(address == nil ? "直连" : "IPv4 直连")
+                default: self.fail("连接路径不可用")
+                }
+            }
+        }
+    }
+
+    #if REMOTE_POLICY_TESTS || ONEBOARD_REMOTE_UI_TESTS
+    // Synthetic peers only. No network, track identity or payload fields.
+    func encoderSummary() async -> String {
+        guard let pc = connection else { return "closed" }
+        let profiles = sender?.parameters.codecs.compactMap { $0.parameters["profile-level-id"] as? String } ?? []
+        return await withCheckedContinuation { completion in
+            pc.statistics { report in
+                let fields = ["width", "height", "frames", "frameWidth", "frameHeight", "framesEncoded",
+                              "keyFramesEncoded", "framesSent", "qualityLimitationReason", "encoderImplementation"]
+                let rows = report.statistics.values.compactMap { stat -> String? in
+                    guard ["media-source", "outbound-rtp", "inbound-rtp"].contains(stat.type) else { return nil }
+                    let values = fields.compactMap { name in stat.values[name].map { name + "=" + $0.description } }
+                    return stat.type + " " + values.joined(separator: " ")
+                }
+                completion.resume(returning: "profiles=\(profiles), " + rows.joined(separator: ", "))
+            }
+        }
+    }
+    #endif
+
+    @discardableResult func send(_ bytes: Data, file: Bool = false) -> Bool {
+        guard coordinator?.switching != true,
+              let ch = file ? files : events, ch.readyState == .open, bytes.count <= 16384,
+              ch.bufferedAmount < (file ? 262144 : 65536) else { return false }
+        if usingGrant {
+            // Leave room for feedback, retransmissions and the remote event
+            // stream. File transfer resumes on a subsequent direct transport.
+            guard !file else { return false }
+            let now = ContinuousClock.now
+            if now >= budgetStart.advanced(by: .seconds(1)) { budgetStart = now; eventBytes = 0 }
+            guard eventBytes + bytes.count <= 32_768 else { return false }
+            eventBytes += bytes.count
+        }
+        return ch.sendData(RTCDataBuffer(data: bytes, isBinary: true))
+    }
+    func close() {
+        tearDownTransport()
+        coordinator?.stop()
+        coordinator = nil
+        source = nil
+    }
+    private func tearDownTransport() {
+        if let output { source?.detach(output) }
+        output = nil
+        sender = nil
+        videoBitrateLimit = nil
+        timeout?.cancel()
+        transportLimit?.cancel()
+        disconnected?.cancel()
+        disconnected = nil
+        connection?.delegate = nil
+        events?.delegate = nil
+        files?.delegate = nil
+        events?.close()
+        files?.close()
+        connection?.close()
+        connection = nil
+        events = nil
+        files = nil
+        early.removeAll()
+        remoteSet = false
+        setting = false
+        ready = false
+        sawTrack = false
+        usingGrant = false
+        eventBytes = 0
+    }
+    private func iceFailure(_ reason: String) {
+        if remoteSet, coordinator?.iceFailed() == true { return }
+        fail(reason)
+    }
+    private func fail(_ reason: String) {
+        guard connection != nil else { return }
+        if keepsSignaling {
+            // Stop all media synchronously. Let the owner drain revocation
+            // before closing the authenticated signalling channel.
+            tearDownTransport()
+            failed(reason)
+            coordinator?.stop()
+            return
+        }
+        close()
+        failed(reason)
+    }
+    private func video(_ video: RTCVideoTrack?) {
+        guard !host, !sawTrack, connection != nil, let video else { return }
+        sawTrack = true
+        track(video)
+        update()
+    }
+}
+
+extension RemotePeer: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCSignalingState) {}
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
+    nonisolated func peerConnectionShouldNegotiate(_ pc: RTCPeerConnection) {}
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCIceGatheringState) {}
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === pc else { return }
+            self.signal(SignalPacket(session: self.id, kind: .candidate, value: candidate.sdp,
+                                     mid: candidate.sdpMid, line: candidate.sdpMLineIndex,
+                                     generation: self.generation))
+        }
+    }
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCIceConnectionState) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === pc else { return }
+            if state == .disconnected && self.keepsSignaling {
+                guard self.disconnected == nil else { return }
+                self.disconnected = Task { [weak self, weak pc = pc] in
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    guard let self, let pc, self.connection === pc, !Task.isCancelled else { return }
+                    self.disconnected = nil
+                    if pc.iceConnectionState == .disconnected { self.iceFailure("连接已断开") }
+                }
+                return
+            }
+            self.disconnected?.cancel()
+            self.disconnected = nil
+            if state == .disconnected || state == .failed { self.iceFailure("连接已断开") }
+            if state == .closed { self.fail("连接已断开") }
+            if state == .connected || state == .completed { self.readRoute() }
+        }
+    }
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didAdd stream: RTCMediaStream) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === pc else { return }
+            self.video(stream.videoTracks.first)
+        }
+    }
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didAdd receiver: RTCRtpReceiver, streams: [RTCMediaStream]) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === pc else { return }
+            self.video(receiver.track as? RTCVideoTrack)
+        }
+    }
+    nonisolated func peerConnection(_ pc: RTCPeerConnection, didOpen channel: RTCDataChannel) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === pc, !self.host else { channel.close(); return }
+            self.register(channel)
+        }
+    }
+    nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, dataChannel === self.events || dataChannel === self.files else { return }
+            self.update()
+        }
+    }
+    nonisolated func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+        guard buffer.isBinary, buffer.data.count <= 16384, slots.reserve() else {
+            channel.close()
+            return
+        }
+        DispatchQueue.main.async { [weak self, slots] in
+            defer { slots.release() }
+            guard let self, self.connection != nil, self.coordinator?.switching != true else { return }
+            if channel === self.events { self.onEvent(buffer.data) }
+            if channel === self.files, !self.usingGrant { self.onFile(buffer.data) }
+        }
+    }
+}

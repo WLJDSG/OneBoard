@@ -3,9 +3,9 @@ import CoreImage
 import ImageIO
 import SwiftUI
 
-private final class LaunchpadOverlayWindow: NSWindow {
+private final class LaunchpadOverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 private struct LaunchpadWallpaperCacheKey: Equatable {
@@ -90,6 +90,30 @@ final class LaunchpadWindowController {
 
     private let viewModel = LaunchpadViewModel.shared
     private var window: NSWindow?
+    private var previousApplication: NSRunningApplication?
+
+    private func takeLaunchpadFocus(_ panel: NSWindow) {
+        if let app = NSWorkspace.shared.frontmostApplication,
+           app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousApplication = app
+            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func orderOutAndRestoreFocus() {
+        let previous = previousApplication
+        previousApplication = nil
+        let ownedFocus = NSApp.isActive && window?.isKeyWindow == true
+        window?.orderOut(nil)
+        // A search result or an explicit app switch takes precedence over dismissal.
+        guard ownedFocus, NSApp.isActive, let previous, !previous.isTerminated,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+              NSApp.keyWindow == nil || NSApp.keyWindow === window else { return }
+        previous.activate(options: [])
+    }
+
     private var backdropLayer: CALayer?
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
@@ -154,15 +178,10 @@ final class LaunchpadWindowController {
         if !wasVisible {
             viewModel.prepareForDisplay()
             viewModel.motion.presentationProgress = 0
-            window.setFrame(targetScreen.frame, display: true)
-            NSApp.activate(ignoringOtherApps: true)
             window.alphaValue = 0
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            window.setFrame(targetScreen.frame, display: false)
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
         }
+        if window.frame != targetScreen.frame { window.setFrame(targetScreen.frame, display: false) }
+        takeLaunchpadFocus(window)
 
         isLogicallyOpen = true
         viewModel.motion.isInteractivePinching = false
@@ -204,7 +223,7 @@ final class LaunchpadWindowController {
         if !animated {
             viewModel.motion.presentationProgress = 0
             window?.alphaValue = 0
-            window?.orderOut(nil)
+            orderOutAndRestoreFocus()
             endInteractiveActivity()
             scheduleRelease()
             return
@@ -231,7 +250,7 @@ final class LaunchpadWindowController {
             try? await Task.sleep(nanoseconds: 230_000_000)
             guard !Task.isCancelled, let self, !self.isLogicallyOpen else { return }
             self.viewModel.requestCloseFolder(immediate: true)
-            self.window?.orderOut(nil)
+            self.orderOutAndRestoreFocus()
             self.endInteractiveActivity()
             self.scheduleRelease()
         }
@@ -257,7 +276,7 @@ final class LaunchpadWindowController {
                     viewModel.prepareForDisplay()
                     viewModel.motion.presentationProgress = 0
                     if window.frame != targetScreen.frame { window.setFrame(targetScreen.frame, display: false) }
-                    // 跟手阶段只显示浮层，松手确认打开后再切换前台应用和输入焦点。
+                    // 跟手阶段只显示浮层，松手确认打开后再接收键盘焦点。
                     window.alphaValue = 0
                     window.orderFrontRegardless()
                 }
@@ -298,8 +317,7 @@ final class LaunchpadWindowController {
             let shouldOpen = progress > 0.32 || velocity < -0.75
             if shouldOpen {
                 isLogicallyOpen = true
-                NSApp.activate(ignoringOtherApps: true)
-                window?.makeKeyAndOrderFront(nil)
+                if let window { takeLaunchpadFocus(window) }
                 if cachedWallpaperCGImage != nil { refreshWallpaperBackdropIfNeeded(for: activeScreen()) }
                 installMonitors()
                 NSAnimationContext.runAnimationGroup { context in
@@ -371,6 +389,8 @@ final class LaunchpadWindowController {
             backing: .buffered,
             defer: false
         )
+        newWindow.hidesOnDeactivate = false
+        newWindow.becomesKeyOnlyIfNeeded = false
         newWindow.level = .screenSaver
         newWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         newWindow.backgroundColor = .clear
@@ -388,7 +408,7 @@ final class LaunchpadWindowController {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self, self.isVisible else { return event }
-            guard NSApp.keyWindow === self.window else { return event }
+            guard self.window?.isKeyWindow == true || event.window === self.window else { return event }
             if self.viewModel.dialog != nil {
                 if event.keyCode == 53 { self.viewModel.cancelDialog(); return nil }
                 return event
@@ -545,14 +565,15 @@ final class LaunchpadWindowController {
             }
         }
 
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
+        resignObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.hide()
-            }
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
+            MainActor.assumeIsolated { self?.hide() }
         }
     }
 
@@ -570,7 +591,7 @@ final class LaunchpadWindowController {
             self.globalMouseMonitor = nil
         }
         if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
+            NSWorkspace.shared.notificationCenter.removeObserver(resignObserver)
             self.resignObserver = nil
         }
     }

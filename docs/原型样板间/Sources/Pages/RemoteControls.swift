@@ -1,5 +1,12 @@
 import SwiftUI
 
+enum RemoteDemoQuality: String, CaseIterable {
+    case hd = "720p", fullHD = "1080p"
+
+    var limit: String { self == .hd ? "1280 × 720" : "1920 × 1080" }
+    var detail: String { "最高 \(limit)，保持原比例，不放大。" }
+}
+
 enum RemoteTool: String, CaseIterable {
     case mouse = "操控", present = "演示", type = "输入", shelf = "暂存"
 
@@ -20,7 +27,6 @@ final class RemoteDemo: ObservableObject {
     @Published var page: Int
     @Published var titles = Array(repeating: "", count: 4)
     @Published var point = CGPoint(x: 0.68, y: 0.63)
-    @Published var direct = false
     @Published var zoom: CGFloat = 1
     @Published var pan = CGSize.zero
     @Published var playing: Bool
@@ -28,7 +34,10 @@ final class RemoteDemo: ObservableObject {
     @Published var message: String?
     @Published var generation = 0
     @Published var expanded = false
+    @Published var toolsLeft = false
+    @Published var padOnly = false
     @Published var settings = false
+    @Published var quality: RemoteDemoQuality
     @Published var ended = false
     @Published var editing = false
     @Published var keys = ["⌘ Z", "⌘ C", "⌘ V", "⌘ Tab"]
@@ -44,9 +53,12 @@ final class RemoteDemo: ObservableObject {
     static let choices = ["⌘ Z", "⌘ C", "⌘ V", "⌘ Tab", "⌘ W", "Esc", "←", "→"]
     static let files = ["湖边日落.jpg", "影像手记.pdf", "演讲提纲.txt"]
 
-    init(_ tool: RemoteTool = .mouse, page: Int = 0, showKeys: Bool = false, editing: Bool = false) {
+    init(_ tool: RemoteTool = .mouse, page: Int = 0, showKeys: Bool = false, editing: Bool = false,
+         previewQuality: RemoteDemoQuality? = nil) {
         self.tool = tool
         self.page = page
+        quality = previewQuality ?? .fullHD
+        settings = previewQuality != nil
         playing = tool == .present
         self.editing = editing
         showingKeys = showKeys
@@ -63,10 +75,10 @@ final class RemoteDemo: ObservableObject {
         point = CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))
     }
 
-    func magnify() {
-        zoom = zoom == 1 ? 1.75 : 1
+    func magnify(to scale: CGFloat = 1.75) {
+        zoom = zoom == 1 ? scale : 1
         pan = .zero
-        if zoom > 1 { hint("拖动画面调整视野") }
+        if zoom > 1 && gestures { hint("拖动画面调整视野") }
     }
 
     func click() {
@@ -135,7 +147,7 @@ struct RemoteGlyph: View {
             Image(systemName: symbol).font(.system(size: 16, weight: .medium))
                 .frame(width: 34, height: 34)
                 .foregroundStyle(active ? SettingsPalette.accent : .primary)
-                .background(active ? SettingsPalette.accent.opacity(0.13) : .clear, in: .rect(cornerRadius: 10))
+                .background(active ? SettingsPalette.accent.opacity(0.085) : .clear, in: .rect(cornerRadius: 10))
                 .contentShape(Rectangle())
         }.accessibilityLabel(name).help(name)
     }
@@ -198,23 +210,11 @@ struct RemotePad: View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 ZStack {
-                    Canvas { ctx, size in
-                        for x in stride(from: 9.0, to: size.width, by: 14) {
-                            for y in stride(from: 9.0, to: size.height, by: 14) {
-                                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.6, height: 1.6)),
-                                         with: .color(.primary.opacity(0.16)))
-                            }
-                        }
-                    }
+                    Color.clear
                     if let point = contact {
                         Circle().fill(SettingsPalette.accent.opacity(0.22)).frame(width: 46, height: 46)
                             .overlay(Circle().fill(SettingsPalette.accent).frame(width: 11))
                             .position(point)
-                    } else if session.gestures {
-                        VStack(spacing: 8) {
-                            Image(systemName: "hand.draw").font(.system(size: 24, weight: .light))
-                            Text("滑动移指针  ·  轻点单击").font(.system(size: 11, weight: .medium))
-                        }.foregroundStyle(.secondary)
                     }
                 }
                 .contentShape(Rectangle())
@@ -230,14 +230,8 @@ struct RemotePad: View {
                     if abs(value.translation.width) + abs(value.translation.height) < 5 { session.click() }
                 })
             }
-            Divider()
-            HStack(spacing: 0) {
-                Button { session.click() } label: { Text("左键").frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle()) }
-                Divider().frame(height: 17)
-                Button { session.hint("右键菜单") } label: { Text("右键").frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle()) }
-            }.font(.system(size: 12, weight: .medium))
         }
-        .background(SettingsPalette.accent.opacity(0.05))
+        .background(SettingsPalette.accent.opacity(0.085))
         .clipShape(.rect(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(SettingsPalette.border))
     }

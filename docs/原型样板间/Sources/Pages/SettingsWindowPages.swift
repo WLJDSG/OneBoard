@@ -1667,6 +1667,7 @@ struct SettingsWindowPrototypeView: View {
                 ("翻译面板", "character.bubble.fill", .blue),
                 ("Agent 客户端", "sparkles.rectangle.stack.fill", .indigo),
                 ("供应商", "square.stack.3d.up.fill", .blue),
+                ("远程桌面设置", "display.2", .blue),
                 ("归档当前网页", "globe", .teal),
                 ("文本 Diff 对比", "arrow.left.arrow.right.square", .blue),
                 ("二维码扫码", "qrcode.viewfinder", .green),

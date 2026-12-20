@@ -28,6 +28,7 @@
 | [com.oneboard.plugin.launcher](com.oneboard.plugin.launcher/README.md) | 原生 `.bundle` | 全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势 |
 | [com.oneboard.plugin.ai-hub](com.oneboard.plugin.ai-hub/README.md) | 原生 `.bundle` | AI 模型供应商、本地 Rust 代理运行时与 Codex / Gemini / Claude / DeepSeek / WorkBuddy 官方账号 |
 | [com.oneboard.plugin.local-intelligence](com.oneboard.plugin.local-intelligence/README.md) | 原生 `.bundle` | 本地 MLX 小模型推理、屏幕记忆（ScreenMemory）、全盘文件索引与网页归档 |
+| [com.oneboard.plugin.remote-desktop](com.oneboard.plugin.remote-desktop/README.md) | 原生 `.bundle` | 远程桌面开发版，独立 Mac 共享引擎、主控与按设备授权 |
 | [com.oneboard.plugin.theme-studio](com.oneboard.plugin.theme-studio/README.md) | 原生 `.bundle` | 可选外观与主题工坊：Figma 实时画布、CSS 覆写、主题预设与 `.obtheme.zip` 一键分享 |
 
 ## 新增官方插件约定

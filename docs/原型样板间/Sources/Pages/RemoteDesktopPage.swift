@@ -1,10 +1,11 @@
 import SwiftUI
 
 private enum RemoteScene: String, CaseIterable, Identifiable {
-    case phone, landscape, pad, mac, pair, tools, network
+    case devices, phone, landscape, pad, mac, pair, tools, network
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .devices: return "设备"
         case .phone: return "iPhone"
         case .landscape: return "横屏"
         case .pad: return "iPad"
@@ -21,12 +22,20 @@ struct RemoteDesktopPrototypeView: View {
     @ObservedObject var state: PrototypeState
     @State private var scene: RemoteScene
     @State private var revision = 0
+    @State private var fromDevices = false
+    @State private var openedDevices = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(state: PrototypeState) {
         self.state = state
         let overlay = state.showcaseOverlay
-        _scene = State(initialValue: ["cloudflare", "relay"].contains(overlay) ? .network : RemoteScene(rawValue: overlay) ?? .phone)
+        if overlay.hasPrefix("desk-") {
+            _scene = State(initialValue: .devices)
+        } else if overlay.hasPrefix("pair-") {
+            _scene = State(initialValue: .pair)
+        } else {
+            _scene = State(initialValue: ["cloudflare", "relay"].contains(overlay) ? .network : RemoteScene(rawValue: overlay) ?? .phone)
+        }
     }
 
     var body: some View {
@@ -36,42 +45,74 @@ struct RemoteDesktopPrototypeView: View {
                     .foregroundStyle(SettingsPalette.accent)
                     .frame(width: 40, height: 40)
                     .background(SettingsPalette.accent.opacity(0.12), in: .rect(cornerRadius: 12))
-                Text("OneBoard  远程桌面").font(.system(size: 19, weight: .semibold))
+                Text(scene == .devices ? "OneBoard" : "OneBoard  远程桌面").font(.system(size: 19, weight: .semibold))
                 Spacer()
                 SettingsSegmentedPicker(selection: $scene, options: RemoteScene.allCases.map {
                     SettingsPickerOption($0, $0.label)
                 })
                 Spacer()
                 Text("交互原型  ·  模拟会话").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                RemoteGlyph("arrow.counterclockwise", "重置当前场景") { revision += 1 }
+                RemoteGlyph("arrow.counterclockwise", "重置当前场景") {
+                    fromDevices = false
+                    openedDevices = false
+                    revision += 1
+                }
             }
             .padding(.horizontal, 34).frame(height: 72)
             .background(SettingsPalette.surface)
             Divider()
             GeometryReader { proxy in
                 let scale = min(proxy.size.width / 1200, proxy.size.height / 710)
-                Group {
+                ZStack {
+                    // 保留已演示的授权与撤销记录，切换样板间场景时不重置。
+                    if scene == .devices || openedDevices {
+                        RemoteDeviceCenter(overlay: revision == 0 ? state.showcaseOverlay : "desk-home") {
+                            fromDevices = true
+                            scene = .mac
+                        }
+                        .onAppear { openedDevices = true }
+                        .opacity(scene == .devices ? 1 : 0)
+                        .disabled(scene != .devices)
+                        .allowsHitTesting(scene == .devices)
+                        .accessibilityHidden(scene != .devices)
+                    }
                     switch scene {
+                    case .devices: EmptyView()
                     case .phone:
                         HStack(spacing: 71) {
-                            RemotePhone(.mouse, caption: "触控板与快捷键")
-                            RemotePhone(.present, caption: "演示翻页")
-                            RemotePhone(.shelf, caption: "发送到暂存区", page: 1)
+                            RemotePhone(.mouse, caption: "画面点按与触控板")
+                            if revision == 0 && state.showcaseOverlay == "quality" {
+                                RemotePhone(.mouse, caption: "操控", previewQuality: .fullHD)
+                                RemotePhone(.present, caption: "演示翻页", previewQuality: .hd)
+                            } else {
+                                RemotePhone(.mouse, caption: "纯触控板", padOnly: true)
+                                RemotePhone(.mouse, caption: "速启面板")
+                            }
                         }
                     case .landscape: RemoteWideDevice(style: .landscape)
                     case .pad: RemoteWideDevice(style: .pad)
-                    case .mac: RemoteMacWindow()
-                    case .pair: RemotePairing()
+                    case .mac:
+                        if fromDevices {
+                            RemoteMacWindow(deviceName: "书房 Mac mini", onDisconnect: { scene = .devices })
+                        } else {
+                            RemoteMacWindow()
+                        }
+                    case .pair:
+                        RemotePairing(overlay: revision == 0 ? state.showcaseOverlay : nil,
+                                      highlightIterating: state.highlightIteratingOnly)
                     case .network: RemoteNetworkPage(overlay: revision == 0 ? state.showcaseOverlay : nil)
                     case .tools:
                         HStack(spacing: 71) {
-                            RemotePhone(.type, caption: "文字与附件", page: 3)
+                            RemotePhone(.type, caption: "电脑键盘", page: 3)
                             RemotePhone(.type, caption: "组合键", page: 2, showKeys: true)
                             RemotePhone(.mouse, caption: "快捷键编辑", page: 1, editing: true)
                         }
                     }
                 }
                 .id(revision)
+                .onChange(of: scene) { _, next in
+                    if next != .mac { fromDevices = false }
+                }
                 .frame(width: 1200, height: 710)
                 .scaleEffect(scale)
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -79,7 +120,8 @@ struct RemoteDesktopPrototypeView: View {
             }
             .padding(.vertical, 7)
             .background(SettingsPalette.canvas)
-            .prototypeStatus(.planned("远程桌面"), highlightIterating: state.highlightIteratingOnly)
+            .prototypeStatus(scene == .devices ? .launched : .planned("远程桌面"),
+                             highlightIterating: state.highlightIteratingOnly)
         }
         .tint(SettingsPalette.accent).buttonStyle(.plain)
         .environment(\.colorScheme, state.darkMode ? .dark : .light)
@@ -128,12 +170,18 @@ private struct RemoteConnection: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "macmini").font(.system(size: 17))
-            Text("工作室 Mac").font(.system(size: wide ? 16 : 14, weight: .semibold))
+            Text("工作室 Mac").font(.system(size: wide ? 16 : 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.78)
             Spacer(minLength: 1)
             Image(systemName: "lock.fill").foregroundStyle(.green).font(.system(size: 10))
-            Text(wide ? "局域网直连   ·   12 ms" : "直连  12 ms")
+            Text(wide ? "局域网直连   ·   12 ms" : "1080p ▾")
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            RemoteGlyph("ellipsis.circle", "会话设置") { session.settings = true }
+            if wide {
+                RemoteGlyph("ellipsis.circle", "操作设置") { session.settings = true }
+            } else {
+                RemoteGlyph("arrow.up.left.and.arrow.down.right", "全屏") { session.expanded.toggle() }
+                RemoteGlyph("eye", "切回只看") { session.hint("已切回观看") }
+            }
+            RemoteGlyph("xmark.circle", "断开连接") { session.ended = true }
         }
     }
 }
@@ -144,18 +192,16 @@ private struct RemoteViewportBar: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Button { session.direct.toggle() } label: {
-                Label(session.direct ? "触屏" : "指针", systemImage: session.direct ? "hand.tap" : "cursorarrow")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SettingsPalette.accent)
-                    .padding(.horizontal, 11).frame(height: 28)
-                    .background(SettingsPalette.accent.opacity(0.1), in: Capsule())
-            }.help("切换指针与触屏")
-            Spacer(minLength: 4)
-            Button { session.magnify() } label: {
-                Label(session.zoom == 1 ? "适应" : "175%", systemImage: session.zoom == 1 ? "plus.magnifyingglass" : "minus.magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-            }
+            Menu(session.quality.rawValue + " ▾") {
+                ForEach(RemoteDemoQuality.allCases, id: \.self) { value in
+                    Button("\(value.rawValue) · \(value.limit)") { session.quality = value }
+                }
+            }.fixedSize()
+            Spacer(minLength: 0)
+            Button("适应窗口") { session.zoom = 1; session.pan = .zero }.buttonStyle(.plain)
+            Spacer(minLength: 0)
+            RemoteGlyph("keyboard", "键盘") { session.tool = session.tool == .type ? .mouse : .type }
+            Spacer(minLength: 0)
             RemoteGlyph(session.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         session.expanded ? "退出全屏" : "全屏") { session.expanded.toggle() }
         }
@@ -180,25 +226,21 @@ struct RemoteSessionOverlay: ViewModifier {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(SettingsPalette.surface)
                 } else if session.settings {
-                    ZStack {
-                        Color.black.opacity(0.35).onTapGesture { session.settings = false }
-                        VStack(alignment: .leading, spacing: 17) {
-                            HStack {
-                                Text("会话设置").font(.headline)
-                                Spacer()
-                                RemoteGlyph("xmark", "关闭") { session.settings = false }
-                            }
-                            Label("工作室 Mac  ·  局域网直连", systemImage: "lock.fill").foregroundStyle(.secondary)
-                            Toggle("手势提示", isOn: $session.gestures)
-                            Toggle("三指拖拽", isOn: $session.threeFinger)
+                    ZStack(alignment: .topTrailing) {
+                        Color.black.opacity(0.08).onTapGesture { session.settings = false }
+                        VStack(alignment: .leading, spacing: 13) {
+                            Button("纯触控板") { session.padOnly = true; session.settings = false }
+                            Button("编辑快捷键") { session.editing = true; session.tool = .type; session.settings = false }
+                            Toggle("横屏工具靠左", isOn: $session.toolsLeft)
+                            Button("手势说明") { session.settings = false; session.hint("画面双指缩放 · 触控板双指轻点右键") }
                             Divider()
-                            Button("断开连接") {
-                                session.settings = false
-                                session.ended = true
-                            }.foregroundStyle(Color.red).frame(maxWidth: .infinity)
+                            Button("演示") { session.tool = .present; session.settings = false }
+                            Button("暂存") { session.tool = .shelf; session.settings = false }
                         }
-                        .toggleStyle(.switch).padding(20).frame(width: 268)
-                        .background(SettingsPalette.surface, in: .rect(cornerRadius: 18))
+                        .buttonStyle(.plain).toggleStyle(.switch).padding(16).frame(width: 172)
+                        .background(SettingsPalette.surface, in: .rect(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.15), radius: 12)
+                        .padding(.top, 78).padding(.trailing, 12)
                     }
                 }
             }
@@ -213,38 +255,140 @@ struct RemoteSessionOverlay: ViewModifier {
 }
 
 @MainActor
+private struct RemoteToolLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 4) { configuration.icon.font(.system(size: 16)); configuration.title.font(.system(size: 10)) }
+    }
+}
+
+@MainActor
 private struct RemotePhone: View {
     @StateObject private var session: RemoteDemo
     let caption: String
     let initial: RemoteTool
+    @State private var board = false
+    private var macKeys: some View {
+        let rows = [
+            ["esc"] + (1...12).map { "F\($0)" },
+            Array("\u{60}1234567890-=⌫").map(String.init),
+            Array("⇥QWERTYUIOP[]\\").map(String.init),
+            Array("⇪ASDFGHJKL;'↵").map(String.init),
+            Array("⇧ZXCVBNM,./⇧").map(String.init),
+            ["fn","⌃","⌥","⌘","空格","⌘","⌥","←","↕","→"]
+        ] as [[String]]
+        return VStack(spacing: 4) {
+            HStack {
+                Button(session.showingKeys ? "锁定组合键" : "组合键") { session.showingKeys.toggle() }
+                Spacer()
+                RemoteGlyph("plus.circle", "选择附件") { session.select(.shelf) }
+            }.font(.system(size: 11))
+            ForEach(rows.indices, id: \.self) { row in
+                HStack(spacing: 2) {
+                    ForEach(rows[row].indices, id: \.self) { index in
+                        let key = rows[row][index]
+                        Button { session.trigger(key) } label: {
+                            Text(key).font(.system(size: 9, weight: .medium))
+                                .frame(minWidth: key == "空格" ? 78 : 0, maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 4))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }.padding(.horizontal, 11)
+    }
 
-    init(_ tool: RemoteTool, caption: String, page: Int = 0, showKeys: Bool = false, editing: Bool = false) {
-        _session = StateObject(wrappedValue: RemoteDemo(tool, page: page, showKeys: showKeys, editing: editing))
+    private var bottom: some View {
+        HStack {
+            Button { board = false; session.tool = .mouse } label: { Label("触控板", systemImage: "rectangle.and.hand.point.up.left") }
+            Spacer()
+            Button { board = false; session.tool = .type } label: { Label("键盘", systemImage: "keyboard") }
+            Spacer()
+            Button { board.toggle() } label: { Label("速启面板", systemImage: "square.grid.2x2") }
+            Spacer()
+            Button { session.hint("搜索应用、标签页、文件、工具…") } label: { Label("快捷搜索", systemImage: "magnifyingglass") }
+        }.labelStyle(RemoteToolLabel()).buttonStyle(.plain).padding(.horizontal, 18).frame(height: 50)
+    }
+    init(_ tool: RemoteTool, caption: String, page: Int = 0, showKeys: Bool = false, editing: Bool = false,
+         previewQuality: RemoteDemoQuality? = nil, padOnly: Bool = false) {
+        let model = RemoteDemo(tool, page: page, showKeys: showKeys, editing: editing, previewQuality: previewQuality)
+        model.padOnly = padOnly
+        if caption == "速启面板" { model.settings = false; _board = State(initialValue: true) }
+        _session = StateObject(wrappedValue: model)
         self.caption = caption
         initial = tool
     }
 
     var body: some View {
         VStack(spacing: 18) {
-            RemoteDeviceFrame {
-                VStack(spacing: 0) {
-                    RemotePhoneStatus()
-                    RemoteConnection(session: session).padding(.horizontal, 15).frame(height: 42)
-                    if session.expanded { Spacer() }
-                    RemoteCanvasView(session: session).clipShape(.rect(cornerRadius: session.expanded ? 0 : 10))
-                        .padding(.horizontal, session.expanded ? 0 : 11)
-                    RemoteViewportBar(session: session).padding(.horizontal, 14).frame(height: 46)
-                    if session.expanded {
-                        Spacer()
-                    } else {
-                        RemoteControls(session: session).padding(.horizontal, 13)
-                        RemoteToolStrip(session: session).padding(.horizontal, 12).padding(.top, 12)
-                    }
-                    Capsule().frame(width: 108, height: 4).padding(.vertical, 10)
-                }.frame(width: 302, height: 614)
-                    .modifier(RemoteSessionOverlay(session: session))
+            if session.padOnly {
+                RemoteDeviceFrame {
+                    RemotePad(session: session).frame(width: 314, height: 148)
+                        .overlay(alignment: .topTrailing) {
+                            HStack {
+                                RemoteGlyph("command", "修饰键") { session.showingKeys.toggle() }
+                                RemoteGlyph("keyboard", "键盘") { session.padOnly = false; session.tool = .type }
+                                RemoteGlyph("display", "返回画面") { session.padOnly = false }
+                            }.padding(10)
+                        }
+                }
+            } else {
+                RemoteDeviceFrame {
+                    VStack(spacing: 0) {
+                        RemotePhoneStatus()
+                        RemoteConnection(session: session).padding(.horizontal, 15).frame(height: 42)
+                        RemoteCanvasView(session: session).clipShape(.rect(cornerRadius: 12)).padding(.horizontal, 11)
+                        HStack {
+                            RemoteGlyph("rectangle.landscape.rotate", "纯触控板") { session.padOnly = true }
+                            Spacer()
+                            RemoteGlyph("play.rectangle", "演示") { board = false; session.tool = .present }
+                            Spacer()
+                            RemoteGlyph("tray.full", "暂存") { board = false; session.tool = .shelf }
+                            Spacer()
+                            RemoteGlyph("square.grid.3x3", "打开应用") { session.hint("打开应用") }
+                            Spacer()
+                            RemoteGlyph("macwindow.on.rectangle", "桌面操作") { session.hint("桌面操作") }
+                            Spacer()
+                            RemoteGlyph("hand.draw", "手势说明") { session.hint("双指轻点右键 · 双指滑动滚动") }
+                        }.padding(.horizontal, 14).frame(height: 32).foregroundStyle(.secondary)
+                        RemoteShortcuts(session: session).padding(.horizontal, 11).frame(height: 45)
+                        if board {
+                            let titles = ["V":"剪贴板", "A":"截图", "T":"待办", "L":"启动台", "Space":"快捷搜索"]
+                            let icons = ["V":"doc.on.clipboard.fill", "A":"viewfinder", "T":"calendar.badge.clock", "L":"square.grid.3x3.fill", "Space":"magnifyingglass"]
+                            let rows = [(1...12).map { "F" + String($0) }] +
+                                ["1234567890","QWERTYUIOP","ASDFGHJKL","ZXCVBNM"].map { $0.map(String.init) } + [["Space"]]
+                            VStack(spacing: 4) {
+                                HStack { Text("速启面板"); Spacer(); Text("固定到快捷栏"); Image(systemName: "arrow.clockwise") }
+                                    .font(.system(size: 10)).padding(4)
+                                ForEach(rows.indices, id: \.self) { index in
+                                    HStack(spacing: 2) {
+                                        ForEach(rows[index], id: \.self) { key in
+                                            Button { session.hint(titles[key] ?? key) } label: {
+                                                VStack(spacing: 1) {
+                                                    Text(key).font(.system(size: 8, weight: .medium))
+                                                    if let icon = icons[key] {
+                                                        Image(systemName: icon).font(.system(size: 9)).foregroundStyle(.white)
+                                                            .frame(width: 16, height: 16).background(Color.indigo, in: .rect(cornerRadius: 4))
+                                                    }
+                                                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                .background(.background, in: .rect(cornerRadius: 4))
+                                            }.buttonStyle(.plain).disabled(titles[key] == nil)
+                                        }
+                                    }.padding(.horizontal, index == 5 ? 64 : max(0, CGFloat(index - 2) * 6))
+                                }
+                            }.padding(6).background(SettingsPalette.accent.opacity(0.06), in: .rect(cornerRadius: 16)).padding(.horizontal, 11)
+                        } else if session.tool == .type && !session.editing {
+                            macKeys
+                        } else if session.tool == .mouse {
+                            RemotePad(session: session).padding(.horizontal, 11)
+                        } else { RemoteControls(session: session).padding(.horizontal, 13) }
+                        bottom
+                        Capsule().frame(width: 108, height: 4).padding(.vertical, 10)
+                    }.frame(width: 302, height: 614)
+                        .modifier(RemoteSessionOverlay(session: session))
+                }
             }
-            Label(session.tool == initial ? caption : session.tool.rawValue, systemImage: session.tool.symbol)
+            Label(session.settings ? "操作菜单" : (session.tool == initial ? caption : session.tool.rawValue),
+                  systemImage: session.settings ? "display" : session.tool.symbol)
                 .font(.system(size: 15, weight: .semibold))
         }
     }
@@ -276,7 +420,11 @@ private struct RemoteWideDevice: View {
                     }
                     .overlay(alignment: .bottom) { Capsule().fill(.white).frame(width: 156, height: 5).padding(.bottom, 7) }
                     .overlay(alignment: .topTrailing) {
-                        if session.expanded { RemoteViewportBar(session: session).frame(width: 220).padding(24).foregroundStyle(.white) }
+                        if session.expanded {
+                            RemoteViewportBar(session: session).frame(width: 258)
+                                .padding(.horizontal, 12).padding(.vertical, 2)
+                                .background(SettingsPalette.surface, in: Capsule()).padding(24)
+                        }
                     }
                     .modifier(RemoteSessionOverlay(session: session))
                 }
@@ -291,7 +439,7 @@ private struct RemoteWideDevice: View {
                     HStack(spacing: 24) {
                         RemoteConnection(session: session, wide: true)
                         Divider().frame(height: 18)
-                        RemoteViewportBar(session: session).frame(width: 208)
+                        RemoteViewportBar(session: session).frame(width: 258)
                     }
                     HStack(spacing: 18) {
                         VStack(spacing: 13) {

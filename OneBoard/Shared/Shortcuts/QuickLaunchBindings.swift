@@ -174,6 +174,8 @@ enum QuickLaunchBindings {
               color: .indigo, plugin: OneBoardPluginID.aiHub, destination: .action("openModels")),
         .init(id: "aiAccounts", title: L10n.tr("供应商"), symbol: "square.stack.3d.up.fill",
               color: .blue, plugin: OneBoardPluginID.aiHub, destination: .action("openAccounts")),
+        .init(id: "remoteDesktopSettings", title: L10n.tr("远程桌面设置"), symbol: "display.2",
+              color: .blue, plugin: "com.oneboard.plugin.remote-desktop", destination: .settings("remoteDesktop")),
     ]
 
     private static let pluginToolsByID = Dictionary(uniqueKeysWithValues: pluginTools.map { ($0.id, $0) })

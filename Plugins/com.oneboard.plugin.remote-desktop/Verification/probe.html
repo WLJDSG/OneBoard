@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OneBoard · 中继验证</title><style>
+:root{color-scheme:light dark;font:15px system-ui}main{max-width:500px;margin:7vh auto;padding:24px}
+label,input,button{display:block}input{border:1px solid #8887;border-radius:8px;width:100%;margin:8px 0 20px;padding:9px;box-sizing:border-box}
+button{color:white;background:#3359dc;border:0;border-radius:8px;font-weight:600;padding:10px 18px;cursor:pointer}button:disabled{opacity:.6}
+p,output{display:block;line-height:1.65;margin:16px 0}small{color:#878787}</style>
+<main><small>OneBoard　/　Cloudflare TURN</small><h1>验证个人中继</h1>
+<p>使用新建的专用 TURN 测试密钥。临时凭证有效 60 秒，通过 Cloudflare 双向传送共 8 KiB 合成数据，另有连接开销。测试后请删除专用密钥。</p>
+<label>TURN Key ID<input id="kid" autocomplete="off" spellcheck="false"></label>
+<label>TURN Key Secret<input type="password" id="secret" autocomplete="new-password"></label>
+<button id="go">验证中继</button><output id="result" role="status"></output>
+<small>两端强制中继。请勿填写账户密码或全局 API Key。</small></main><script src="probe.js"></script></html>

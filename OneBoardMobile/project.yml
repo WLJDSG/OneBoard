@@ -1,0 +1,97 @@
+name: OneBoardMobile
+options:
+  bundleIdPrefix: com.oneboard
+  minimumXcodeGenVersion: 2.38.0
+  deploymentTarget:
+    iOS: "18.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CODE_SIGN_STYLE: Automatic
+    SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    SUPPORTS_MACCATALYST: NO
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  OneBoardMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../.build-work/remote/Vendor/WebRTC.xcframework/LICENSE
+        buildPhase: resources
+      - path: Sources
+        excludes: ["README.md"]
+      - path: ../Plugins/com.oneboard.plugin.remote-desktop/Verification/MobileFixture.swift
+      - path: Assets.xcassets
+        buildPhase: resources
+      - path: ../Plugins/com.oneboard.plugin.remote-desktop/Engine/Shared
+        includes: ["*.swift"]
+      - path: ../Plugins/com.oneboard.plugin.remote-desktop/Engine/Cloud
+        optional: true
+        includes: ["*.swift"]
+    dependencies:
+      - framework: ../.build-work/remote/Vendor/WebRTC.xcframework
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneboard.mobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        REMOTE_USE_CLOUD: "NO"
+        CLOUD_ENTITLEMENTS_YES: OneBoardMobile.entitlements
+        CODE_SIGN_ENTITLEMENTS: "$(CLOUD_ENTITLEMENTS_$(REMOTE_USE_CLOUD))"
+        SWIFT_OBJC_BRIDGING_HEADER: ../CoreRust/crates/oneboard-remote/include/oneboard_remote.h
+        "RUST_IOS_TRIPLE[sdk=iphoneos*]": aarch64-apple-ios
+        "RUST_IOS_TRIPLE[sdk=iphonesimulator*][arch=arm64]": aarch64-apple-ios-sim
+        "RUST_IOS_TRIPLE[sdk=iphonesimulator*][arch=x86_64]": x86_64-apple-ios
+        # Cargo also produces a host-path dylib. An unqualified -l may link it on iOS.
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../.build-work/remote/Rust/$(RUST_IOS_TRIPLE)/release/liboneboard_remote.a"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+  OneBoardMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+        excludes: ["README.md"]
+    dependencies:
+      - target: OneBoardMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneboard.mobile.tests
+  RemoteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: ["README.md"]
+    dependencies:
+      - target: OneBoardMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneboard.mobile.simtests
+        TEST_TARGET_NAME: OneBoardMobile
+schemes:
+  RemoteInteraction:
+    build:
+      targets:
+        OneBoardMobile: all
+        RemoteUITests: [test]
+    test:
+      targets: [RemoteUITests]
+  OneBoardMobile:
+    build:
+      targets:
+        OneBoardMobile: all
+        OneBoardMobileTests: [test]
+    test:
+      targets: [OneBoardMobileTests]

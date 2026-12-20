@@ -1,0 +1,35 @@
+{
+  "id": "com.oneboard.plugin.remote-desktop",
+  "name": "远程桌面",
+  "version": "0.1.0",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.28",
+  "kind": "nativeBundle",
+  "entry": "RemoteDesktop.bundle",
+  "author": "OneBoard",
+  "summary": "在局域网内从另一台 Mac 或移动开发版连接，经本机授权后控制整个桌面。",
+  "category": "productivity",
+  "icon": "display.2",
+  "permissions": ["localNetwork", "network", "screenRecording", "accessibility", "filesystem.selected"],
+  "highlights": [
+    "同一局域网发现 Mac，使用配对码或扫码请求连接",
+    "手机和平板可直接点按和双指缩放画面，同时使用触控板。Mac 使用本机键盘、鼠标和触控板",
+    "查看、控制和接收文件可分别授权，外出前可检查设备和连接状态"
+  ],
+  "usageSteps": [
+    "在要共享的 Mac 上打开远程桌面，点「添加设备」",
+    "用另一台 Mac 输入六位配对码，或在同网 iPhone、iPad 的 OneBoardMobile 开发版扫码连接",
+    "在 Mac 选择「仅本次连接」或「保存并信任」，按系统提示选屏"
+  ],
+  "settingsPages": [
+    {
+      "id": "remoteDesktop",
+      "title": "远程桌面",
+      "subtitle": "连接另一台 Mac 或共享本机画面",
+      "icon": "display.2",
+      "iconColor": "blue",
+      "group": "app",
+      "slot": "settings.remoteDesktop"
+    }
+  ]
+}

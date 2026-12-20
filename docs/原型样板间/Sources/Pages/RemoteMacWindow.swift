@@ -4,6 +4,8 @@ import SwiftUI
 /// Mac 主控使用本机的第一响应者链，移动端的虚拟键鼠和手势设置不进入这个窗口。
 @MainActor
 struct RemoteMacWindow: View {
+    var deviceName = "工作室 Mac"
+    var onDisconnect: (() -> Void)?
     @StateObject private var session = RemoteDemo()
     @State private var shelf = false
 
@@ -14,7 +16,8 @@ struct RemoteMacWindow: View {
                 .overlay(alignment: .top) {
                     if session.expanded {
                         HStack(spacing: 14) {
-                            Text("工作室 Mac").font(.headline)
+                            Text(deviceName).font(.headline)
+                            Text(session.quality.rawValue).foregroundStyle(.secondary).help(session.quality.detail)
                             RemoteGlyph("arrow.down.right.and.arrow.up.left", "退出全屏") { session.expanded = false }
                             actions
                             Button("断开") { session.ended = true }.foregroundStyle(.red)
@@ -27,6 +30,7 @@ struct RemoteMacWindow: View {
         .frame(width: session.expanded ? 1120 : 1000)
         .background(SettingsPalette.surface)
         .modifier(RemoteSessionOverlay(session: session))
+        .onChange(of: session.ended) { _, ended in if ended { onDisconnect?() } }
         .clipShape(.rect(cornerRadius: session.expanded ? 0 : 16))
         .overlay(RoundedRectangle(cornerRadius: session.expanded ? 0 : 16).strokeBorder(SettingsPalette.border))
     }
@@ -35,11 +39,12 @@ struct RemoteMacWindow: View {
         HStack(spacing: 15) {
             RemoteTrafficLights().padding(.trailing, 6)
             Image(systemName: "macmini").font(.title3)
-            Text("工作室 Mac").font(.system(size: 15, weight: .semibold))
+            Text(deviceName).font(.system(size: 15, weight: .semibold))
             Label("局域网直连   ·   12 ms", systemImage: "lock.fill")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer()
-            Label("主显示器", systemImage: "display")
+            Label("主显示器 · \(session.quality.rawValue)", systemImage: "display")
+                .help(session.quality.detail)
             Divider().frame(height: 16)
             Button { session.magnify() } label: {
                 Label(session.zoom == 1 ? "适应窗口" : "\(Int(session.zoom * 100))%",
@@ -56,6 +61,16 @@ struct RemoteMacWindow: View {
 
     private var actions: some View {
         Menu {
+            Section("画质") {
+                Picker("画质", selection: $session.quality) {
+                    ForEach(RemoteDemoQuality.allCases, id: \.self) { quality in
+                        Text("\(quality.rawValue) · 最高 \(quality.limit)").tag(quality)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Divider()
             Button(session.playing ? "结束放映" : "开始放映") {
                 session.blackout = false
                 session.playing.toggle()

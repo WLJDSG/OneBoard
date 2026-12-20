@@ -16,12 +16,12 @@
 | [ScheduleWidgetRecordingPage.swift](ScheduleWidgetRecordingPage.swift) | 日程待办、7 天天气、多地点切换、自动定位与手动选城、逐小时详情预览、Mac 状态（含 AirPods 三端电量）、待办小组件、录屏胶片裁剪与网络抓包工作台 |
 | [AppUninstallerPage.swift](AppUninstallerPage.swift) | 独立应用管理、容量分布、关联文件与隐私授权、废纸篓监听弹窗和设置 |
 | [QuickLookPreviewPage.swift](QuickLookPreviewPage.swift) | 1:1 还原 QuickLook 格式化文档离线渲染（预览/源码切换）与文件夹占用大小双视窗预览 |
-| [RemoteDesktopPage.swift](RemoteDesktopPage.swift) | 远程桌面规划页，切换手机、横屏、平板、Mac、配对、输入及跨网场景 |
+| [RemoteDesktopPage.swift](RemoteDesktopPage.swift) | 远程桌面设备首页及场景切换，含手机、横屏、平板、Mac、配对、输入及跨网演示，展示移动端操作设置和画质选项 |
 | [RemoteNetworkPage.swift](RemoteNetworkPage.swift) | 模拟局域网发现、跨网直连、iCloud 邀请、个人 Cloudflare 授权、自动中继和用量保护 |
-| [RemoteControls.swift](RemoteControls.swift) | 手机、平板的模拟触控板、快捷键、演示、输入和暂存状态 |
-| [RemoteCanvasView.swift](RemoteCanvasView.swift) | 模拟远端文稿、移动端指针与缩放视口 |
-| [RemoteLandscape.swift](RemoteLandscape.swift) | 四幅由 SwiftUI Canvas 绘制的虚构山湖演示素材 |
-| [RemoteMacWindow.swift](RemoteMacWindow.swift) | Mac 主控窗口和局部 AppKit 鼠标、触控板、键盘事件 |
-| [RemotePairing.swift](RemotePairing.swift) | 核对码、只看、控制权交接、撤回和直连失败模拟 |
+| [RemoteControls.swift](RemoteControls.swift) | 各端模拟会话和画质选项，手机、平板的触控板、快捷键、演示、输入和暂存状态 |
+| [RemoteCanvasView.swift](RemoteCanvasView.swift) | 模拟远端文稿，支持直接点按、长按拖动、双指缩放和放大后平移，与触控板共享指针位置 |
+| [RemoteDeviceCenter.swift](RemoteDeviceCenter.swift) | Mac 设备首页、首次授权、共享状态、设备权限、外出自检与精简设置的交互原型 |
+| [RemoteMacWindow.swift](RemoteMacWindow.swift) | Mac 主控窗口和全屏菜单中的画质切换，局部 AppKit 鼠标、触控板、键盘事件 |
+| [RemotePairing.swift](RemotePairing.swift) | Mac 设备首页的短时邀请与附近设备入口，模拟 Mac 首次授权、手机及平板扫码或输码、系统选屏、首帧自动保存与可信重连，以及系统拒绝、历史设备、外出自检、到期断开和控制权交接 |
 
 [返回源码目录](../README.md)

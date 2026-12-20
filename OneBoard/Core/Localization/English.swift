@@ -2332,6 +2332,7 @@ public extension L10n {
         "使用触控 ID 验证以清理系统级残留与权限": "Authenticate with Touch ID to clean system leftovers and permissions",
         "使用触控 ID 验证以卸载清理 Helper": "Authenticate with Touch ID to remove the cleanup helper",
         "翻译面板": "Translation Panel",
+        "远程桌面设置": "Remote Desktop Settings",
         "查看应用、卸载与扫描残留": "Manage apps, uninstall and scan for leftovers",
         "应用卸载残留清理": "App Uninstall Cleaner",
         "应用数据": "Application Data",

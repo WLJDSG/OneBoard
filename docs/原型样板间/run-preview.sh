@@ -56,7 +56,9 @@ PROTO_FILES=(
   "$page_dir/Sources/Pages/RemotePairing.swift"
   "$page_dir/Sources/Pages/RemoteNetworkPage.swift"
   "$page_dir/Sources/Pages/RemoteMacWindow.swift"
-  "$page_dir/Sources/Pages/RemoteLandscape.swift"
+  "$page_dir/Sources/Pages/RemoteDeviceCenter.swift"
+  "$repo_dir/Plugins/com.oneboard.plugin.remote-desktop/Engine/Desktop/RemoteDeviceArt.swift"
+  "$repo_dir/Plugins/com.oneboard.plugin.remote-desktop/Engine/Desktop/RemoteLandscape.swift"
   "$page_dir/Sources/PreviewHost.swift"
 )
 
@@ -130,12 +132,34 @@ if [ "${PASS_ARGS[0]:-}" = "--render-menus" ]; then
   exit 0
 fi
 
+render_remote_devices() {
+  "$BIN" --surface remoteDesktop --overlay desk-home --render "$page_dir/预览/35-远程桌面-设备首页.png"
+  "$BIN" --surface remoteDesktop --overlay desk-check --render "$page_dir/预览/36-远程桌面-自检正常.png"
+  "$BIN" --surface remoteDesktop --overlay desk-issues --dark --render "$page_dir/预览/37-远程桌面-自检异常.png"
+  "$BIN" --surface remoteDesktop --overlay desk-settings --dark --render "$page_dir/预览/38-远程桌面-设置.png"
+  "$BIN" --surface remoteDesktop --overlay desk-add --render "$page_dir/预览/39-远程桌面-添加设备.png"
+  "$BIN" --surface remoteDesktop --overlay desk-nearby --render "$page_dir/预览/40-远程桌面-附近设备.png"
+  "$BIN" --surface remoteDesktop --overlay desk-manage --render "$page_dir/预览/41-远程桌面-设备管理.png"
+  "$BIN" --surface remoteDesktop --overlay desk-sharing --dark --render "$page_dir/预览/42-远程桌面-共享中.png"
+  "$BIN" --surface remoteDesktop --overlay desk-away --render "$page_dir/预览/43-远程桌面-外出模式.png"
+  "$BIN" --surface remoteDesktop --overlay desk-approval --render "$page_dir/预览/44-远程桌面-首次授权.png"
+  "$BIN" --surface remoteDesktop --overlay desk-advanced --dark --render "$page_dir/预览/45-远程桌面-高级设置.png"
+}
+
+if [ "${PASS_ARGS[0]:-}" = "--render-remote-devices" ]; then
+  render_remote_devices
+  exit 0
+fi
+
 render_remote() {
+  render_remote_devices
   "$BIN" --surface remoteDesktop --overlay phone --render "$page_dir/预览/18-远程桌面-手机.png"
   "$BIN" --surface remoteDesktop --overlay landscape --dark --render "$page_dir/预览/19-远程桌面-横屏.png"
   "$BIN" --surface remoteDesktop --overlay pad --render "$page_dir/预览/20-远程桌面-平板.png"
   "$BIN" --surface remoteDesktop --overlay mac --dark --render "$page_dir/预览/21-远程桌面-Mac.png"
   "$BIN" --surface remoteDesktop --overlay pair --render "$page_dir/预览/22-远程桌面-配对.png"
+  "$BIN" --surface remoteDesktop --overlay pair --remembered --render "$page_dir/预览/33-远程桌面-无人值守.png"
+  "$BIN" --surface remoteDesktop --overlay pair --preflight --render "$page_dir/预览/34-远程桌面-出门前自检.png"
   "$BIN" --surface remoteDesktop --overlay tools --dark --render "$page_dir/预览/23-远程桌面-输入.png"
   "$BIN" --surface remoteDesktop --overlay network --render "$page_dir/预览/24-远程桌面-跨网直连.png"
   "$BIN" --surface remoteDesktop --overlay cloudflare --dark --render "$page_dir/预览/25-远程桌面-Cloudflare.png"

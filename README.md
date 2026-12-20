@@ -30,6 +30,7 @@
 
 ## 开发
 
+- [移动远程主控开发工程](OneBoardMobile/README.md) · [远程桌面验证版](Plugins/com.oneboard.plugin.remote-desktop/README.md)
 - [工程结构与模块职责](OneBoard/README.md) · [官方外部插件](Plugins/README.md)
 - [本地智能插件升级交接记录](HANDOFF_LOCAL_INTELLIGENCE.md)
 - [开发约定](AGENTS.md) · [开发流程](docs/开发与发布/开发流程.md)
@@ -42,4 +43,4 @@
 
 使用 App 菜单“彻底卸载并清理残留”；该操作会清理本机配置和凭据。
 
-项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可；对应源码包位于 DMG 的隐藏目录 `.support/OneBoard-Source.tar.gz`（可在 Finder 中按 ⇧⌘G 输入 `/Volumes/OneBoard/.support` 访问）。
+项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可。源码在 [OneBoard 公开仓库](https://github.com/WLJDSG/OneBoard) 维护，1.0.31 的对应源码链接见[发布说明](https://github.com/WLJDSG/OneBoard-Releases/releases/tag/v1.0.31)。

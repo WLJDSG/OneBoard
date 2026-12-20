@@ -1,0 +1,17 @@
+[package]
+name = "oneboard-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+hkdf = "0.12"
+opaque-ke = { version = "=4.0.1", default-features = false, features = ["argon2", "ristretto255"] }
+rand.workspace = true
+sha2.workspace = true
+zeroize = "1"

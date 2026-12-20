@@ -44,13 +44,28 @@ bash docs/原型样板间/run-preview.sh --surface notchShelf --overlay stepGuid
 
 `--surface` 可选值：`settings`、`screenMemory`、`textTools`、`launcherAndMenu`、`clipboardAndShelf`、`notchShelf`、`fileProcessing`、`scheduleWidgetsRecording`、`networkAndCapture`、`appUninstaller`、`quickLook`、`remoteDesktop`。
 
-## 远程桌面（规划）
+## 远程桌面（Mac 设备首页与其他场景示例）
 
-[产品与技术方案](../架构与技术/远程桌面方案.md) · [九张高清图](预览/README.md#远程桌面规划稿)
+[产品与技术方案](../架构与技术/远程桌面方案.md) · [远程桌面预览](预览/README.md#远程桌面规划稿)
 
 ```bash
+# 体验新版 Mac 设备首页，或直接查看有问题的自检页。单独导出 35–45 号图。
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay desk-home
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay desk-issues --dark
+bash docs/原型样板间/run-preview.sh --render-remote-devices
+
 # 切换 --overlay phone / landscape / pad / mac / pair / tools / network，或在窗口顶部选择。
 bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay mac
+
+# 对照查看移动端操作设置中的两档画质。
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay quality
+
+# 从配对首页开始，或直接查看开启、授权、首帧结果和重连。加 --ipad 可切换为平板。
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair-open
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair-confirm
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair-save
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair-saved
 
 # 直接体验跨网场景。用 --overlay cloudflare 可直接打开授权预览。
 bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay network
@@ -58,11 +73,35 @@ bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay netwo
 # 直接体验已授权的个人自动中继，切换网络和用量状态。
 bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay relay
 
+# 单独查看已记住设备的外出模式。加 --render 和输出路径可单独导出这一张。
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair --remembered
+
+# 查看出门前自检示例，切换网络并模拟锁屏后的重连。
+bash docs/原型样板间/run-preview.sh --surface remoteDesktop --overlay pair --preflight
+
 # 仅更新远控预览，不触及其他模块图片。
 bash docs/原型样板间/run-preview.sh --render-remote
 ```
 
-Mac 窗口内点选缩略图后试方向键和滚轮，点「…」打开放映或暂存。手机和 iPad 可切换指针、演示、输入、暂存。配对页可核对两端状态和模拟授权、接管及直连失败。所有操作都作用于样例。
+「设备」按已在本机安装的 Mac 远控插件第二版界面展示。此处基线只对应窗口设计，远控插件尚未公开发布。样板间与正式窗口共用[设备图标](../../Plugins/com.oneboard.plugin.remote-desktop/Engine/Desktop/RemoteDeviceArt.swift)和[山湖画面](../../Plugins/com.oneboard.plugin.remote-desktop/Engine/Desktop/RemoteLandscape.swift)。点「添加设备」查看短时配对邀请或附近设备。点击样例二维码模拟连接请求，选择本次连接或保存并信任，完成模拟选屏后才开始共享。取消选屏不保存新权限。点手机或平板管理权限，点齿轮进入设置。
+
+可信设备平时通过身份验证即可连接。首页「外出模式」用于选定设备的限时待机，可选择接电时防止闲置睡眠。检测按设备区分同网画面记录、跨网连接与锁屏恢复。样例不会访问真实设备或修改系统设置。下方「配对与授权」保留此前的双端流程演示，外出模式以新版「设备」页为准。
+
+手机和 iPad 的操作页可直接点按画面中的缩略图，长按约 0.35 秒后拖动，双指捏合或张开缩放，放大后滑动平移视野。触控板同时可用，滑动会从当前指针位置继续移动，轻点即可单击。手机底栏可切换触控板、键盘和速启面板，速启面板按 Mac 键盘排列图标，最右边的快捷搜索会聚焦 Mac 的搜索窗口。
+
+手机点击顶部画质档位，Mac 窗口和全屏时点「…」打开「更多操作」，均可切换画质。默认 1080p（最高 1920 × 1080），可选 720p（最高 1280 × 720）。传输画面按原比例缩小，小于上限的画面不放大。原型仅模拟选项与上限提示，不进行视频编码。
+
+Mac 窗口沿用本机鼠标、触控板和键盘，点选缩略图后可试方向键和滚轮，点「…」打开放映或暂存。配对页可核对两端状态和模拟授权、接管及直连失败。所有操作都作用于样例。
+
+「配对与授权」页在 Mac 点「开启远程」，手机或 iPad 点「扫码连接」，也可输入左侧 6 位一次性配对码后点「连接」。两条路径直接定位这台 Mac。点「关闭」后重开会换码。`--overlay pair-code` 展示已填好配对码的状态。
+
+首次连接在 Mac 核对设备和权限范围。「仅本次连接」默认可查看，断开后不保存设备。「保存并信任」允许该设备今后通过本机认证直接观看和操作受支持的前台文稿，直到撤销。两种选择都要完成首次系统选屏（`--overlay pair-screen`），取消选屏不保存信任。文件传输单独授权。
+
+共享成功后，受信任设备自动保存这台 Mac。首帧下方提示结果，「完成」仅收起提示。`--overlay pair-once` 展示仅本次连接，`--overlay pair-denied` 展示系统拒绝辅助功能后仅可查看。`--overlay pair-verified` 展示本机认证后的可信重连，`--overlay pair-legacy` 展示仍需 Mac 确认的旧设备。扫码、选屏、认证及能力检查均为模拟，二维码仅含样例文字，记录只在当前场景内保留。
+
+Mac 分别显示无人值守、文稿操作、跨网直连、按需唤醒和锁屏系统认证状态。示例中跨网未验证，直连失败即停止，未接入付费中继。按需唤醒及锁屏远程认证不可用。点「出门前自检」查看同网与异网测试，点「管理授权」可调整权限、期限和外出模式。旧设备需在 Mac 上另行授权才可免确认连接。
+
+旧版「配对与授权」场景中，点「外出模式」可设置 1、8 或 24 小时的限时授权。接电防止闲置睡眠和独立应用登录后恢复待命均需另行勾选。点「开启外出模式」，在手机上验证并连接，依次点「模拟断网」「模拟网络恢复」「重新验证并连接」。系统允许时网络恢复后可重试，每次重连都要验证。面容 ID 验证的是 iPhone 上的身份，无法解锁 Mac。外出模式不影响自动锁屏。样板间不会修改本机电源、登录或锁屏状态。
 
 「跨网连接」中点「连接 Cloudflare → 模拟完成授权」，切到「iCloud 延迟」查看邀请切换，再切到「直连受限」查看换网提示。重置后先选「iCloud 延迟」再授权，切回「同一 Wi-Fi」可完成首次配置同步。
 

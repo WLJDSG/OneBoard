@@ -19,7 +19,7 @@ extension PluginProcessResult {
 }
 
 extension Notification.Name {
-    static let oneBoardWillActivateAuxiliaryWindow = Notification.Name("com.oneboard.willActivateAuxiliaryWindow")
+    static let oneBoardWillActivateAuxiliaryWindow = Notification.Name("OneBoardWillActivateAuxiliaryWindow")
 }
 
 enum L10n {
