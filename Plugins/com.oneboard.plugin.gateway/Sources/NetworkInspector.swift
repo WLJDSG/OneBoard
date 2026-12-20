@@ -1,4 +1,5 @@
 import Darwin
+import SystemConfiguration
 import Foundation
 
 struct NetworkInspector {
@@ -9,6 +10,15 @@ struct NetworkInspector {
     }
 
     func snapshot() -> NetworkSnapshot {
+        #if ONEBOARD_MAC_APP_STORE
+        let state = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        let dns = SCDynamicStoreCopyValue(nil, "State:/Network/Global/DNS" as CFString) as? [String: Any]
+        let interface = state?["PrimaryInterface"] as? String
+        let address = interface.flatMap { localIPv4Configuration(for: $0) }
+        return NetworkSnapshot(gateway: state?["Router"] as? String, interfaceName: interface, serviceName: nil,
+                               localIPv4: address?.ipAddress, subnetMask: address?.subnetMask,
+                               dnsServers: dns?["ServerAddresses"] as? [String] ?? [])
+        #else
         let routeOutput = (try? runner.run("/sbin/route", arguments: ["-n", "get", "default"]).standardOutput) ?? ""
         let route = GatewayRouteParser.parseDefaultRoute(routeOutput)
 
@@ -36,6 +46,7 @@ struct NetworkInspector {
             subnetMask: subnetMask,
             dnsServers: dnsServers
         )
+        #endif
     }
 
     private func localIPv4Configuration(for interfaceName: String) -> (ipAddress: String, subnetMask: String?)? {

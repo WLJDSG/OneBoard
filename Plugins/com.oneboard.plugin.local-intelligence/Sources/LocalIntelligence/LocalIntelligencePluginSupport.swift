@@ -160,6 +160,9 @@ enum ProcessRunner {
         currentDirectoryURL: URL? = nil,
         timeout: TimeInterval = 30
     ) -> ProcessRunResult {
+        #if ONEBOARD_MAC_APP_STORE
+        return ProcessRunResult(exitCode: 126, stdoutData: Data(), stderrData: Data(), timedOut: false)
+        #else
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
@@ -217,6 +220,7 @@ enum ProcessRunner {
         }
         return ProcessRunResult(exitCode: out.failed || err.failed ? -1 : process.terminationStatus,
                                 stdoutData: out.data, stderrData: err.data, timedOut: false)
+        #endif
     }
 }
 

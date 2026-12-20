@@ -17,7 +17,13 @@ enum ScreenMemoryFileVault {
     /// 测试可注入独立命名空间；生产代码不设置，绝不触碰测试产生的条目。
     nonisolated(unsafe) static var keychainServiceOverride: String?
 
+    #if ONEBOARD_MAC_APP_STORE
+    static var keychainService: String {
+        keychainServiceOverride ?? (Bundle.main.bundleIdentifier ?? "invalid.oneboard.storeprobe") + ".screen-memory-vault"
+    }
+    #else
     static var keychainService: String { keychainServiceOverride ?? "com.oneboard.mac.screen-memory-vault" }
+    #endif
     private static let keychainAccount = "frame-image-key"
 
     /// 旧版文件型钥匙串条目（测试运行器或历史版本创建）只尝试迁移一次；
@@ -72,6 +78,9 @@ enum ScreenMemoryFileVault {
     /// 旧版文件型钥匙串条目（无 DP 标志、service 同名）迁移到数据保护钥匙串后删除。
     /// 读取需要 ACL 授权（App 不在可信列表时会弹窗）：用户拒绝则本次会话不再尝试。
     private static func migrateLegacyKeyIfNeeded() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !legacyMigrationAttempted else { return }
         legacyMigrationAttempted = true
         let legacyQuery: [String: Any] = [
@@ -98,6 +107,7 @@ enum ScreenMemoryFileVault {
         deleteQuery[kSecUseDataProtectionKeychain as String] = false
         SecItemDelete(deleteQuery as CFDictionary)
         AppLogger.shared.info("[ScreenMemory] 已将帧加密密钥迁移到数据保护钥匙串")
+        #endif
     }
 
     /// 加密（输出为 nonce + 密文 + tag 顺序拼接的 combined 表示）。

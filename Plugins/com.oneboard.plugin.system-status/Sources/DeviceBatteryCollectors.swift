@@ -39,6 +39,9 @@ enum MacLocalBatteryCollector {
 
 enum BluetoothBatteryCollector {
     static func collect(now: Date = Date()) -> [DeviceBatterySnapshot] {
+        #if ONEBOARD_MAC_APP_STORE
+        return []
+        #else
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
@@ -62,6 +65,7 @@ enum BluetoothBatteryCollector {
         guard process.terminationStatus == 0 else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return parseBluetoothJSON(data, now: now)
+        #endif
     }
 
     static func parseBluetoothJSON(_ data: Data, now: Date = Date()) -> [DeviceBatterySnapshot] {
@@ -186,6 +190,9 @@ enum MobileDeviceBatteryCollector {
         let subscribe: SubscribeFn?
     }
 
+    #if ONEBOARD_MAC_APP_STORE
+    private static let loadedSymbols: Symbols? = nil
+    #else
     private static let loadedSymbols: Symbols? = {
         guard let handle = dlopen("/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice", RTLD_LAZY) else {
             AppLogger.systemStatus.error("[MobileDeviceBatteryCollector] 无法加载 MobileDevice.framework")
@@ -224,6 +231,7 @@ enum MobileDeviceBatteryCollector {
             subscribe: sym("AMDeviceNotificationSubscribe", as: SubscribeFn.self)
         )
     }()
+    #endif
 
     /// 常驻监听线程，通过 `AMDeviceNotificationSubscribeWithOptions`（开启 Wi-Fi 搜索）持续发现 USB + 局域网 Wi-Fi 已配对设备。
     /// 单独调用 `AMDCreateDeviceList()` 仅返回当前 USB 直连设备，不会触发 Bonjour `_apple-mobdev2._tcp` 发现。

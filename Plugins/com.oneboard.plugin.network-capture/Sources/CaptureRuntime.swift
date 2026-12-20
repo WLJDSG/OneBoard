@@ -175,6 +175,9 @@ final class CaptureRuntime {
     }
 
     func start(_ configuration: CaptureConfiguration, certificateOnly: Bool = false, replayOnly: Bool = false) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard !isRunning else { throw CaptureFailure(message: "抓包引擎仍在运行，请先停止") }
         let canUseRustEngine = Self.canUseRustEngine(
             for: configuration,
@@ -259,6 +262,7 @@ final class CaptureRuntime {
             self.event?(["event": "error", "message": "引擎启动超时，请检查端口占用或系统权限"])
             self.stop()
         }
+        #endif
     }
     private func drainInbox() {
         guard let (lines, dropped) = inbox?.drain() else { return }

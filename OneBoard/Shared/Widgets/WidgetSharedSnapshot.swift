@@ -246,7 +246,11 @@ struct WidgetTodoPendingAction: Codable, Equatable, Sendable {
 
 enum WidgetSnapshotStore {
     static let timelineInterval: TimeInterval = 30 * 60
+    #if ONEBOARD_MAC_APP_STORE
+    static let appGroupID = "group.invalid.oneboard.storeprobe.widgetsGroupID"
+    #else
     static let appGroupID = "2P7R7KYFWG.com.oneboard.mac.widgets"
+    #endif
     static let batteryFileName = "widget_battery_snapshot.json"
     static let quotaFileName = "widget_quota_snapshot.json"
     static let scheduleFileName = "widget_schedule_snapshot.json"

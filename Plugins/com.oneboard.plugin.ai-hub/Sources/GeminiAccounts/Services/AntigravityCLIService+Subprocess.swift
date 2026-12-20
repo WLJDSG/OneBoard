@@ -14,6 +14,8 @@ extension AntigravityCLIService {
         let cancelled: Bool
     }
 
+    #if ONEBOARD_MAC_APP_STORE
+    #else
     final class UsageRunState: @unchecked Sendable {
         let lock = NSLock()
         let process = Process()
@@ -67,12 +69,16 @@ extension AntigravityCLIService {
     }
 
     /// 显式登录通过管道收发链接和授权码，额度查询无交互、无浏览器。
+    #endif
     func runCLICommand(
         binaryPath: String,
         homeDirectory: String?,
         timeout: TimeInterval,
         onAuthorizationURL: (@Sendable (URL) -> Void)?
     ) async throws -> UsageCommandResult {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let isLogin = onAuthorizationURL != nil
         let browserGuard = BrowserLaunchGuard(fileManager: fileManager)
         defer { browserGuard.cleanup() }
@@ -211,6 +217,7 @@ extension AntigravityCLIService {
         } onCancel: {
             state.terminate()
         }
+        #endif
     }
 
     struct ShellCommandResult {
@@ -233,6 +240,9 @@ extension AntigravityCLIService {
         arguments: [String],
         timeout: TimeInterval
     ) async throws -> ShellCommandResult {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executablePath)
@@ -305,5 +315,6 @@ extension AntigravityCLIService {
                 continuation.resume(throwing: AntigravityCLIError.installFailed(error.localizedDescription))
             }
         }
+        #endif
     }
 }

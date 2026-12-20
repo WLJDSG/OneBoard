@@ -326,6 +326,9 @@ public enum PluginProcessRunner {
         arguments: [String] = [],
         timeout: TimeInterval = 10
     ) -> PluginProcessResult {
+        #if ONEBOARD_MAC_APP_STORE
+        return PluginProcessResult(exitCode: 126, stdoutData: Data(), stderrData: Data())
+        #else
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executablePath)
         proc.arguments = arguments
@@ -350,6 +353,7 @@ public enum PluginProcessRunner {
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         return PluginProcessResult(exitCode: proc.terminationStatus, stdoutData: outData, stderrData: errData)
+        #endif
     }
 }
 
@@ -1486,7 +1490,11 @@ public final class PluginHoverCardController: ObservableObject {
 }
 
 public enum PluginAppGroupStore {
+    #if ONEBOARD_MAC_APP_STORE
+    public static let suiteName = "group.invalid.oneboard.storeprobe.widgetsGroupID"
+    #else
     public static let suiteName = "2P7R7KYFWG.com.oneboard.mac.widgets"
+    #endif
 
     public static func containerURL() -> URL? {
         if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {

@@ -6,6 +6,11 @@
 
 | 脚本 | 用途 |
 | --- | --- |
+| `channels.json` | 共享模块、插件装配、渠道适配与权限清单 |
+| `check_channels.py` | 双渠道静态检查和串行验证，完整检查使用 `--full` |
+| `test_check_channels.py` | 内存模拟双渠道清单遗漏和权限越界 |
+| `prepare_store_test.py` | 从工作树内商店实验包创建同团队开发签名副本，验证实际模块入口，生成隔离账户验收材料，不切换账户或启动应用 |
+| `build_store_probe.sh` | 隔离构建 Mac App Store 沙盒实验包并检查签名，详见[阶段记录](../docs/开发与发布/MacAppStore.md) |
 | `build_crypto_library.sh` | 下载并校验 OpenSSL 源码，准备 CryptoBridge 静态密码库 |
 | `build_capture_runtime.sh` | 下载并校验锁定版本的 mitmproxy 抓包运行时 |
 | `build_folder_preview.sh` | 构建并签名文件夹 Quick Look 预览扩展 |

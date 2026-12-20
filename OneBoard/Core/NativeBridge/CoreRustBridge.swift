@@ -125,6 +125,9 @@ public final class CoreRustBridge: @unchecked Sendable {
     }
 
     private static func candidateLibraryPaths(explicitLibraryPath: String?) -> [String] {
+        #if ONEBOARD_MAC_APP_STORE
+        return Bundle.main.privateFrameworksURL.map { [$0.appendingPathComponent("liboneboard_ffi.dylib").path] } ?? []
+        #else
         var paths: [String] = []
         if let explicitLibraryPath, !explicitLibraryPath.isEmpty {
             paths.append(explicitLibraryPath)
@@ -141,6 +144,7 @@ public final class CoreRustBridge: @unchecked Sendable {
         paths.append((cwd as NSString).appendingPathComponent("../CoreRust/target/release/liboneboard_ffi.dylib"))
         paths.append((cwd as NSString).appendingPathComponent("../CoreRust/target/debug/liboneboard_ffi.dylib"))
         return paths
+        #endif
     }
 
     public func abiVersion() throws -> UInt32 {

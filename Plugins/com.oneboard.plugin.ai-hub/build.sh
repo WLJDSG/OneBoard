@@ -67,6 +67,7 @@ if [ -f "$REPO_DIR/CoreRust/engines/oneboard-proxy/Cargo.toml" ]; then
 else
     PROXY_DIR="$PLUGIN_DIR/ProxyRuntime"
 fi
+if [[ "${2:-}" != "--store-probe" ]]; then
 PROXY_MANIFEST="$PROXY_DIR/Cargo.toml"
 PROXY_BINARY="$PROXY_DIR/target/release/oneboard-ai-proxy"
 
@@ -80,21 +81,25 @@ else
     echo "Reusing up-to-date oneboard-ai-proxy binary."
 fi
 
+fi
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$MACOS_DIR" "$HELPERS_DIR" "$MODULE_CACHE"
 
+if [[ "${2:-}" != "--store-probe" ]]; then
 cp "$PROXY_BINARY" "$HELPERS_DIR/oneboard-ai-proxy"
 chmod +x "$HELPERS_DIR/oneboard-ai-proxy"
 strip -x "$HELPERS_DIR/oneboard-ai-proxy" || true
 
+fi
 echo "Building AIHub.bundle (${BUILD_ARCH})..."
 SWIFT_SOURCES=()
 while IFS= read -r f; do
     SWIFT_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Sources" -name '*.swift' | sort)
 
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+swift_flags=(-O)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -115,6 +120,7 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
 
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 chmod +x "$MACOS_DIR/AIHub"
+if [[ "${2:-}" == "--store-probe" ]]; then exit 0; fi
 
 if [ "$SIGN_IDENTITY" != "-" ]; then
     /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \

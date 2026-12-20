@@ -54,6 +54,9 @@ public final class AppTrashSentinel: ObservableObject {
     }
 
     public func start() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard NSClassFromString("XCTestCase") == nil else { return }
         guard isEnabled else {
             stop()
@@ -125,6 +128,7 @@ public final class AppTrashSentinel: ObservableObject {
             FSEventStreamRelease(stream)
             sentinelLogger.error("[AppTrashSentinel] 启动 FSEvents 监听失败")
         }
+        #endif
     }
 
     public func stop() {

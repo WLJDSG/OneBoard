@@ -7,6 +7,10 @@ protocol CloudConfigurationStoring: Sendable {
 }
 
 struct CloudKitConfigurationStore: CloudConfigurationStoring {
+    #if ONEBOARD_MAC_APP_STORE
+    func load() async throws -> ConfigurationSnapshot? { throw ConfigurationSyncError.iCloudUnavailable }
+    func save(_ snapshot: ConfigurationSnapshot) async throws { throw ConfigurationSyncError.iCloudUnavailable }
+    #else
     private static let recordID = CKRecord.ID(recordName: "oneboard-configuration-v1")
     private let database: CKDatabase
 
@@ -38,4 +42,5 @@ struct CloudKitConfigurationStore: CloudConfigurationStoring {
             throw ConfigurationSyncError.iCloudUnavailable
         }
     }
+    #endif
 }

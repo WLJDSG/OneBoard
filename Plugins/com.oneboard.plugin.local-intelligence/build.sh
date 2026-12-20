@@ -21,6 +21,30 @@ BUILD_ARCH="$(uname -m)"
 SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
 BUILD_DIR="$REPO_DIR/.build-work/local-intelligence-swiftpm"
 
+if [[ "${2:-}" == "--store-probe" ]]; then
+    cache="$REPO_DIR/.build-work/mas/intelligence"
+    mkdir -p "$cache"
+    package="$(mktemp -d "$cache/package.XXXXXXXX")"
+    mkdir -p "$cache" "$MACOS_DIR" "$RESOURCES_DIR"
+    cp "$PLUGIN_DIR"/Package.{swift,resolved} "$package/"
+    ditto "$PLUGIN_DIR/Sources" "$package/Sources"
+    cp "$PLUGIN_DIR/../_SDK/"OneBoardPlugin{SDK,SQLite}.swift "$package/Sources/LocalIntelligence/_SDK/"
+    args=(--package-path "$package" --scratch-path "$cache" -j 4 --disable-automatic-resolution -Xswiftc -DONEBOARD_MAC_APP_STORE)
+    nice -n 10 swift build "${args[@]}" --product LocalIntelligence
+    bin=$(nice -n 10 swift build "${args[@]}" --show-bin-path)
+    cp "$bin/libLocalIntelligence.dylib" "$MACOS_DIR/LocalIntelligence"
+    ditto "$bin/mlx-swift_Cmlx.bundle" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
+    cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/"
+    for checkout in "$cache"/checkouts/*; do
+        for license in "$checkout"/LICENSE "$checkout"/LICENSE.txt "$checkout"/LICENSE.md "$checkout"/NOTICE*; do
+            if [[ -f "$license" ]]; then
+                cp "$license" "$RESOURCES_DIR/$(basename "$checkout")-$(basename "$license")"
+            fi
+        done
+    done
+    exit 0
+fi
+
 mkdir -p "$SDK_DIR"
 cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSDK.swift" "$SDK_DIR/OneBoardPluginSDK.swift"
 cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSQLite.swift" "$SDK_DIR/OneBoardPluginSQLite.swift"

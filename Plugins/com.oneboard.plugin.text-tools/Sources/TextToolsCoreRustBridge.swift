@@ -39,6 +39,9 @@ enum TextToolsCoreRustBridge {
         }
 
         private init() {
+            #if ONEBOARD_MAC_APP_STORE
+            let opened: UnsafeMutableRawPointer? = nil
+            #else
             var candidates: [String] = []
             if let envPath = ProcessInfo.processInfo.environment["ONEBOARD_CORE_RUST_DYLIB"], !envPath.isEmpty {
                 candidates.append(envPath)
@@ -57,6 +60,7 @@ enum TextToolsCoreRustBridge {
                     break
                 }
             }
+            #endif
             self.handle = opened
 
             func load<T>(_ symbol: String, as type: T.Type) -> T? {

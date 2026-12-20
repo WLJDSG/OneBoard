@@ -11,6 +11,9 @@ enum ProcessRunner {
         currentDirectoryURL: URL? = nil,
         timeout: TimeInterval = 10
     ) -> PluginProcessResult {
+        #if ONEBOARD_MAC_APP_STORE
+        return PluginProcessResult(exitCode: 126, stdoutData: Data(), stderrData: Data())
+        #else
         if environment == nil && currentDirectoryURL == nil {
             return PluginProcessRunner.run(executablePath: executablePath, arguments: arguments, timeout: timeout)
         }
@@ -36,6 +39,7 @@ enum ProcessRunner {
         let out = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
         let err = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
         return PluginProcessResult(exitCode: proc.terminationStatus, stdoutData: out, stderrData: err)
+        #endif
     }
 }
 typealias SettingsPalette = PluginPalette

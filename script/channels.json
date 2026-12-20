@@ -1,0 +1,307 @@
+{
+  "host": [
+    "Core/Database",
+    "Core/Extensions",
+    "Core/Localization",
+    "Core/NativeBridge",
+    "Core/Plugins",
+    "Core/Resources",
+    "Core/Theme",
+    "Core/Utilities",
+    "Modules/CloudSync",
+    "Modules/Updates",
+    "Shared/FileIntegration",
+    "Shared/InteractionRuntime",
+    "Shared/MenuBar",
+    "Shared/Permissions",
+    "Shared/Services",
+    "Shared/Shortcuts",
+    "Shared/UI",
+    "Shared/Widgets",
+    "Shared/WindowManagement"
+  ],
+  "adapters": [
+    "OneBoard/App/AppDelegate.swift",
+    "OneBoard/App/FinderMenuAccessibility.swift",
+    "OneBoard/App/FinderMenuController.swift",
+    "OneBoard/Core/NativeBridge/CoreRustBridge.swift",
+    "OneBoard/Core/Plugins/FeaturePluginRegistry.swift",
+    "OneBoard/Core/Plugins/HostManagedHelperRuntime.swift",
+    "OneBoard/Core/Plugins/InstalledPluginStore.swift",
+    "OneBoard/Core/Plugins/JSPluginRuntime.swift",
+    "OneBoard/Core/Theme/OneBoardThemeManager.swift",
+    "OneBoard/Core/Utilities/Constants.swift",
+    "OneBoard/Core/Utilities/ProcessRunner.swift",
+    "OneBoard/Modules/CloudSync/Services/CloudConfigurationStore.swift",
+    "OneBoard/Modules/Updates/Services/AppUpdateInstaller.swift",
+    "OneBoard/Modules/Updates/ViewModels/AppUpdateCoordinator.swift",
+    "OneBoard/Shared/FileIntegration/FinderFileCreation.swift",
+    "OneBoard/Shared/InteractionRuntime/BasicInteractionRuntime.swift",
+    "OneBoard/Shared/MenuBar/MenuBarManager+Menus.swift",
+    "OneBoard/Shared/MenuBar/MenuBarManager+Panels.swift",
+    "OneBoard/Shared/Permissions/PermissionManager.swift",
+    "OneBoard/Shared/Permissions/SystemCapabilityViewModel.swift",
+    "OneBoard/Shared/Shortcuts/HoldKeyTap.swift",
+    "OneBoard/Shared/Shortcuts/OptionHoldBindingsPanel.swift",
+    "OneBoard/Shared/Shortcuts/QuickLaunchBindings.swift",
+    "OneBoard/Shared/Shortcuts/SelectedTextReader.swift",
+    "OneBoard/Shared/Widgets/WidgetSharedSnapshot.swift",
+    "Plugins/_SDK/OneBoardPluginSDK.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/AIHubPluginSupport.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/AIModels/Services/AIProxyRuntime.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/CodexAccounts/Services/CodexApplicationStateProvider.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/CodexAccounts/Services/CodexTextBridge.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/DesktopApplicationLifecycleController.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/GeminiAccounts/Services/AntigravityCLIService+Subprocess.swift",
+    "Plugins/com.oneboard.plugin.ai-hub/Sources/GeminiAccounts/Services/AntigravityOAuthCodeAutoFill.swift",
+    "Plugins/com.oneboard.plugin.app-uninstaller/Sources/AppLeftoverScanner.swift",
+    "Plugins/com.oneboard.plugin.app-uninstaller/Sources/AppTrashSentinel.swift",
+    "Plugins/com.oneboard.plugin.app-uninstaller/Sources/ApplicationCatalog.swift",
+    "Plugins/com.oneboard.plugin.clipboard/Sources/ClipboardListViewModel.swift",
+    "Plugins/com.oneboard.plugin.file-processing/Sources/FileEngine.swift",
+    "Plugins/com.oneboard.plugin.file-staging/Sources/FileStagingPluginSupport.swift",
+    "Plugins/com.oneboard.plugin.gateway/Sources/GatewayCommandRunner.swift",
+    "Plugins/com.oneboard.plugin.gateway/Sources/GatewaySwitcher.swift",
+    "Plugins/com.oneboard.plugin.gateway/Sources/NetworkInspector.swift",
+    "Plugins/com.oneboard.plugin.gateway/Sources/OneBoardGatewayHelper.swift",
+    "Plugins/com.oneboard.plugin.launcher/Sources/CommandPaletteProviders.swift",
+    "Plugins/com.oneboard.plugin.launcher/Sources/LaunchpadMenus.swift",
+    "Plugins/com.oneboard.plugin.launcher/Sources/LaunchpadViewModel.swift",
+    "Plugins/com.oneboard.plugin.launcher/Sources/SpotlightOverrideMonitor.swift",
+    "Plugins/com.oneboard.plugin.launcher/Sources/TrackpadPinchMonitor.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/LocalIntelligence/Services/IntelligenceBackendRouter.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/LocalIntelligencePluginSupport.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Services/FileImageWorkerClient.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Services/ScreenMemoryCaptureScheduler.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Services/ScreenMemoryFileIndexer.swift",
+    "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/Services/ScreenMemoryFileVault.swift",
+    "Plugins/com.oneboard.plugin.mouse-scrolling/Sources/MouseScrollService.swift",
+    "Plugins/com.oneboard.plugin.network-capture/Sources/CaptureCodingAgent.swift",
+    "Plugins/com.oneboard.plugin.network-capture/Sources/CaptureRuntime.swift",
+    "Plugins/com.oneboard.plugin.network-capture/Sources/CaptureSystemProxy.swift",
+    "Plugins/com.oneboard.plugin.screenshot/Sources/RecordingPostProcessService.swift",
+    "Plugins/com.oneboard.plugin.screenshot/Sources/ScreenRecordingEngine.swift",
+    "Plugins/com.oneboard.plugin.screenshot/Sources/ScreenshotCaptureService.swift",
+    "Plugins/com.oneboard.plugin.screenshot/Sources/ScreenshotViewModel.swift",
+    "Plugins/com.oneboard.plugin.screenshot/Sources/StepGuideRecorder.swift",
+    "Plugins/com.oneboard.plugin.system-status/Sources/DeviceBatteryCollectors.swift",
+    "Plugins/com.oneboard.plugin.system-status/Sources/MacStatusAppUsageSampler.swift",
+    "Plugins/com.oneboard.plugin.system-status/Sources/PortInspectorService.swift",
+    "Plugins/com.oneboard.plugin.text-tools/Sources/TextToolsCoreRustBridge.swift",
+    "Plugins/com.oneboard.plugin.todo/Sources/TodoListViewModel.swift"
+  ],
+  "dependencies": [
+    "grdb.swift",
+    "keyboardshortcuts",
+    "launchatlogin"
+  ],
+  "websiteEntitlements": [
+    "com.apple.developer.icloud-container-identifiers",
+    "com.apple.developer.icloud-services",
+    "com.apple.security.application-groups",
+    "com.apple.security.files.bookmarks.app-scope",
+    "com.apple.security.files.downloads.read-write",
+    "com.apple.security.files.user-selected.read-write",
+    "com.apple.security.network.client"
+  ],
+  "storeEntitlements": [
+    "app-sandbox",
+    "files.user-selected.read-write",
+    "files.bookmarks.app-scope",
+    "network.client",
+    "personal-information.calendars",
+    "personal-information.location",
+    "device.audio-input"
+  ],
+  "plugins": {
+    "ai-hub": {
+      "entry": "AIHub.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "app-uninstaller": {
+      "entry": "AppUninstaller.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "appManagement",
+        "fullDiskAccess"
+      ]
+    },
+    "calendar": {
+      "entry": "Calendar.bundle",
+      "permissions": [
+        "network"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "calendar",
+        "location"
+      ]
+    },
+    "clipboard": {
+      "entry": "Clipboard.bundle",
+      "permissions": [
+        "accessibility",
+        "pasteboard"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "accessibility"
+      ]
+    },
+    "file-processing": {
+      "entry": "FileProcessing.bundle",
+      "permissions": [
+        "filesystem.selected"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "file-staging": {
+      "entry": "FileStaging.bundle",
+      "permissions": [
+        "accessibility",
+        "localNetwork"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "gateway": {
+      "entry": "Gateway.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "gatewayHelper!"
+      ]
+    },
+    "launcher": {
+      "entry": "Launcher.bundle",
+      "permissions": [
+        "accessibility"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "local-intelligence": {
+      "entry": "LocalIntelligence.bundle",
+      "permissions": [
+        "screenRecording",
+        "fullDiskAccess",
+        "automation"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "automation",
+        "fullDiskAccess",
+        "screenRecording"
+      ]
+    },
+    "mouse-scrolling": {
+      "entry": "MouseScrolling.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "accessibility!"
+      ],
+      "storeEventMask": [
+        "scrollWheel"
+      ]
+    },
+    "network-capture": {
+      "entry": "NetworkCapture.bundle",
+      "permissions": [
+        "network"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "screenshot": {
+      "entry": "Screenshot.bundle",
+      "permissions": [
+        "screenRecording",
+        "accessibility"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "accessibility",
+        "screenRecording!"
+      ]
+    },
+    "system-status": {
+      "entry": "SystemStatus.bundle",
+      "permissions": [
+        "notifications"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "text-tools": {
+      "entry": "TextTools.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "theme-studio": {
+      "entry": "ThemeStudio.bundle",
+      "permissions": [],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": []
+    },
+    "todo": {
+      "entry": "Todo.bundle",
+      "permissions": [
+        "notifications"
+      ],
+      "store": "embedded",
+      "requiredPluginIDs": [],
+      "systemPermissions": [
+        "notifications",
+        "reminders"
+      ]
+    }
+  },
+  "featureIDs": [
+    "ai-accounts",
+    "ai-hooks",
+    "ai-hub",
+    "ai-models",
+    "app-uninstaller",
+    "calendar",
+    "clipboard",
+    "cloud-sync",
+    "file-processing",
+    "file-staging",
+    "finder-enhancements",
+    "gateway",
+    "launcher",
+    "local-intelligence",
+    "mouse-scrolling",
+    "network-capture",
+    "ocr",
+    "screen-memory-clipboard",
+    "screen-recording",
+    "screenshot",
+    "system-status",
+    "text-tools",
+    "todo",
+    "translation",
+    "updates"
+  ]
+}

@@ -11,6 +11,191 @@ public final class MouseScrollService: NSObject, ObservableObject {
 
     @Published public private(set) var configuration = MouseScrollConfiguration.load()
     @Published public private(set) var status = "已关闭"
+    static func isDiscreteWheel(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.eventSourceUserData) != eventMarker
+            && event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0
+            && event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0
+            && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0
+    }
+
+    static func reverse(_ event: CGEvent) {
+        let integers: [CGEventField] = [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+            .scrollWheelEventDeltaAxis3, .scrollWheelEventPointDeltaAxis1,
+            .scrollWheelEventPointDeltaAxis2, .scrollWheelEventPointDeltaAxis3]
+        let fractions: [CGEventField] = [.scrollWheelEventFixedPtDeltaAxis1,
+            .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis3]
+        let integerValues = integers.map { event.getIntegerValueField($0) }
+        let fractionalValues = fractions.map { event.getDoubleValueField($0) }
+        for (field, value) in zip(integers, integerValues) {
+            event.setIntegerValueField(field, value: value == .min ? .max : -value)
+        }
+        for (field, value) in zip(fractions, fractionalValues) {
+            event.setDoubleValueField(field, value: -value)
+        }
+    }
+
+    /// Only modify the current wheel event. Never synthesize or post events.
+    static func canReverseInPlace(_ event: CGEvent) -> Bool {
+        event.type == .scrollWheel && isDiscreteWheel(event)
+            && event.getIntegerValueField(.eventSourceUserData) == 0
+            && event.flags.intersection([.maskControl, .maskCommand, .maskAlternate, .maskShift]).isEmpty
+            && event.getIntegerValueField(.scrollWheelEventDeltaAxis3) == 0
+    }
+
+    var canAdjustScroll: Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return true
+        #else
+        return PluginHostBridge.hasAccessibilityPermission()
+        #endif
+    }
+
+    #if ONEBOARD_MAC_APP_STORE
+    private var launchObserver: NSObjectProtocol?
+    private var wheelPort: CFMachPort?
+    private var wheelSource: CFRunLoopSource?
+    private var monitor: Any?
+    private weak var target: NSScrollView?
+    private var link: CADisplayLink?
+    private var motion = MouseScrollAnimation()
+    private var active = false
+
+    public func start() {
+        active = true
+        refresh()
+    }
+
+    public func stop() {
+        active = false
+        refresh()
+    }
+
+    public func update(_ value: MouseScrollConfiguration) {
+        configuration = value.validated
+        configuration.save()
+        refresh()
+    }
+
+    public func refresh() {
+        cancelMotion()
+        removeWheelFilter()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard active, configuration.enabled else { status = "已关闭"; return }
+        if configuration.reverse && installWheelFilter() {
+            status = "已启用全局反向，平滑滚动仅限 OneBoard 窗口"
+        } else {
+            status = "仅在 OneBoard 窗口内调整滚动"
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            let consumed = MainActor.assumeIsolated {
+                guard event.type == .scrollWheel else { self?.cancelMotion(); return false }
+                return self?.consume(event) == true
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    /// Experimental, permission-gated session filter. Do not request or infer AX access.
+    private func installWheelFilter() -> Bool {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.oneboard.mac").isEmpty,
+              CGPreflightPostEventAccess(),
+              let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                  options: .defaultTap, eventsOfInterest: 1 << CGEventType.scrollWheel.rawValue,
+                  callback: { _, type, event, context in
+                      guard let context else { return Unmanaged.passUnretained(event) }
+                      MainActor.assumeIsolated {
+                          let service = Unmanaged<MouseScrollService>.fromOpaque(context).takeUnretainedValue()
+                          if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                              service.removeWheelFilter()
+                              service.cancelMotion()
+                              service.status = "仅在 OneBoard 窗口内调整滚动"
+                          } else if type == .scrollWheel, service.active, service.configuration.enabled,
+                                    service.configuration.reverse, MouseScrollService.canReverseInPlace(event) {
+                              MouseScrollService.reverse(event)
+                              event.setIntegerValueField(.eventSourceUserData, value: MouseScrollService.eventMarker)
+                          }
+                      }
+                      return Unmanaged.passUnretained(event)
+                  }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            CFMachPortInvalidate(port)
+            return false
+        }
+        wheelPort = port
+        wheelSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        guard CGEvent.tapIsEnabled(tap: port) else { removeWheelFilter(); return false }
+        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == "com.oneboard.mac" else { return }
+            MainActor.assumeIsolated {
+                self?.removeWheelFilter()
+                self?.cancelMotion()
+                self?.status = "仅在 OneBoard 窗口内调整滚动"
+            }
+        }
+        return true
+    }
+
+    private func removeWheelFilter() {
+        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
+        launchObserver = nil
+        if let wheelSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), wheelSource, .commonModes) }
+        if let wheelPort { CFMachPortInvalidate(wheelPort) }
+        wheelSource = nil
+        wheelPort = nil
+    }
+
+    private func consume(_ event: NSEvent) -> Bool {
+        guard !event.hasPreciseScrollingDeltas, event.phase.isEmpty, event.momentumPhase.isEmpty, event.scrollingDeltaX == 0,
+              event.scrollingDeltaY != 0, event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+              let window = event.window, let screen = window.screen, let content = window.contentView,
+              let scroll = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)?.enclosingScrollView,
+              let document = scroll.documentView, document.frame.height > scroll.contentView.bounds.height
+        else { cancelMotion(); return false }
+        if target !== scroll { cancelMotion(); target = scroll }
+        let reversed = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.eventMarker
+        let delta = reversed && configuration.reverse ? -event.scrollingDeltaY : event.scrollingDeltaY
+        let distance = configuration.distance(delta) * (document.isFlipped ? -1 : 1)
+        if !configuration.smooth {
+            move(scroll, distance)
+        } else {
+            motion.add(distance, at: CACurrentMediaTime(), duration: configuration.duration)
+            if link == nil {
+                let display = screen.displayLink(target: self, selector: #selector(advance))
+                display.add(to: .main, forMode: .common)
+                link = display
+            }
+        }
+        return true
+    }
+
+    @objc private func advance() {
+        guard let target, let window = target.window, window.isVisible,
+              let content = window.contentView,
+              content.hitTest(content.superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                  ?? window.mouseLocationOutsideOfEventStream)?.enclosingScrollView === target
+        else { cancelMotion(); return }
+        move(target, Double(motion.advance(to: CACurrentMediaTime())))
+        if motion.remaining == 0 { cancelMotion() }
+    }
+
+    private func move(_ scroll: NSScrollView, _ delta: Double) {
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: delta)).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func cancelMotion() {
+        link?.invalidate()
+        link = nil
+        target = nil
+        motion = MouseScrollAnimation()
+    }
+    #else
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var displayLink: CADisplayLink?
@@ -151,29 +336,6 @@ public final class MouseScrollService: NSObject, ObservableObject {
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
-    }
-
-    static func isDiscreteWheel(_ event: CGEvent) -> Bool {
-        event.getIntegerValueField(.eventSourceUserData) != eventMarker
-            && event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0
-            && event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0
-            && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0
-    }
-
-    static func reverse(_ event: CGEvent) {
-        let integers: [CGEventField] = [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
-            .scrollWheelEventDeltaAxis3, .scrollWheelEventPointDeltaAxis1,
-            .scrollWheelEventPointDeltaAxis2, .scrollWheelEventPointDeltaAxis3]
-        let fractions: [CGEventField] = [.scrollWheelEventFixedPtDeltaAxis1,
-            .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis3]
-        let integerValues = integers.map { event.getIntegerValueField($0) }
-        let fractionalValues = fractions.map { event.getDoubleValueField($0) }
-        for (field, value) in zip(integers, integerValues) {
-            event.setIntegerValueField(field, value: value == .min ? .max : -value)
-        }
-        for (field, value) in zip(fractions, fractionalValues) {
-            event.setDoubleValueField(field, value: -value)
-        }
     }
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -613,4 +775,5 @@ public final class MouseScrollService: NSObject, ObservableObject {
     static func needsRegionValidation(origin: CGPoint, cursor: CGPoint, checked: CGPoint) -> Bool {
         cursor != checked && hypot(cursor.x - origin.x, cursor.y - origin.y) >= 4
     }
+    #endif
 }

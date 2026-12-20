@@ -1,11 +1,13 @@
 import Foundation
 
 struct OneBoardGatewayHelper {
+    #if !ONEBOARD_MAC_APP_STORE
     static let helperPath = "/usr/local/bin/oneboard-gateway-helper"
     static let sudoersPath = "/etc/sudoers.d/oneboard-gateway"
     static let allowedIPsPath = "/etc/oneboard-gateway-allowed-ips.conf"
     static let versionMarker = "ONEBOARD_GATEWAY_HELPER_VERSION=4"
 
+    #endif
     private let runner: GatewayCommandRunning
     private let fileManager: FileManager
 
@@ -18,6 +20,9 @@ struct OneBoardGatewayHelper {
     }
 
     func isInstalled() -> Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return false
+        #else
         guard fileManager.isExecutableFile(atPath: Self.helperPath),
               fileManager.fileExists(atPath: Self.sudoersPath),
               fileManager.fileExists(atPath: Self.allowedIPsPath),
@@ -27,21 +32,31 @@ struct OneBoardGatewayHelper {
         guard Self.isCurrentHelperScript(script) else { return false }
         // 只查询 sudo 授权，不执行 Helper，避免文件存在却尚未授权当前用户。
         return (try? runner.run("/usr/bin/sudo", arguments: ["-n", "-l", Self.helperPath]))?.terminationStatus == 0
+        #endif
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     static func isCurrentHelperScript(_ script: String) -> Bool {
         script.contains(versionMarker)
     }
 
+    #endif
     func install(allowedIPs: [String]) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let script = Self.installShellScript(helperBody: Self.helperBody, allowedIPs: allowedIPs)
         // 提权写入 /usr/local/bin 与 /etc 必须走系统管理员验证。
         // macOS 没有公开的 Touch ID 提权 API，系统密码框无法用指纹替代；
         // 应用层身份验证已由调用方通过 deviceOwnerAuthentication（Touch ID 优先）完成。
         try runAdminShell(script)
+        #endif
     }
 
     func uninstall() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let result = try runner.run(
             "/usr/bin/sudo",
             arguments: ["-n", Self.helperPath, "--uninstall"]
@@ -52,9 +67,13 @@ struct OneBoardGatewayHelper {
                 .first { !$0.isEmpty } ?? "OneBoard 网关 Helper 卸载失败，请先升级或重新安装 Helper"
             throw GatewayError.commandFailed(message)
         }
+        #endif
     }
 
     func syncWhitelist(ips: [String]) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let uniqueIPs = Array(Set(ips.filter(GatewayProfile.isValidIPv4))).sorted()
         let result = try runner.run(
             "/usr/bin/sudo",
@@ -66,8 +85,10 @@ struct OneBoardGatewayHelper {
                 .first { !$0.isEmpty } ?? "OneBoard 网关白名单同步失败"
             throw GatewayError.commandFailed(message)
         }
+        #endif
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     private func runAdminShell(_ shellCommand: String) throws {
         let appleScript = "do shell script \(shellCommand.appleScriptQuoted) with administrator privileges"
         let result = try runner.run("/usr/bin/osascript", arguments: ["-e", appleScript])
@@ -185,4 +206,5 @@ fi
 /usr/bin/dscacheutil -flushcache
 /usr/bin/killall -HUP mDNSResponder || true
 """
+    #endif
 }

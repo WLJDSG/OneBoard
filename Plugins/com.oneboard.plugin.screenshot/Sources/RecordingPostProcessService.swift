@@ -91,6 +91,9 @@ final class KeystrokeOverlayMonitor: ObservableObject {
 
     /// 开始录屏期按键回显；若无辅助功能权限则静默降级不弹系统 Input Monitoring 权限框。
     func startIfAuthorized() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isRunning else { return }
         guard AXIsProcessTrusted() else {
             AppLogger.shared.info("[KeystrokeOverlay] 未授予辅助功能权限，跳过按键回显挂载")
@@ -155,6 +158,7 @@ final class KeystrokeOverlayMonitor: ObservableObject {
         timer.tolerance = 0.15
         RunLoop.main.add(timer, forMode: .common)
         cleanupTimer = timer
+        #endif
     }
 
     func stop() {
@@ -175,11 +179,15 @@ final class KeystrokeOverlayMonitor: ObservableObject {
     }
 
     private func reEnableTapIfNeeded() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard isRunning, AXIsProcessTrusted(), let tap = eventTap else {
             stop()
             return
         }
         CGEvent.tapEnable(tap: tap, enable: true)
+        #endif
     }
 
     private func handleKeyDown(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?) {

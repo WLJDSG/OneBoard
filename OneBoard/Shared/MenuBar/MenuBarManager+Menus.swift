@@ -150,6 +150,9 @@ extension MenuBarManager {
     }
 
     @objc func runUninstaller() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let alert = NSAlert()
         alert.messageText = L10n.tr("彻底卸载 OneBoard？")
         alert.informativeText = L10n.tr("将清理 Codex 账号凭据、AI 供应商密钥、隐私权限、菜单栏状态、偏好设置、缓存和当前 OneBoard.app，并退出应用。")
@@ -178,9 +181,13 @@ extension MenuBarManager {
                 failure.runModal()
             }
         }
+        #endif
     }
 
     func launchDeferredUninstaller() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
         let appPath = Bundle.main.bundlePath
         let pid = ProcessInfo.processInfo.processIdentifier
@@ -194,9 +201,13 @@ extension MenuBarManager {
         task.executableURL = URL(fileURLWithPath: "/bin/bash")
         task.arguments = [scriptURL.path, "\(pid)", bundleID, appPath]
         try task.run()
+        #endif
     }
 
     func deferredUninstallScript() -> String {
+        #if ONEBOARD_MAC_APP_STORE
+        return ""
+        #else
         #"""
         #!/bin/bash
         set +e
@@ -344,10 +355,14 @@ extension MenuBarManager {
 
         /bin/rm -f "$0" >/dev/null 2>&1
         """#
+        #endif
     }
 
     /// 清理系统 plist 中的 OneBoard 条目
     func plistCleanHelper() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let home = NSHomeDirectory()
         let files = [
             "\(home)/Library/Preferences/com.apple.controlcenter.plist",
@@ -372,6 +387,7 @@ extension MenuBarManager {
                 try? newData?.write(to: URL(fileURLWithPath: filePath))
             }
         }
+        #endif
     }
 
     @MainActor @objc func quitApp() {

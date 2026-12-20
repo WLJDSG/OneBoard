@@ -17,6 +17,9 @@ final class SpotlightOverrideMonitor: ObservableObject {
     private init() {}
 
     func start(onTrigger: @escaping @MainActor () -> Void) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         handler = onTrigger
         stop(keepHandler: true)
 
@@ -47,6 +50,7 @@ final class SpotlightOverrideMonitor: ObservableObject {
         eventTap = tap
         runLoopSource = source
         isActive = true
+        #endif
     }
 
     func stop(keepHandler: Bool = false) {
@@ -65,6 +69,7 @@ final class SpotlightOverrideMonitor: ObservableObject {
         }
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     private static let tapCallback: CGEventTapCallBack = { _, type, event, userInfo in
         guard let userInfo else { return Unmanaged.passUnretained(event) }
         let monitor = Unmanaged<SpotlightOverrideMonitor>.fromOpaque(userInfo).takeUnretainedValue()
@@ -106,4 +111,5 @@ final class SpotlightOverrideMonitor: ObservableObject {
         }
         return nil
     }
+    #endif
 }

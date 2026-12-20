@@ -24,6 +24,10 @@ if [ "$identity" != "-" ]; then
         exit 1
     fi
 fi
+CHANNEL_FLAG=""
+if [[ "${2:-}" == "--store-probe" ]]; then
+    CHANNEL_FLAG="-DONEBOARD_MAC_APP_STORE"
+else
 case "$arch" in
   arm64) archive=mac.tar.xz; sha=b6f17920b4240940461dac8ef4009891881ac44d2a5ead625ede2ec8472185dd ;;
   x86_64) archive=mac-x64.tar.xz; sha=3af68b124052da7fc2a246c96b0bea6a68bfee389baa788f4cead1a133445586 ;;
@@ -38,6 +42,7 @@ tar xf "$cache/$archive" -C "$cache" 7zz License.txt
 cp "$cache/7zz" "$bin/7zz"
 cp "$cache/License.txt" "$res/7-Zip-License.txt"
 echo '7-Zip 26.06 source (LGPL and unRAR restriction): https://github.com/ip7z/7zip/releases/tag/26.06' > "$res/7-Zip-Source.txt"
+fi
 # Build the encoder for the host deployment target, independent of the local Homebrew SDK.
 webp="$cache/webp-1.6.0-$arch"
 source="$cache/libwebp-1.6.0.tar.gz"
@@ -57,17 +62,21 @@ if [ ! -f "$webp/lib/libwebp.a" ] || [ ! -f "$webp/lib/libsharpyuv.a" ]; then
      cp COPYING "$webp/")
 fi
 cp "$webp/COPYING" "$res/libwebp-LICENSE.txt"
+if [[ -z "$CHANNEL_FLAG" ]]; then
 (cd "$repo/CoreRust" && nice -n 10 cargo build --release -j 4 --locked -p oneboard-files)
 cp "$repo/CoreRust/target/release/oneboard-files" "$bin/"
+fi
 cp "$plugin/Info.plist" "$bundle/Contents/"
-CLANG_MODULE_CACHE_PATH="$repo/.build-work/swift-module-cache" xcrun swiftc \
-    -O -j 4 -sdk "$sdk" -parse-as-library -swift-version 5 -target "$arch-apple-macosx15.0" \
+swift_flags=(-O -j 4)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$repo/.build-work/swift-module-cache" xcrun swiftc "${swift_flags[@]}" -sdk "$sdk" -parse-as-library -swift-version 5 -target "$arch-apple-macosx15.0" \
     -Xlinker -bundle -module-name FileProcessing \
     "$plugin/../_SDK/OneBoardPluginSDK.swift" "$plugin/../_SDK/VideoExport.swift" \
     "$repo/OneBoard/Shared/FileIntegration/ArchiveSelection.swift" \
     "$repo/OneBoard/Core/Resources/ResourceManager.swift" "$plugin"/Sources/*.swift \
     -import-objc-header "$webp/include/webp/encode.h" -Xcc "-I$webp/include" \
     "$webp/lib/libwebp.a" "$webp/lib/libsharpyuv.a" -o "$bin/FileProcessing"
+if [[ -n "$CHANNEL_FLAG" ]]; then exit 0; fi
 for file in "$bin/7zz" "$bin/oneboard-files" "$bundle"; do
     codesign --force --sign "$identity" "$file"
 done

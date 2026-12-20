@@ -326,6 +326,9 @@ final class TodoListViewModel: ObservableObject {
     }
 
     private func addSelectedTextUsingAccessibility(sourceBundleId: String?) {
+        #if ONEBOARD_MAC_APP_STORE
+        showManualAddPrompt("未检测到选中文字，可手动输入待办")
+        #else
         guard PermissionManager.shared.hasAccessibilityPermission else {
             AppLogger.todo.warning("[TodoListViewModel] 缺少辅助功能权限，无法读取选中文字")
             CalendarPanelWindowManager.shared.show()
@@ -370,6 +373,7 @@ final class TodoListViewModel: ObservableObject {
 
         CalendarPanelWindowManager.shared.show()
         addTodo(text: text, sourceAppBundleId: sourceBundleId, showsFeedback: true)
+        #endif
     }
 
     private func showManualAddPrompt(_ message: String) {

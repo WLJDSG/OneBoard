@@ -97,6 +97,7 @@ public enum AppLeftoverScanner {
             (userLibrary.appendingPathComponent("LaunchAgents", isDirectory: true), .launchAgents, false, false),
         ]
 
+        #if !ONEBOARD_MAC_APP_STORE
         if let darwinCacheDir {
             searchRoots.append((darwinCacheDir, .cachesAndLogs, false, false))
         }
@@ -115,10 +116,15 @@ public enum AppLeftoverScanner {
             ])
         }
 
+        #endif
         var seenPaths = Set<String>()
         var leftovers: [AppLeftoverItem] = []
 
         for root in searchRoots {
+            #if ONEBOARD_MAC_APP_STORE
+            guard !root.isSystemLevel,
+                  root.url.resolvingSymlinksInPath().path.hasPrefix(homeDirectory.resolvingSymlinksInPath().path + "/Library/") else { continue }
+            #endif
             if Task.isCancelled { break }
             guard fileManager.fileExists(atPath: root.url.path),
                   let children = try? fileManager.contentsOfDirectory(
@@ -133,6 +139,10 @@ public enum AppLeftoverScanner {
                 if Task.isCancelled { break }
                 let name = child.lastPathComponent
                 let stdPath = child.standardizedFileURL.path
+                #if ONEBOARD_MAC_APP_STORE
+                guard child.resolvingSymlinksInPath().deletingLastPathComponent().path == root.url.resolvingSymlinksInPath().path,
+                      (try? child.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false else { continue }
+                #endif
                 guard !seenPaths.contains(stdPath) else { continue }
                 guard matches(entryName: name, app: app, allowSharedFileList: root.allowSharedFileList) else { continue }
 
@@ -234,6 +244,9 @@ public enum AppLeftoverScanner {
         for bundleID: String,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [AppPermissionItem] {
+        #if ONEBOARD_MAC_APP_STORE
+        return []
+        #else
         var found: [String: AppPermissionItem] = [:]
 
         let userTCC = homeDirectory.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
@@ -268,6 +281,7 @@ public enum AppLeftoverScanner {
             if $0.canAutoReset != $1.canAutoReset { return $0.canAutoReset }
             return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
+        #endif
     }
 
     // tccutil 不支持的项目交由系统设置处理。禁止将单项重置扩大到整个应用。
@@ -421,6 +435,10 @@ public enum AppLeftoverCleaner {
         }
     ) -> AppCleanupReport {
         let selectedFiles = result.leftovers.filter(\.isSelected)
+        #if ONEBOARD_MAC_APP_STORE
+        return AppCleanupReport(trashedCount: 0, freedBytes: 0, resetPermissionsCount: 0,
+                                failedPaths: selectedFiles.map { $0.url.path })
+        #else
         let selectedUserFiles = selectedFiles.filter { !$0.isSystemLevel }
         let selectedSystemFiles = selectedFiles.filter(\.isSystemLevel)
         let selectedPermissions = result.permissions.filter { $0.canAutoReset && $0.isSelected }
@@ -472,6 +490,7 @@ public enum AppLeftoverCleaner {
             resetPermissionsCount: resetPermissionsCount,
             failedPaths: failedPaths
         )
+        #endif
     }
 
     /// 通过 macOS 原生管理员授权弹窗（支持触控 ID）将勾选的 `/Library` 系统级残留移入用户废纸篓。
@@ -479,6 +498,9 @@ public enum AppLeftoverCleaner {
         items: [AppLeftoverItem],
         fileManager: FileManager
     ) -> (trashedCount: Int, freedBytes: Int64, failedPaths: [String]) {
+        #if ONEBOARD_MAC_APP_STORE
+        return (0, 0, items.map(\.displayPath))
+        #else
         let validItems = items.filter { $0.url.standardizedFileURL.path.hasPrefix("/Library/") }
         guard !validItems.isEmpty else {
             return (0, 0, items.map(\.displayPath))
@@ -531,6 +553,7 @@ public enum AppLeftoverCleaner {
             }
         }
         return (trashedCount, freedBytes, failedPaths)
+        #endif
     }
 
     private static func shellSingleQuoted(_ value: String) -> String {

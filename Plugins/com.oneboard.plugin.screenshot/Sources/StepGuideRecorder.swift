@@ -41,6 +41,9 @@ final class StepGuideRecorder: ObservableObject {
     private init() {}
 
     func startRecording() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isRecording, !awaitingEditor, ScreenRecordingEngine.shared.state == .idle else { return }
         guard PermissionManager.shared.hasScreenRecordingPermission else {
             PermissionManager.shared.promptScreenRecordingPermission()
@@ -104,6 +107,7 @@ final class StepGuideRecorder: ObservableObject {
         statusPanel?.updateShelf(windowNumber: nil)
         publishStatus()
         AppLogger.shared.info("[StepGuideRecorder] 开始步骤指南录制")
+        #endif
     }
 
     func updateShelf(windowNumber: Int?) {
@@ -236,6 +240,9 @@ final class StepGuideRecorder: ObservableObject {
 
     /// 通过辅助功能读取点击位置控件的标题或描述（零输入监控权限）。
     private static func resolveControlHint(at point: CGPoint) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let systemWide = AXUIElementCreateSystemWide()
         var element: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element)
@@ -252,6 +259,7 @@ final class StepGuideRecorder: ObservableObject {
             }
         }
         return nil
+        #endif
     }
 
     private func captureActiveDisplayFrame(clickPoint: CGPoint, generation: UUID) async -> (pngData: Data, normalizedPoint: CGPoint)? {

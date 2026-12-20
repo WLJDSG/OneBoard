@@ -5,6 +5,22 @@ import OneBoardCore
 @MainActor
 final class FinderMenuController: NSObject {
     static let shared = FinderMenuController()
+    static func isAlternate(previous: String, title: String, identifier: String) -> Bool {
+        switch identifier {
+        case "cmdArchiveWithOptions:": return previous == title
+        case "cmdShowInspector:": return FinderMenuPolicy.category(previous) == "显示简介"
+        case "cmdCopyAsPathname:": return FinderMenuPolicy.category(previous) == "拷贝"
+        case "cmdSlideshow:": return FinderMenuPolicy.category(previous) == "快速查看"
+        default: return false
+        }
+    }
+
+    #if ONEBOARD_MAC_APP_STORE
+    // Finder integration requires an independently provisioned extension.
+    static var showsHidden: Bool { false }
+    func configure(_ provider: FinderServices? = nil) {}
+    func stop() {}
+    #else
     private weak var services: FinderServices?
     private var observer: AXObserver?
     private var finder: NSRunningApplication?
@@ -353,16 +369,6 @@ final class FinderMenuController: NSObject {
         }
     }
 
-    static func isAlternate(previous: String, title: String, identifier: String) -> Bool {
-        switch identifier {
-        case "cmdArchiveWithOptions:": return previous == title
-        case "cmdShowInspector:": return FinderMenuPolicy.category(previous) == "显示简介"
-        case "cmdCopyAsPathname:": return FinderMenuPolicy.category(previous) == "拷贝"
-        case "cmdSlideshow:": return FinderMenuPolicy.category(previous) == "快速查看"
-        default: return false
-        }
-    }
-
     @objc private func openWith(_ sender: NSMenuItem) {
         guard let app = sender.representedObject as? URL, let files = presenting?.context?.selectedItemURLs,
               files.count == 1 else { return }
@@ -604,4 +610,5 @@ final class FinderMenuController: NSObject {
             Self.pendingVisibility = !old
         }
     }
+    #endif
 }

@@ -676,6 +676,9 @@ final class CommandPaletteProviders {
     }
 
     private static func activateAndSimulatePaste(into targetApp: NSRunningApplication?) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard let targetApp, !targetApp.isTerminated else { return }
         targetApp.activate()
         guard PermissionManager.shared.hasAccessibilityPermission else { return }
@@ -690,5 +693,6 @@ final class CommandPaletteProviders {
                 keyUp?.post(tap: .cghidEventTap)
             }
         }
+        #endif
     }
 }

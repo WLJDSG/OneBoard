@@ -107,6 +107,9 @@ final class TrackpadPinchMonitor: ObservableObject {
     }
 
     func refreshNativeGestureState() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let trackpad = UserDefaults(suiteName: "com.apple.AppleMultitouchTrackpad")
         let four = (trackpad?.object(forKey: "TrackpadFourFingerPinchGesture") as? Int) ?? 2
         let five = (trackpad?.object(forKey: "TrackpadFiveFingerPinchGesture") as? Int) ?? 2
@@ -137,9 +140,13 @@ final class TrackpadPinchMonitor: ObservableObject {
             || btFive != 0
             || hostFour != 0
             || hostFive != 0
+        #endif
     }
 
     func disableNativeLaunchpadGesture() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isUpdatingNativeGesture else { return }
         refreshNativeGestureState()
         guard isNativeLaunchpadGestureEnabled else { return }
@@ -169,9 +176,13 @@ final class TrackpadPinchMonitor: ObservableObject {
                 }
             }
         }
+        #endif
     }
 
     func restoreNativeLaunchpadGesture() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isUpdatingNativeGesture else { return }
         refreshNativeGestureState()
         guard !isNativeLaunchpadGestureEnabled else { return }
@@ -201,9 +212,13 @@ final class TrackpadPinchMonitor: ObservableObject {
                 }
             }
         }
+        #endif
     }
 
     nonisolated private static func applySystemTrackpadDefaults(_ cmds: [[String]]) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         for args in cmds {
             _ = ProcessRunner.run(executablePath: "/usr/bin/defaults", arguments: args, timeout: 5)
         }
@@ -212,9 +227,13 @@ final class TrackpadPinchMonitor: ObservableObject {
             _ = ProcessRunner.run(executablePath: activatePath, arguments: ["-u"], timeout: 5)
         }
         _ = ProcessRunner.run(executablePath: "/usr/bin/killall", arguments: ["Dock"], timeout: 5)
+        #endif
     }
 
     private func installGestureSuppressionTapIfAuthorized() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         removeGestureSuppressionTap()
         guard AXIsProcessTrusted() else {
             isSuppressingNativeGesture = false
@@ -239,6 +258,7 @@ final class TrackpadPinchMonitor: ObservableObject {
         gestureSuppressTap = tap
         gestureSuppressSource = source
         isSuppressingNativeGesture = true
+        #endif
     }
 
     private func removeGestureSuppressionTap() {
@@ -253,6 +273,7 @@ final class TrackpadPinchMonitor: ObservableObject {
         }
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     private static let gestureSuppressionCallback: CGEventTapCallBack = { _, type, event, userInfo in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let userInfo {
@@ -277,6 +298,7 @@ final class TrackpadPinchMonitor: ObservableObject {
         }
         return Unmanaged.passUnretained(event)
     }
+    #endif
 }
 
 // MARK: - MultitouchSupport C Bridge
@@ -354,6 +376,9 @@ private final class MultitouchBridge: @unchecked Sendable {
     }
 
     func loadIfNeeded() -> Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return false
+        #else
         lock.lock()
         defer { lock.unlock() }
         if fnCreateList != nil { return true }
@@ -374,6 +399,7 @@ private final class MultitouchBridge: @unchecked Sendable {
         fnStart = unsafeBitCast(sStart, to: MTDeviceStartFn.self)
         fnStop = unsafeBitCast(sStop, to: MTDeviceStopFn.self)
         return true
+        #endif
     }
 
     @discardableResult

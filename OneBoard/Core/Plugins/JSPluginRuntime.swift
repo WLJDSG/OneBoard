@@ -192,6 +192,9 @@ public final class JSPluginRuntime {
     }
 
     public func loadScript(_ source: String) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         dispose()
         isFaulted = false
         guard let vm = JSVirtualMachine(), let ctx = JSContext(virtualMachine: vm) else {
@@ -326,6 +329,7 @@ public final class JSPluginRuntime {
         }
         self.context = ctx
         emitLog(level: "info", message: "Loaded JS plugin \(manifest.name) v\(manifest.version)")
+        #endif
     }
 
     public func invokeCommand(_ commandID: String, input: String = "") throws -> String {

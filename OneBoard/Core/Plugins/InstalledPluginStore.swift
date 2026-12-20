@@ -106,6 +106,9 @@ public final class InstalledPluginStore: ObservableObject {
         devLinksStorageKey: String = "oneboard.plugins.developer_links",
         officialPublicKeyBase64: String? = Bundle.main.infoDictionary?["OneBoardPluginMarketplacePublicKey"] as? String
     ) {
+        #if ONEBOARD_MAC_APP_STORE
+        self.pluginsRootURL = Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns", isDirectory: true)
+        #else
         if let pluginsRootURL {
             self.pluginsRootURL = pluginsRootURL
         } else {
@@ -113,10 +116,16 @@ public final class InstalledPluginStore: ObservableObject {
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
             self.pluginsRootURL = appSupport.appendingPathComponent("OneBoard/Plugins", isDirectory: true)
         }
+        #endif
         self.registry = registry ?? .shared
         self.userDefaults = userDefaults
         self.devLinksStorageKey = devLinksStorageKey
         self.officialPublicKeyBase64 = officialPublicKeyBase64
+        #if ONEBOARD_MAC_APP_STORE
+        self.marketplaceCatalog = Self.defaultMarketplaceCatalog()
+        self.revokedPluginIDs = []
+        self.marketplaceSources = []
+        #else
         let cacheURL = self.pluginsRootURL.appendingPathComponent("marketplace-cache.json")
         let catalog: OneBoardMarketplaceCatalog
         if let cachedData = try? Data(contentsOf: cacheURL),
@@ -136,11 +145,14 @@ public final class InstalledPluginStore: ObservableObject {
             officialCount: catalog.plugins.count
         )
         self.loadCachedThirdPartySources()
+        #endif
     }
 
     public func bootstrap(safeMode: Bool = false) {
         self.isSafeMode = safeMode
+        #if !ONEBOARD_MAC_APP_STORE
         try? FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
+        #endif
         installedPlugins.removeAll()
 
         if safeMode {
@@ -161,16 +173,21 @@ public final class InstalledPluginStore: ObservableObject {
             }
         }
 
+        #if !ONEBOARD_MAC_APP_STORE
         let devPaths = userDefaults.stringArray(forKey: devLinksStorageKey) ?? []
         for path in devPaths {
             let dirURL = URL(fileURLWithPath: path, isDirectory: true)
             guard FileManager.default.fileExists(atPath: dirURL.path) else { continue }
             _ = try? loadPlugin(from: dirURL, isDeveloperLink: true, notifyChange: false)
         }
+        #endif
     }
 
     /// 首次启动按需从官方市场自动下载安装基础效率插件（用户卸载后不会重复强制安装）。
     public func seedDefaultStarterPluginsIfNeeded(forceRetry: Bool = false) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isSafeMode, !isSeedingDefaultStarterPlugins else { return }
         if !forceRetry {
             guard !userDefaults.bool(forKey: defaultStarterSeededKey) else { return }
@@ -227,6 +244,7 @@ public final class InstalledPluginStore: ObservableObject {
                 self.starterSeedingError = lastError ?? "部分基础插件安装失败"
             }
         }
+        #endif
     }
 
     public func dismissStarterSeedingError() {
@@ -236,10 +254,16 @@ public final class InstalledPluginStore: ObservableObject {
     /// 轻量引导：仅加载指定插件 ID（用于独立截图子进程等低内存运行时按需挂载原生插件）。
     public func bootstrapOnly(pluginIDs: Set<String>) {
         guard !pluginIDs.isEmpty else { return }
+        #if !ONEBOARD_MAC_APP_STORE
         try? FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
+        #endif
 
         func loadIfTargeted(from dirURL: URL, isDeveloperLink: Bool) {
+            #if ONEBOARD_MAC_APP_STORE
+            let manifestURL = dirURL.appendingPathComponent("Contents/Resources/manifest.json")
+            #else
             let manifestURL = dirURL.appendingPathComponent("manifest.json")
+            #endif
             guard let data = try? Data(contentsOf: manifestURL),
                   let manifest = try? JSONDecoder().decode(OneBoardPluginManifest.self, from: data),
                   pluginIDs.contains(manifest.id) else {
@@ -261,15 +285,18 @@ public final class InstalledPluginStore: ObservableObject {
             }
         }
 
+        #if !ONEBOARD_MAC_APP_STORE
         let devPaths = userDefaults.stringArray(forKey: devLinksStorageKey) ?? []
         for path in devPaths {
             let dirURL = URL(fileURLWithPath: path, isDirectory: true)
             guard FileManager.default.fileExists(atPath: dirURL.path) else { continue }
             loadIfTargeted(from: dirURL, isDeveloperLink: true)
         }
+        #endif
     }
 
     public func applyMarketplaceCatalog(_ catalog: OneBoardMarketplaceCatalog, saveCache: Bool = true) {
+        #if !ONEBOARD_MAC_APP_STORE
         marketplaceCatalog = catalog
         revokedPluginIDs = Set(catalog.revoked)
         lastMarketplaceError = nil
@@ -292,9 +319,13 @@ public final class InstalledPluginStore: ObservableObject {
                 try? data.write(to: pluginsRootURL.appendingPathComponent("marketplace-cache.json"), options: .atomic)
             }
         }
+        #endif
     }
 
     public func refreshMarketplace(from url: URL) async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         isRefreshingMarketplace = true
         hasAttemptedOfficialRefresh = true
         lastMarketplaceError = nil
@@ -312,9 +343,13 @@ public final class InstalledPluginStore: ObservableObject {
             lastMarketplaceError = error.localizedDescription
             appendLog(OneBoardPluginLogEntry(pluginID: "marketplace", level: "error", message: "Refresh failed: \(error.localizedDescription)"))
         }
+        #endif
     }
 
     public func refreshOfficialMarketplace() async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard let url = URL(string: marketplaceIndexURLString) else {
             let err = OneBoardPluginValidationError.emptyField("marketplace_url").localizedDescription
             if let idx = marketplaceSources.firstIndex(where: { $0.isOfficial }) {
@@ -324,11 +359,15 @@ public final class InstalledPluginStore: ObservableObject {
             return
         }
         await refreshMarketplace(from: url)
+        #endif
     }
 
     /// 添加自定义三方插件市场源并立即拉取索引。
     @discardableResult
     public func addMarketplaceSource(name: String, urlString: String) async throws -> OneBoardMarketplaceSource {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmedURL), ["https", "http", "file"].contains(url.scheme?.lowercased() ?? "") else {
             throw OneBoardPluginValidationError.emptyField("marketplace_url")
@@ -351,6 +390,7 @@ public final class InstalledPluginStore: ObservableObject {
             return updated
         }
         return source
+        #endif
     }
 
     public func removeMarketplaceSource(id: String) {
@@ -372,6 +412,9 @@ public final class InstalledPluginStore: ObservableObject {
     }
 
     public func refreshMarketplaceSource(id: String) async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard let idx = marketplaceSources.firstIndex(where: { $0.id == id }) else { return }
         let source = marketplaceSources[idx]
         if source.isOfficial {
@@ -434,20 +477,29 @@ public final class InstalledPluginStore: ObservableObject {
             lastMarketplaceError = error.localizedDescription
             appendLog(OneBoardPluginLogEntry(pluginID: "marketplace", level: "error", message: "Source \(source.name) failed: \(error.localizedDescription)"))
         }
+        #endif
     }
 
     public func refreshAllMarketplaceSources() async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         for source in marketplaceSources where source.isEnabled {
             await refreshMarketplaceSource(id: source.id)
         }
+        #endif
     }
 
     /// 首次进入插件市场或本地索引为空时自动拉取启用的市场源，避免重复请求。
     public func refreshOfficialMarketplaceIfNeeded() async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isRefreshingMarketplace else { return }
         guard !hasAttemptedOfficialRefresh || marketplaceCatalog.plugins.isEmpty else { return }
         hasAttemptedOfficialRefresh = true
         await refreshAllMarketplaceSources()
+        #endif
     }
 
     /// 比较版本号大小（忽略前导 `v`/`V` 与预发布后缀）。
@@ -534,6 +586,9 @@ public final class InstalledPluginStore: ObservableObject {
 
     /// 解析单个三方插件的远端 manifest.json 或 .js 脚本地址，返回待确认安装的市场条目。
     public func fetchRemotePluginPreview(from url: URL) async throws -> OneBoardMarketplaceItem {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let data = try await fetchData(from: url)
         if url.pathExtension.lowercased() == "js" {
             let script = String(data: data, encoding: .utf8) ?? ""
@@ -587,6 +642,7 @@ public final class InstalledPluginStore: ObservableObject {
             sourceID: "thirdparty.direct",
             sourceName: url.host ?? "直链安装"
         )
+        #endif
     }
 
     /// 统一拉取索引/插件资源：网络地址走 URLSession 并禁用本地缓存校验 HTTP 状态码，本地 file:// 索引直接读盘。
@@ -674,6 +730,9 @@ public final class InstalledPluginStore: ObservableObject {
 
     @discardableResult
     public func installMarketplaceItemAsync(_ item: OneBoardMarketplaceItem) async throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         downloadingPluginIDs.insert(item.id)
         defer { downloadingPluginIDs.remove(item.id) }
 
@@ -715,6 +774,7 @@ public final class InstalledPluginStore: ObservableObject {
             return try installMarketplaceItem(resolved)
         }
         return try installMarketplaceItem(item)
+        #endif
     }
 
     private func verifyArchivePackage(data: Data, item: OneBoardMarketplaceItem) throws {
@@ -741,6 +801,9 @@ public final class InstalledPluginStore: ObservableObject {
     }
 
     private nonisolated static func extractArchiveSync(data: Data) throws -> (stagingRoot: URL, packageRoot: URL) {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let fm = FileManager.default
         let stagingRoot = fm.temporaryDirectory.appendingPathComponent("oneboard-plugin-stage-\(UUID().uuidString)", isDirectory: true)
         let archiveFile = stagingRoot.appendingPathComponent("package.zip")
@@ -766,6 +829,7 @@ public final class InstalledPluginStore: ObservableObject {
             try? fm.removeItem(at: stagingRoot)
             throw error
         }
+        #endif
     }
 
     private func finalizeExtractedArchive(packageRoot: URL, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
@@ -822,10 +886,14 @@ public final class InstalledPluginStore: ObservableObject {
     /// 校验并解压 `.obplugin.zip` / `.zip` 官方或三方插件归档包到插件目录并加载。
     @discardableResult
     public func installPluginArchive(data: Data, item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try verifyArchivePackage(data: data, item: item)
         let (stagingRoot, packageRoot) = try Self.extractArchiveSync(data: data)
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
         return try finalizeExtractedArchive(packageRoot: packageRoot, item: item)
+        #endif
     }
 
     private nonisolated static func locateManifestDirectoryStatic(in extractDir: URL) throws -> URL {
@@ -863,6 +931,9 @@ public final class InstalledPluginStore: ObservableObject {
 
     @discardableResult
     public func installLocalPlugin(from sourceDirectoryURL: URL) throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: sourceDirectoryURL)
         if revokedPluginIDs.contains(manifest.id) {
             throw OneBoardPluginValidationError.revokedPlugin(manifest.id)
@@ -874,10 +945,14 @@ public final class InstalledPluginStore: ObservableObject {
         }
         try FileManager.default.copyItem(at: sourceDirectoryURL, to: targetURL)
         return try loadPlugin(from: targetURL, isDeveloperLink: false)
+        #endif
     }
 
     @discardableResult
     public func installMarketplaceItem(_ item: OneBoardMarketplaceItem) throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         if revokedPluginIDs.contains(item.id) {
             throw OneBoardPluginValidationError.revokedPlugin(item.id)
         }
@@ -935,10 +1010,14 @@ public final class InstalledPluginStore: ObservableObject {
         try scriptData.write(to: targetURL.appendingPathComponent("main.js"), options: .atomic)
 
         return try loadPlugin(from: targetURL, isDeveloperLink: false)
+        #endif
     }
 
     @discardableResult
     public func linkDeveloperPlugin(at directoryURL: URL) throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let record = try loadPlugin(from: directoryURL, isDeveloperLink: true)
         var paths = userDefaults.stringArray(forKey: devLinksStorageKey) ?? []
         let standardized = directoryURL.standardizedFileURL.path
@@ -947,6 +1026,7 @@ public final class InstalledPluginStore: ObservableObject {
             userDefaults.set(paths, forKey: devLinksStorageKey)
         }
         return record
+        #endif
     }
 
     @discardableResult
@@ -965,6 +1045,9 @@ public final class InstalledPluginStore: ObservableObject {
 
     /// 彻底卸载插件：停止所有运行时、从注册表注销、物理删除本地插件包目录；可选清理本地插件数据目录（绝不触碰 iCloud 备份）。
     public func uninstallPlugin(id: String, removeLocalData: Bool = false) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard let existing = installedPlugins.first(where: { $0.id == id }) else { return }
         runtimes[id]?.dispose()
         runtimes.removeValue(forKey: id)
@@ -996,9 +1079,11 @@ public final class InstalledPluginStore: ObservableObject {
         }
         persistInstalledSnapshot()
         appendLog(OneBoardPluginLogEntry(pluginID: id, level: "info", message: "Uninstalled plugin \(id) (removeLocalData=\(removeLocalData))"))
+        #endif
     }
 
     private func persistInstalledSnapshot() {
+        #if !ONEBOARD_MAC_APP_STORE
         let snapshot = registry.exportStateSnapshot()
         try? FileManager.default.createDirectory(at: pluginsRootURL, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -1006,6 +1091,7 @@ public final class InstalledPluginStore: ObservableObject {
         if let data = try? encoder.encode(snapshot) {
             try? data.write(to: pluginsRootURL.appendingPathComponent("installedPlugins.json"), options: .atomic)
         }
+        #endif
     }
 
     public func invokeCommand(pluginID: String, commandID: String, input: String = "") throws -> String {
@@ -1028,6 +1114,9 @@ public final class InstalledPluginStore: ObservableObject {
         pluginID: String = "dev.oneboard.sample-hello",
         name: String = "Hello Plugin"
     ) throws -> URL {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let dirURL = parentDirectory.appendingPathComponent(pluginID, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
@@ -1060,6 +1149,7 @@ public final class InstalledPluginStore: ObservableObject {
         """
         try Data(sampleJS.utf8).write(to: dirURL.appendingPathComponent("main.js"), options: .atomic)
         return dirURL
+        #endif
     }
 
     public func clearLogs() {
@@ -1067,7 +1157,22 @@ public final class InstalledPluginStore: ObservableObject {
     }
 
     private func loadPlugin(from directoryURL: URL, isDeveloperLink: Bool, notifyChange: Bool = true) throws -> InstalledPluginRecord {
+        #if ONEBOARD_MAC_APP_STORE
+        guard !isDeveloperLink, directoryURL.pathExtension == "bundle",
+              directoryURL.resolvingSymlinksInPath().path == pluginsRootURL.path + "/" + directoryURL.lastPathComponent,
+              let bundle = Bundle(url: directoryURL) else { throw CocoaError(.fileReadNoPermission) }
+        let data = try Data(contentsOf: directoryURL.appendingPathComponent("Contents/Resources/manifest.json"))
+        let manifest = try JSONDecoder().decode(OneBoardPluginManifest.self, from: data)
+        try OneBoardPluginManifestValidator.validate(manifest)
+        guard manifest.kind == .nativeBundle, manifest.helperEntry == nil,
+              manifest.id == bundle.bundleIdentifier, manifest.entry == directoryURL.lastPathComponent else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let entryURL = directoryURL
+        #else
         let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: directoryURL)
+        let entryURL = directoryURL.appendingPathComponent(manifest.entry)
+        #endif
         if revokedPluginIDs.contains(manifest.id) {
             registry.disable(manifest.id)
             throw OneBoardPluginValidationError.revokedPlugin(manifest.id)
@@ -1086,7 +1191,6 @@ public final class InstalledPluginStore: ObservableObject {
             optionalCapabilities: manifest.optionalCapabilities ?? []
         )
 
-        let entryURL = directoryURL.appendingPathComponent(manifest.entry)
         let companionHelperURL = manifest.helperEntry.map { directoryURL.appendingPathComponent($0) }
         let pluginID = manifest.id
 

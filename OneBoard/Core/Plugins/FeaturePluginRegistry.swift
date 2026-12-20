@@ -235,7 +235,19 @@ public final class FeaturePluginRegistry: ObservableObject {
         self.userDefaults = userDefaults
         self.disabledStorageKey = storageKey
         self.uninstalledStorageKey = uninstalledStorageKey
+        #if ONEBOARD_MAC_APP_STORE
+        let initiallyOff = Bundle.main.object(forInfoDictionaryKey: "OneBoardOptInModules") as? [String]
+            ?? [OneBoardPluginID.clipboard, OneBoardPluginID.todo, OneBoardPluginID.localIntelligence]
+        let knownKey = storageKey + ".storeKnownModules"
+        let known = Set(userDefaults.stringArray(forKey: knownKey) ?? [])
+        let savedDisabled = (userDefaults.stringArray(forKey: storageKey) ?? []) + initiallyOff.filter { !known.contains($0) }
+        if !Set(initiallyOff).isSubset(of: known) {
+            userDefaults.set(savedDisabled, forKey: storageKey)
+            userDefaults.set(initiallyOff, forKey: knownKey)
+        }
+        #else
         let savedDisabled = userDefaults.stringArray(forKey: storageKey) ?? []
+        #endif
         let savedUninstalled = userDefaults.stringArray(forKey: uninstalledStorageKey) ?? []
         self.disabledPluginIDs = Set(savedDisabled)
         self.uninstalledPluginIDs = Set(savedUninstalled)
@@ -722,6 +734,9 @@ public final class FeaturePluginRegistry: ObservableObject {
     public func applyPresetPack(_ pack: PresetPack) -> [String] {
         var affected: [String] = []
         for pluginID in pack.pluginIDs where registeredPluginIDs.contains(pluginID) {
+            #if ONEBOARD_MAC_APP_STORE
+            if [OneBoardPluginID.clipboard, OneBoardPluginID.localIntelligence].contains(pluginID) { continue }
+            #endif
             affected.append(contentsOf: enableWithDependencies(pluginID))
         }
         return Array(Set(affected)).sorted()
@@ -744,6 +759,9 @@ public final class FeaturePluginRegistry: ObservableObject {
         let installedSet = Set(snapshot.installedPluginIDs)
         let disabledSet = Set(snapshot.disabledPluginIDs)
         for desc in descriptors where !desc.isCore {
+            #if ONEBOARD_MAC_APP_STORE
+            if [OneBoardPluginID.clipboard, OneBoardPluginID.localIntelligence].contains(desc.id) { continue }
+            #endif
             if installedSet.contains(desc.id) {
                 if !isInstalled(desc.id) {
                     _ = reinstallBuiltin(desc.id)
@@ -756,10 +774,15 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     /// 将当前已启用的插件 ID 同步到 App Group，供 FinderSync / FolderPreview / Widgets 扩展读取门控。
-    public func syncEnabledPluginIDsToAppGroup(suiteName: String = "group.com.oneboard.mac") {
+    public func syncEnabledPluginIDsToAppGroup(suiteName: String = Constants.appGroupIdentifier) {
+        #if ONEBOARD_MAC_APP_STORE
+        // No shared extension container has been provisioned for the local probe.
+        return
+        #else
         guard let sharedDefaults = UserDefaults(suiteName: suiteName) else { return }
         let enabledIDs = registeredPluginIDs.filter { isInstalled($0) && isEnabled($0) }.sorted()
         sharedDefaults.set(enabledIDs, forKey: "oneboard.plugins.enabled_ids")
+        #endif
     }
 
     private func persistDisabledPluginIDs() {

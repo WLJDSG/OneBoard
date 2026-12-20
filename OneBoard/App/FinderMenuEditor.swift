@@ -11,7 +11,7 @@ struct FinderMenuEditor<Actions: View, Presentation: View>: View {
     @State private var policy = FinderMenuPolicy.load()
     @State private var scene = FinderScene.background
     @State private var previewProvider = FinderServices()
-    @State private var trusted = AXIsProcessTrusted()
+    @State private var trusted = PermissionManager.shared.hasAccessibilityPermission
     @ObservedObject private var catalog = FinderMenuCatalog.shared
 
     @State private var previewHidden = FinderMenuController.showsHidden
@@ -96,12 +96,12 @@ struct FinderMenuEditor<Actions: View, Presentation: View>: View {
         }
         .onChange(of: policy) { _, value in
             value.save()
-            trusted = AXIsProcessTrusted()
+            trusted = PermissionManager.shared.hasAccessibilityPermission
             FinderMenuController.shared.configure()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             previewHidden = FinderMenuController.showsHidden
-            trusted = AXIsProcessTrusted()
+            trusted = PermissionManager.shared.hasAccessibilityPermission
         }
     }
 

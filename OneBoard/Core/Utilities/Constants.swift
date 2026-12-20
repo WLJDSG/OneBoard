@@ -39,7 +39,11 @@ public enum Constants {
     public static let databaseFileName = "oneboard.sqlite"
 
     /// App Group 标识符（主应用与 Finder Sync Extension 通信）
+    #if ONEBOARD_MAC_APP_STORE
+    public static let appGroupIdentifier = "group.invalid.oneboard.storeprobe.appGroupIdentifier"
+    #else
     public static let appGroupIdentifier = "group.com.oneboard.mac"
+    #endif
 
     /// ChatGPT/Codex macOS 桌面 App 标识符
     public static let codexDesktopBundleIdentifier = "com.openai.codex"
@@ -148,13 +152,22 @@ public extension Notification.Name {
 /// OneBoard 本机数据与缓存路径单一注册表（按 macOS 规范分为持久层、缓存层与扩展共享层）。
 public enum AppStoragePaths {
     public static let finderSyncGroupID = Constants.appGroupIdentifier
+    #if ONEBOARD_MAC_APP_STORE
+    public static let widgetsGroupID = "group.invalid.oneboard.storeprobe.widgetsGroupID"
+    #else
     public static let widgetsGroupID = "2P7R7KYFWG.com.oneboard.mac.widgets"
+    #endif
 
     /// 核心持久层根目录：`~/Library/Application Support/OneBoard`
     public static var applicationSupportRoot: URL {
+        #if ONEBOARD_MAC_APP_STORE
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("OneBoardStore", isDirectory: true)
+        #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(Constants.appName, isDirectory: true)
+        #endif
     }
 
     public static var databaseFile: URL {

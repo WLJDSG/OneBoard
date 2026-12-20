@@ -161,6 +161,9 @@ enum FileEngine {
     // Worker writes only bounded JSON to the private job directory. Passwords stay off disk and argv.
     private static func invoke(_ action: String, _ urls: [URL], _ options: ArchiveOptions,
                                _ rename: RenameOptions = .init(), in dir: URL) throws -> [String] {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try Task.checkCancellation()
         let input: [String: Any] = [
             "action": action, "paths": urls.map(\.path), "format": options.format,
@@ -220,5 +223,6 @@ enum FileEngine {
         case "options": throw FileToolError(L10n.tr("请检查格式、密码和分卷设置"))
         default: throw FileToolError(L10n.tr("无法处理压缩包，请检查密码、文件格式和分卷是否齐全"))
         }
+        #endif
     }
 }

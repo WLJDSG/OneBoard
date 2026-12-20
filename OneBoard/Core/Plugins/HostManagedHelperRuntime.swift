@@ -49,6 +49,9 @@ public final class HostManagedHelperRuntime {
     }
 
     public func start(arguments: [String] = [], environment: [String: String]? = nil) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard !isRunning else { return }
         guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
             throw OneBoardPluginValidationError.missingEntryFile(manifest.entry)
@@ -100,6 +103,7 @@ public final class HostManagedHelperRuntime {
         self.stderrPipe = errPipe
         self.isRunning = true
         onLog(OneBoardPluginLogEntry(pluginID: pluginID, level: "info", message: "Started helper \(manifest.name)"))
+        #endif
     }
 
     public func stop() {
@@ -211,6 +215,15 @@ public final class NativeBundlePluginRuntime {
     }
 
     public func activate(verifySignature: Bool = true) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        guard verifySignature, manifest.kind == .nativeBundle, manifest.helperEntry == nil,
+              bundleURL.pathExtension == "bundle", manifest.entry == bundleURL.lastPathComponent,
+              let root = Bundle.main.builtInPlugInsURL,
+              bundleURL.resolvingSymlinksInPath().deletingLastPathComponent().path == root.path,
+              Bundle(url: bundleURL)?.bundleIdentifier == manifest.id else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        #endif
         guard !isActive else { return }
         if !isLoaded {
             if verifySignature {

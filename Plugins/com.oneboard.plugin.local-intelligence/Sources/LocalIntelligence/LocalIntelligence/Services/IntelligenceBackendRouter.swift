@@ -177,6 +177,9 @@ public final class IntelligenceBackendRouter: ObservableObject {
 
     /// 需要本地推理时调用：探测不到就尝试自动拉起，避免用户手动敲命令。
     public func ensureLocalServiceReady() async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let port = localPort
         let modelID = localModelID
         let (reachable, hasModel) = await Task.detached(priority: .utility) {
@@ -229,6 +232,7 @@ public final class IntelligenceBackendRouter: ObservableObject {
         }
         localServiceStatus = .unavailable
         localServiceLastCheckedAt = Date()
+        #endif
     }
 
     /// 将 Ollama 命令行推理引擎下载并解压到 OneBoard 自有目录（`~/Library/Application Support/OneBoard/LocalIntelligence/ollama`），

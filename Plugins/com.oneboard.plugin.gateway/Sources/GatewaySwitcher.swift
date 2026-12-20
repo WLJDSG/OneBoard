@@ -27,6 +27,9 @@ struct GatewaySwitcher {
         serviceName: String,
         snapshot: NetworkSnapshot
     ) throws -> Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         var arguments = [
             "-n",
             OneBoardGatewayHelper.helperPath,
@@ -52,6 +55,7 @@ struct GatewaySwitcher {
         }
 
         throw GatewayError.commandFailed(combinedOutput.trimmingCharacters(in: .whitespacesAndNewlines))
+        #endif
     }
 
 }

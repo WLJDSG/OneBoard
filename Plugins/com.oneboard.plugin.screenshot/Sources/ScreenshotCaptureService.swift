@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
 struct ScreenshotDisplayCapturePlan: Equatable {
@@ -229,6 +230,22 @@ final class ScreenshotCaptureService: NSObject {
 
     /// `screencapture -D` 的编号与 `NSScreen.screens` 顺序一致：主屏为 1，其余屏幕依次递增。
     func captureDisplay(displayNumber: Int) async -> NSImage? {
+        #if ONEBOARD_MAC_APP_STORE
+        let screens = NSScreen.screens
+        guard displayNumber > 0, displayNumber <= screens.count,
+              let id = screens[displayNumber - 1].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first(where: { $0.displayID == id }),
+              !Task.isCancelled else { return nil }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((filter.contentRect.width * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.height = Int((filter.contentRect.height * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.showsCursor = false
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration),
+              !Task.isCancelled else { return nil }
+        return NSImage(cgImage: image, size: screens[displayNumber - 1].frame.size)
+        #else
         let tmpPath = NSTemporaryDirectory() + "oneboard_display_\(displayNumber)_\(UUID().uuidString).png"
         let (exitCode, data) = await Task.detached(priority: .userInitiated) { () -> (Int32, Data?) in
             let url = URL(fileURLWithPath: tmpPath)
@@ -245,5 +262,6 @@ final class ScreenshotCaptureService: NSObject {
         }
         AppLogger.screenshot.info("[Screenshot] 显示器 \(displayNumber) 截图完成, pixelSize=\(NSStringFromSize(AnnotationService.pixelSize(for: image)))")
         return image
+        #endif
     }
 }

@@ -122,6 +122,9 @@ final class PermissionManager {
 
     /// 只读探测当前正在运行的浏览器与媒体应用的 Automation（Apple Events）授权状态，绝不主动弹窗或冷启动应用。
     func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool) {
+        #if ONEBOARD_MAC_APP_STORE
+        return ([], false)
+        #else
         let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         var targets: [(bundleID: String, name: String)] = [
             ("com.apple.Safari", "Safari"),
@@ -155,6 +158,7 @@ final class PermissionManager {
             }
         }
         return (granted, hasDenied)
+        #endif
     }
 
     @MainActor func openSystemCapability(_ kind: OneBoardSystemManagedCapability) {
@@ -217,7 +221,13 @@ final class PermissionManager {
         if alert.runModal() == .alertFirstButtonReturn { openSystemCapability(.fullDiskAccess) }
     }
 
-    var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
+    var hasAccessibilityPermission: Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        false
+        #else
+        AXIsProcessTrusted()
+        #endif
+    }
     var hasScreenRecordingPermission: Bool {
         CGPreflightScreenCaptureAccess() || confirmedScreenRecordingGrantedInSession
     }
@@ -236,6 +246,9 @@ final class PermissionManager {
 
     /// 只读查询用户级 `TCC.db` 中的指定服务授权状态（若数据库不可读或无记录返回 `nil`）。
     private func checkUserTCCServiceIfReadable(_ service: String) -> Bool? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
         let path = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path
@@ -266,6 +279,7 @@ final class PermissionManager {
             }
         }
         return foundRecord ? false : nil
+        #endif
     }
 
     func checkCalendarFromTCCIfReadable() -> Bool? {
@@ -278,6 +292,9 @@ final class PermissionManager {
 
     /// 只读查询 `TCC.db` 判断当前应用是否已获屏幕录制权限（若数据库不可读返回 `nil`，不触发任何系统弹窗）。
     func checkScreenRecordingFromTCCIfReadable() -> Bool? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
         let candidates = [
             "/Library/Application Support/com.apple.TCC/TCC.db",
@@ -310,9 +327,13 @@ final class PermissionManager {
             }
         }
         return anyReadable ? false : nil
+        #endif
     }
     /// 通过只读探测 `TCC.db` 检测当前签名进程是否真正生效完全磁盘访问权限（不会触发系统弹窗）。
     var hasFullDiskAccessPermission: Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return false
+        #else
         let candidates = [
             FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
@@ -326,6 +347,7 @@ final class PermissionManager {
             }
         }
         return false
+        #endif
     }
     var hasCalendarPermission: Bool {
         let status = EKEventStore.authorizationStatus(for: .event)
@@ -390,6 +412,9 @@ final class PermissionManager {
 
     /// 只读查询 `TCC.db` 判断当前应用是否已获得「App 管理」权限；若数据库不可读返回 `nil`。
     func checkAppManagementPermission() -> Bool? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let bundleID = Bundle.main.bundleIdentifier ?? "com.oneboard.mac"
         let candidates = [
             "/Library/Application Support/com.apple.TCC/TCC.db",
@@ -422,6 +447,7 @@ final class PermissionManager {
             }
         }
         return anyReadable ? false : nil
+        #endif
     }
 
     /// 通过 `pluginkit` 查询文件夹预览扩展是否已在系统启用（需在后台线程调用）。
@@ -477,8 +503,12 @@ final class PermissionManager {
 
     /// 触发辅助功能 TCC 注册，使系统列表中出现当前签名应用。
     func requestAccessibilityAccess() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+        #endif
     }
 
     /// 触发系统屏幕录制 TCC 注册，避免更换签名证书或首次安装后系统列表中缺少当前应用条目。
@@ -526,7 +556,11 @@ final class PermissionManager {
     }
 
     @MainActor func promptAccessibilityPermission() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         promptPermission(.accessibility)
+        #endif
     }
 
     @MainActor func promptScreenRecordingPermission() {
@@ -581,12 +615,19 @@ final class PermissionManager {
     }
 
     func resetPrivacyAuthorizations() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try resetPrivacyAuthorizations(for: privacyBundleIdentifiers)
         syncStoredPermissionStates()
         NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+        #endif
     }
 
     func resetPrivacyAuthorization(for kind: OneBoardPermissionKind) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let service: String
         switch kind {
         case .accessibility:
@@ -615,6 +656,7 @@ final class PermissionManager {
         if kind == .reminders { confirmedRemindersGrantedInSession = false }
         syncStoredPermissionStates()
         NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+        #endif
     }
 
     func syncStoredPermissionStates() {

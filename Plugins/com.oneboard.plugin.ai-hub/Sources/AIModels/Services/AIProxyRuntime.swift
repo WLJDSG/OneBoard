@@ -99,6 +99,9 @@ final class AIProxyCoordinator: AIProxyCoordinating, @unchecked Sendable {
     }
 
     private func start(payload: Data, identities: [String: String]) throws -> ReadyMessage {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try lock.withLock {
             if let process, process.isRunning {
                 OwnedProcessTermination.stop(process)
@@ -148,6 +151,7 @@ final class AIProxyCoordinator: AIProxyCoordinating, @unchecked Sendable {
             }
             return ReadyMessage(address: address, port: port)
         }
+        #endif
     }
 
     private func readHandshake(from handle: FileHandle, process: Process) throws -> String {

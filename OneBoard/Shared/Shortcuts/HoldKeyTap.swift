@@ -26,6 +26,9 @@ final class HoldKeyTap {
     var recording = false
 
     func configure(_ next: Target?) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         if target == next && active { return }
         stop()
         guard let next, AXIsProcessTrusted() else { return }
@@ -59,6 +62,7 @@ final class HoldKeyTap {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        #endif
     }
 
     func stop() {

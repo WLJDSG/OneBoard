@@ -68,7 +68,7 @@ public struct MouseScrollSettingsCard: View {
                         get: { service.configuration.enabled },
                         set: { next in
                             if next {
-                                if PluginHostBridge.hasAccessibilityPermission() {
+                                if service.canAdjustScroll {
                                     pendingEnableAfterAuth = false
                                     var settings = service.configuration
                                     settings.enabled = true
@@ -92,7 +92,7 @@ public struct MouseScrollSettingsCard: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            if service.configuration.enabled && !PluginHostBridge.hasAccessibilityPermission() {
+                            if service.configuration.enabled && !service.canAdjustScroll {
                                 Button(PluginHostBridge.localize("辅助功能授权")) {
                                     PluginHostBridge.promptAccessibilityPermission()
                                 }
@@ -167,7 +167,7 @@ public struct MouseScrollSettingsCard: View {
         .onAppear { service.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             service.refresh()
-            if pendingEnableAfterAuth && PluginHostBridge.hasAccessibilityPermission() {
+            if pendingEnableAfterAuth && service.canAdjustScroll {
                 pendingEnableAfterAuth = false
                 var settings = service.configuration
                 settings.enabled = true

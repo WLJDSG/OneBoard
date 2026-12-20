@@ -56,7 +56,7 @@ MODULE_CACHE="${ONEBOARD_MODULE_CACHE:-$REPO_DIR/.build-work/swift-module-cache}
 OPENSSL_ROOT="${ONEBOARD_OPENSSL_ROOT:-$REPO_DIR/.build-work/openssl-3.6.3-${BUILD_ARCH}}"
 
 if [ ! -f "$OPENSSL_ROOT/lib/libcrypto.a" ]; then
-    bash "$REPO_DIR/script/build_crypto_library.sh"
+    bash "$REPO_DIR/script/build_crypto_library.sh" "${2:-}"
 fi
 
 SDK_PATH="$(xcrun --show-sdk-path)"
@@ -86,8 +86,9 @@ while IFS= read -r f; do
     SWIFT_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Sources" -maxdepth 1 -name '*.swift' | sort)
 
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+swift_flags=(-O)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -111,6 +112,10 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     "${SWIFT_SOURCES[@]}" \
     -o "$MACOS_DIR/TextTools"
 
+if [[ "${2:-}" == "--store-probe" ]]; then
+    mkdir -p "$BUNDLE_DIR/Contents/Resources"
+    cp "$REPO_DIR/.build-work/openssl-source-3.6.3-$BUILD_ARCH/openssl-3.6.3/LICENSE.txt" "$BUNDLE_DIR/Contents/Resources/OpenSSL-LICENSE.txt"
+fi
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 chmod +x "$MACOS_DIR/TextTools"
 

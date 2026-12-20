@@ -232,9 +232,33 @@ final class ScreenRecordingEngine: ObservableObject {
     func startRecording(excludedWindowNumbers: Set<Int> = []) async {
         guard case .preparing(let region) = state, region.width >= 12, region.height >= 12 else { return }
         lastError = nil
+        #if ONEBOARD_MAC_APP_STORE
+        let microphone = config.captureMicrophone
+        let displayID = config.screenDisplayID
+        if microphone {
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            guard case .preparing(let current) = state, current == region, !Task.isCancelled else { return }
+            guard granted else {
+                lastError = L10n.tr("请允许麦克风访问，或关闭麦克风后再录制。")
+                state = .idle
+                return
+            }
+        }
+        #endif
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            #if ONEBOARD_MAC_APP_STORE
+            guard case .preparing(let current) = state, current == region, !Task.isCancelled,
+                  displayID == config.screenDisplayID, microphone == config.captureMicrophone else { return }
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == displayID
+            }), let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                lastError = L10n.tr("未找到可用的显示器进行录制。")
+                state = .idle
+                return
+            }
+            #else
             let screen = NSScreen.screens.first(where: {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == config.screenDisplayID
             }) ?? NSScreen.main ?? NSScreen.screens.first
@@ -246,6 +270,7 @@ final class ScreenRecordingEngine: ObservableObject {
                 return
             }
 
+            #endif
             let scale = screen.backingScaleFactor
             let pixelW = max(2, (Int((region.width * scale).rounded()) / 2) * 2)
             let pixelH = max(2, (Int((region.height * scale).rounded()) / 2) * 2)

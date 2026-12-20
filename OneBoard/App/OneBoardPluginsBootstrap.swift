@@ -174,7 +174,7 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
     }
 
     func hasAccessibilityPermission() -> Bool {
-        AXIsProcessTrusted()
+        PermissionManager.shared.hasAccessibilityPermission
     }
 
     @MainActor

@@ -43,26 +43,9 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         return v > 0 ? v : 12
     }
 
-    nonisolated static let defaultBlacklist: Set<String> = [
-        "com.1password.1password",
-        "com.agilebits.onepassword7",
-        "com.apple.keychainaccess",
-        "com.apple.systempreferences",
-        "com.bitwarden.desktop",
-    ]
-
-    /// OneBoard 自身及开发签名的 Bundle ID：自身窗口（启动器、时光机搜索框等）
-    /// 不进画面库，否则搜索词会被记录并在下次搜索时优先命中这次搜索本身。
-    nonisolated private static let selfBundleIDs: Set<String> = [
-        "com.oneboard.mac",
-        "com.oneboard.mac.dev",
-        "com.oneboard.mac.dev2",
-    ]
-
+    nonisolated static let defaultBlacklist = ScreenMemoryWindowPolicy.defaultBlacklist
     nonisolated static func isOwnAppBundleID(_ bundleID: String) -> Bool {
-        let lower = bundleID.lowercased()
-        if let own = Bundle.main.bundleIdentifier?.lowercased(), own == lower { return true }
-        return selfBundleIDs.contains(lower)
+        ScreenMemoryWindowPolicy.isOwnAppBundleID(bundleID)
     }
 
     @Published var isEnabled: Bool {
@@ -114,6 +97,10 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     func pause(minutes: Int) {
+        #if ONEBOARD_MAC_APP_STORE
+        cachedFilterEntries.removeAll()
+        filteredWindow = nil
+        #endif
         pausedUntil = Date().addingTimeInterval(Double(max(1, minutes) * 60))
         AppLogger.shared.info("[ScreenMemory] 已暂停记录 \(minutes) 分钟")
     }
@@ -175,6 +162,9 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     func stop() {
         captureGeneration &+= 1
         cachedFilterEntries.removeAll()
+        #if ONEBOARD_MAC_APP_STORE
+        filteredWindow = nil
+        #endif
         contentRefreshedAt = 0
         if let appSwitchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(appSwitchObserver)
@@ -210,24 +200,62 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     // MARK: - ScreenCaptureKit 内容缓存
 
     // SCShareableContent 枚举是重操作（可达百毫秒级），自适应探测每秒执行绝不能重复枚举。
-    // display 级 filter 不持有窗口快照，短暂陈旧不影响截图正确性，只需按 TTL 偶尔刷新
-    // 以跟上显示器增减与屏幕会话变化。
+    // 官网按显示器缓存。商店只包含当前允许的窗口，身份变化即失效。
     private typealias DisplayEntry = (displayID: CGDirectDisplayID, filter: SCContentFilter, width: Int, height: Int)
     private var cachedFilterEntries: [DisplayEntry] = []
     private var contentRefreshedAt: TimeInterval = 0
+    #if ONEBOARD_MAC_APP_STORE
+    private var filteredWindow: ScreenMemoryWindowPolicy?
+
+    private func eligibleWindow() -> ScreenMemoryWindowPolicy? {
+        guard PermissionManager.shared.hasScreenRecordingPermission,
+              let front = NSWorkspace.shared.frontmostApplication, let bundle = front.bundleIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                  kCGNullWindowID) as? [[String: Any]],
+              let window = windows.first(where: {
+                  ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == front.processIdentifier &&
+                  ($0[kCGWindowLayer as String] as? Int) == 0
+              }),
+              let id = window[kCGWindowNumber as String] as? UInt32,
+              let title = window[kCGWindowName as String] as? String else { return nil }
+        return ScreenMemoryWindowPolicy(pid: front.processIdentifier, windowID: id, bundleID: bundle, title: title,
+            secure: SecureInputMonitor.inspectSystemState().isLocked,
+            blocked: Set(UserDefaults.standard.stringArray(forKey: Self.blacklistDefaultsKey) ?? []))
+    }
+
+    private func permits(_ window: ScreenMemoryWindowPolicy, generation: UInt64) -> Bool {
+        isActive(generation) && !isPaused && window == filteredWindow && window == eligibleWindow()
+    }
+    #endif
 
     /// 获取全部显示器的采集过滤器（带 TTL 缓存）。探测用 30s、落盘用 5s。
     private func currentFilters(maxAge: TimeInterval, generation: UInt64) async throws -> [DisplayEntry] {
         guard isActive(generation), !isPaused else { return [] }
         let now = Date().timeIntervalSince1970
+        #if ONEBOARD_MAC_APP_STORE
+        guard let target = eligibleWindow() else { return [] }
+        if target != filteredWindow { cachedFilterEntries.removeAll() }
+        #endif
         if !cachedFilterEntries.isEmpty, now - contentRefreshedAt < maxAge {
             return cachedFilterEntries
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard isActive(generation), !isPaused else { return [] }
+        #if ONEBOARD_MAC_APP_STORE
+        guard target == eligibleWindow(), let window = content.windows.first(where: {
+            $0.windowID == target.windowID && $0.owningApplication?.processID == target.pid &&
+            $0.owningApplication?.bundleIdentifier == target.bundleID && $0.title == target.title && $0.isOnScreen
+        }) else { return [] }
+        let entries = content.displays.filter { $0.frame.intersects(window.frame) }.map {
+            (displayID: $0.displayID, filter: SCContentFilter(display: $0, including: [window]),
+             width: $0.width, height: $0.height)
+        }
+        filteredWindow = target
+        #else
         let entries = content.displays.map {
             (displayID: $0.displayID, filter: SCContentFilter(display: $0, excludingWindows: []), width: $0.width, height: $0.height)
         }
+        #endif
         cachedFilterEntries = entries
         contentRefreshedAt = now
         return entries
@@ -285,15 +313,24 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     /// 抓低分辨率缩略图算感知哈希，成本远低于全分辨率截图 + OCR。
     private nonisolated func captureThumbnailHashes(generation: UInt64) async -> [CGDirectDisplayID: UInt64]? {
         do {
+            #if ONEBOARD_MAC_APP_STORE
+            guard let target = await eligibleWindow() else { return nil }
+            #endif
             let entries = try await currentFilters(maxAge: 30, generation: generation)
             var result: [CGDirectDisplayID: UInt64] = [:]
             for entry in entries {
                 guard await isActive(generation) else { return nil }
+                #if ONEBOARD_MAC_APP_STORE
+                guard await permits(target, generation: generation) else { return nil }
+                #endif
                 let config = SCStreamConfiguration()
                 config.width = 320
                 config.height = 200
                 config.showsCursor = false
                 let image = try await SCScreenshotManager.captureImage(contentFilter: entry.filter, configuration: config)
+                #if ONEBOARD_MAC_APP_STORE
+                guard await permits(target, generation: generation) else { return nil }
+                #endif
                 result[entry.displayID] = PerceptualHash64.compute(from: image)
             }
             return result
@@ -307,6 +344,9 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     /// listen-only 会话级 CGEventTap：复用辅助功能权限观察全局按键（不弹 Input Monitoring 授权框），
     /// 模式与录屏按键回显 KeystrokeOverlayMonitor 一致；无辅助功能权限时静默降级不安装。
     private func installInputMonitor() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard AXIsProcessTrusted() else {
             AppLogger.shared.info("[ScreenMemory] 未授予辅助功能权限，输入意图采集不安装")
             return
@@ -368,14 +408,19 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         CGEvent.tapEnable(tap: tap, enable: true)
         inputEventTap = tap
         inputTapRunLoopSource = source
+        #endif
     }
 
     private func reEnableInputTapIfNeeded() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard AXIsProcessTrusted(), let tap = inputEventTap else {
             teardownInputTap()
             return
         }
         CGEvent.tapEnable(tap: tap, enable: true)
+        #endif
     }
 
     private func teardownInputTap() {
@@ -442,6 +487,9 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
 
     /// 从焦点输入框读真实文字（不受输入法合成事件影响），用于 AX 兜底。
     private nonisolated func focusedTextFieldValue() -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         guard PermissionManager.shared.hasAccessibilityPermission else { return nil }
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
@@ -461,22 +509,13 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         if AXUIElementCopyAttributeValue(el, "AXProtected" as CFString, &protectedRef) == .success,
            let protected = protectedRef as? Bool, protected { return nil }
         return value
+        #endif
     }
 
     /// 隐私判定：OneBoard 自身、密码框、无痕浏览器或黑名单 App 一律跳过。
     nonisolated static func shouldSkipCapture(bundleID: String, windowTitle: String, isSecureInput: Bool, customBlacklist: Set<String> = []) -> Bool {
-        if isOwnAppBundleID(bundleID) { return true }
-        if isSecureInput { return true }
-        let lowerBID = bundleID.lowercased()
-        let combined = defaultBlacklist.union(customBlacklist).map { $0.lowercased() }
-        if combined.contains(lowerBID) { return true }
-
-        let lowerTitle = windowTitle.lowercased()
-        let privateMarkers = ["incognito", "inprivate", "private browsing", "无痕", "私人浏览", "隐私浏览"]
-        if privateMarkers.contains(where: { lowerTitle.contains($0) }) {
-            return true
-        }
-        return false
+        ScreenMemoryWindowPolicy.shouldSkipCapture(bundleID: bundleID, windowTitle: windowTitle,
+            isSecureInput: isSecureInput, customBlacklist: customBlacklist)
     }
 
     private func captureIfChanged(generation: UInt64, intent: Int, inputText: String? = nil) async {
@@ -493,7 +532,13 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return }
         let bundleID = frontApp.bundleIdentifier ?? ""
         let appName = frontApp.localizedName ?? "macOS"
+        #if ONEBOARD_MAC_APP_STORE
+        guard let target = eligibleWindow(), target.pid == frontApp.processIdentifier,
+              target.bundleID == bundleID else { return }
+        let windowTitle = target.title
+        #else
         let windowTitle = Self.frontmostWindowTitle(pid: frontApp.processIdentifier) ?? ""
+        #endif
 
         let customList = Set(UserDefaults.standard.stringArray(forKey: Self.blacklistDefaultsKey) ?? [])
         if Self.shouldSkipCapture(
@@ -527,15 +572,23 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                 config.height = min(entry.height, 900)
                 config.showsCursor = false
 
+                #if ONEBOARD_MAC_APP_STORE
+                guard permits(target, generation: generation) else { return }
+                #endif
                 let cgImage = try await SCScreenshotManager.captureImage(contentFilter: entry.filter, configuration: config)
                 guard isActive(generation), !isPaused else { return }
+                #if ONEBOARD_MAC_APP_STORE
+                guard permits(target, generation: generation) else { return }
+                #endif
                 let hash = PerceptualHash64.compute(from: cgImage)
                 if intent != 1, let prev = lastHashes[entry.displayID], prev != 0,
                    PerceptualHash64.hammingDistance(prev, hash) < 6 {
                     continue
                 }
-                lastHashes[entry.displayID] = hash
 
+                #if !ONEBOARD_MAC_APP_STORE
+                lastHashes[entry.displayID] = hash
+                #endif
                 let frameID = UUID().uuidString
                 let colors = DominantColorClassifier.extractTags(from: cgImage)
                 let fileName = "\(Int(Date().timeIntervalSince1970))_\(frameID.prefix(8)).heic"
@@ -564,6 +617,10 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
                     displayID: Int(entry.displayID)
                 )
                 try await ScreenMemoryStore.shared.saveFrameAsync(record)
+                #if ONEBOARD_MAC_APP_STORE
+                guard isActive(generation), !isPaused else { return }
+                lastHashes[entry.displayID] = hash
+                #endif
                 lastCapturedAt = Date()
 
                 // 低优先级后台 Vision OCR + 轻量向量索引（与近 20 帧去重，带积压上限）
@@ -689,7 +746,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     }
 
     /// HEIC 编码 + 落盘加密。密钥可用时密文写盘并标记 encrypted，
-    /// Keychain 不可用（极端情况）降级明文落盘，保证采集不中断。
+    /// 商店沙盒取钥失败时拒绝写入。官网沿用原有兼容策略。
     private nonisolated static func writeFrame(cgImage: CGImage, to url: URL, quality: CGFloat) -> (ok: Bool, encrypted: Bool) {
         let typeIdentifier = UTType.heic.identifier as CFString
         let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
@@ -704,9 +761,13 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
             }
             return (true, true)
         }
+        #if ONEBOARD_MAC_APP_STORE
+        return (false, false)
+        #else
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, typeIdentifier, 1, nil) else { return (false, false) }
         CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
         return (CGImageDestinationFinalize(dest), false)
+        #endif
     }
 
     // MARK: - urlOrPath 解析
@@ -714,6 +775,9 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     /// 尽力解析当前画面的浏览器 URL 或 Finder 选中路径，失败返回 nil 不影响采集。
     /// 通过 AX 属性（AXURL / 选中元素）读取，覆盖 Finder、Safari 与暴露 AXURL 的网页区域。
     private nonisolated static func resolveURLOrPath(bundleID: String, pid: pid_t) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let lower = bundleID.lowercased()
         let isFinder = lower == "com.apple.finder"
         let isKnownBrowser = ["com.apple.safari", "com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.arc", "com.vivaldi.vivaldi"].contains(lower)
@@ -742,17 +806,25 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         guard AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &windowRef) == .success,
               let window = windowRef as! AXUIElement? else { return nil }
         return findURLAttribute(in: window, depth: 4)
+        #endif
     }
 
     private nonisolated static func axStringAttribute(_ element: AXUIElement, _ name: String) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         var valueRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &valueRef) == .success, let valueRef else { return nil }
         if let url = valueRef as? URL { return url.absoluteString }
         if let str = valueRef as? String { return str }
         return nil
+        #endif
     }
 
     private nonisolated static func findURLAttribute(in element: AXUIElement, depth: Int) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         if let url = axStringAttribute(element, "AXURL") { return url }
         guard depth > 0 else { return nil }
         var childrenRef: CFTypeRef?
@@ -762,9 +834,13 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
             if let url = findURLAttribute(in: child, depth: depth - 1) { return url }
         }
         return nil
+        #endif
     }
 
     private static func frontmostWindowTitle(pid: pid_t) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         guard PermissionManager.shared.hasAccessibilityPermission else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -777,6 +853,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
             return title
         }
         return nil
+        #endif
     }
 }
 

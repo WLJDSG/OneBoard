@@ -63,6 +63,7 @@ extension MenuBarManager {
     }
 
     @MainActor @objc func clearPrivacyAuthorizations() {
+        #if !ONEBOARD_MAC_APP_STORE
         let confirm = NSAlert()
         confirm.messageText = L10n.tr("清除 OneBoard 授权？")
         confirm.informativeText = L10n.tr("可以仅清除辅助功能和屏幕录制，也可以同时卸载网关免密 Helper 并关闭开机自启。普通配置和网关 Profile 不会被删除。")
@@ -111,6 +112,7 @@ extension MenuBarManager {
         } else {
             showPrivacyResetResult(title: L10n.tr("部分授权清除失败"), message: failures.joined(separator: "\n"))
         }
+        #endif
     }
 
     func showPrivacyResetResult(title: String, message: String) {

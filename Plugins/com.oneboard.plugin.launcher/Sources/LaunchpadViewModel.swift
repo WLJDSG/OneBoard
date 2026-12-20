@@ -623,9 +623,13 @@ final class LaunchpadViewModel: ObservableObject {
     }
 
     func quitApp(bundleID: String) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
             app.terminate()
         }
+        #endif
     }
 
     func hideApp(bundleID: String) {

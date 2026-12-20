@@ -61,6 +61,7 @@ final class ScreenshotRuntimeHotKeyRegistry {
         self.onTrigger = onTrigger
         guard !keys.isEmpty else { return }
         installEventHandlerIfNeeded()
+        guard eventHandler != nil else { return }
 
         for key in keys {
             guard let index = QuickLaunchBindings.allKeyIDs.firstIndex(of: key) else { continue }
@@ -91,6 +92,7 @@ final class ScreenshotRuntimeHotKeyRegistry {
             UnregisterEventHotKey(entry.ref)
         }
         hotKeys.removeAll()
+        onTrigger = nil
     }
 
     func handleHotKey(_ hotKeyID: EventHotKeyID) -> OSStatus {
@@ -99,7 +101,9 @@ final class ScreenshotRuntimeHotKeyRegistry {
             return OSStatus(eventNotHandledErr)
         }
         let key = entry.key
+        let id = hotKeyID.id
         Task { @MainActor in
+            guard self.hotKeys[id]?.key == key else { return }
             self.onTrigger?(key)
         }
         return noErr
@@ -501,13 +505,18 @@ enum QuickLaunchBindings {
     private static var screenshotRuntimeKeys: [String] = []
     private static var screenshotRuntimeCapture: (@MainActor () -> Void)?
 
+    static func validScreenshotKeys(_ requested: [String]) -> [String] {
+        var seen = Set<String>()
+        return requested.filter { allKeyIDs.contains($0) && seen.insert($0).inserted }
+    }
+
     static func registerScreenshotRuntime(
         keys requested: [String],
         modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
         capture: (@MainActor () -> Void)? = nil
     ) {
         screenshotRuntimeCapture = capture
-        screenshotRuntimeKeys = requested.filter { allKeyIDs.contains($0) }
+        screenshotRuntimeKeys = validScreenshotKeys(requested)
         ScreenshotRuntimeHotKeyRegistry.shared.register(keys: screenshotRuntimeKeys, modifiers: modifiers) { key in
             guard QuickLaunchBindings.screenshotRuntimeKeys.contains(key) else { return }
             QuickLaunchBindings.screenshotRuntimeCapture?()
@@ -539,11 +548,20 @@ enum QuickLaunchBindings {
         defaults.set(true, forKey: "quickLaunch.launcherDefaultsV1")
     }
 
+    static func shouldRegister(_ key: String, binding: QuickLaunchBinding?, replaceSpotlight: Bool,
+                               toolEnabled: (String) -> Bool) -> Bool {
+        guard let binding, allKeyIDs.contains(key) else { return false }
+        if binding.kind == "tool" && !toolEnabled(binding.target) { return false }
+        return !(key == "Space" && replaceSpotlight && binding.target == "commandPalette")
+    }
+
     static func register(forceScreenshotSync: Bool = false) {
         let preset = QuickLaunchModifierPreset.current()
         defer {
             let screenshotEnabled = isToolEnabled("screenshot")
-            let rawScreenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
+            let rawScreenshotKeys = validScreenshotKeys(load().filter {
+                $0.value.kind == "tool" && $0.value.target == "screenshot"
+            }.map(\.key))
             if screenshotEnabled {
                 if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(rawScreenshotKeys.map(name)) }
                 else { KeyboardShortcuts.enable(rawScreenshotKeys.map(name)) }
@@ -572,15 +590,18 @@ enum QuickLaunchBindings {
         for legacy in legacyNames { KeyboardShortcuts.setShortcut(nil, for: legacy) }
         for symbol in ["-", "="] { KeyboardShortcuts.setShortcut(nil, for: name(symbol)) }
         let bindings = load()
+        #if ONEBOARD_MAC_APP_STORE
+        let replaceSpotlight = false
+        #else
         let commandPaletteEnabled = UserDefaults.standard.object(forKey: "launcher.commandPaletteEnabled") as? Bool ?? true
         let replaceSpotlight = commandPaletteEnabled
             && UserDefaults.standard.bool(forKey: "launcher.replaceSpotlight")
+        #endif
         for (index, key) in allKeyIDs.enumerated() {
-            let binding = bindings[key]
-            let isDisabledTool = binding?.kind == "tool" && !isToolEnabled(binding?.target ?? "")
-            let shouldSkipSpace = (key == "Space" && replaceSpotlight && binding?.target == "commandPalette")
+            let enabled = shouldRegister(key, binding: bindings[key], replaceSpotlight: replaceSpotlight,
+                                         toolEnabled: isToolEnabled)
             KeyboardShortcuts.setShortcut(
-                (binding == nil || isDisabledTool || shouldSkipSpace) ? nil : .init(keys[index], modifiers: preset.modifierFlags),
+                enabled ? .init(keys[index], modifiers: preset.modifierFlags) : nil,
                 for: name(key)
             )
         }

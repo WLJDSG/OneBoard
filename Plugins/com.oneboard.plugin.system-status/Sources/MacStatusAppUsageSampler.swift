@@ -45,6 +45,9 @@ struct MacStatusAppUsageSampler: Sendable {
         }
 
         func run() -> Sample {
+            #if ONEBOARD_MAC_APP_STORE
+            return Sample(outcome: .failed, output: "", processIdentifier: nil, exitStatus: nil)
+            #else
             if isCancelled { return Sample(outcome: .cancelled, output: "", processIdentifier: nil, exitStatus: nil) }
             let process = Process()
             let pipe = Pipe()
@@ -108,6 +111,7 @@ struct MacStatusAppUsageSampler: Sendable {
                 return Sample(outcome: .invalidOutput, output: "", processIdentifier: identifier, exitStatus: process.terminationStatus)
             }
             return Sample(outcome: .success, output: output, processIdentifier: identifier, exitStatus: process.terminationStatus)
+            #endif
         }
     }
 }

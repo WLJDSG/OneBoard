@@ -817,6 +817,9 @@ final class ScreenshotViewModel: ObservableObject {
 
     /// 通过辅助功能 API 读取前台应用选中的文字
     private func readSelectedTextViaAccessibility() async -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         await withCheckedContinuation { continuation in
             let systemWide = AXUIElementCreateSystemWide()
             var focusedApp: CFTypeRef?
@@ -845,6 +848,7 @@ final class ScreenshotViewModel: ObservableObject {
                 continuation.resume(returning: nil)
             }
         }
+        #endif
     }
 
     private func resetRecognitionState() {

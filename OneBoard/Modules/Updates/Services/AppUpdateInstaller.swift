@@ -83,6 +83,9 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         release: UpdateRelease,
         onStage: @escaping @Sendable (UpdateInstallStage) -> Void
     ) async throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard let dmgAsset = release.dmgAsset else {
             throw AppUpdateInstallError.missingDMGAsset
         }
@@ -172,6 +175,7 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
             ensureDetached()
             throw error
         }
+        #endif
     }
 
     // MARK: - Helpers
@@ -223,6 +227,7 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         return FileManager.default.isWritableFile(atPath: parent.path)
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     private static func attachDMG(at dmgURL: URL) throws -> URL {
         let output = try runProcess(
             "/usr/bin/hdiutil",
@@ -367,6 +372,7 @@ public final class AppUpdateInstaller: NSObject, AppUpdateInstalling {
         }
         return out
     }
+    #endif
 }
 
 private final class DMGDownloader: NSObject, URLSessionDownloadDelegate {

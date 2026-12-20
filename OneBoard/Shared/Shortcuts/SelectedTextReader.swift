@@ -10,6 +10,10 @@ enum SelectedTextReader {
     private static var pending: (pid: pid_t?, id: UUID, task: Task<String, Never>)?
 
     static func readSelectedText() async -> String {
+        #if ONEBOARD_MAC_APP_STORE
+        guard NSApp?.isActive == true else { return "" }
+        return accessibilitySelection(pid: ProcessInfo.processInfo.processIdentifier) ?? ""
+        #else
         let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if let previous = pending {
             if previous.pid == sourcePID { return await previous.task.value }
@@ -44,6 +48,7 @@ enum SelectedTextReader {
         let text = await task.value
         if pending?.id == readID { pending = nil }
         return text
+        #endif
     }
 
     static func accessibilitySelection(pid: pid_t) -> String? {
@@ -52,6 +57,9 @@ enum SelectedTextReader {
             guard !(editor.delegate is NSSecureTextField) else { return "" }
             return (editor.string as NSString).substring(with: editor.selectedRange())
         }
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         var value: CFTypeRef?
@@ -64,8 +72,10 @@ enum SelectedTextReader {
         var selected: CFTypeRef?
         guard AXUIElementCopyAttributeValue(focused, kAXSelectedTextAttribute as CFString, &selected) == .success else { return nil }
         return selected as? String
+        #endif
     }
 
+    #if !ONEBOARD_MAC_APP_STORE
     static func copySelectedText(pasteboard: NSPasteboard = .general, sendCopy: (() -> Void)? = nil) async -> String {
         let snapshot = PasteboardSnapshot(pasteboard: pasteboard)
         pasteboard.clearContents()
@@ -88,8 +98,10 @@ enum SelectedTextReader {
         if let pid { keyDown.postToPid(pid); keyUp.postToPid(pid) }
         else { keyDown.post(tap: .cghidEventTap); keyUp.post(tap: .cghidEventTap) }
     }
+    #endif
 }
 
+#if !ONEBOARD_MAC_APP_STORE
 private struct PasteboardSnapshot {
     private let items: [NSPasteboardItem]
 
@@ -114,3 +126,4 @@ private struct PasteboardSnapshot {
         }
     }
 }
+#endif

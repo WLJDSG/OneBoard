@@ -1,3 +1,4 @@
+#if !ONEBOARD_MAC_APP_STORE
 import AppKit
 import OneBoardCore
 import ApplicationServices
@@ -351,3 +352,4 @@ extension FinderNativeEntry {
         return matches.count == 1 ? matches.first : nil
     }
 }
+#endif

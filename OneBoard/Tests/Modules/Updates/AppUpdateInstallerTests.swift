@@ -2,6 +2,7 @@ import XCTest
 @testable import OneBoardKit
 
 final class AppUpdateInstallerTests: XCTestCase {
+    #if !ONEBOARD_MAC_APP_STORE
     func testReplaceAndRelaunchScriptEnforcesSingleInstanceAndGracefulEscalation() {
         let script = AppUpdateInstaller.makeReplaceAndRelaunchScript()
 
@@ -11,6 +12,8 @@ final class AppUpdateInstallerTests: XCTestCase {
         XCTAssertTrue(script.contains("/usr/bin/open \"$TARGET\""))
         XCTAssertFalse(script.contains("/usr/bin/open -n"))
     }
+
+    #endif
 
     func testParseSHA256HexExtractsLowercaseDigest() {
         let digest = String(repeating: "A1", count: 32)

@@ -78,9 +78,11 @@ actor ApplicationCatalog {
             let entries = (try? files.contentsOfDirectory(atPath: library.appendingPathComponent(dir).path)) ?? []
             candidates.formUnion(ids.intersection(entries))
         }
+        #if !ONEBOARD_MAC_APP_STORE
         if PluginHostBridge.hasFullDiskAccess() {
             candidates.formUnion(Self.permissionClients(at: library.appendingPathComponent("Application Support/com.apple.TCC/TCC.db")))
         }
+        #endif
         for id in candidates.sorted() {
             if Task.isCancelled { return [] }
             guard !PluginApplicationPolicy.protectedID(id), id.split(separator: ".").count >= 3,
@@ -94,6 +96,9 @@ actor ApplicationCatalog {
     }
 
     static func permissionClients(at url: URL) -> [String] {
+        #if ONEBOARD_MAC_APP_STORE
+        return []
+        #else
         var handle: OpaquePointer?
         defer { if let handle { sqlite3_close(handle) } }
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
@@ -105,6 +110,7 @@ actor ApplicationCatalog {
             if let client = sqlite3_column_text(stmt, 0) { result.append(String(cString: client)) }
         }
         return result
+        #endif
     }
 
     func scan(_ row: ManagedApplication, includeSystem: Bool) -> (AppUninstallScanResult?, Int64) {
@@ -124,17 +130,25 @@ actor ApplicationCatalog {
     }
 
     func uninstall(_ row: ManagedApplication) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard row.removable, !row.removed, let actual = Self.app(at: row.url), actual == row,
               actual.removable, NSRunningApplication.runningApplications(withBundleIdentifier: row.bundleID).isEmpty
         else { throw CocoaError(.fileWriteNoPermission) }
         try files.trashItem(at: row.url, resultingItemURL: nil)
+        #endif
     }
 
     func clean(_ result: AppUninstallScanResult, row: ManagedApplication) throws -> AppCleanupReport {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard row.bundleID == result.app.bundleID, !PluginApplicationPolicy.protectedID(row.bundleID),
               row.removed ? !inUse(row.bundleID) : Self.app(at: row.url)?.bundleID == row.bundleID else {
             throw CocoaError(.fileWriteNoPermission)
         }
         return AppLeftoverCleaner.clean(result: result)
+        #endif
     }
 }

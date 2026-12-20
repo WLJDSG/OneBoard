@@ -116,17 +116,25 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     /// 是否启用（设置页开关，默认开）。
     static var isEnabled: Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return UserDefaults.standard.bool(forKey: enabledDefaultsKey) && !customDirectories.isEmpty
+        #else
         UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+        #endif
     }
 
     /// 索引范围模式（默认：整个用户主目录）。
     static var scopeMode: ScreenMemoryFileIndexScopeMode {
         get {
+            #if ONEBOARD_MAC_APP_STORE
+            return .custom
+            #else
             guard let raw = UserDefaults.standard.string(forKey: scopeModeDefaultsKey),
                   let mode = ScreenMemoryFileIndexScopeMode(rawValue: raw) else {
                 return .fullHome
             }
             return mode
+            #endif
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: scopeModeDefaultsKey)
@@ -250,6 +258,9 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     /// 当前生效的本机索引目录。
     static var configuredDirectories: [URL] {
+        #if ONEBOARD_MAC_APP_STORE
+        return customDirectories
+        #else
         switch scopeMode {
         case .fullHome:
             return [FileManager.default.homeDirectoryForCurrentUser]
@@ -261,6 +272,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         case .custom:
             return customDirectories
         }
+        #endif
     }
 
     /// 存储入口（测试注入临时库，生产用全局单例）。

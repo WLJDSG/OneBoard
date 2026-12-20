@@ -69,8 +69,9 @@ while IFS= read -r f; do
     SWIFT_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Sources" -maxdepth 1 -name '*.swift' | sort)
 
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+swift_flags=(-O)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -95,6 +96,9 @@ cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 chmod +x "$MACOS_DIR/NetworkCapture"
 
 # 复制抓包 Python addon 与代理监护可执行文件到插件包内
+if [[ "${2:-}" == "--store-probe" ]]; then
+    exit 0
+fi
 cp "$PLUGIN_DIR/Runtime/oneboard_capture.py" "$RESOURCES_DIR/oneboard_capture.py"
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -O \

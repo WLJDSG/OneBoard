@@ -60,6 +60,9 @@ enum AntigravityOAuthCodeAutoFill {
         }
 
         func closeAfterSuccess() {
+            #if ONEBOARD_MAC_APP_STORE
+            return
+            #else
             guard isSelectedCallback() else { return }
             let children = attribute(tab, kAXChildrenAttribute) as? [AXUIElement] ?? []
             guard let close = children.first(where: { child in
@@ -68,6 +71,7 @@ enum AntigravityOAuthCodeAutoFill {
                 return ["关闭", "关闭标签页", "關閉", "關閉分頁", "close", "close tab"].contains(label.lowercased())
             }), isSelectedCallback() else { return }
             AXUIElementPerformAction(close, kAXPressAction as CFString)
+            #endif
         }
     }
 
@@ -75,6 +79,9 @@ enum AntigravityOAuthCodeAutoFill {
         authorizationURL: URL,
         onTab: @Sendable (LoginTab) async -> Void
     ) async -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         guard AXIsProcessTrusted() else { return nil }
         let deadline = ContinuousClock.now + .seconds(60)
         var loginWindow: AXUIElement?
@@ -116,6 +123,7 @@ enum AntigravityOAuthCodeAutoFill {
             try? await Task.sleep(for: .milliseconds(boundTab == nil ? 120 : 300))
         }
         return nil
+        #endif
     }
 
     /// Google 选择账号时可能将原始请求嵌入 continue 参数。
@@ -169,6 +177,9 @@ enum AntigravityOAuthCodeAutoFill {
     }
 
     private static func pressCopyButtonAndReadClipboard(_ button: AXUIElement, authorizationURL: URL) -> String? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         let pasteboard = NSPasteboard.general
         let previousCount = pasteboard.changeCount
         var items: [NSPasteboardItem] = []
@@ -195,11 +206,16 @@ enum AntigravityOAuthCodeAutoFill {
         pasteboard.clearContents()
         if !items.isEmpty { pasteboard.writeObjects(items) }
         return code
+        #endif
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
+        #endif
     }
 }

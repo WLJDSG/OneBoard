@@ -42,6 +42,9 @@ final class SystemDesktopApplicationLifecycleController: DesktopApplicationLifec
     }
 
     func closeAndWait() async throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let applications = runningApplications
         guard !applications.isEmpty else { return }
 
@@ -70,6 +73,7 @@ final class SystemDesktopApplicationLifecycleController: DesktopApplicationLifec
         guard await waitUntilExited(allPIDs, deadline: finalDeadline) else {
             throw DesktopApplicationLifecycleError.closeFailed(displayName)
         }
+        #endif
     }
 
     private func captureBundleDescendantPIDs(of applications: [NSRunningApplication]) async -> [pid_t] {

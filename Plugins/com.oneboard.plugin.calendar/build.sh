@@ -56,6 +56,8 @@ while IFS= read -r f; do
     LUNAR_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Vendor/LunarSwift" -name '*.swift' | sort)
 
+swift_flags=(-O -j 4)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -O -j 4 \
     -sdk "$SDK_PATH" \
@@ -74,8 +76,7 @@ while IFS= read -r f; do
     SWIFT_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Sources" -maxdepth 1 -name '*.swift' | sort)
 
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O -j 4 \
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \

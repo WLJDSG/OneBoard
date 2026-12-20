@@ -249,6 +249,9 @@ final class ClipboardListViewModel: ObservableObject {
 
     /// 模拟 Cmd+V 按键（需要辅助功能权限）
     private func activateAndPasteAsync(into app: NSRunningApplication?) async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard let app, !app.isTerminated, NSPasteboard.general.types?.isEmpty == false else { return }
         guard PermissionManager.shared.hasAccessibilityPermission else {
             PermissionManager.shared.promptAccessibilityPermission()
@@ -281,5 +284,6 @@ final class ClipboardListViewModel: ObservableObject {
             return
         }
         AppLogger.clipboard.warning("等待粘贴目标就绪超时")
+        #endif
     }
 }

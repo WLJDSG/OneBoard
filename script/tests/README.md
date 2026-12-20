@@ -4,6 +4,10 @@
 
 ## 应用与构建回归
 
+- [store_module_loading.swift](store_module_loading.swift) 在独立强化运行时进程中加载商店包内模块并核对入口类及生命周期方法，不创建插件实例。
+- [channel_plugin_scenarios.swift](channel_plugin_scenarios.swift) 由双渠道检查编译运行，检查合成屏幕、滚轮旁路、窗口隐私策略和钥匙串命名空间，不采集真实画面或读写密钥。
+- [remote_preflight.py](remote_preflight.py) 只读检查指定远控源码目录的选屏、输入依赖和嵌套打包线索。
+
 - [file_staging_drag.swift](file_staging_drag.swift) 与文件暂存插件、SDK 和 SQLite 封装共同编译，检查刘海步数与状态恢复、横向滚动列表中拖出区域、移除按钮的独立命中和文件 URL。
 - [step_guide_export.swift](step_guide_export.swift) 与截图插件和 SDK 共同编译，检查有无刘海的状态条布局、空闲状态、重复停止及合成步骤的 Markdown 图片和 PDF 页数。
 - [screenshot_overlay_focus.swift](screenshot_overlay_focus.swift) 是截图交互检查入口。与插件 SDK、截图插件源码及以下三份检查一同编译，在图形会话中测试双屏焦点、边角指针、受保护窗口跳过、选区快捷键、长截图入口、PNG 保存重名、重绘和取消。

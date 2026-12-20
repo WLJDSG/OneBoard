@@ -86,6 +86,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Cmd+Q 修复：设置隐藏主菜单
         setupHiddenMainMenu()
 
+        #if !ONEBOARD_MAC_APP_STORE
         // 文件与偏好服务检查不占用主线程；仅验证修复成功后刷新当前用户控制中心。
         Task { @MainActor in
             let repaired = await Task.detached(priority: .utility) { MenuBarStartupRecovery.run() }.value
@@ -96,13 +97,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         startReinstallWatchdog()
+        #endif
         AppUpdateCoordinator.shared.startBackgroundScheduler()
 
         Task { @MainActor in
             InstalledPluginStore.shared.seedDefaultStarterPluginsIfNeeded()
         }
         Task { @MainActor [weak self] in
+            #if !ONEBOARD_MAC_APP_STORE
             await WidgetExtensionRecovery.retireOutdatedExtension(in: Bundle.main.bundleURL)
+            #endif
             guard self?.isTerminating == false else { return }
             WidgetSnapshotPublisher.shared.finishStartup()
         }
@@ -426,11 +430,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func relaunchApplication() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         scheduleRelaunch()
         requestTermination()
+        #endif
     }
 
     private func scheduleRelaunch() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
         task.arguments = [
@@ -442,6 +453,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()
+        #endif
     }
 
     private func setupPasteboardObserver() {}
@@ -458,7 +470,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if defaults.object(forKey: keys.translationTargetLanguage) == nil { defaults.set("zh-Hans", forKey: keys.translationTargetLanguage) }
         defaults.set(PermissionManager.shared.hasAccessibilityPermission, forKey: keys.accessibilityPermissionEnabled)
         defaults.set(PermissionManager.shared.hasScreenRecordingPermission, forKey: keys.screenRecordingPermissionEnabled)
-        defaults.set(LaunchAtLogin.isEnabled, forKey: keys.launchAtLogin)
+        defaults.set(DefaultLaunchAtLoginProvider().isEnabled, forKey: keys.launchAtLogin)
 
         // 待办默认设置
         if defaults.object(forKey: keys.todoRetentionDays) == nil { defaults.set(-1, forKey: keys.todoRetentionDays) }

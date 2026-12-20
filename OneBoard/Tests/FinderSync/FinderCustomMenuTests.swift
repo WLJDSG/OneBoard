@@ -4,6 +4,9 @@ import XCTest
 
 final class FinderCustomMenuTests: XCTestCase {
     func testTemplateCommandsRequireUniqueFinderSelectors() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw XCTSkip("仅官网渠道编译 Finder AX 菜单")
+        #else
         let owner = FinderAX(AXUIElementCreateSystemWide())
         for scene in FinderScene.allCases {
             let entries = FinderNativeEntry.templates(scene, owner: owner)
@@ -18,6 +21,7 @@ final class FinderCustomMenuTests: XCTestCase {
             actual.identifier = "executePlugInCommand:"
             XCTAssertNil(command.resolveCommand(in: [.init(descriptor: actual, element: owner)], original: entries))
         }
+        #endif
     }
 
     @MainActor func testAlternateCommandsAndNormalDuplicates() {
@@ -34,7 +38,10 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertFalse(FinderMenuController.isAlternate(previous: "服务", title: "其他", identifier: "cmdSlideshow:"))
     }
 
-    func testDuplicateDeviceCommandsRequireSameSectionOrder() {
+    func testDuplicateDeviceCommandsRequireSameSectionOrder() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw XCTSkip("仅官网渠道编译 Finder AX 菜单")
+        #else
         func item(_ name: String, _ pid: pid_t) -> FinderNativeEntry {
             let info = FinderAX.Descriptor(title: name, identifier: "importFromDevice:", enabled: true,
                                            checked: false, submenu: nil, role: "AXMenuItem")
@@ -47,9 +54,13 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertNil(picked.resolved(in: [current[2], current[3], current[0], current[1]], original: original))
         XCTAssertNil(picked.resolved(in: Array(current.prefix(2)), original: original))
         XCTAssertNil(picked.resolved(in: [], original: original))
+        #endif
     }
 
     @MainActor func testNativeMenusAndSubmenusKeepActionsAndFilterEveryScene() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw XCTSkip("仅官网渠道编译 Finder AX 菜单")
+        #else
         let controller = FinderMenuController()
         let app = FinderAX(AXUIElementCreateApplication(getpid()))
         func entry(_ title: String, _ id: String = "", children: [FinderNativeEntry] = [],
@@ -91,6 +102,7 @@ final class FinderCustomMenuTests: XCTestCase {
                 XCTAssertEqual(filtered.items.map(\.title), names.filter { $0 != item.title })
             }
         }
+        #endif
     }
 
     func testVisibilityFlagRoundTripWithoutFollowingLinks() throws {
@@ -172,7 +184,10 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertNil(FinderMenuPolicy.category("复制文件路径"))
     }
 
-    func testMenuBarFallbackOnlyMatchesEquivalentNativeCommands() {
+    func testMenuBarFallbackOnlyMatchesEquivalentNativeCommands() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw XCTSkip("仅官网渠道编译 Finder AX 菜单")
+        #else
         func descriptor(_ label: String, _ id: String = "", _ enabled: Bool = true) -> FinderAX.Descriptor {
             .init(title: label, identifier: id, enabled: enabled, checked: false, submenu: nil, role: "AXMenuItem")
         }
@@ -184,6 +199,7 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertFalse(FinderAX.barTitleMatches(descriptor(tab.title, "executePlugInCommand:"), candidate: descriptor(tab.title)))
         XCTAssertFalse(FinderAX.barTitleMatches(descriptor("移到废纸篓", "cmdMoveToTrash:"), candidate: descriptor("移到废纸篓")))
         XCTAssertTrue(FinderAX.barTitleMatches(descriptor("压缩“样本”", "cmdArchive:"), candidate: descriptor("压缩")))
+        #endif
     }
 
     func testCleanUpDoesNotChangeSortPreferences() {

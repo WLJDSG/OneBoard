@@ -102,6 +102,9 @@ final class SystemCodexApplicationLifecycleController: CodexApplicationLifecycle
 
     /// Electron 退出后子进程可能被重托管，所以必须在主进程退出前记住它们。
     private func directAppServerChildren(of rootPIDs: Set<pid_t>) -> [pid_t] {
+        #if ONEBOARD_MAC_APP_STORE
+        return []
+        #else
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axo", "pid=,ppid=,command="]
@@ -120,6 +123,7 @@ final class SystemCodexApplicationLifecycleController: CodexApplicationLifecycle
         guard let text = String(data: data, encoding: .utf8) else { return [] }
 
         return Self.parseDirectAppServerChildren(text, rootPIDs: rootPIDs)
+        #endif
     }
 
     static func parseDirectAppServerChildren(_ text: String, rootPIDs: Set<pid_t>) -> [pid_t] {

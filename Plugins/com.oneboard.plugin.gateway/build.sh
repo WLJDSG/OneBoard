@@ -24,8 +24,9 @@ rm -rf "$BUNDLE_DIR"
 mkdir -p "$MACOS_DIR" "$MODULE_CACHE"
 
 echo "Building Gateway.bundle (${BUILD_ARCH})..."
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+swift_flags=(-O)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \

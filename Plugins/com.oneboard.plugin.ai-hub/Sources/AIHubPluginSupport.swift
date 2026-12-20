@@ -139,6 +139,9 @@ enum ProcessRunner {
         currentDirectoryURL: URL? = nil,
         timeout: TimeInterval = 30
     ) -> ProcessRunResult {
+        #if ONEBOARD_MAC_APP_STORE
+        return ProcessRunResult(exitCode: 126, stdoutData: Data(), stderrData: Data(), timedOut: false)
+        #else
         if environment == nil, currentDirectoryURL == nil {
             let res = PluginProcessRunner.run(executablePath: executablePath, arguments: arguments, timeout: timeout)
             return ProcessRunResult(exitCode: res.exitCode, stdoutData: res.stdoutData, stderrData: res.stderrData, timedOut: false)
@@ -186,6 +189,7 @@ enum ProcessRunner {
         }
         _ = group.wait(timeout: .now() + 2.0)
         return ProcessRunResult(exitCode: process.terminationStatus, stdoutData: outBox.data, stderrData: errBox.data, timedOut: false)
+        #endif
     }
 }
 

@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
+#if ONEBOARD_MAC_APP_STORE
+import ServiceManagement
+#else
 import LaunchAtLogin
+#endif
 import LocalAuthentication
 
 protocol SystemPermissionProviding {
@@ -59,6 +63,9 @@ extension PermissionManager: SystemPermissionProviding {
 
 struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
     func isHelperInstalled() -> Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return false
+        #else
         let fm = FileManager.default
         let helperPath = "/usr/local/bin/oneboard-gateway-helper"
         let sudoersPath = "/etc/sudoers.d/oneboard-gateway"
@@ -75,24 +82,33 @@ struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
             arguments: ["-n", "-l", helperPath],
             timeout: 2
         ).exitCode == 0
+        #endif
     }
 
     func installHelper() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try runAsyncHelperAction(
             "installHelperAsync",
             fallbackSyncAction: "installHelper",
             defaultError: "安装网关 Helper 失败",
             timeout: 95
         )
+        #endif
     }
 
     func uninstallHelper() throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         try runAsyncHelperAction(
             "uninstallHelperAsync",
             fallbackSyncAction: "uninstallHelper",
             defaultError: "卸载网关 Helper 失败",
             timeout: 30
         )
+        #endif
     }
 
     private func runAsyncHelperAction(
@@ -194,10 +210,24 @@ struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
 }
 
 final class DefaultLaunchAtLoginProvider: LaunchAtLoginProviding {
+    #if ONEBOARD_MAC_APP_STORE
+    var isEnabled: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            guard newValue != isEnabled else { return }
+            if newValue {
+                try? SMAppService.mainApp.register()
+            } else {
+                try? SMAppService.mainApp.unregister()
+            }
+        }
+    }
+    #else
     var isEnabled: Bool {
         get { LaunchAtLogin.isEnabled }
         set { LaunchAtLogin.isEnabled = newValue }
     }
+    #endif
 }
 
 @MainActor

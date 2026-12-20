@@ -94,6 +94,9 @@ public final class AppUpdateCoordinator: ObservableObject {
     // MARK: - 6 小时自动检查调度
 
     public func startBackgroundScheduler() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard !isSchedulerActive else { return }
         isSchedulerActive = true
 
@@ -117,6 +120,7 @@ public final class AppUpdateCoordinator: ObservableObject {
                 self.rescheduleNextAutoCheck()
             }
         }
+        #endif
     }
 
     public func stopBackgroundScheduler() {
@@ -171,6 +175,9 @@ public final class AppUpdateCoordinator: ObservableObject {
     // MARK: - 检查更新
 
     public func checkForUpdates(manual: Bool) async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         switch state {
         case .checking:
             return
@@ -219,11 +226,15 @@ public final class AppUpdateCoordinator: ObservableObject {
         if isSchedulerActive {
             rescheduleNextAutoCheck()
         }
+        #endif
     }
 
     // MARK: - 历史更新日志
 
     public func loadChangelogIfNeeded(forceRefresh: Bool = false) async {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         if !forceRefresh && !releases.isEmpty {
             return
         }
@@ -236,11 +247,15 @@ public final class AppUpdateCoordinator: ObservableObject {
         } catch {
             changelogError = error.localizedDescription
         }
+        #endif
     }
 
     // MARK: - 更新弹窗交互
 
     public func startUpdate() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard let release = availableRelease else { return }
         guard activeInstallTask == nil else { return }
 
@@ -275,6 +290,7 @@ public final class AppUpdateCoordinator: ObservableObject {
                 self.state = .failed(error.localizedDescription)
             }
         }
+        #endif
     }
 
     public func cancelDownload() {
@@ -292,9 +308,13 @@ public final class AppUpdateCoordinator: ObservableObject {
     }
 
     public func openReleasePage() {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         let targetURL = availableRelease?.releasePageURL
             ?? releases.first?.releasePageURL
             ?? URL(string: "https://github.com/\(GitHubReleaseClient.defaultRepository)/releases")!
         NSWorkspace.shared.open(targetURL)
+        #endif
     }
 }

@@ -31,6 +31,9 @@ final class FileImageWorkerClient: @unchecked Sendable {
     }
 
     private func connect(_ executable: URL) throws -> FileImageChannel {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         if let socket, runningPID != nil { return try FileImageChannel(socket.fileDescriptor) }
         disconnect()
         var fds: [Int32] = [-1, -1]
@@ -52,6 +55,7 @@ final class FileImageWorkerClient: @unchecked Sendable {
         worker = process
         socket = parent
         return channel
+        #endif
     }
 
     func analyze(_ data: Data) throws -> String? {

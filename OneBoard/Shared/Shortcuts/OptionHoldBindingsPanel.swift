@@ -262,6 +262,7 @@ final class OptionHoldBindingsPanel: ObservableObject {
             guard let self, self.canDismissPanel else { return }
             self.shortcutTriggered()
         }
+        #if !ONEBOARD_MAC_APP_STORE
         // 非激活窗口不接收前台应用的 Esc。只在弹窗可见期间处理该键。
         guard AXIsProcessTrusted(), let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -280,6 +281,7 @@ final class OptionHoldBindingsPanel: ObservableObject {
         escapeTap = tap
         escapeSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        #endif
     }
 
     private func dismiss() {

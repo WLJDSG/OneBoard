@@ -121,7 +121,11 @@ enum FinderActionKind: String, CaseIterable, Identifiable {
 }
 
 struct FinderContextMenuSettings: Equatable {
+    #if ONEBOARD_MAC_APP_STORE
+    static let appGroupID = "group.invalid.oneboard.storeprobe.appGroupIdentifier"
+    #else
     static let appGroupID = "group.com.oneboard.mac"
+    #endif
     static let defaultFileTypes = ["txt", "docx", "xlsx"]
 
     enum Keys {
@@ -583,6 +587,9 @@ enum FinderFileCreator {
         at destinationURL: URL,
         fileManager: FileManager
     ) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let temporaryRoot = fileManager.temporaryDirectory
             .appendingPathComponent("oneboard-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: temporaryRoot, withIntermediateDirectories: true)
@@ -607,6 +614,7 @@ enum FinderFileCreator {
                 userInfo: [NSLocalizedDescriptionKey: "无法生成 \(destinationURL.pathExtension) 文件"]
             )
         }
+        #endif
     }
 
     private static let docxTemplateFiles: [String: String] = [

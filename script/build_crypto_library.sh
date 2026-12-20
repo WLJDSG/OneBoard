@@ -13,5 +13,7 @@ tar -xzf "$WORK/source.tar.gz" -C "$WORK"
 cd "$WORK/openssl-$VERSION"
 if [ "$ARCH" = arm64 ]; then TARGET=darwin64-arm64-cc; else TARGET=darwin64-x86_64-cc; fi
 ./Configure "$TARGET" no-shared no-module no-tests no-apps --prefix="$PREFIX" --libdir=lib -mmacosx-version-min=15.0
-make -j 6 build_libs
+jobs=6
+if [[ "${1:-}" == "--store-probe" ]]; then jobs=4; fi
+make -j "$jobs" build_libs
 make install_dev

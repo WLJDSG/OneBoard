@@ -17,6 +17,9 @@ final class CaptureCodingAgent {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
     nonisolated static func command(_ executable: String, _ arguments: [String], at directory: URL) throws -> String {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let p = Process(); p.executableURL = URL(fileURLWithPath: executable); p.arguments = arguments; p.currentDirectoryURL = directory
         let output = Pipe(); p.standardOutput = output; p.standardError = output
         try p.run()
@@ -31,12 +34,16 @@ final class CaptureCodingAgent {
         let text = String(decoding: data, as: UTF8.self)
         guard p.terminationStatus == 0 else { throw CaptureFailure(message: String(text.prefix(1000))) }
         return text
+        #endif
     }
     nonisolated private static func awaitExit(_ process: Process, drained: DispatchSemaphore) {
         process.waitUntilExit(); _ = drained.wait(timeout: .now() + 2)
     }
     func run(executor: String, project: URL, task prompt: String,
              update: @escaping (String) -> Void, completion: @escaping (String?) -> Void) {
+        #if ONEBOARD_MAC_APP_STORE
+        completion(CocoaError(.featureUnsupported).localizedDescription)
+        #else
         guard process == nil, task == nil else { return }
         cancelled = false
         task = Task {
@@ -112,6 +119,7 @@ final class CaptureCodingAgent {
                 completion(cancelled ? nil : buffer.failure ?? (p.terminationStatus == 0 && buffer.sawResult ? nil : "执行器未返回完整成功结果；请查看执行记录"))
             } catch { completion(error.localizedDescription) }
         }
+        #endif
     }
     func cancel() { cancelled = true; task?.cancel(); process?.terminate() }
     func reveal() { if let workspace { NSWorkspace.shared.open(workspace) } }

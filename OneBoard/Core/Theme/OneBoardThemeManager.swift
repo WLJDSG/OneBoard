@@ -675,6 +675,9 @@ public final class OneBoardThemeManager: ObservableObject {
     }
 
     private static func runDitto(arguments: [String]) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         proc.arguments = arguments
@@ -687,5 +690,6 @@ public final class OneBoardThemeManager: ObservableObject {
             let errMsg = String(data: errData, encoding: .utf8) ?? "exit \(proc.terminationStatus)"
             throw OneBoardThemeError.archiveFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        #endif
     }
 }

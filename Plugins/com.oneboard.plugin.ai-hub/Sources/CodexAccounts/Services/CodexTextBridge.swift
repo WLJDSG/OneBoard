@@ -243,6 +243,9 @@ final class CodexBridgeProcess: @unchecked Sendable {
     }
 
     func perform(executable: URL, credential: CodexTextCredential, selection: CodexModelSelection?, prompt: String?, images: [AIImageAttachment]) throws -> CodexBridgeResult {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneboard-codex-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
@@ -329,5 +332,6 @@ final class CodexBridgeProcess: @unchecked Sendable {
                    item["phase"] as? String != "commentary" { output.append(text) }
             }
         }
+        #endif
     }
 }

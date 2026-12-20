@@ -67,8 +67,9 @@ while IFS= read -r f; do
     SWIFT_SOURCES+=("$f")
 done < <(find "$PLUGIN_DIR/Sources" -maxdepth 1 -name '*.swift' | sort)
 
-CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
-    -O \
+swift_flags=(-O)
+if [[ "${2:-}" == "--store-probe" ]]; then swift_flags=(-Onone -j 4 -DONEBOARD_MAC_APP_STORE); fi
+CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc "${swift_flags[@]}" \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \

@@ -139,6 +139,9 @@ enum LaunchpadDock {
     }
 
     static func add(_ app: InstalledAppEntry) async -> Bool {
+        #if ONEBOARD_MAC_APP_STORE
+        return false
+        #else
         let domain = "com.apple.dock" as CFString
         let key = "persistent-apps" as CFString
         guard CFPreferencesAppSynchronize(domain),
@@ -151,6 +154,7 @@ enum LaunchpadDock {
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.terminate()
         }
         return true
+        #endif
     }
 }
 

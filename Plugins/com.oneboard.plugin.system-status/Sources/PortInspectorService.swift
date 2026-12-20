@@ -165,6 +165,9 @@ enum PortInspectorService {
     }
 
     private static func loadListeningPortsSync() -> [ListeningPortProcess] {
+        #if ONEBOARD_MAC_APP_STORE
+        return []
+        #else
         let lsofResult = ProcessRunner.run(
             executablePath: "/usr/sbin/lsof",
             arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"],
@@ -208,10 +211,14 @@ enum PortInspectorService {
                 isProtected: protected
             )
         }
+        #endif
     }
 
     /// 结束目标进程（默认先发 SIGTERM，可选 SIGKILL）。
     static func terminateProcess(_ process: ListeningPortProcess, force: Bool = false) throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard !process.isProtected else {
             throw PortInspectorError.protectedProcess(process.processName)
         }
@@ -220,10 +227,14 @@ enum PortInspectorService {
             throw PortInspectorError.signalFailed(process.pid, errno)
         }
         cacheLock.withLock { cachedAt = .distantPast }
+        #endif
     }
 
     /// 终止旧进程并在原工作目录重新拉起。
     static func restartProcess(_ process: ListeningPortProcess) async throws {
+        #if ONEBOARD_MAC_APP_STORE
+        throw CocoaError(.featureUnsupported)
+        #else
         guard !process.isProtected else {
             throw PortInspectorError.protectedProcess(process.processName)
         }
@@ -252,6 +263,7 @@ enum PortInspectorService {
         task.standardError = FileHandle.nullDevice
         try task.run()
         cacheLock.withLock { cachedAt = .distantPast }
+        #endif
     }
 
     /// 弹出端口进程快捷处置面板（复制命令 / 打开启动目录 / 重启 / 结束）。

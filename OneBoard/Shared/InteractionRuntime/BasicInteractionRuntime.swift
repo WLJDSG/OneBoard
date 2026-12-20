@@ -6,9 +6,13 @@ import OneBoardCore
 public enum BasicInteractionRuntime {
     enum Role: String, Codable { case screenshot }
     static var role: Role? {
+        #if ONEBOARD_MAC_APP_STORE
+        return nil
+        #else
         guard let index = CommandLine.arguments.firstIndex(of: "--interaction-runtime"),
               CommandLine.arguments.indices.contains(index + 1) else { return nil }
         return Role(rawValue: CommandLine.arguments[index + 1])
+        #endif
     }
 
     @MainActor public static func runIfRequested() -> Bool {
@@ -228,6 +232,10 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
         force: Bool = false
     ) {
+        #if ONEBOARD_MAC_APP_STORE
+        // KeyboardShortcuts owns the registration in this process.
+        return
+        #else
         guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot), !keys.isEmpty else {
             screenshotKeys = []
             stop(.screenshot)
@@ -242,10 +250,15 @@ final class InteractionRuntimePipe: @unchecked Sendable {
             send(.init(command: "keys", screenshotKeys: screenshotKeys, screenshotModifiers: modifiers), to: .screenshot)
         }
         syncAppearance()
+        #endif
     }
 
     func capture() {
         guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) else { return }
+        #if ONEBOARD_MAC_APP_STORE
+        _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot,
+                                                       action: "startAreaCapture")
+        #else
         if screenshotReady { send(.init(command: "capture"), to: .screenshot) }
         else {
             capturePending = true; start(.screenshot)
@@ -257,6 +270,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                 alert.runModal()
             }
         }
+        #endif
     }
 
     func stop(_ role: BasicInteractionRuntime.Role) {
@@ -279,6 +293,9 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     }
 
     private func start(_ role: BasicInteractionRuntime.Role) {
+        #if ONEBOARD_MAC_APP_STORE
+        return
+        #else
         guard BasicInteractionRuntime.role == nil, !stopped, children[role] == nil,
               (failures[role] ?? []).filter({ ProcessInfo.processInfo.systemUptime - $0 < 60 }).count < 3,
               let executable = Bundle.main.executableURL,
@@ -331,6 +348,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                     Task { try? await Task.sleep(for: .seconds(1)); self.start(role) }
                 }
             })
+        #endif
     }
 
     private func send(_ message: InteractionRuntimeMessage, to role: BasicInteractionRuntime.Role) {
@@ -356,7 +374,7 @@ private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostCo
     }
 
     func hasAccessibilityPermission() -> Bool {
-        AXIsProcessTrusted()
+        PermissionManager.shared.hasAccessibilityPermission
     }
 
     @MainActor
