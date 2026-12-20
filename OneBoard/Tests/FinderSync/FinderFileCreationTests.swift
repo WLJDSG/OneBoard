@@ -166,8 +166,7 @@ final class FinderFileCreationTests: XCTestCase {
         let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: files)
         let commands = FinderMenuCommands()
         var settings = FinderContextMenuSettings.load(from: defaults)
-        XCTAssertFalse(settings.grouped)
-        XCTAssertTrue(settings.showIcons)
+        XCTAssertTrue(settings.nestedActions.isEmpty)
         func make(group: Bool = true) -> NSMenu? {
             FinderMenuBuilder.make(context: context, settings: settings,
                 enabledPluginIDs: ["com.oneboard.plugin.finder-enhancements", "com.oneboard.plugin.file-processing"],
@@ -179,8 +178,7 @@ final class FinderFileCreationTests: XCTestCase {
         settings.actionOrder = FinderActionKind.normalized(["archivePreview", "unknown", "archivePreview", "copyPath"])
         XCTAssertEqual(settings.actionOrder.count, FinderActionKind.allCases.count)
         XCTAssertEqual(try XCTUnwrap(make()).items.first?.title, "查看压缩包内容…")
-        settings.grouped = true
-        settings.showIcons = false
+        settings.nestedActions = Set(FinderActionKind.allCases)
         settings.extractEnabled = false
         settings.save(to: defaults)
         XCTAssertEqual(FinderContextMenuSettings.load(from: defaults), settings)
@@ -188,7 +186,7 @@ final class FinderFileCreationTests: XCTestCase {
         XCTAssertEqual(grouped.items.map(\.title), ["OneBoard"])
         let nested = try XCTUnwrap(grouped.items.first?.submenu)
         XCTAssertEqual(nested.items.first?.title, "查看压缩包内容…")
-        XCTAssertTrue(nested.items.allSatisfy { $0.image == nil })
+        XCTAssertTrue(nested.items.allSatisfy { $0.image != nil })
         XCTAssertNil(nested.item(withTitle: "解压到同名文件夹"))
         XCTAssertEqual(nested.items.map(\.title), make(group: false)?.items.map(\.title))
         let preview = try XCTUnwrap(nested.item(withTitle: "查看压缩包内容…"))
@@ -314,6 +312,44 @@ final class FinderFileCreationTests: XCTestCase {
 
         settings.masterEnabled = false
         XCTAssertEqual(settings.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: false).enabled, 0)
+    }
+
+    @MainActor func testSharedActionsFilterOrderPlacementAndLegacyMigration() throws {
+        let suite = "FinderPlacement." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: FinderContextMenuSettings.Keys.grouped)
+        defaults.set(false, forKey: "finder_menu_show_icons")
+        var settings = FinderContextMenuSettings.load(from: defaults)
+        XCTAssertEqual(settings.nestedActions, Set(FinderActionKind.allCases))
+        settings.nestedActions = [.copyPath, .pack]
+        settings.reorder([.newFile, .copyPath, .terminal], visible: [.terminal, .copyPath, .newFile])
+        settings.save(to: defaults)
+        XCTAssertEqual(FinderContextMenuSettings.load(from: defaults), settings)
+        XCTAssertEqual(settings.actionOrder, [.newFile, .copyPath, .terminal, .ocr, .pack, .extract, .archivePreview, .knowledgeBase])
+        let ids = ["finder-enhancements", "file-processing", "local-intelligence", "ocr"].map { "com.oneboard.plugin." + $0 }
+        let base = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        func context(_ name: String?) -> FinderMenuContext {
+            FinderMenuContext(targetedURL: base, selectedItemURLs: name.map { [base.appendingPathComponent($0, isDirectory: $0 == "folder")] } ?? [])
+        }
+        func available(_ name: String?) -> Set<FinderActionKind> {
+            FinderMenuBuilder.availableActions(context: context(name), enabledPluginIDs: ids)
+        }
+        XCTAssertEqual(available(nil), [.terminal, .copyPath, .newFile])
+        XCTAssertEqual(available("sample.png"), [.terminal, .copyPath, .ocr, .pack])
+        XCTAssertEqual(available("sample.pdf"), [.terminal, .copyPath, .knowledgeBase, .pack])
+        XCTAssertEqual(available("folder"), [.terminal, .copyPath, .knowledgeBase, .pack, .newFile])
+        XCTAssertEqual(available("file.zip"), [.terminal, .copyPath, .extract, .archivePreview])
+        XCTAssertEqual(FinderMenuBuilder.availableActions(context: context("file.zip"), enabledPluginIDs: [ids[0]]), [.terminal, .copyPath])
+        settings.ocrEnabled = false
+        let menu = try XCTUnwrap(FinderMenuBuilder.make(context: context("sample.png"), settings: settings,
+            enabledPluginIDs: ids, commands: FinderMenuCommands(), target: self, action: #selector(NSResponder.cancelOperation(_:))))
+        XCTAssertEqual(menu.items.map(\.title), ["在当前路径打开终端", "OneBoard"])
+        XCTAssertEqual(menu.items.last?.submenu?.items.map(\.title), ["复制文件路径", "压缩为「sample.zip」", "其他压缩格式…"])
+        XCTAssertTrue(menu.items.allSatisfy { $0.image != nil })
+        settings.nestedActions = []
+        settings.save(to: defaults)
+        XCTAssertTrue(FinderContextMenuSettings.load(from: defaults).nestedActions.isEmpty)
     }
 
     func testTerminalOCRAndKnowledgeBaseRequestsRoundTrip() throws {

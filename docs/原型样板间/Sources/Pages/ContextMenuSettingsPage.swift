@@ -20,19 +20,30 @@ extension SettingsWindowPrototypeView {
         ("swift", "Swift", .orange),
     ]
 
-    private var enabledContextActionCount: Int {
-        guard state.contextMenuMasterEnabled else { return 0 }
-        var actions = [
-            state.contextMenuNewFileEnabled,
-            state.contextMenuTerminalEnabled,
-            state.contextMenuCopyPathEnabled,
-            state.contextMenuOcrEnabled,
-            state.contextMenuKnowledgeBaseEnabled,
-        ]
-        if state.finderProcessingAvailable {
-            actions += [state.contextMenuPackEnabled, state.contextMenuExtractEnabled, state.contextMenuArchivePreviewEnabled]
+    private func availableTools(_ scene: String) -> [String] {
+        state.toolOrder.filter { key in
+            switch key {
+            case "plus.square": ["空白处","文件夹"].contains(scene)
+            case "text.viewfinder": scene == "文件"
+            case "book.closed": ["文件","文件夹"].contains(scene)
+            case "doc.zipper": state.finderProcessingAvailable && ["文件","文件夹"].contains(scene)
+            case "folder.badge.plus","doc.text.magnifyingglass": state.finderProcessingAvailable && scene == "压缩包"
+            default: true
+            }
         }
-        return actions.filter { $0 }.count
+    }
+
+    private func toolEnabled(_ key: String) -> Bool {
+        switch key {
+        case "terminal": state.contextMenuTerminalEnabled
+        case "link": state.contextMenuCopyPathEnabled
+        case "plus.square": state.contextMenuNewFileEnabled
+        case "text.viewfinder": state.contextMenuOcrEnabled
+        case "book.closed": state.contextMenuKnowledgeBaseEnabled
+        case "doc.zipper": state.contextMenuPackEnabled
+        case "folder.badge.plus": state.contextMenuExtractEnabled
+        default: state.contextMenuArchivePreviewEnabled
+        }
     }
 
     private var customEnabledExtensions: [String] {
@@ -55,7 +66,7 @@ extension SettingsWindowPrototypeView {
                         extensionNoticeBanner
                     }
 
-                    FinderMenuEditorDemo(state: state) { contextMenuActions }
+                    FinderMenuEditorDemo(state: state) { contextMenuActions($0) }
                         .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
 
                     contextMenuFileTypesCard
@@ -100,12 +111,12 @@ extension SettingsWindowPrototypeView {
 
     // MARK: - 全宽：5 项核心功能开关（标题栏内置总开关）
 
-    private var contextMenuActions: some View {
-        VStack(spacing: 0) {
+    private func contextMenuActions(_ scene: String) -> some View {
+        let items = availableTools(scene)
+        let count = state.contextMenuMasterEnabled ? items.filter(toolEnabled).count : 0
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("所有场景")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text("已开启 \(enabledContextActionCount) / \(state.finderProcessingAvailable ? 8 : 5) 项")
+                Text("已开启 \(count) / \(items.count) 项")
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -128,19 +139,20 @@ extension SettingsWindowPrototypeView {
 
             VStack(spacing: 0) {
 
-            ForEach(state.toolOrder, id: \.self) { key in
-                if state.finderProcessingAvailable || !["doc.zipper","folder.badge.plus","doc.text.magnifyingglass"].contains(key) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 18, height: 28)
-                            .draggable(key)
-                        toolRow(key)
-                    }.dropDestination(for: String.self) { keys, _ in
-                        guard let first = keys.first, let from = state.toolOrder.firstIndex(of:first), let to = state.toolOrder.firstIndex(of:key) else { return false }
-                        state.toolOrder.move(fromOffsets: [from], toOffset: from < to ? to+1 : to)
-                        return true
-                    }
-                    if key != state.toolOrder.last { rowDivider }
+            ForEach(items, id: \.self) { key in
+                HStack(spacing: 3) {
+                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 18, height: 28)
+                        .draggable(key)
+                    toolRow(key)
+                }.dropDestination(for: String.self) { keys, _ in
+                    guard let first = keys.first, let from = items.firstIndex(of: first), let to = items.firstIndex(of: key) else { return false }
+                    var reordered = items
+                    reordered.insert(reordered.remove(at: from), at: to)
+                    var iterator = reordered.makeIterator()
+                    state.toolOrder = state.toolOrder.map { items.contains($0) ? iterator.next() ?? $0 : $0 }
+                    return true
                 }
+                if key != items.last { rowDivider }
             }.prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             }
             .opacity(state.contextMenuMasterEnabled ? 1 : 0.48)
@@ -151,11 +163,10 @@ extension SettingsWindowPrototypeView {
     @ViewBuilder private func toolRow(_ key: String) -> some View {
         switch key {
         case "plus.square":
-            contextActionRow(
+            contextActionRow(key,
                 symbol: "doc.badge.plus",
                 color: .orange,
                 title: "新建文件",
-                scene: "空白处 / 文件夹",
                 isOn: $state.contextMenuNewFileEnabled
             ) {
                 Text("已选 \(state.contextMenuEnabledFileTypes.count) 种")
@@ -164,11 +175,10 @@ extension SettingsWindowPrototypeView {
                     .foregroundStyle(.secondary)
             }
         case "terminal":
-            contextActionRow(
+            contextActionRow(key,
                 symbol: "terminal.fill",
                 color: .indigo,
                 title: "打开当前目录终端",
-                scene: "空白处 / 选中项",
                 isOn: $state.contextMenuTerminalEnabled
             ) {
                 compactMenuPicker(
@@ -177,11 +187,10 @@ extension SettingsWindowPrototypeView {
                 )
             }
         case "link":
-            contextActionRow(
+            contextActionRow(key,
                 symbol: "doc.on.clipboard.fill",
                 color: .blue,
                 title: "复制路径",
-                scene: "选中项 / 空白处",
                 isOn: $state.contextMenuCopyPathEnabled
             ) {
                 compactMenuPicker(
@@ -190,11 +199,10 @@ extension SettingsWindowPrototypeView {
                 )
             }
         case "text.viewfinder":
-            contextActionRow(
+            contextActionRow(key,
                 symbol: "text.viewfinder",
                 color: .teal,
                 title: "OCR 识别 / 翻译图片",
-                scene: "选中图片",
                 isOn: $state.contextMenuOcrEnabled
             ) {
                 compactMenuPicker(
@@ -203,11 +211,10 @@ extension SettingsWindowPrototypeView {
                 )
             }
         case "book.closed":
-            contextActionRow(
+            contextActionRow(key,
                 symbol: "books.vertical.fill",
                 color: .purple,
                 title: "加入本地知识库",
-                scene: "选中文档 / 目录",
                 isOn: $state.contextMenuKnowledgeBaseEnabled
             ) {
                 compactMenuPicker(
@@ -216,48 +223,41 @@ extension SettingsWindowPrototypeView {
                 )
             }
         case "doc.zipper":
-                    archiveMenuRow("doc.zipper", "压缩", "选中文件或文件夹", $state.contextMenuPackEnabled)
+                    archiveMenuRow("doc.zipper", "压缩", $state.contextMenuPackEnabled)
         case "folder.badge.plus":
-                    archiveMenuRow("folder.badge.plus", "解压", "选中压缩包", $state.contextMenuExtractEnabled)
+                    archiveMenuRow("folder.badge.plus", "解压", $state.contextMenuExtractEnabled)
         case "doc.text.magnifyingglass":
-                    archiveMenuRow("doc.text.magnifyingglass", "查看压缩包内容", "选中压缩包", $state.contextMenuArchivePreviewEnabled)
+                    archiveMenuRow("doc.text.magnifyingglass", "查看压缩包内容", $state.contextMenuArchivePreviewEnabled)
         default: EmptyView()
         }
     }
 
-    private func archiveMenuRow(_ symbol: String, _ title: String, _ scene: String, _ enabled: Binding<Bool>) -> some View {
-        contextActionRow(symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue, title: title, scene: scene, isOn: enabled) {
-            Text("文件处理").font(.system(size: 11.5)).foregroundStyle(.secondary)
-        }
+    private func archiveMenuRow(_ symbol: String, _ title: String, _ enabled: Binding<Bool>) -> some View {
+        contextActionRow(symbol, symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue, title: title, isOn: enabled) { EmptyView() }
     }
 
     private func contextActionRow<Accessory: View>(
+        _ key: String,
         symbol: String,
         color: Color,
         title: String,
-        scene: String,
         isOn: Binding<Bool>,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             SettingsBadgeIcon(symbol: symbol, color: color, size: 26)
                 .opacity(isOn.wrappedValue ? 1 : 0.45)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
-                Text(scene)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
-
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(2)
             Spacer(minLength: 8)
-
-            if isOn.wrappedValue {
-                accessory()
-            }
-
+            if isOn.wrappedValue { accessory() }
+            let nested = state.nestedTools.contains(key)
+            Button {
+                if nested { state.nestedTools.remove(key) } else { state.nestedTools.insert(key) }
+            } label: {
+                Image(systemName: nested ? "arrow.turn.down.right" : "list.bullet.rectangle")
+                    .foregroundStyle(.secondary).frame(width: 28, height: 28)
+            }.buttonStyle(.plain).help(nested ? "收进子菜单" : "直接显示")
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -567,48 +567,70 @@ extension SettingsWindowPrototypeView {
 /// 样板间只编辑演示选项，不监听真实鼠标，也不改变 Finder 的设置。
 @MainActor
 private struct FinderMenuEditorDemo<Actions: View>: View {
-    let actions: Actions
-    @State private var editingTools: Bool
+    let actions: (String) -> Actions
+    @State private var imageSample = true
+    @State private var section: String
+    @State private var groupedExtensions = true
+    private var editingTools: Bool { section == "OneBoard 操作" }
+    private var extensions: [String] { scene == "空白处" ? [] : ["用编辑器打开", "同步到云盘"] }
+    private static var defaults: [String] { ["制作替身", "标签", "从 iPhone 或 iPad 导入", "快速操作", "服务"] }
+    @State private var groups: [String: [String]] = [:]
+    private var more: [String] {
+        get { groups[scene] ?? Self.defaults }
+        nonmutating set { groups[scene] = newValue }
+    }
+    private let variants = ["在新标签页中打开": "⌥  在新窗口中打开", "粘贴": "⇧⌥  精确粘贴", "制作副本": "⇧⌥  精确复制", "快速查看": "⌥  幻灯片放映", "显示简介": "⌥  显示检查器", "拷贝": "⌥  拷贝为路径名称", "压缩": "⌥  压缩…"]
+    @State private var order: [String: [String]] = [:]
+    private let alternates = ["在新窗口中打开", "精确粘贴", "精确复制"]
     @ObservedObject var state: PrototypeState
     @State private var enabled: Bool
     @State private var showingHidden = CommandLine.arguments.contains("--show-hidden")
     private let visibility = "显示隐藏文件"
     private let selectionVisibility = "所选项目可见性"
     private var visibilityTitle: String { showingHidden ? "不显示隐藏文件" : visibility }
-    private var items: [String] { nativeItems + (scene == "空白处" ? [] : [selectionVisibility]) + [visibility] }
+    private var items: [String] { section == "第三方应用" ? ordered(extensions, external: true) : finderItems }
+    private var finderItems: [String] {
+        ordered(nativeItems.filter { !alternates.contains($0) } + (scene == "空白处" ? [] : [selectionVisibility]) + [visibility], external: false)
+    }
+    private func ordered(_ keys: [String], external: Bool) -> [String] {
+        let sorted = order[scene + (external ? ".extensions" : "")] ?? []
+        return keys.sorted { (sorted.firstIndex(of: $0) ?? 256) < (sorted.firstIndex(of: $1) ?? 256) }
+    }
     @State private var query = ""
     @State private var scene: String
     @State private var hidden: [String: Set<String>]
     private let scenes = ["空白处", "文件", "文件夹", "压缩包"]
 
-    init(state: PrototypeState, @ViewBuilder actions: () -> Actions) {
-        self.actions = actions()
-        _editingTools = State(initialValue: CommandLine.arguments.contains("--finder-tools"))
+    init(state: PrototypeState, @ViewBuilder actions: @escaping (String) -> Actions) {
+        self.actions = actions
+        _section = State(initialValue: CommandLine.arguments.contains("--finder-tools") ? "OneBoard 操作" : "访达操作")
         self.state = state
         let archive = CommandLine.arguments.contains("--finder-archive")
         let folder = CommandLine.arguments.contains("--finder-folder")
+        let file = CommandLine.arguments.contains("--finder-file")
         _hovered = State(initialValue: folder ? "制作副本" : nil)
-        let sample = archive || folder || CommandLine.arguments.contains("--finder-blank")
+        let sample = file || archive || folder || CommandLine.arguments.contains("--finder-blank")
         _enabled = State(initialValue: sample)
-        _scene = State(initialValue: archive ? "压缩包" : (folder ? "文件夹" : "空白处"))
+        _scene = State(initialValue: file ? "文件" : archive ? "压缩包" : (folder ? "文件夹" : "空白处"))
         _hidden = State(initialValue: sample ? [
-            "空白处": ["粘贴项目", "整理", "整理方式", "查看显示选项", "使用群组", "从 iPhone 或 iPad 导入"],
-            "文件夹": ["精确粘贴项目", "制作替身", "精确复制"],
+            "空白处": ["整理", "整理方式", "查看显示选项", "使用群组", "从 iPhone 或 iPad 导入"],
+            "文件": ["制作替身", "共享", "标签", "快速操作", "移除下载项", "现在下载", "保留下载"],
+            "文件夹": ["制作替身"],
             "压缩包": ["制作替身", "压缩", "制作副本"]
         ] : [:])
     }
 
     private var nativeItems: [String] {
         if scene == "空白处" {
-            return ["新建文件夹", "粘贴项目", "显示简介", "显示", "使用群组", "排序方式", "整理", "整理方式", "查看显示选项", "从 iPhone 或 iPad 导入"]
+            return ["新建文件夹", "粘贴", "显示简介", "显示", "使用群组", "排序方式", "整理", "整理方式", "查看显示选项", "从 iPhone 或 iPad 导入"]
         }
         if scene == "文件夹" {
-            return ["在新标签页中打开", "在新窗口中打开", "现在下载", "移除下载项", "保留下载", "粘贴项目", "精确粘贴项目", "移到废纸篓",
-                    "显示简介", "重新命名", "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "拷贝",
+            return ["在新标签页中打开", "在新窗口中打开", "现在下载", "移除下载项", "保留下载", "粘贴", "精确粘贴", "移到废纸篓",
+                    "显示简介", "重命名", "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "剪切", "拷贝",
                     "共享", "标签", "从 iPhone 或 iPad 导入", "快速操作", "服务"]
         }
-        return ["打开", "打开方式", "移到废纸篓", "显示简介", "重新命名",
-                "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "拷贝", "共享", "标签", "快速操作", "服务"]
+        return ["打开", "打开方式", "移到废纸篓", "显示简介", "重命名",
+                "压缩", "制作副本", "精确复制", "制作替身", "快速查看", "剪切", "拷贝", "共享", "标签", "快速操作", "服务"]
     }
 
     private func binding(_ key: String) -> Binding<Bool> {
@@ -631,10 +653,11 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                 result += [("doc.zipper", "压缩为 ZIP"), ("slider.horizontal.3", "其他压缩格式…")]
             }
         }
-        if scene == "文件" && state.contextMenuOcrEnabled { result.append(("text.viewfinder", state.contextMenuOcrMode)) }
-        if scene == "文件夹" && state.contextMenuKnowledgeBaseEnabled { result.append(("book.closed", "加入本地知识库")) }
+        if scene == "文件" && imageSample && state.contextMenuOcrEnabled { result.append(("text.viewfinder", state.contextMenuOcrMode)) }
+        if (scene == "文件夹" || (scene == "文件" && !imageSample)) && state.contextMenuKnowledgeBaseEnabled { result.append(("book.closed", "加入本地知识库")) }
         result = state.toolOrder.flatMap { key in result.filter { $0.0 == key || (key == "doc.zipper" && $0.0 == "slider.horizontal.3") } }
-        return state.contextMenuGrouped && !result.isEmpty ? [("square.stack.3d.up", "OneBoard")] : result
+        let direct = result.filter { !state.nestedTools.contains($0.0 == "slider.horizontal.3" ? "doc.zipper" : $0.0) }
+        return direct.count == result.count ? direct : direct + [("square.stack.3d.up", "OneBoard")]
     }
 
     var body: some View {
@@ -653,21 +676,19 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                 HStack(alignment: .top, spacing: 18) {
                     VStack(spacing: 10) {
                         if enabled {
-                            HStack {
-                                SettingsSegmentedPicker(selection: $editingTools, options: [
-                                    SettingsPickerOption(false, "访达操作"), SettingsPickerOption(true, "OneBoard 操作")
-                                ], compact: true)
-                                Spacer()
-                                if !editingTools {
-                                    Button("恢复当前场景") { hidden[scene] = []; viewingHidden = false; query = "" }
-                                        .buttonStyle(.plain).foregroundStyle(SettingsPalette.accent).disabled(removed.isEmpty)
-                                }
+                            SettingsSegmentedPicker(selection: $section, options: ["访达操作", "OneBoard 操作", "第三方应用"].map {
+                                SettingsPickerOption($0, $0)
+                            }, compact: true)
+                            if section == "第三方应用" {
+                                Toggle("收进子菜单", isOn: $groupedExtensions).toggleStyle(.switch).controlSize(.small)
+                                Text("服务自动更新。缺少扩展操作时，按住 ⌘ 右键。").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         if editingTools || !enabled {
-                            actions
+                            actions(scene)
                         } else {
                             commandList
+                                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
                         }
                     }.frame(maxWidth: .infinity)
                     VStack(spacing: 12) {
@@ -680,20 +701,14 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                         preview
                     }.frame(maxWidth: .infinity)
                 }.padding(16)
+                .onChange(of: section) { _, _ in viewingHidden = false; hovered = nil; query = "" }
                 .onChange(of: scene) { _, _ in viewingHidden = false; hovered = nil; query = "" }
-                Divider()
-                HStack {
-                    Text("OneBoard 操作").fontWeight(.medium)
-                    SettingsSegmentedPicker(selection: $state.contextMenuGrouped,
-                        options: [SettingsPickerOption(false, "直接显示"), SettingsPickerOption(true, "收进子菜单")], compact: true)
-                    Spacer()
-                    Toggle("显示图标", isOn: $state.contextMenuIcons).toggleStyle(.switch).controlSize(.small)
-                }.padding(.horizontal, 16).padding(.vertical, 10).disabled(!state.contextMenuMasterEnabled)
+
             }
         }
     }
 
-    @State private var viewingHidden = false
+    @State private var viewingHidden = CommandLine.arguments.contains("--finder-hidden")
     @State private var hovered: String?
 
     private var visible: [String] { items.filter { binding($0).wrappedValue } }
@@ -741,7 +756,18 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                             .buttonStyle(.plain).accessibilityLabel("清空搜索")
                     }
-                }.font(.system(size: 12)).frame(maxWidth: 104)
+                }.font(.system(size: 12)).frame(maxWidth: 94)
+                Menu {
+                    Button("恢复默认显示和顺序") {
+                        hidden[scene]?.subtract(items)
+                        order[scene + (section == "第三方应用" ? ".extensions" : "")] = nil
+                        if section == "访达操作" { groups[scene] = nil }
+                        viewingHidden = false
+                        query = ""
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 15)).foregroundStyle(.secondary)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
             }.overlay(alignment: .bottom) { Divider() }
             let matches = entries.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
             if matches.isEmpty {
@@ -751,10 +777,16 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
             ForEach(matches, id: \.self) { item in
                 let hot = hovered == item
                 let action = viewingHidden ? "恢复" : "隐藏"
-                Button { toggleItem(item) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 11)).foregroundStyle(.tertiary)
+                        .frame(width: 18, height: 28).draggable(item)
+                    Button { toggleItem(item) } label: {
                     HStack(spacing: 6) {
                         Text(item == visibility ? visibilityTitle : item).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 4)
+                        if let hint = variants[item], !hot && !viewingHidden {
+                            Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
                         if item == visibility && !hot && !viewingHidden { Text("⇧⌘.").foregroundStyle(.secondary) }
                         if hot || viewingHidden {
                             Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
@@ -766,6 +798,29 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                 }.buttonStyle(.plain).font(.system(size: 12.5))
                     .accessibilityLabel(Text(action + " " + item))
                     .onHover { inside in if inside { hovered = item } else if hot { hovered = nil } }
+                    if !viewingHidden && section == "访达操作" {
+                        let nested = more.contains(item)
+                        let placement = nested ? "收进子菜单" : "直接显示"
+                        Button {
+                            if nested { more.removeAll { $0 == item } } else { more.append(item) }
+                        } label: {
+                            Image(systemName: nested ? "arrow.turn.down.right" : "list.bullet.rectangle")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.secondary)
+                                .frame(width: 28, height: 28).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(placement)
+                            .accessibilityLabel(Text(item + "，" + placement))
+                    }
+                }.dropDestination(for: String.self) { ids, _ in
+                    var keys = items
+                    guard let id = ids.first, let a = keys.firstIndex(of: id), let b = keys.firstIndex(of: item) else { return false }
+                    keys.insert(keys.remove(at: a), at: b)
+                    if section == "访达操作" && more.contains(id) != more.contains(item) {
+                        if more.contains(item) { more.append(id) } else { more.removeAll { $0 == id } }
+                    }
+                    order[scene + (section == "第三方应用" ? ".extensions" : "")] = keys
+                    return true
+                }
                 Divider().opacity(0.38).padding(.horizontal, 8)
             }
         }.frame(maxWidth: .infinity)
@@ -776,34 +831,46 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
         VStack(spacing: 12) {
             HStack(spacing: 5) {
                 Image(systemName: enabled ? "icloud.fill" : "folder.fill").foregroundStyle(.blue)
-                Text((enabled ? "iCloud 云盘  /  " : "访达扩展  /  ") + (scene == "压缩包" ? "资料.zip" : scene == "文件" ? "照片.png" : scene))
+                Text((enabled ? "iCloud 云盘  /  " : "访达扩展  /  ") + (scene == "压缩包" ? "资料.zip" : scene))
                     .fontWeight(.medium)
+                if scene == "文件" {
+                    Picker("预览场景", selection: $imageSample) { Text("照片.png").tag(true); Text("资料.pdf").tag(false) }
+                        .labelsHidden().controlSize(.small).fixedSize()
+                }
                 Spacer()
             }.font(.system(size: 11.5))
             .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
             VStack(spacing: 1) {
-                let visible = enabled ? nativeItems.filter { binding($0).wrappedValue } : []
+                let shown = enabled ? finderItems.filter { binding($0).wrappedValue } : []
+                let visible = shown.filter { !more.contains($0) && !alternates.contains($0) }
                 ForEach(visible, id: \.self) { item in
-                    menuLine(item, symbol: item == "移到废纸篓" ? "trash" : "")
-                        .background(hovered == item ? SettingsPalette.accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    if ["移到废纸篓", "显示简介", "共享"].contains(item), item != visible.first {
+                        Divider().padding(.vertical, 4)
+                    }
+                    if item == selectionVisibility {
+                        menuLine(item, symbol: "eye.square")
+                    } else if item == visibility {
+                        Button { showingHidden.toggle() } label: {
+                            menuLine(visibilityTitle, symbol: showingHidden ? "eye.slash" : "eye").contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("预览切换后的菜单文字")
+                    } else {
+                        menuLine(item, symbol: "")
+                            .background(hovered == item ? SettingsPalette.accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                }
+                if shown.contains(where: { more.contains($0) }) {
+                    menuLine("更多访达操作", symbol: "")
+                }
+                let external = ordered(extensions, external: true).filter { binding($0).wrappedValue }
+                if enabled && !external.isEmpty {
+                    Divider().padding(.vertical, 4)
+                    ForEach(groupedExtensions ? ["第三方应用"] : external, id: \.self) { menuLine($0, symbol: "") }
                 }
                 if !tools.isEmpty && !visible.isEmpty { Divider().padding(.vertical, 4) }
                 ForEach(tools, id: \.1) { symbol, title in
-                    menuLine(title, symbol: state.contextMenuIcons ? symbol : "")
+                    menuLine(title, symbol: symbol)
                 }
-                if enabled && scene != "空白处" && binding(selectionVisibility).wrappedValue {
-                    menuLine(selectionVisibility, symbol: state.contextMenuIcons ? "eye.square" : "")
-                }
-                if enabled && binding(visibility).wrappedValue {
-                    Button { showingHidden.toggle() } label: {
-                        menuLine(visibilityTitle, symbol: state.contextMenuIcons ? (showingHidden ? "eye.slash" : "eye") : "").contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("预览切换后的菜单文字")
-                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
-                }
-                if enabled {
-                    Divider().padding(.vertical, 4)
-                    menuLine("访达原菜单…", symbol: "")
-                } else if tools.isEmpty { Text("暂无操作").foregroundStyle(.secondary) }
+                if !enabled && tools.isEmpty { Text("暂无操作").foregroundStyle(.secondary) }
             }
             .padding(7)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -816,10 +883,11 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
 
     private func menuLine(_ title: String, symbol: String) -> some View {
         HStack(spacing: 6) {
-            if !symbol.isEmpty { Image(systemName: symbol).frame(width: 15) }
+            Image(systemName: symbol.isEmpty ? FinderMenuSymbols.symbol(title) : symbol)
+                .frame(width: 16)
             Text(title)
             Spacer(minLength: 0)
-            if ["打开方式", "标签", "快速操作", "服务", "显示", "排序方式", "整理方式", "从 iPhone 或 iPad 导入", "新建文件", "OneBoard", "所选项目可见性"].contains(title) {
+            if ["打开方式", "标签", "快速操作", "服务", "显示", "排序方式", "整理方式", "从 iPhone 或 iPad 导入", "新建文件", "OneBoard", "所选项目可见性", "更多访达操作", "第三方应用"].contains(title) {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
             }
         }.font(.system(size: 12.5)).padding(.horizontal, 6).frame(height: 21)

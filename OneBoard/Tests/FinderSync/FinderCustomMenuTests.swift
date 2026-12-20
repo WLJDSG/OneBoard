@@ -1,8 +1,187 @@
 import AppKit
 import XCTest
+import OneBoardCore
 @testable import OneBoardKit
 
 final class FinderCustomMenuTests: XCTestCase {
+    @MainActor func testCutUsesPrivatePasteboardRevisionAndPreservesPasteKey() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let item = try FinderMenuCut.Item(FileManager.default.temporaryDirectory)
+        let cut = try XCTUnwrap(FinderMenuCut.write([item], to: board))
+        XCTAssertTrue(cut.matches(board))
+        board.clearContents()
+        board.setString("other", forType: .string)
+        XCTAssertFalse(cut.matches(board))
+        XCTAssertEqual(FinderMenuChoice.localizedTitle("粘贴项目"), L10n.tr("粘贴"))
+        XCTAssertEqual(FinderMenuChoice.localizedTitle("精确粘贴项目"), L10n.tr("精确粘贴"))
+        XCTAssertFalse(FinderScene.background.defaults.contains("剪切"))
+        for scene in [FinderScene.file, .folder, .archive] {
+            XCTAssertTrue(scene.defaults.contains("剪切"))
+        }
+    }
+
+    func testCutMovesOnlyOriginalsAndPreservesConflicts() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("dest", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let files = ["ok", "conflict", "changed"].map { root.appendingPathComponent($0) }
+        for file in files { try Data([1]).write(to: file) }
+        let dir = root.appendingPathComponent("nested", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        let items = try (files + [dir]).map(FinderMenuCut.Item.init)
+        let conflict = folder.appendingPathComponent("conflict")
+        try Data([2]).write(to: conflict)
+        try fm.moveItem(at: files[2], to: root.appendingPathComponent("old"))
+        try Data([3]).write(to: files[2])
+        let cut = FinderMenuCut(items: items, revision: 1)
+        XCTAssertTrue(fm.fileExists(atPath: files[0].path))
+        XCTAssertEqual(cut.move(to: folder), [items[1], items[2]])
+        XCTAssertFalse(fm.fileExists(atPath: files[0].path))
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("nested").path))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("ok")), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: conflict), Data([2]))
+        XCTAssertEqual(try Data(contentsOf: files[1]), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: files[2]), Data([3]))
+    }
+
+    @MainActor func testMenuSymbolsAndRenameKeepPreferenceKeys() throws {
+        let app = FinderAX(AXUIElementCreateApplication(getpid()))
+        let controller = FinderMenuController()
+        for scene in FinderScene.allCases {
+            let menu = NSMenu()
+            let entries = FinderNativeEntry.templates(scene, owner: app)
+            _ = controller.populate(menu, entries: entries, tools: nil, scene: scene, policy: .init())
+            for key in scene.defaults {
+                XCTAssertNotEqual(FinderMenuSymbols.symbol(key), "puzzlepiece.extension", key)
+                XCTAssertNotNil(NSImage(systemSymbolName: FinderMenuSymbols.symbol(key), accessibilityDescription: nil), key)
+            }
+            let rows = menu.items + menu.items.compactMap(\.submenu).flatMap(\.items)
+            if scene != .background {
+                let rename = try XCTUnwrap(entries.first { $0.descriptor.identifier == "cmdRename:" })
+                XCTAssertEqual(rename.choice.id, "重新命名")
+                XCTAssertEqual(FinderMenuPolicy.category("重命名"), rename.choice.id)
+                XCTAssertTrue(rows.contains { $0.title == rename.choice.displayTitle })
+            }
+            FinderMenuController.applyIcons(to: menu)
+            XCTAssertTrue(rows.allSatisfy { $0.isSeparatorItem || $0.image != nil })
+        }
+    }
+
+    func testMovingRightClickKeepsPressTargetUntilSustainedDrag() {
+        let origin = CGPoint(x: -100, y: 50)
+        var press = FinderMenuController.RightPress(origin: origin, timestamp: 1_000_000)
+        for distance: CGFloat in [0, 1, 6, -26, 80, 120, 400] {
+            press.drag(to: CGPoint(x: origin.x + distance, y: 50), at: 300_000_000)
+            XCTAssertFalse(press.dragged)
+            XCTAssertEqual(press.origin, origin)
+        }
+        press.drag(to: origin, at: 800_000_000)
+        XCTAssertFalse(press.dragged)
+        press.drag(to: CGPoint(x: -88, y: 50), at: 810_000_000)
+        XCTAssertFalse(press.dragged)
+        press.drag(to: CGPoint(x: -87, y: 50), at: 820_000_000)
+        XCTAssertTrue(press.dragged)
+        press.drag(to: origin, at: 850_000_000)
+        XCTAssertTrue(press.dragged)
+    }
+
+    @MainActor func testBackgroundTrackingSwitchesCommandAndLabelTogether() {
+        let base = NSMenuItem(title: "制作副本", action: nil, keyEquivalent: "")
+        let original = FinderMenuSymbols.image("制作副本")
+        base.image = original
+        base.tag = 3
+        let alternate = NSMenuItem(title: "精确复制", action: nil, keyEquivalent: "")
+        alternate.keyEquivalentModifierMask = [.shift, .option]
+        alternate.image = FinderMenuSymbols.image("精确复制")
+        alternate.tag = 4
+        let row = FinderMenuController.AlternateRow(base: base, alternate: alternate)
+        row.update(.option)
+        XCTAssertEqual(base.tag, 3)
+        row.update([.shift, .option])
+        XCTAssertEqual(base.tag, 4)
+        XCTAssertEqual(base.title, "精确复制")
+        XCTAssertTrue(base.image === alternate.image)
+        row.update([])
+        XCTAssertEqual(base.tag, 3)
+        XCTAssertEqual(base.title, "制作副本")
+        XCTAssertTrue(base.image === original)
+    }
+
+    @MainActor func testTemplateAlternatesShareRowsAndRespectHiddenPreferences() throws {
+        let controller = FinderMenuController()
+        let app = FinderAX(AXUIElementCreateApplication(getpid()))
+        let entries = FinderNativeEntry.templates(.folder, owner: app)
+        let menu = NSMenu()
+        _ = controller.populate(menu, entries: entries, tools: nil, scene: .folder, policy: .init())
+        let alternates = menu.items.filter(\.isAlternate)
+        XCTAssertEqual(alternates.count, 7)
+        let flat = NSMenu()
+        for item in menu.items where !item.isAlternate {
+            flat.addItem(item.isSeparatorItem ? .separator() : NSMenuItem(title: item.title, action: nil, keyEquivalent: ""))
+        }
+        XCTAssertEqual(FinderMenuController.trackingSize(menu).height, flat.size.height, accuracy: 1)
+        XCTAssertEqual(alternates.filter { $0.keyEquivalentModifierMask == [.option, .shift] }.count, 2)
+        XCTAssertEqual(alternates.filter { $0.keyEquivalentModifierMask == [.option] }.count, 5)
+        XCTAssertEqual(menu.items.last?.submenu?.numberOfItems, 5)
+        XCTAssertFalse(menu.items.first?.isSeparatorItem ?? true)
+        var policy = FinderMenuPolicy()
+        policy.set("制作副本", in: .folder, shown: false)
+        policy.set("精确粘贴项目", in: .folder, shown: false)
+        let filtered = NSMenu()
+        _ = controller.populate(filtered, entries: entries, tools: nil, scene: .folder, policy: policy)
+        XCTAssertFalse(filtered.items.contains { $0.isAlternate && $0.keyEquivalentModifierMask.contains(.shift) })
+        let duplicate = try XCTUnwrap(entries.first { $0.descriptor.identifier == "cmdDuplicate:" }?.alternate)
+        XCTAssertEqual(duplicate.eventFlags, [.maskAlternate, .maskShift])
+        XCTAssertEqual(duplicate.descriptor.identifier, "cmdDuplicateExactly:")
+    }
+
+    @MainActor func testExtensionsExcludeSelfAmbiguityAndPersistOnlyOpaquePreferences() throws {
+        let app = FinderAX(AXUIElementCreateApplication(getpid()))
+        func entry(_ title: String, _ selector: String = "executePlugInCommand:") -> FinderNativeEntry {
+            .init(descriptor: .init(title: title, identifier: selector, enabled: true, checked: false,
+                                    submenu: nil, role: "AXMenuItem"), element: app)
+        }
+        var services = entry("服务", "")
+        services.children = [entry("发送给工具", "_processRequest:"), entry("OneBoard 文件操作…", "_processRequest:")]
+        let entries = [entry("工具"), entry("重复"), entry("重复"), entry("复制文件路径"), services]
+        let choices = FinderMenuController.extensions(in: entries, excluding: ["复制文件路径"])
+        XCTAssertEqual(choices.map(\.label), ["工具", "发送给工具"])
+        XCTAssertTrue(choices.allSatisfy(\.isExtension))
+        XCTAssertTrue(choices.last?.service == true)
+        var expected = entry("重复").descriptor
+        expected.role = "FinderExtensionTemplate"
+        let command = FinderNativeEntry(descriptor: expected, element: app)
+        XCTAssertNil(command.resolveCommand(in: entries, original: []))
+        XCTAssertNil(command.resolveCommand(in: [entry("重复", "_processRequest:")], original: []))
+        let suite = "FinderMenuTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = choices.map(\.id)
+        var policy = FinderMenuPolicy()
+        policy.move(keys[1], to: keys[0], scene: .folder, keys: keys)
+        policy.groupExtensions = false
+        policy.set(keys[0], in: .folder, shown: false)
+        policy.save(defaults)
+        let loaded = FinderMenuPolicy.load(defaults)
+        XCTAssertFalse(loaded.groupExtensions)
+        XCTAssertEqual(loaded.sorted(keys, scene: .folder, id: { $0 }), Array(keys.reversed()))
+        XCTAssertFalse(loaded.shows(keys[0], in: .folder))
+        XCTAssertTrue(loaded.shows(keys[0], in: .file))
+        XCTAssertFalse(String(describing: defaults.persistentDomain(forName: suite)).contains("工具"))
+    }
+
+    @MainActor func testPopupFitsAboveDockOnSecondaryScreen() {
+        let frame = CGRect(x: -1440, y: 80, width: 1440, height: 790)
+        let size = CGSize(width: 220, height: 520)
+        let anchor = FinderMenuController.popupAnchor(.init(x: -10, y: 90), size: size, frame: frame)
+        XCTAssertTrue(frame.contains(CGRect(x: anchor.x, y: anchor.y - size.height, width: size.width, height: size.height)))
+        let point = CGPoint(x: -800, y: 780)
+        XCTAssertEqual(FinderMenuController.popupAnchor(point, size: size, frame: frame), point)
+    }
+
     func testTemplateCommandsRequireUniqueFinderSelectors() throws {
         let owner = FinderAX(AXUIElementCreateSystemWide())
         for scene in FinderScene.allCases {
@@ -205,6 +384,116 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertFalse(a.contains("工具"))
         XCTAssertEqual(FinderMenuPolicy.identity(title: "操作 A", identifier: "sameAction:"),
                        FinderMenuPolicy.identity(title: "操作 B", identifier: "sameAction:"))
+    }
+
+    func testMoveAcrossGroupsIncludesVisibilityAndKeepsAlternateWithParent() throws {
+        let suite = "FinderOrderTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var policy = FinderMenuPolicy()
+        let keys = ["制作副本", "精确复制", "服务", FinderMenuPolicy.visibilityID, "extension.a", "extension.b"]
+        policy.move("服务", to: "制作副本", scene: .file, keys: keys)
+        XCTAssertFalse(policy.nested("服务", in: .file))
+        XCTAssertTrue(policy.nested("服务", in: .folder))
+        policy.move("精确复制", to: FinderMenuPolicy.visibilityID, scene: .file, keys: keys)
+        policy.move("extension.b", to: "extension.a", scene: .file, keys: keys)
+        policy.save(defaults)
+        var saved = FinderMenuPolicy.load(defaults)
+        XCTAssertEqual(saved.sorted(["服务", "制作副本", FinderMenuPolicy.visibilityID], scene: .file, id: { $0 }),
+                       ["服务", FinderMenuPolicy.visibilityID, "制作副本"])
+        XCTAssertFalse(saved.nested("服务", in: .file))
+        saved.reset(.file, extensions: false)
+        XCTAssertTrue(saved.nested("服务", in: .file))
+        XCTAssertEqual(saved.order["file"], ["extension.b", "extension.a"])
+    }
+
+    @MainActor func testRegistrationChangesInvalidateOnceAndKeepDynamicCommands() throws {
+        let suite = "FinderRegistration." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = FinderMenuCatalog(defaults: defaults)
+        let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: [
+            URL(fileURLWithPath: "/example/data.txt", isDirectory: false)
+        ])
+        let plugin = FinderMenuChoice(id: "extension.example", label: "Open in Editor")
+        let first = "+    org.example.tool(1.0)"
+        let second = "     org.example.sync(2.0)"
+        let digest = FinderMenuCatalog.registrationDigest
+        XCTAssertTrue(catalog.updateRegistrations(digest(first)))
+        catalog.recordExtensions([plugin], context: context)
+        XCTAssertFalse(catalog.updateRegistrations(digest("unexpected output")))
+        XCTAssertFalse(catalog.needsDiscovery(.file))
+        XCTAssertTrue(catalog.updateRegistrations(digest(first + "\n" + second)))
+        XCTAssertTrue(catalog.needsDiscovery(.file))
+        XCTAssertEqual(catalog.extensions[.file], [plugin])
+        let restored = FinderMenuCatalog(defaults: defaults)
+        XCTAssertFalse(restored.updateRegistrations(digest(second + "\n" + first)))
+        XCTAssertTrue(restored.updateRegistrations(digest(first + "\n+    org.example.sync(2.0)")))
+        XCTAssertTrue(restored.updateRegistrations(digest(first)))
+        XCTAssertTrue(restored.updateRegistrations(digest("")))
+        XCTAssertFalse(restored.updateRegistrations(nil))
+    }
+
+    @MainActor func testSilentServicesRefreshWithoutLosingFinderSyncCommands() throws {
+        let suite = "FinderSilentTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: [
+            URL(fileURLWithPath: "/example/Document.txt", isDirectory: false)
+        ])
+        let owner = FinderAX(AXUIElementCreateSystemWide())
+        func service(_ title: String, enabled: Bool = true) -> FinderNativeEntry {
+            .init(descriptor: .init(title: title, identifier: "_processRequest:", enabled: enabled,
+                  checked: false, submenu: nil, role: "AXMenuItem"), element: owner)
+        }
+        let services = FinderMenuController.serviceChoices([
+            service("Global"), service("OneBoard 文件操作…"), service("Disabled", enabled: false),
+            service("Duplicate"), service("Duplicate"), service("Open in Tool")
+        ], excluding: ["Global"])
+        XCTAssertEqual(services.map(\.label), ["Open in Tool"])
+        let catalog = FinderMenuCatalog(defaults: defaults)
+        catalog.recordServices(services, context: context)
+        XCTAssertTrue(catalog.needsDiscovery(.file))
+        XCTAssertEqual(catalog.extensions[.file], services)
+        let plugin = FinderMenuChoice(id: "extension.plugin", label: "Plugin")
+        catalog.recordExtensions([plugin], context: context)
+        catalog.invalidateExtensions()
+        catalog.recordServices(services, context: context)
+        XCTAssertEqual(catalog.extensions[.file], [plugin] + services)
+        XCTAssertTrue(catalog.needsDiscovery(.file))
+        catalog.recordServices([], context: context)
+        XCTAssertEqual(FinderMenuCatalog(defaults: defaults).extensions[.file], [plugin])
+        XCTAssertNil(catalog.extensions[.background])
+    }
+
+    @MainActor func testExtensionRegistrySurvivesRestartAndUpdatesOnlyChangedScene() throws {
+        let suite = "FinderRegistryTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let context = FinderMenuContext(targetedURL: nil, selectedItemURLs: [
+            URL(fileURLWithPath: "/example/PrivateDocument.txt", isDirectory: false)
+        ])
+        let catalog = FinderMenuCatalog(defaults: defaults)
+        XCTAssertTrue(catalog.needsDiscovery(.file))
+        let action = FinderMenuChoice(id: "extension.test", label: "Open in Editor", service: true)
+        catalog.recordExtensions([action, action, .init(id: "extension.name", label: "Share PrivateDocument"),
+                                  .init(id: "extension.path", label: "Open /example/file")], context: context)
+        catalog.clear()
+        let restored = FinderMenuCatalog(defaults: defaults)
+        XCTAssertEqual(restored.extensions[.file], [action])
+        XCTAssertFalse(restored.needsDiscovery(.file))
+        XCTAssertTrue(restored.needsDiscovery(.folder))
+        restored.invalidateExtensions()
+        let pending = FinderMenuCatalog(defaults: defaults)
+        XCTAssertTrue(pending.needsDiscovery(.file))
+        XCTAssertEqual(pending.extensions[.file], [action])
+        pending.recordExtensions([], context: context)
+        let empty = FinderMenuCatalog(defaults: defaults)
+        XCTAssertFalse(empty.needsDiscovery(.file))
+        XCTAssertEqual(empty.extensions[.file], [])
+        let large = (0..<60).map { FinderMenuChoice(id: "extension.\($0)", label: "Item \($0)") }
+        empty.recordExtensions(large, context: context)
+        XCTAssertEqual(empty.extensions[.file]?.count, 48)
     }
 
     @MainActor func testCatalogDeduplicationLimitAndCleanup() {

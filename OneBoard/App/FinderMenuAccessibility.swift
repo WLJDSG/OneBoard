@@ -120,6 +120,20 @@ struct FinderAX {
         }
     }
 
+    // Read only the Finder application's Services submenu. AX child queries
+    // populate it without AXPress, AXShowMenu or synthetic input.
+    func selectedServices() -> [FinderNativeEntry]? {
+        guard let bar = element("AXMenuBar"),
+              let group = bar.list(limit: 3).first(where: { ["Finder", "访达", "訪達"].contains($0.string("AXTitle")) }),
+              let menu = group.list(limit: 1).first,
+              let services = menu.list(limit: 32).first(where: {
+                  ["Services", "服务", "服務"].contains($0.string("AXTitle"))
+              })?.list(limit: 1).first,
+              let entries = FinderNativeEntry.entries(services),
+              entries.contains(where: { $0.descriptor.identifier == "_configureServicesMenu:" }) else { return nil }
+        return entries
+    }
+
     var fileGroup: FinderAX? {
         element("AXMenuBar")?.list(limit: 20).first { ["File", "文件", "檔案"].contains($0.string("AXTitle")) }
     }
@@ -257,8 +271,14 @@ extension FinderAX {
         let rows: [FinderAX]
     }
 
+    struct ContentHit {
+        let window: FinderAX
+        let owner: FinderAX
+        let row: FinderAX?
+    }
+
     /// Only verified content lists in the focused document window. Never derive paths from labels.
-    func contentTarget(_ hit: FinderAX) -> ContentTarget? {
+    func contentHit(_ hit: FinderAX) -> ContentHit? {
         let chain = hit.ancestors()
         guard let window = chain.last, window.role == "AXWindow",
               element("AXFocusedWindow")?.matches(window) == true,
@@ -271,13 +291,20 @@ extension FinderAX {
         // Finder's sidebar also uses AXOutline and AXOutlineRow. The document list
         // is under a second split group, even when its name column is the only column.
         guard icons || chain.filter({ $0.role == "AXSplitGroup" }).count >= 2 else { return nil }
-        let directory = selection(background: true, owner: owner)
-        let key = icons ? "AXSelectedChildren" : "AXSelectedRows"
         let row = chain.first { node in
             icons ? node.role == "AXGroup" && node.parent?.string("AXSubrole") == "AXSectionList" : node.role == "AXRow"
         }
-        guard let row else {
-            guard hit.matches(owner) || hit.string("AXSubrole") == "AXSectionList" else { return nil }
+        guard row != nil || hit.matches(owner) || hit.string("AXSubrole") == "AXSectionList" else { return nil }
+        return ContentHit(window: window, owner: owner, row: row)
+    }
+
+    // Resolve files and change selection only after a completed click.
+    func contentTarget(_ hit: ContentHit) -> ContentTarget? {
+        let window = hit.window, owner = hit.owner
+        guard element("AXFocusedWindow")?.matches(window) == true else { return nil }
+        let directory = selection(background: true, owner: owner)
+        let key = owner.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows"
+        guard let row = hit.row else {
             return ContentTarget(context: directory ?? FinderMenuContext(targetedURL: nil, location: .background), window: window, owner: owner, rows: [])
         }
         guard row.fileURL != nil else { return nil }
@@ -339,7 +366,8 @@ extension FinderNativeEntry {
             return candidates.count == 1 ? candidates.first : nil
         }
         if descriptor.role == "FinderExtensionTemplate" {
-            let candidates = entries.filter { $0.descriptor.title == descriptor.title && $0.descriptor.identifier == "executePlugInCommand:" }
+            guard ["executePlugInCommand:", "_processRequest:"].contains(descriptor.identifier) else { return nil }
+            let candidates = entries.filter { $0.matches(self) }
             return candidates.count == 1 ? candidates.first : nil
         }
         guard descriptor.role == "FinderTemplate" else { return resolved(in: entries, original: original) }
@@ -349,5 +377,43 @@ extension FinderNativeEntry {
             return candidate.choice.id == choice.id && (candidate.descriptor.submenu != nil || choice.id == "整理")
         }
         return matches.count == 1 ? matches.first : nil
+    }
+}
+
+extension FinderNativeEntry {
+    // AppKit displays the adjacent alternate in the same row, including while tracking.
+    var alternate: Self? {
+        let title: String
+        let identifier: String
+        switch descriptor.identifier {
+        case "cmdOpenInNewTab:": (title, identifier) = ("在新窗口中打开", "cmdOpenInNewWindow:")
+        case "paste:": (title, identifier) = ("精确粘贴项目", "cmdPasteExactly:")
+        case "cmdDuplicate:": (title, identifier) = ("精确复制", "cmdDuplicateExactly:")
+        case "cmdShowStaticInfo:": (title, identifier) = ("显示检查器", "cmdShowInspector:")
+        case "cmdArchive:": (title, identifier) = ("压缩", "cmdArchiveWithOptions:")
+        case "cmdQuickLook:": (title, identifier) = ("幻灯片放映", "cmdSlideshow:")
+        case "copy:": (title, identifier) = ("拷贝为路径名称", "cmdCopyAsPathname:")
+        default: return nil
+        }
+        var info = descriptor
+        info.title = title
+        info.identifier = identifier
+        return Self(descriptor: info, element: element)
+    }
+
+    var modifiers: NSEvent.ModifierFlags {
+        switch descriptor.identifier {
+        case "cmdPasteExactly:", "cmdDuplicateExactly:": return [.option, .shift]
+        case "cmdOpenInNewWindow:", "cmdShowInspector:", "cmdArchiveWithOptions:",
+             "cmdSlideshow:", "cmdCopyAsPathname:": return [.option]
+        default: return []
+        }
+    }
+
+    var eventFlags: CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        return flags
     }
 }

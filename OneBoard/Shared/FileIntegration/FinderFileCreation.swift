@@ -114,6 +114,19 @@ enum FinderActionKind: String, CaseIterable, Identifiable {
     case terminal, copyPath, newFile, ocr, pack, extract, archivePreview, knowledgeBase
     var id: Self { self }
 
+    var enabledKey: WritableKeyPath<FinderContextMenuSettings, Bool> {
+        switch self {
+        case .terminal: \.terminalEnabled
+        case .copyPath: \.copyPathEnabled
+        case .newFile: \.newFileEnabled
+        case .ocr: \.ocrEnabled
+        case .pack: \.packEnabled
+        case .extract: \.extractEnabled
+        case .archivePreview: \.archivePreviewEnabled
+        case .knowledgeBase: \.knowledgeBaseEnabled
+        }
+    }
+
     static func normalized(_ stored: [String]) -> [Self] {
         var seen = Set<Self>()
         return (stored.compactMap(Self.init(rawValue:)) + allCases).filter { seen.insert($0).inserted }
@@ -137,7 +150,7 @@ struct FinderContextMenuSettings: Equatable {
         static let knowledgeBaseEnabled = "finder_menu_kb_enabled"
         static let knowledgeBaseAutoIndex = "finder_menu_kb_auto_index"
         static let grouped = "finder_menu_grouped"
-        static let showIcons = "finder_menu_show_icons"
+        static let nestedActions = "finder_menu_nested_actions_v1"
         static let packEnabled = "finder_menu_pack_enabled"
         static let extractEnabled = "finder_menu_extract_enabled"
         static let archivePreviewEnabled = "finder_menu_archive_preview_enabled"
@@ -155,8 +168,14 @@ struct FinderContextMenuSettings: Equatable {
     var ocrMode: FinderOCRMode = .recognize
     var knowledgeBaseEnabled: Bool = true
     var knowledgeBaseAutoIndex: Bool = true
-    var grouped: Bool = false
-    var showIcons: Bool = true
+    var nestedActions: Set<FinderActionKind> = []
+
+    mutating func reorder(_ ordered: [FinderActionKind], visible: [FinderActionKind]) {
+        let keys = Set(visible)
+        guard ordered.count == keys.count, Set(ordered) == keys else { return }
+        var iterator = ordered.makeIterator()
+        actionOrder = actionOrder.map { keys.contains($0) ? iterator.next() ?? $0 : $0 }
+    }
     var packEnabled: Bool = true
     var extractEnabled: Bool = true
     var archivePreviewEnabled: Bool = true
@@ -196,8 +215,9 @@ struct FinderContextMenuSettings: Equatable {
             ocrMode: defaults.string(forKey: Keys.ocrMode).flatMap(FinderOCRMode.init(rawValue:)) ?? .recognize,
             knowledgeBaseEnabled: bool(Keys.knowledgeBaseEnabled, default: true),
             knowledgeBaseAutoIndex: bool(Keys.knowledgeBaseAutoIndex, default: true),
-            grouped: bool(Keys.grouped, default: false),
-            showIcons: bool(Keys.showIcons, default: true),
+            nestedActions: defaults.stringArray(forKey: Keys.nestedActions).map {
+                Set($0.compactMap(FinderActionKind.init(rawValue:)))
+            } ?? (bool(Keys.grouped, default: false) ? Set(FinderActionKind.allCases) : []),
             packEnabled: bool(Keys.packEnabled, default: true),
             extractEnabled: bool(Keys.extractEnabled, default: true),
             archivePreviewEnabled: bool(Keys.archivePreviewEnabled, default: true),
@@ -218,8 +238,7 @@ struct FinderContextMenuSettings: Equatable {
         defaults.set(ocrMode.rawValue, forKey: Keys.ocrMode)
         defaults.set(knowledgeBaseEnabled, forKey: Keys.knowledgeBaseEnabled)
         defaults.set(knowledgeBaseAutoIndex, forKey: Keys.knowledgeBaseAutoIndex)
-        defaults.set(grouped, forKey: Keys.grouped)
-        defaults.set(showIcons, forKey: Keys.showIcons)
+        defaults.set(nestedActions.map(\.rawValue).sorted(), forKey: Keys.nestedActions)
         defaults.set(packEnabled, forKey: Keys.packEnabled)
         defaults.set(extractEnabled, forKey: Keys.extractEnabled)
         defaults.set(archivePreviewEnabled, forKey: Keys.archivePreviewEnabled)
@@ -274,7 +293,7 @@ struct FinderMenuContext {
     }
 
     static func isImageFile(_ url: URL) -> Bool {
-        imageExtensions.contains(url.pathExtension.lowercased())
+        !url.hasDirectoryPath && imageExtensions.contains(url.pathExtension.lowercased())
     }
 
     static func hostApplication(for extensionURL: URL) -> URL? {

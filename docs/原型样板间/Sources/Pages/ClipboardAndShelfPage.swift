@@ -1281,13 +1281,16 @@ struct FileProcessingPrototypeView: View {
             VStack(alignment: .leading, spacing: 5) {
                 if !state.contextMenuMasterEnabled || !state.contextMenuExtensionInstalled {
                     Text("未启用访达右键菜单").foregroundStyle(.secondary)
-                } else if state.contextMenuGrouped {
-                    Menu { previewCommands } label: {
-                        Label("OneBoard", systemImage: "square.stack.3d.up")
-                    }.menuStyle(.borderlessButton).padding(6)
-                } else { previewCommands }
+                } else {
+                    previewCommands(nested: false)
+                    if state.toolOrder.contains(where: { state.nestedTools.contains($0) && visibleCommand($0) }) {
+                        Menu { previewCommands(nested: true) } label: {
+                            Label("OneBoard", systemImage: "square.stack.3d.up")
+                        }.menuStyle(.borderlessButton).padding(6)
+                    }
+                }
             }
-            .labelStyle(PreviewLabelStyle(icons: state.contextMenuIcons))
+            .labelStyle(PreviewLabelStyle(icons: true))
             .font(.system(size: 13))
             .padding(8)
             .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 10))
@@ -1312,13 +1315,28 @@ struct FileProcessingPrototypeView: View {
         }
     }
 
-    @ViewBuilder private var previewCommands: some View {
-        let active = state.contextMenuMasterEnabled && state.contextMenuExtensionInstalled
-        let processing = active && state.finderProcessingAvailable
-        if active && state.contextMenuCopyPathEnabled {
+    private func visibleCommand(_ key: String) -> Bool {
+        switch key {
+        case "link": state.contextMenuCopyPathEnabled
+        case "doc.zipper": state.finderProcessingAvailable && state.contextMenuPackEnabled && canPack
+        case "folder.badge.plus": state.finderProcessingAvailable && state.contextMenuExtractEnabled && !archives.isEmpty
+        case "doc.text.magnifyingglass": state.finderProcessingAvailable && state.contextMenuArchivePreviewEnabled && !archives.isEmpty
+        case "plus.square": state.contextMenuNewFileEnabled && (selected.isEmpty || selected == [0])
+        default: false
+        }
+    }
+
+    @ViewBuilder private func previewCommands(nested: Bool) -> some View {
+        ForEach(state.toolOrder.filter { state.nestedTools.contains($0) == nested && visibleCommand($0) }, id: \.self) { key in
+            previewCommand(key)
+        }
+    }
+
+    @ViewBuilder private func previewCommand(_ key: String) -> some View {
+        if key == "link" {
             Label(selected.count > 1 ? "复制 \(selected.count) 个路径" : "复制路径", systemImage: "link").padding(6)
         }
-        if processing && state.contextMenuPackEnabled && canPack {
+        if key == "doc.zipper" {
             Button { pack("ZIP") } label: {
                 Label("压缩为「\(packName).zip」", systemImage: "doc.zipper")
             }
@@ -1330,20 +1348,20 @@ struct FileProcessingPrototypeView: View {
             } label: { Label("其他压缩格式", systemImage: "slider.horizontal.3") }
             .menuStyle(.borderlessButton).fixedSize().padding(6)
         }
-        if processing && state.contextMenuExtractEnabled && !archives.isEmpty {
+        if key == "folder.badge.plus" {
             Button { extract(archives) } label: {
                 Label(archives.count == 1 ? "解压到「\((files[archives[0]].name as NSString).deletingPathExtension)」" : "分别解压到同名文件夹",
                       systemImage: "folder.badge.plus")
             }
             .padding(6)
         }
-        if processing && state.contextMenuArchivePreviewEnabled && !archives.isEmpty {
+        if key == "doc.text.magnifyingglass" {
             Button { choose(.preview) } label: {
                 Label("查看压缩包内容…", systemImage: "doc.text.magnifyingglass")
             }
             .padding(6)
         }
-        if active && state.contextMenuNewFileEnabled && (selected.isEmpty || selected == [0]) {
+        if key == "plus.square" {
             Divider()
             Label("新建文件", systemImage: "plus.square").padding(6)
         }

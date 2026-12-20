@@ -7,8 +7,10 @@
 - [WidgetExtensionRecovery.swift](WidgetExtensionRecovery.swift) — 覆盖安装后核对磁盘与运行中扩展的文件标识，仅通知仍加载旧二进制的本应用小组件退出。
 - [AppDelegate.swift](AppDelegate.swift)
 - [FinderFileVisibility.swift](FinderFileVisibility.swift) — 按选择设置或撤销隐藏标志，不递归处理目录。
+- [FinderMenuCut.swift](FinderMenuCut.swift) — 访达剪切的剪贴板版本、文件身份校验和移动操作。
+- [FinderMenuSymbols.swift](FinderMenuSymbols.swift) — 自定义访达菜单与预览共用的命令图标。
 - [FinderMenuPolicy.swift](FinderMenuPolicy.swift) — 访达四类选区的菜单偏好、命令归类及预览缓存。
-- [FinderMenuController.swift](FinderMenuController.swift) — 在访达弹出原菜单前按命中目标构建菜单，处理原命令转发及原菜单回退。
+- [FinderMenuController.swift](FinderMenuController.swift) — 在访达弹出原菜单前按命中目标构建菜单，处理原命令转发、服务与扩展命令识别。
 - [FinderMenuAccessibility.swift](FinderMenuAccessibility.swift) — 限定访达进程的辅助功能菜单与选区读取。
 - [FinderMenuEditor.swift](FinderMenuEditor.swift) — 合并按场景编辑的访达命令与跨场景 OneBoard 操作，共用右键菜单预览。
 - [FinderServices.swift](FinderServices.swift) — 访达服务与已有待办服务的分发，文件操作沿用右键菜单偏好。

@@ -2,27 +2,51 @@ import AppKit
 
 /// Finder Sync and the Finder service use the same command tags, preferences and icons.
 enum FinderMenuBuilder {
+    static func availableActions(context: FinderMenuContext, enabledPluginIDs ids: [String]?) -> Set<FinderActionKind> {
+        func active(_ name: String) -> Bool { ids?.contains("com.oneboard.plugin." + name) ?? true }
+        let urls = context.selectedItemURLs
+        var result = Set<FinderActionKind>()
+        if active("finder-enhancements") {
+            if context.directoryURL != nil {
+                result.insert(.terminal)
+                if urls.isEmpty || (urls.count == 1 && urls[0].hasDirectoryPath) { result.insert(.newFile) }
+            }
+            if !context.copyTargetURLs.isEmpty { result.insert(.copyPath) }
+            if ids != nil, active("file-processing") {
+                for operation in ArchiveSelection.actions(for: urls) {
+                    switch operation {
+                    case .zip, .pack: result.insert(.pack)
+                    case .extract: result.insert(.extract)
+                    case .preview: result.insert(.archivePreview)
+                    }
+                }
+            }
+        }
+        if urls.count == 1, FinderMenuContext.isImageFile(urls[0]),
+           active("screenshot") || active("ocr") || active("translation") { result.insert(.ocr) }
+        if active("local-intelligence"), !urls.isEmpty, urls.allSatisfy({ url in
+            url.hasDirectoryPath || ["txt", "md", "markdown", "rst", "org", "rtf", "pdf", "docx", "xlsx", "pptx", "csv"].contains(url.pathExtension.lowercased())
+        }) { result.insert(.knowledgeBase) }
+        return result
+    }
+
     static func make(context: FinderMenuContext, settings: FinderContextMenuSettings,
                      enabledPluginIDs: [String]?, commands: FinderMenuCommands,
                      target: AnyObject, action: Selector, allowGrouping: Bool = true) -> NSMenu? {
         guard settings.masterEnabled else { return nil }
-        func isPluginEnabled(_ id: String) -> Bool {
-            guard let enabledPluginIDs else { return true }
-            return enabledPluginIDs.contains(id)
+        let available = availableActions(context: context, enabledPluginIDs: enabledPluginIDs)
+        func enabled(_ kind: FinderActionKind) -> Bool {
+            available.contains(kind) && settings[keyPath: kind.enabledKey]
         }
-        let finderPluginEnabled = isPluginEnabled("com.oneboard.plugin.finder-enhancements")
-        let ocrOrTranslateEnabled = isPluginEnabled("com.oneboard.plugin.screenshot") || isPluginEnabled("com.oneboard.plugin.ocr") || isPluginEnabled("com.oneboard.plugin.translation")
-        let knowledgeBasePluginEnabled = isPluginEnabled("com.oneboard.plugin.local-intelligence")
 
         func icon(_ symbol: String) -> NSImage? {
-            guard settings.showIcons else { return nil }
             return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
         }
         var sections: [FinderActionKind: [NSMenuItem]] = [:]
 
         // 1. 在当前路径打开终端
-        if finderPluginEnabled, settings.terminalEnabled, let directoryURL = context.directoryURL {
+        if enabled(.terminal), let directoryURL = context.directoryURL {
             let terminalTitle = settings.preferredTerminal == .terminal
                 ? "在当前路径打开终端"
                 : "在 \(settings.preferredTerminal.displayName) 中打开"
@@ -43,7 +67,7 @@ enum FinderMenuBuilder {
 
         // 2. 复制路径（扩展进程内直接写剪贴板，零延迟不抢焦点）
         let copyTargets = context.copyTargetURLs
-        if finderPluginEnabled, settings.copyPathEnabled, !copyTargets.isEmpty {
+        if enabled(.copyPath), !copyTargets.isEmpty {
             let copyTitle: String
             if context.selectedItemURLs.count > 1 {
                 copyTitle = "复制 \(context.selectedItemURLs.count) 个路径"
@@ -64,7 +88,7 @@ enum FinderMenuBuilder {
         }
 
         // 3. 新建文件子菜单
-        if finderPluginEnabled, settings.newFileEnabled, let directoryURL = context.directoryURL {
+        if enabled(.newFile), let directoryURL = context.directoryURL {
             let newFileSubmenu = NSMenu(title: "新建文件")
             let single = context.selectedItemURLs.count == 1 ? context.selectedItemURLs.first : nil
             let child = single.flatMap { $0.deletingLastPathComponent().path == directoryURL.path ? $0.lastPathComponent : nil }
@@ -89,9 +113,7 @@ enum FinderMenuBuilder {
         }
 
         // 4. OCR 识别 / 翻译图片（仅选中图片文件时显示）
-        if ocrOrTranslateEnabled,
-           settings.ocrEnabled,
-           !context.selectedItemURLs.isEmpty,
+        if enabled(.ocr),
            let imageURL = context.selectedImageURLs.first {
             let ocrItem = NSMenuItem(
                 title: settings.ocrMode.menuTitle,
@@ -104,8 +126,7 @@ enum FinderMenuBuilder {
             sections[.ocr] = [ocrItem]
         }
 
-        if finderPluginEnabled, !context.selectedItemURLs.isEmpty,
-           enabledPluginIDs?.contains("com.oneboard.plugin.file-processing") == true {
+        if enabled(.pack) || enabled(.extract) || enabled(.archivePreview) {
             let urls = context.selectedItemURLs
             let archives = urls.filter(ArchiveSelection.isArchive)
             for operation in ArchiveSelection.actions(for: urls) where settings.allowsArchiveAction(operation) {
@@ -145,9 +166,7 @@ enum FinderMenuBuilder {
         }
 
         // 5. 加入本地知识库（仅选中文件/目录时显示）
-        if knowledgeBasePluginEnabled,
-           settings.knowledgeBaseEnabled,
-           !context.selectedItemURLs.isEmpty {
+        if enabled(.knowledgeBase) {
             let kbItem = NSMenuItem(
                 title: "加入本地知识库",
                 action: action,
@@ -165,16 +184,17 @@ enum FinderMenuBuilder {
         }
 
         let menu = NSMenu(title: "OneBoard")
+        let nested = NSMenu(title: "OneBoard")
         for kind in settings.actionOrder {
-            for item in sections[kind] ?? [] { menu.addItem(item) }
+            let destination = allowGrouping && settings.nestedActions.contains(kind) ? nested : menu
+            for item in sections[kind] ?? [] { destination.addItem(item) }
         }
-        guard !menu.items.isEmpty else { return nil }
-        guard settings.grouped && allowGrouping else { return menu }
-        let grouped = NSMenu()
-        let parent = NSMenuItem(title: "OneBoard", action: nil, keyEquivalent: "")
-        parent.image = icon("square.stack.3d.up")
-        parent.submenu = menu
-        grouped.addItem(parent)
-        return grouped
+        if !nested.items.isEmpty {
+            let parent = NSMenuItem(title: "OneBoard", action: nil, keyEquivalent: "")
+            parent.image = icon("square.stack.3d.up")
+            parent.submenu = nested
+            menu.addItem(parent)
+        }
+        return menu.items.isEmpty ? nil : menu
     }
 }

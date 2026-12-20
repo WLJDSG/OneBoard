@@ -43,14 +43,8 @@ struct FileSettingsView: View {
     @State private var customError: String?
 
     private var finderEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.finderEnhancements) }
-    private var fileProcessingEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.fileProcessing) }
     private var fileStagingEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.fileStaging) }
     private var appUninstallerEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.appUninstaller) }
-    private var ocrOrTranslationEnabled: Bool {
-        pluginRegistry.isActive(OneBoardPluginID.ocr) || pluginRegistry.isActive(OneBoardPluginID.translation)
-    }
-    private var knowledgeBaseEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.localIntelligence) }
-
     private var customEnabledExtensions: [String] {
         let builtin = Set(Self.builtinFileTypes.map(\.ext))
         return settings.enabledFileTypes.filter { !builtin.contains($0) }
@@ -75,7 +69,7 @@ struct FileSettingsView: View {
                         extensionNoticeBanner
                     }
 
-                    FinderMenuEditor(settings: settings, actions: actionsCard, presentation: menuPresentation)
+                    FinderMenuEditor(settings: settings, actions: actionsCard)
 
                     fileTypesCard
                         .opacity(settings.masterEnabled ? 1 : 0.48)
@@ -128,26 +122,11 @@ struct FileSettingsView: View {
 
     // MARK: - 第 1 卡：右键菜单项（标题栏内置总开关）
 
-    private var menuPresentation: some View {
-        HStack(spacing: 12) {
-            Text(L10n.tr("OneBoard 操作")).font(.system(size: 13, weight: .medium))
-            SettingsSegmentedPicker(selection: $settings.grouped, options: [
-                SettingsPickerOption(false, L10n.tr("直接显示")),
-                SettingsPickerOption(true, L10n.tr("收进子菜单"))
-            ], compact: true)
-            Spacer()
-            Toggle(L10n.tr("显示图标"), isOn: $settings.showIcons).toggleStyle(.switch).controlSize(.small)
-        }.padding(.horizontal, 16).padding(.vertical, 12)
-    }
-
-    private var actionsCard: some View {
-        let counts = settings.actionCounts(ocr: ocrOrTranslationEnabled, knowledgeBase: knowledgeBaseEnabled,
-                                          fileProcessing: fileProcessingEnabled)
+    private func actionsCard(_ items: [FinderActionKind]) -> some View {
+        let count = settings.masterEnabled ? items.filter { settings[keyPath: $0.enabledKey] }.count : 0
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(L10n.tr("所有场景"))
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text(L10n.format("已开启 %@ / %@ 项", String(counts.enabled), String(counts.total)))
+                Text(L10n.format("已开启 %@ / %@ 项", String(count), String(items.count)))
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -168,19 +147,8 @@ struct FileSettingsView: View {
 
             Divider().opacity(0.6)
 
-            let items = settings.actionOrder.filter { kind in
-                switch kind {
-                case .ocr: ocrOrTranslationEnabled
-                case .knowledgeBase: knowledgeBaseEnabled
-                case .pack, .extract, .archivePreview: fileProcessingEnabled
-                default: true
-                }
-            }
             SettingsReorderList(items: items, title: actionTitle, onCommit: { ordered in
-                // Keep unavailable plug-ins in their original slots.
-                guard Set(ordered) == Set(items), ordered.count == items.count else { return }
-                var iterator = ordered.makeIterator()
-                settings.actionOrder = settings.actionOrder.map { items.contains($0) ? (iterator.next() ?? $0) : $0 }
+                settings.reorder(ordered, visible: items)
             }, rowSpacing: 0) { kind, handle in
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
@@ -211,11 +179,10 @@ struct FileSettingsView: View {
     @ViewBuilder private func actionContent(_ kind: FinderActionKind) -> some View {
         switch kind {
         case .newFile:
-            actionRow(
+            actionRow(kind,
                 symbol: "doc.badge.plus",
                 color: .orange,
                 title: actionTitle(kind),
-                scene: L10n.tr("空白处 / 文件夹"),
                 isOn: $settings.newFileEnabled
             ) {
                 Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
@@ -224,11 +191,10 @@ struct FileSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         case .terminal:
-            actionRow(
+            actionRow(kind,
                 symbol: "terminal.fill",
                 color: .indigo,
                 title: actionTitle(kind),
-                scene: L10n.tr("空白处 / 选中项"),
                 isOn: $settings.terminalEnabled
             ) {
                 compactEnumPicker(
@@ -238,11 +204,10 @@ struct FileSettingsView: View {
                 )
             }
         case .copyPath:
-            actionRow(
+            actionRow(kind,
                 symbol: "doc.on.clipboard.fill",
                 color: .blue,
                 title: actionTitle(kind),
-                scene: L10n.tr("选中项 / 空白处"),
                 isOn: $settings.copyPathEnabled
             ) {
                 compactEnumPicker(
@@ -252,11 +217,10 @@ struct FileSettingsView: View {
                 )
             }
         case .ocr:
-            actionRow(
+            actionRow(kind,
                 symbol: "text.viewfinder",
                 color: .teal,
                 title: actionTitle(kind),
-                scene: L10n.tr("选中图片"),
                 isOn: $settings.ocrEnabled
             ) {
                 compactEnumPicker(
@@ -266,11 +230,10 @@ struct FileSettingsView: View {
                 )
             }
         case .knowledgeBase:
-            actionRow(
+            actionRow(kind,
                 symbol: "books.vertical.fill",
                 color: .purple,
                 title: actionTitle(kind),
-                scene: L10n.tr("选中文档 / 目录"),
                 isOn: $settings.knowledgeBaseEnabled
             ) {
                 compactEnumPicker(
@@ -280,49 +243,43 @@ struct FileSettingsView: View {
                 )
             }
         case .pack:
-            archiveMenuRow("doc.zipper", actionTitle(kind), L10n.tr("选中文件或文件夹"), $settings.packEnabled)
+            archiveMenuRow(kind, "doc.zipper", $settings.packEnabled)
         case .extract:
-            archiveMenuRow("folder.badge.plus", actionTitle(kind), L10n.tr("选中压缩包"), $settings.extractEnabled)
+            archiveMenuRow(kind, "folder.badge.plus", $settings.extractEnabled)
         case .archivePreview:
-            archiveMenuRow("doc.text.magnifyingglass", actionTitle(kind), L10n.tr("选中压缩包"), $settings.archivePreviewEnabled)
+            archiveMenuRow(kind, "doc.text.magnifyingglass", $settings.archivePreviewEnabled)
         }
     }
 
-    private func archiveMenuRow(_ symbol: String, _ title: String, _ scene: String, _ enabled: Binding<Bool>) -> some View {
-        actionRow(symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue, title: title, scene: scene, isOn: enabled) {
-            Text(L10n.tr("文件处理"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-        }
+    private func archiveMenuRow(_ kind: FinderActionKind, _ symbol: String, _ enabled: Binding<Bool>) -> some View {
+        actionRow(kind, symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue,
+                  title: actionTitle(kind), isOn: enabled) { EmptyView() }
     }
 
     private func actionRow<Accessory: View>(
+        _ kind: FinderActionKind,
         symbol: String,
         color: Color,
         title: String,
-        scene: String,
         isOn: Binding<Bool>,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             SettingsBadgeIcon(symbol: symbol, color: color, size: 26)
                 .opacity(isOn.wrappedValue ? 1 : 0.45)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
-                Text(scene)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
-
+            Text(title).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
 
             if isOn.wrappedValue {
                 accessory()
             }
 
+            FinderPlacementButton(title: title, nested: settings.nestedActions.contains(kind)) {
+                if !settings.nestedActions.insert(kind).inserted { settings.nestedActions.remove(kind) }
+            }
             Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -346,7 +303,7 @@ struct FileSettingsView: View {
         SettingsDropdownPicker(
             selection: selection,
             options: allCases.map { SettingsPickerOption($0, title($0)) },
-            width: 104,
+            width: 90,
             compact: true
         )
         .accessibilityIdentifier("finder.action.option.\(String(describing: Value.self))")

@@ -29,6 +29,7 @@ THEME_FILES=(
   "$repo_dir/OneBoard/Core/Theme/AcrylicAndScrollSupport.swift"
 )
 PROTO_FILES=(
+  "$repo_dir/OneBoard/App/FinderMenuSymbols.swift"
   "$repo_dir/OneBoard/Shared/Shortcuts/PhysicalHoldKey.swift"
   "$page_dir/Sources/PrototypeModels.swift"
   "$page_dir/Sources/PrototypeShellView.swift"

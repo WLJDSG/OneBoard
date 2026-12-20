@@ -533,8 +533,7 @@ final class PrototypeState: ObservableObject {
     @Published var gridPreset = "标准 7×5"
     @Published var toolOrder = ["terminal", "link", "plus.square", "text.viewfinder", "doc.zipper", "folder.badge.plus", "doc.text.magnifyingglass", "book.closed"]
     @Published var contextMenuMasterEnabled = true
-    @Published var contextMenuGrouped = false
-    @Published var contextMenuIcons = true
+    @Published var nestedTools = Set<String>()
     @Published var contextMenuPackEnabled = true
     @Published var contextMenuExtractEnabled = true
     @Published var contextMenuArchivePreviewEnabled = true
