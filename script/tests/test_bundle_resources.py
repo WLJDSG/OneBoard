@@ -16,7 +16,8 @@ class BundleResourcesTests(unittest.TestCase):
                 root = pathlib.Path(directory)
                 products = root / "构建 products"
                 app = root / "搬离目录" / "OneBoard Smoke.app"
-                for name in REQUIRED_BUNDLES:
+                host_bundles = {"GRDB_GRDB.bundle", "KeyboardShortcuts_KeyboardShortcuts.bundle", "LaunchAtLogin_LaunchAtLogin.bundle"}
+                for name in host_bundles:
                     bundle = products / name
                     resource_root = bundle / "Contents/Resources" if contents_layout else bundle
                     resource_root.mkdir(parents=True)
@@ -27,7 +28,11 @@ class BundleResourcesTests(unittest.TestCase):
                     localized.write_text('"record_shortcut" = "Record Shortcut";')
                 (products / "UnrelatedTests.bundle").mkdir()
                 copied = copy_resources(products, app)
-                self.assertEqual(len(copied), 3)
+                self.assertEqual({bundle.name for bundle in copied}, host_bundles)
+                # A previously built plugin must not change the host package.
+                (products / "mlx-swift_Cmlx.bundle").mkdir()
+                copy_resources(products, app)
+                self.assertFalse((app / "Contents/Resources/mlx-swift_Cmlx.bundle").exists())
                 self.assertFalse((app / "Contents/Resources/UnrelatedTests.bundle").exists())
                 for bundle in copied:
                     self.assertTrue(bundle.is_relative_to(app.resolve()))

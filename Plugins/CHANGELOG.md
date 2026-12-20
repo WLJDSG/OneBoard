@@ -2,6 +2,12 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## 未发布
+
+### 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` v1.1.12）
+
+- 插件独立构建并校验 MLX 着色器，避免误用主程序旧版本的资源。
+
 ## [1.0.19] - 2026-12-20
 
 ### 模型选择

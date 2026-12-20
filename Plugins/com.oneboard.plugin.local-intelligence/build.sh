@@ -25,10 +25,9 @@ mkdir -p "$SDK_DIR"
 cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSDK.swift" "$SDK_DIR/OneBoardPluginSDK.swift"
 cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSQLite.swift" "$SDK_DIR/OneBoardPluginSQLite.swift"
 
-# 复用主工程已解析的 SwiftPM checkouts 避免离线/重复拉取
-if [ ! -d "$BUILD_DIR/checkouts" ] && [ -d "$REPO_DIR/OneBoard/.build/checkouts" ]; then
-    mkdir -p "$BUILD_DIR"
-    ln -sfn "$REPO_DIR/OneBoard/.build/checkouts" "$BUILD_DIR/checkouts" || true
+# 旧版把插件的 checkouts 指向宿主目录。只解除旧链接，保留宿主依赖。
+if [ -L "$BUILD_DIR/checkouts" ] && [ "$(readlink "$BUILD_DIR/checkouts")" = "$REPO_DIR/OneBoard/.build/checkouts" ]; then
+    unlink "$BUILD_DIR/checkouts"
 fi
 
 echo "Building LocalIntelligence.bundle (${BUILD_ARCH})..."
@@ -40,6 +39,14 @@ BIN_DIR="$(swift build -c release --disable-sandbox --package-path "$PLUGIN_DIR"
 DYLIB_PATH="$BIN_DIR/libLocalIntelligence.dylib"
 if [ ! -f "$DYLIB_PATH" ]; then
     echo "Error: missing built dylib at $DYLIB_PATH" >&2
+    exit 1
+fi
+
+# 先验证本次插件构建的着色器，再替换已有插件。
+MLX_BUNDLE="$BIN_DIR/mlx-swift_Cmlx.bundle"
+METALLIB="$MLX_BUNDLE/Contents/Resources/default.metallib"
+if [ ! -f "$METALLIB" ] || [ ! -s "$METALLIB" ]; then
+    echo "Error: missing or empty MLX Metal library at $METALLIB" >&2
     exit 1
 fi
 
@@ -61,42 +68,21 @@ nice -n 10 xcrun swiftc -j 4 -O -parse-as-library \
     -o "$IMAGE_WORKER"
 chmod +x "$IMAGE_WORKER"
 
-# 复制 MLX Metal Shader 资源包与默认 metallib
-MLX_BUNDLE=""
-for candidate in \
-    "$BIN_DIR/mlx-swift_Cmlx.bundle" \
-    "$REPO_DIR/OneBoard/.build/out/Products/Release/mlx-swift_Cmlx.bundle" \
-    "$REPO_DIR/OneBoard/.build/out/Products/Debug/mlx-swift_Cmlx.bundle"; do
-    if [ -d "$candidate" ]; then
-        MLX_BUNDLE="$candidate"
-        break
-    fi
-done
-
-if [ -n "$MLX_BUNDLE" ]; then
-    ditto "$MLX_BUNDLE" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
-    if [ -f "$MLX_BUNDLE/Contents/Resources/default.metallib" ]; then
-        cp "$MLX_BUNDLE/Contents/Resources/default.metallib" "$RESOURCES_DIR/default.metallib"
-        cp "$MLX_BUNDLE/Contents/Resources/default.metallib" "$RESOURCES_DIR/mlx.metallib"
-    fi
-fi
+ditto "$MLX_BUNDLE" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
+cp "$METALLIB" "$RESOURCES_DIR/default.metallib"
+cp "$METALLIB" "$RESOURCES_DIR/mlx.metallib"
 
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 
 /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \
     --identifier "com.oneboard.plugin.local-intelligence.file-image-worker" "$IMAGE_WORKER"
 
+/usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
 if [ "$SIGN_IDENTITY" != "-" ]; then
-    if [ -d "$RESOURCES_DIR/mlx-swift_Cmlx.bundle" ]; then
-        /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
-    fi
     /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \
         -r="designated => identifier \"com.oneboard.plugin.local-intelligence\" and anchor apple generic" \
         "$BUNDLE_DIR"
 else
-    if [ -d "$RESOURCES_DIR/mlx-swift_Cmlx.bundle" ]; then
-        /usr/bin/codesign --force --sign - "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
-    fi
     /usr/bin/codesign --force --sign - "$BUNDLE_DIR"
 fi
 
