@@ -5,6 +5,64 @@ import OneBoardCore
 
 final class OptionHoldBindingsTests: XCTestCase {
     @MainActor
+    func testShortcutCoverageForOfficialTools() throws {
+        let ids = QuickLaunchBindings.tools.map { $0.0 }
+        let visible = Set(ids).subtracting(QuickLaunchBindings.hiddenAliasIDs)
+        let grouped = QuickLaunchBindings.toolCategories.flatMap { $0.ids }
+        XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertEqual(grouped.count, Set(grouped).count)
+        XCTAssertEqual(Set(grouped), visible)
+        XCTAssertTrue(visible.isDisjoint(with: ["shelf", "fileStaging", "clipboardTemplates"]))
+        XCTAssertTrue(visible.contains("lanDrop"))
+        for id in ids { XCTAssertNotNil(QuickLaunchBindings.pluginID(forTool: id), id) }
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let plugins = root.appendingPathComponent("Plugins")
+        let launcher = try String(contentsOf: plugins.appendingPathComponent(
+            "com.oneboard.plugin.launcher/Sources/LauncherPluginSupport.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(launcher.range(of: "static let tools:"))
+        let catalog = try XCTUnwrap(launcher[start.upperBound...].components(separatedBy: "\n    ]").first)
+        let searchIDs = Set(catalog.matches(of: #/\("([^"]+)",/#).map { String($0.1) })
+        XCTAssertTrue(searchIDs.contains("appManager"))
+        XCTAssertTrue(searchIDs.subtracting(QuickLaunchBindings.hiddenAliasIDs).isSubset(of: visible),
+                      "快捷搜索工具缺少快捷键入口 \(searchIDs.subtracting(visible))")
+        let registered = Set(ids.compactMap { QuickLaunchBindings.pluginID(forTool: $0) })
+        // 仅提供持续生效的系统行为或主题编辑，没有独立的工具动作。
+        let settingsOnly: Set<String> = ["com.oneboard.plugin.mouse-scrolling", "com.oneboard.plugin.theme-studio"]
+        let official = try FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("com.oneboard.plugin.") &&
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) }
+        for plugin in official where !settingsOnly.contains(plugin.lastPathComponent) {
+            XCTAssertTrue(registered.contains(plugin.lastPathComponent), "请检查新增插件的快捷键入口 \(plugin.lastPathComponent)")
+        }
+        for tool in QuickLaunchBindings.pluginTools {
+            let folder = plugins.appendingPathComponent(tool.plugin)
+            switch tool.destination {
+            case .settings(let page):
+                // 设置页也可以来自独立分发的插件，源码随仓库提供时校验清单。
+                guard FileManager.default.fileExists(atPath: folder.path) else { continue }
+                let data = try Data(contentsOf: folder.appendingPathComponent("manifest.json"))
+                let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                let pages = try XCTUnwrap(manifest["settingsPages"] as? [[String: Any]])
+                XCTAssertTrue(pages.contains { $0["id"] as? String == page }, tool.id)
+            case .action(let action):
+                let entries = try FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("Sources"),
+                    includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasSuffix("PluginEntry.swift") }
+                let implemented = try entries.contains { entry in
+                    try String(contentsOf: entry, encoding: .utf8).contains("\"" + action + "\"")
+                }
+                XCTAssertTrue(implemented, "插件未提供快捷键动作 \(tool.id) / \(action)")
+            }
+        }
+        let manager = try XCTUnwrap(QuickLaunchBindings.pluginTools.first { $0.id == "appManager" })
+        XCTAssertEqual(manager.plugin, OneBoardPluginID.appUninstaller)
+        guard case .action("openApplicationManager") = manager.destination else {
+            return XCTFail("应用管理应打开独立窗口")
+        }
+    }
+
+    @MainActor
     func testOnlyOrdinaryKeysAndAuxiliaryButtonsDeferInput() {
         XCTAssertEqual(BindingsHoldKey("physicalKeyCode:50").tapTarget, .keyboard(50))
         XCTAssertEqual(BindingsHoldKey("A").tapTarget, .keyboard(0))

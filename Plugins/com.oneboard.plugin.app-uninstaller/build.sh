@@ -35,15 +35,19 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -framework AppKit \
     -framework CoreServices \
     -framework Foundation \
+    -framework LocalAuthentication \
     -framework SwiftUI \
     -lsqlite3 \
     "$SDK_FILE" \
     "$PLUGIN_DIR/Sources/AppUninstallerPluginEntry.swift" \
     "$PLUGIN_DIR/Sources/ApplicationCatalog.swift" \
+    "$PLUGIN_DIR/Sources/InstalledComponents.swift" \
+    "$PLUGIN_DIR/Sources/ApplicationIdentityCache.swift" \
     "$PLUGIN_DIR/Sources/ApplicationManager.swift" \
     "$PLUGIN_DIR/Sources/ApplicationManagerView.swift" \
     "$PLUGIN_DIR/Sources/AppUninstallerModels.swift" \
     "$PLUGIN_DIR/Sources/AppLeftoverScanner.swift" \
+    "$PLUGIN_DIR/Sources/OneBoardUninstallerHelper.swift" \
     "$PLUGIN_DIR/Sources/AppTrashSentinel.swift" \
     "$PLUGIN_DIR/Sources/AppUninstallerView.swift" \
     -o "$MACOS_DIR/AppUninstaller"

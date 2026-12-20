@@ -152,6 +152,32 @@ enum QuickLaunchBindings {
         .space,
     ]
     static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
+    // 无需选区或额外参数的插件入口在此登记，列表、分组、可用性和触发共用一份定义。
+    struct PluginTool {
+        enum Destination { case action(String), settings(String) }
+        let id: String
+        let title: String
+        let symbol: String
+        let color: Color
+        let plugin: String
+        let destination: Destination
+    }
+
+    static let pluginTools: [PluginTool] = [
+        .init(id: "appManager", title: L10n.tr("应用管理"), symbol: "square.grid.2x2.fill",
+              color: .teal, plugin: OneBoardPluginID.appUninstaller, destination: .action("openApplicationManager")),
+        .init(id: "lanDrop", title: L10n.tr("扫码互传"), symbol: "qrcode.viewfinder",
+              color: .green, plugin: OneBoardPluginID.fileStaging, destination: .action("openLanDrop")),
+        .init(id: "translationPanel", title: L10n.tr("翻译面板"), symbol: "character.bubble.fill",
+              color: .blue, plugin: OneBoardPluginID.screenshot, destination: .action("openTranslationPanel")),
+        .init(id: "aiModels", title: L10n.tr("Agent 客户端"), symbol: "sparkles.rectangle.stack.fill",
+              color: .indigo, plugin: OneBoardPluginID.aiHub, destination: .action("openModels")),
+        .init(id: "aiAccounts", title: L10n.tr("供应商"), symbol: "square.stack.3d.up.fill",
+              color: .blue, plugin: OneBoardPluginID.aiHub, destination: .action("openAccounts")),
+    ]
+
+    private static let pluginToolsByID = Dictionary(uniqueKeysWithValues: pluginTools.map { ($0.id, $0) })
+
     static let tools: [(String, String, String)] = [
         ("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard.fill"),
         ("screenshot", L10n.tr("截图"), "viewfinder"),
@@ -190,10 +216,10 @@ enum QuickLaunchBindings {
         ("privacyClean", L10n.tr("脱敏与洗表"), "checkmark.shield.fill"),
         ("commandPalette", L10n.tr("快捷搜索"), "magnifyingglass"),
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
-    ]
+    ] + pluginTools.map { ($0.id, $0.title, $0.symbol) }
 
     static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex", "webArchive"]
-    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad", "translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"]
+    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad"] + pluginTools.map(\.id) + ["translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"]
     static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError", "calendar"]
 
@@ -205,6 +231,7 @@ enum QuickLaunchBindings {
 
     /// 内置工具 ID 到微内核插件 ID 的统一映射：用于快捷键、启动器与菜单栏一致过滤已停用模块。
     static func pluginID(forTool target: String) -> String? {
+        if let tool = pluginToolsByID[target] { return tool.plugin }
         switch target {
         case "clipboard": return OneBoardPluginID.clipboard
         case "screenshot", "screenshotHistory": return OneBoardPluginID.screenshot
@@ -233,6 +260,7 @@ enum QuickLaunchBindings {
     }
 
     static func toolVisual(for target: String) -> (symbol: String, color: Color) {
+        if let tool = pluginToolsByID[target] { return (tool.symbol, tool.color) }
         switch target {
         case "clipboard": return ("doc.on.clipboard.fill", .indigo)
         case "screenshot": return ("viewfinder", .blue)
@@ -622,6 +650,15 @@ enum QuickLaunchBindings {
                 || binding.target == "webArchive"
             if !preservesCurrentOneBoardWindows {
                 NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+            }
+            if let tool = pluginToolsByID[binding.target] {
+                switch tool.destination {
+                case .action(let action):
+                    InstalledPluginStore.shared.performAction(forPluginID: tool.plugin, action: action)
+                case .settings(let page):
+                    SettingsWindowManager.shared.show(pageID: SettingsPageDescriptor.pluginPageID(pluginID: tool.plugin, pageID: page))
+                }
+                return
             }
             if let tool = textToolTarget(binding.target) {
                 _ = InstalledPluginStore.shared.performAction(

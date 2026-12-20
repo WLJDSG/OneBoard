@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 剪贴板面板（顶部独立浮窗）：搜索、OCR 图片卡与变量模板。
+/// 剪贴板面板（顶部独立浮窗）：搜索与 OCR 图片卡。
 /// 与 TopAcrylicClipboardView 同尺寸：文本模式 780×560，图片模式按像素自适应。
 struct ClipboardAndShelfPrototypeView: View {
     @ObservedObject var state: PrototypeState
 
-    private let filters = ["全部", "图片", "文本", "收藏", "模板"]
+    private let filters = ["全部", "图片", "文本", "收藏"]
 
     var body: some View {
         VStack(spacing: 10) {
@@ -24,13 +24,9 @@ struct ClipboardAndShelfPrototypeView: View {
         VStack(spacing: 0) {
             controlBar
             Divider().opacity(0.45)
-            HStack(alignment: .top, spacing: 12) {
-                entryList
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                templateCard
-                    .frame(width: 248)
-            }
-            .padding(12)
+            entryList
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(12)
         }
         .frame(width: 780, height: 560)
         .background(SettingsPalette.canvas)
@@ -181,34 +177,6 @@ struct ClipboardAndShelfPrototypeView: View {
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(SettingsPalette.border.opacity(0.7)))
     }
 
-    private var templateCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("变量模板")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 7).padding(.vertical, 2.5)
-                    .background(Color.orange.opacity(0.12), in: Capsule())
-                Spacer()
-                Text("永久保留").font(.system(size: 10.5)).foregroundStyle(.secondary)
-            }
-            Text("发布 {{版本号}} · 日期 {{date}}\n双击填写变量并粘贴至原应用")
-                .font(.system(size: 12, design: .monospaced))
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 8))
-            Divider().opacity(0.45)
-            Text("反馈：\(state.clipboardActionToast)")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(SettingsPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsPalette.border))
-    }
 }
 
 /// 刘海文件暂存区：与 NotchShelfView.swift 同结构，只是把真实状态换成原型数据。

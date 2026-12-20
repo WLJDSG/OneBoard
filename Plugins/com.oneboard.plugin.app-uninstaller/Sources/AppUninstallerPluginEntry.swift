@@ -26,19 +26,65 @@ public final class OneBoardAppUninstallerPluginEntry: NSObject, OneBoardNativePl
     }
 
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
-        guard action == "openApplicationManager" else { return nil }
-        if let payloadJSON {
-            guard let payload = try? JSONDecoder().decode([String: String].self, from: Data(payloadJSON.utf8)),
-                  let path = payload["path"], let id = payload["id"] else { return nil }
-            ApplicationManager.shared.show(path: path, id: id)
-        } else {
-            ApplicationManager.shared.show()
+        switch action {
+        case "openApplicationManager":
+            if let payloadJSON {
+                guard let payload = try? JSONDecoder().decode([String: String].self, from: Data(payloadJSON.utf8)),
+                      let path = payload["path"], let id = payload["id"] else { return nil }
+                ApplicationManager.shared.show(path: path, id: id)
+            } else {
+                ApplicationManager.shared.show()
+            }
+            return "ok"
+        case "installHelperAsync":
+            Task.detached(priority: .userInitiated) {
+                let ok = OneBoardUninstallerHelper.install()
+                await MainActor.run {
+                    var info: [AnyHashable: Any] = [:]
+                    if !ok { info["error"] = PluginHostBridge.localize("安装应用清理 Helper 失败") }
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardUninstallerHelperOperationDidFinish"),
+                        object: nil,
+                        userInfo: info
+                    )
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardUninstallerHelperStateDidChange"),
+                        object: nil
+                    )
+                }
+            }
+            return "ok"
+        case "uninstallHelperAsync":
+            Task.detached(priority: .userInitiated) {
+                let ok = OneBoardUninstallerHelper.uninstall()
+                await MainActor.run {
+                    var info: [AnyHashable: Any] = [:]
+                    if !ok { info["error"] = PluginHostBridge.localize("卸载应用清理 Helper 失败") }
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardUninstallerHelperOperationDidFinish"),
+                        object: nil,
+                        userInfo: info
+                    )
+                    NotificationCenter.default.post(
+                        name: Notification.Name("OneBoardUninstallerHelperStateDidChange"),
+                        object: nil
+                    )
+                }
+            }
+            return "ok"
+        default:
+            return nil
         }
-        return "ok"
     }
 
     public func makeSettingsViewController(forSlot slot: String) -> NSViewController? {
-        guard slot == "file.cleanupCard" else { return nil }
-        return NSHostingController(rootView: AppUninstallerSettingsCard())
+        switch slot {
+        case "file.cleanupCard":
+            return NSHostingController(rootView: AppUninstallerSettingsCard())
+        case "settings.appUninstaller":
+            return NSHostingController(rootView: AppUninstallerSettingsPage())
+        default:
+            return nil
+        }
     }
 }

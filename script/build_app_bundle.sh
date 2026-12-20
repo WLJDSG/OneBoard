@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT_DIR/script/build_environment.sh"
 PROJECT_DIR="$ROOT_DIR/OneBoard"
 BUILD_DIR="$ROOT_DIR/.build-work"
 mkdir -p "$BUILD_DIR"
@@ -188,10 +189,10 @@ fi
 nice -n "$BUILD_NICE" env \
     HOME="$ONEBOARD_BUILD_HOME" \
     CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
-    swift build -c "$BUILD_CONFIG" -j "$BUILD_JOBS" --disable-sandbox
+    /usr/bin/xcrun swift build -c "$BUILD_CONFIG" -j "$BUILD_JOBS" --disable-sandbox
 [ -d "$PROJECT_DIR/.build" ] && touch "$PROJECT_DIR/.build/.metadata_never_index"
 SWIFTPM_BIN_DIR="$(env HOME="$ONEBOARD_BUILD_HOME" CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" \
-    swift build -c "$BUILD_CONFIG" --disable-sandbox --show-bin-path)"
+    /usr/bin/xcrun swift build -c "$BUILD_CONFIG" --disable-sandbox --show-bin-path)"
 [ -x "$SWIFTPM_BIN_DIR/OneBoard" ] || { echo "Missing SwiftPM executable: $SWIFTPM_BIN_DIR/OneBoard" >&2; exit 1; }
 
 if [ "$DEV_FAST" = "1" ] && [ -d "$MACOS_DIR" ]; then

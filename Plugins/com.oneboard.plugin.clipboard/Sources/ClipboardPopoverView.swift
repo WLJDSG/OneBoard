@@ -6,12 +6,10 @@ struct ClipboardPopoverView: View {
     @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var retentionDays = Constants.defaultRetentionDays
     @StateObject private var viewModel = ClipboardListViewModel()
 
-    @State private var showTemplates = false
-
     var body: some View {
         VStack(spacing: 0) {
             FeaturePanelHeader(title: L10n.tr("剪贴板"), subtitle: "", icon: "doc.on.clipboard") {
-                Button(showTemplates ? L10n.tr("返回历史") : L10n.tr("常用模板")) { showTemplates.toggle() }
+                EmptyView()
             }
 
             // Search
@@ -24,11 +22,7 @@ struct ClipboardPopoverView: View {
             .padding(.vertical, 8)
 
             // List
-            if showTemplates {
-                ClipboardTemplatesView(clipboard: viewModel, search: viewModel.searchText)
-            } else {
-                ClipboardBrowserView(viewModel: viewModel)
-            }
+            ClipboardBrowserView(viewModel: viewModel)
 
             if let error = viewModel.errorMessage { Text(error).font(.caption).foregroundStyle(.red) }
 

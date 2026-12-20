@@ -21,7 +21,7 @@
 | [com.oneboard.plugin.todo](com.oneboard.plugin.todo/README.md) | 原生 `.bundle` | 待办事项、到期提醒与 Apple 提醒事项同步 |
 | [com.oneboard.plugin.calendar](com.oneboard.plugin.calendar/README.md) | 原生 `.bundle` | 菜单栏日历、7 天天气、农历与节假日、倒数日与系统日历同步 |
 | [com.oneboard.plugin.text-tools](com.oneboard.plugin.text-tools/README.md) | 原生 `.bundle` | AI 文本处理、JSON、时间戳、编解码、密码运算、JWT 与本机 IP |
-| [com.oneboard.plugin.clipboard](com.oneboard.plugin.clipboard/README.md) | 原生 `.bundle` | 剪贴板历史、图片 OCR、常用模板与顶部速览条 |
+| [com.oneboard.plugin.clipboard](com.oneboard.plugin.clipboard/README.md) | 原生 `.bundle` | 剪贴板历史、图片 OCR 与顶部速览条 |
 | [com.oneboard.plugin.file-staging](com.oneboard.plugin.file-staging/README.md) | 原生 `.bundle` | 灵动岛文件暂存区与扫码局域网互传 |
 | [com.oneboard.plugin.file-processing](com.oneboard.plugin.file-processing/README.md) | 原生 `.bundle` | 归档、批量命名、图片、PDF、影音与隐私清理 |
 | [com.oneboard.plugin.screenshot](com.oneboard.plugin.screenshot/README.md) | 原生 `.bundle` | 区域/窗口/长截图与标注、OCR 文字识别、划词与面板翻译、屏幕录制与操作指南导出 |

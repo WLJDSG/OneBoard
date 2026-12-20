@@ -57,6 +57,79 @@ extension PermissionManager: SystemPermissionProviding {
     }
 }
 
+struct PluginUninstallerHelperStatusProvider: GatewayHelperStatusProviding {
+    func isHelperInstalled() -> Bool {
+        let fm = FileManager.default
+        let helperPath = "/usr/local/bin/oneboard-uninstaller-helper"
+        let sudoersPath = "/etc/sudoers.d/oneboard-uninstaller"
+        guard fm.isExecutableFile(atPath: helperPath),
+              fm.fileExists(atPath: sudoersPath),
+              let script = try? String(contentsOfFile: helperPath, encoding: .utf8),
+              script.contains("ONEBOARD_UNINSTALLER_HELPER_VERSION=1") else {
+            return false
+        }
+        return ProcessRunner.run(
+            executablePath: "/usr/bin/sudo",
+            arguments: ["-n", "-l", helperPath],
+            timeout: 2
+        ).exitCode == 0
+    }
+
+    func installHelper() throws {
+        try runAsyncHelperAction("installHelperAsync", defaultError: "安装应用清理 Helper 失败", timeout: 95)
+    }
+
+    func uninstallHelper() throws {
+        try runAsyncHelperAction("uninstallHelperAsync", defaultError: "卸载应用清理 Helper 失败", timeout: 30)
+    }
+
+    private func runAsyncHelperAction(_ action: String, defaultError: String, timeout: TimeInterval) throws {
+        final class ActionState: @unchecked Sendable {
+            private let lock = NSLock()
+            var errorMessage: String?
+            var finished = false
+            func finish(error: String?) -> Bool {
+                lock.withLock {
+                    guard !finished else { return false }
+                    finished = true
+                    errorMessage = error
+                    return true
+                }
+            }
+            func currentError() -> String? { lock.withLock { errorMessage } }
+        }
+
+        let state = ActionState()
+        let sem = DispatchSemaphore(value: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardUninstallerHelperOperationDidFinish"),
+            object: nil,
+            queue: nil
+        ) { notification in
+            let errorText = (notification.userInfo?["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if state.finish(error: (errorText?.isEmpty == false) ? errorText : nil) {
+                sem.signal()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        Task { @MainActor in
+            if InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.appUninstaller, action: action) != "ok" {
+                if state.finish(error: "\(defaultError)（应用卸载插件未加载，请重新安装或重启应用）") {
+                    sem.signal()
+                }
+            }
+        }
+
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            throw NSError(domain: "OneBoardUninstallerHelper", code: -1, userInfo: [NSLocalizedDescriptionKey: "\(defaultError)（操作超时）"])
+        }
+        if let err = state.currentError() {
+            throw NSError(domain: "OneBoardUninstallerHelper", code: -2, userInfo: [NSLocalizedDescriptionKey: err])
+        }
+    }
+}
+
 struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
     func isHelperInstalled() -> Bool {
         let fm = FileManager.default
@@ -217,6 +290,8 @@ final class SystemCapabilityViewModel: ObservableObject {
     @Published private(set) var remindersGranted = false
     @Published private(set) var gatewayHelperInstalled = false
     @Published private(set) var gatewayHelperOperation: GatewayHelperOperation? = nil
+    @Published private(set) var uninstallerHelperInstalled = false
+    @Published private(set) var uninstallerHelperOperation: GatewayHelperOperation? = nil
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var activePermissionOperation: OneBoardPermissionKind?
     @Published var statusMessage: String?
@@ -227,25 +302,38 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     private let permissions: SystemPermissionProviding
     private let gatewayHelper: GatewayHelperStatusProviding
+    private let uninstallerHelper: GatewayHelperStatusProviding
     private let launchAtLogin: LaunchAtLoginProviding
     private let authorizer: SensitiveOperationAuthorizing
     private let confirmsDisablePermission: @MainActor (OneBoardPermissionKind) -> Bool
     private var refreshTask: Task<Void, Never>?
     private var needsAnotherProbe = false
     private var debouncedRefreshTask: Task<Void, Never>?
+    private var uninstallerHelperObserver: NSObjectProtocol?
 
     init(
         permissions: SystemPermissionProviding = PermissionManager.shared,
         gatewayHelper: GatewayHelperStatusProviding = PluginGatewayHelperStatusProvider(),
+        uninstallerHelper: GatewayHelperStatusProviding = PluginUninstallerHelperStatusProvider(),
         launchAtLogin: LaunchAtLoginProviding = DefaultLaunchAtLoginProvider(),
         authorizer: SensitiveOperationAuthorizing = SensitiveOperationAuthorizer(),
         confirmsDisablePermission: @escaping @MainActor (OneBoardPermissionKind) -> Bool = SystemCapabilityViewModel.confirmDisablePermission
     ) {
         self.permissions = permissions
         self.gatewayHelper = gatewayHelper
+        self.uninstallerHelper = uninstallerHelper
         self.launchAtLogin = launchAtLogin
         self.authorizer = authorizer
         self.confirmsDisablePermission = confirmsDisablePermission
+        uninstallerHelperObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardUninstallerHelperStateDidChange"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedRefresh(delayMs: 50)
+            }
+        }
         refresh()
     }
 
@@ -284,12 +372,15 @@ final class SystemCapabilityViewModel: ObservableObject {
             needsAnotherProbe = true
             return
         }
-        refreshTask = Task { [weak self, permissions, gatewayHelper] in
+        refreshTask = Task { [weak self, permissions, gatewayHelper, uninstallerHelper] in
             guard self != nil else { return }
             self?.needsAnotherProbe = false
             defer { self?.finishProbes() }
             async let installedTask = Task.detached(priority: .utility) {
                 gatewayHelper.isHelperInstalled()
+            }.value
+            async let uninstallerInstalledTask = Task.detached(priority: .utility) {
+                uninstallerHelper.isHelperInstalled()
             }.value
             async let finderExtensionTask = Task.detached(priority: .utility) {
                 permissions.checkFinderExtensionEnabled()
@@ -303,7 +394,7 @@ final class SystemCapabilityViewModel: ObservableObject {
             async let automationTask = Task.detached(priority: .utility) {
                 permissions.checkBrowserAutomationStatus()
             }.value
-            let (installed, finderExt, appMgmt, folderPreview, automation) = await (installedTask, finderExtensionTask, appManagementTask, folderPreviewTask, automationTask)
+            let (installed, uninstallerInstalled, finderExt, appMgmt, folderPreview, automation) = await (installedTask, uninstallerInstalledTask, finderExtensionTask, appManagementTask, folderPreviewTask, automationTask)
             guard self?.needsAnotherProbe == false else { return }
             let granted = await permissions.hasNotificationPermission()
             guard self?.needsAnotherProbe == false else { return }
@@ -331,6 +422,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                     self.assignIfChanged(\.remindersGranted, true)
                 }
                 self.assignIfChanged(\.gatewayHelperInstalled, installed)
+                self.assignIfChanged(\.uninstallerHelperInstalled, uninstallerInstalled)
                 self.assignIfChanged(\.finderExtensionEnabled, finderExt)
                 self.assignIfChanged(\.appManagementGranted, appMgmt)
                 self.assignIfChanged(\.folderPreviewEnabled, folderPreview)
@@ -487,6 +579,51 @@ final class SystemCapabilityViewModel: ObservableObject {
                     gatewayHelper.isHelperInstalled()
                 }.value
                 self.assignIfChanged(\.gatewayHelperInstalled, installed)
+                if Self.isUserCancellation(error) {
+                    self.statusMessage = nil
+                    self.errorMessage = nil
+                } else {
+                    self.errorMessage = error.localizedDescription
+                }
+                NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+            }
+        }
+    }
+
+    func setUninstallerHelperEnabled(_ enabled: Bool) {
+        guard uninstallerHelperOperation == nil else { return }
+        uninstallerHelperOperation = enabled ? .installing : .uninstalling
+        errorMessage = nil
+        statusMessage = enabled ? "正在安装 OneBoard 应用清理 Helper..." : "正在卸载 OneBoard 应用清理 Helper..."
+        Task { [uninstallerHelper, authorizer] in
+            defer {
+                self.uninstallerHelperOperation = nil
+                SettingsWindowManager.shared.bringToFrontIfVisible()
+            }
+            do {
+                if enabled {
+                    try await Task.detached(priority: .userInitiated) {
+                        try uninstallerHelper.installHelper()
+                    }.value
+                } else {
+                    try await authorizer.authorize(reason: "确认卸载 OneBoard 应用清理 Helper")
+                    try await Task.detached(priority: .userInitiated) {
+                        try uninstallerHelper.uninstallHelper()
+                    }.value
+                }
+                let installed = await Task.detached(priority: .utility) {
+                    uninstallerHelper.isHelperInstalled()
+                }.value
+                self.assignIfChanged(\.uninstallerHelperInstalled, installed)
+                self.statusMessage = installed ? "应用清理 Helper 已启用" : "应用清理 Helper 已卸载"
+                self.errorMessage = nil
+                NotificationCenter.default.post(name: Notification.Name("OneBoardUninstallerHelperStateDidChange"), object: nil)
+                NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
+            } catch {
+                let installed = await Task.detached(priority: .utility) {
+                    uninstallerHelper.isHelperInstalled()
+                }.value
+                self.assignIfChanged(\.uninstallerHelperInstalled, installed)
                 if Self.isUserCancellation(error) {
                     self.statusMessage = nil
                     self.errorMessage = nil

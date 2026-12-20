@@ -271,6 +271,17 @@ struct MainMenuPopoverView: View {
                     MenuBarManager.shared.openNetworkCaptureFromPopover()
                 }
             }
+
+            if plugins.isActive(OneBoardPluginID.appUninstaller) {
+                PopoverQuickTile(
+                    title: L10n.tr("应用管理"),
+                    subtitle: L10n.tr("卸载与残留清理"),
+                    icon: "square.grid.2x2.fill",
+                    color: .teal
+                ) {
+                    MenuBarManager.shared.openAppManagerFromPopover()
+                }
+            }
         }
     }
 }

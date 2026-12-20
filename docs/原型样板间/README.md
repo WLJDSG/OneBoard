@@ -77,7 +77,7 @@ Mac 窗口内点选缩略图后试方向键和滚轮，点「…」打开放映�
 | 开发工具箱 | `Modules/TextTools/Views/TextToolsView.swift` | 3 分类手风琴侧栏，覆盖 AI 文本、JWT / JSON / 时间戳 / Diff / 正则 / Cron / UUID·ULID / 脱敏与洗表 / 二维码与扫码 / 本机 IP |
 | 菜单栏 / 命令面板 / 启动台 | `Shared/MenuBar/` + `Plugins/com.oneboard.plugin.launcher/` | 主菜单栏浮窗、命令面板（`sh` 终端速查与 AI 风险解释、`cb`/`tr`/`ask`/`cron`）、启动台网格、列表、分区搜索和 AI 排版 |
 | 应用管理 | `Plugins/com.oneboard.plugin.app-uninstaller/` | 应用筛选、容量分布、关联文件、隐私授权和废纸篓监听 |
-| 剪贴板浮窗 | `Modules/Clipboard/Views/TopAcrylicClipboardView.swift` | 780×560 浮窗：筛选、搜索、图片 OCR 条目、变量模板 |
+| 剪贴板浮窗 | `Modules/Clipboard/Views/TopAcrylicClipboardView.swift` | 780×560 浮窗：筛选、搜索、图片 OCR 条目 |
 | 刘海暂存区 | `Plugins/com.oneboard.plugin.file-staging/Sources/NotchShelfView.swift`、`Plugins/com.oneboard.plugin.screenshot/Sources/StepGuideStatusPanel.swift` | 文件暂存与隔空投送、录屏入口、操作指南步数及停止编辑 |
 | 文件处理窗口 | [独立文件处理插件](../../Plugins/com.oneboard.plugin.file-processing/Sources/FileProcessingWindow.swift) | 620×440 窗口与访达右键菜单联动。点「＋」添加视频样例，勾选文件夹、压缩包或混选，切换文件暂存联动。所有操作使用模拟数据。 |
 | 日程 / Mac 状态 / 小组件 / 录屏 | `Modules/Calendar`、`Modules/SystemStatus`、`Modules/ScreenRecording` | 月历待办、Mac 状态与 AirPods 三端电量（左/右/仓）、交互式待办小组件、录屏胶片时间轴裁剪与 GIF 导出、截图标注与翻译窗口 |

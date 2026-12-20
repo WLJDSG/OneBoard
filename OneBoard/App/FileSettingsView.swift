@@ -44,7 +44,6 @@ struct FileSettingsView: View {
 
     private var finderEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.finderEnhancements) }
     private var fileStagingEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.fileStaging) }
-    private var appUninstallerEnabled: Bool { pluginRegistry.isActive(OneBoardPluginID.appUninstaller) }
     private var customEnabledExtensions: [String] {
         let builtin = Set(Self.builtinFileTypes.map(\.ext))
         return settings.enabledFileTypes.filter { !builtin.contains($0) }
@@ -76,7 +75,7 @@ struct FileSettingsView: View {
                         .disabled(!settings.masterEnabled)
                 }
 
-                if fileStagingEnabled || appUninstallerEnabled {
+                if fileStagingEnabled {
                     bottomStagingAndCleanupRow
                 }
             }
@@ -474,11 +473,6 @@ struct FileSettingsView: View {
         VStack(spacing: 16) {
             if fileStagingEnabled {
                 PluginSlotHostView(pluginID: OneBoardPluginID.fileStaging, slot: "settings.files.staging")
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-
-            if appUninstallerEnabled {
-                PluginSlotHostView(pluginID: OneBoardPluginID.appUninstaller, slot: "file.cleanupCard")
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }

@@ -8,7 +8,8 @@ struct ApplicationManagerView: View {
     @ObservedObject var model: ApplicationManager
     @State private var permissions = false
     @State private var confirmation = false
-    @State private var uninstall = false
+    @State private var uninstallReview: AppUninstallScanResult?
+    private var uninstall: Bool { uninstallReview != nil }
     @State private var settings = false
     private let tint = Color(red: 0.05, green: 0.57, blue: 0.52)
     private var files: [AppLeftoverItem] { model.result?.leftovers ?? [] }
@@ -17,6 +18,29 @@ struct ApplicationManagerView: View {
     private var selectedPermissions: [AppPermissionItem] { grants.filter { $0.canAutoReset && $0.isSelected } }
     private var summary: String {
         PluginHostBridge.format("已选 %@ 个文件 · %@ 项授权", String(selected.count), String(selectedPermissions.count))
+    }
+
+    private var confirmationAction: String {
+        guard let uninstallReview else { return tr("清理") }
+        if uninstallReview.permissions.isEmpty { return tr("移入废纸篓") }
+        return UninstallText.localized("重置权限并卸载", english: "Reset Permissions and Uninstall")
+    }
+
+    private func uninstallMessage(_ snapshot: AppUninstallScanResult) -> String {
+        var lines: [String] = []
+        if !snapshot.unreadablePermissionSources.isEmpty {
+            lines.append(UninstallText.localized("部分授权记录无法读取，卸载后可能仍有残留。",
+                english: "Some permissions could not be read and may remain after removal."))
+        }
+        if !snapshot.permissions.isEmpty {
+            lines.append("1. " + tr("重置权限"))
+            for permission in snapshot.permissions {
+                lines.append(permission.displayName + (permission.requiresAdmin ? " · " + tr("需管理员") : ""))
+            }
+            lines.append("2. " + tr("移入废纸篓"))
+        }
+        lines.append(snapshot.app.bundleURL.path)
+        return lines.joined(separator: "\n")
     }
 
     var body: some View {
@@ -41,12 +65,17 @@ struct ApplicationManagerView: View {
         .buttonStyle(.plain).tint(tint).background(Color(nsColor: .controlBackgroundColor))
         .disabled(model.working)
         .onChange(of: model.selection?.id) { _, _ in permissions = false }
+        .onChange(of: model.result?.app.bundleID) { _, id in
+            if id != nil && files.isEmpty && !grants.isEmpty { permissions = true }
+        }
         .alert(uninstall ? PluginHostBridge.format("将 %@ 移入废纸篓？", model.selection?.title ?? "") : tr("清理所选项目？"),
                isPresented: $confirmation) {
             Button(tr("取消"), role: .cancel) {}
-            Button(uninstall ? tr("移入废纸篓") : tr("清理"), role: .destructive) { model.perform(uninstall: uninstall) }
+            Button(confirmationAction, role: .destructive) {
+                model.perform(uninstall: uninstall, confirmed: uninstallReview)
+            }
         } message: {
-            if uninstall { Text(model.selection?.url.path ?? "") }
+            if let uninstallReview { Text(uninstallMessage(uninstallReview)) }
             else {
                 Text(([summary] + selected.prefix(8).map(\.displayPath) + selectedPermissions.map(\.displayName)).joined(separator: "\n"))
             }
@@ -87,6 +116,7 @@ struct ApplicationManagerView: View {
                                 HStack(spacing: 10) {
                                     ManagedIcon(row: app, size: 34)
                                     Text(app.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                        .truncationMode(app.title == app.bundleID ? .middle : .tail)
                                     Spacer()
                                     if let size = model.sizes[app.id] {
                                         Text(sizeLabel(size)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
@@ -99,10 +129,6 @@ struct ApplicationManagerView: View {
                 }.hideAppKitScrollIndicators()
                 .onChange(of: model.selection?.id) { _, id in if let id { proxy.scrollTo(id) } }
             }
-            Divider()
-            Button { model.changeScope(.removed) } label: {
-                Label(tr("扫描已移除应用的残留"), systemImage: "sparkle.magnifyingglass").foregroundStyle(tint)
-            }.padding(.vertical, 7)
         }.padding(18)
     }
 
@@ -112,23 +138,34 @@ struct ApplicationManagerView: View {
                 ManagedIcon(row: row, size: 66)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(row.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
-                    Text([row.version, row.bundleID].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .foregroundStyle(.secondary).font(.callout).lineLimit(1).textSelection(.enabled)
+                        .textSelection(.enabled)
+                    if !row.subtitle.isEmpty {
+                        Text(row.subtitle).foregroundStyle(.secondary).font(.callout).lineLimit(1).textSelection(.enabled)
+                    }
                 }
                 Spacer()
-                Button { model.select(row) } label: { Image(systemName: "arrow.clockwise") }.help(tr("重新扫描"))
                 if !row.removed {
+                    Button { model.select(row) } label: { Image(systemName: "arrow.clockwise") }.help(tr("重新扫描"))
                     Button { NSWorkspace.shared.activateFileViewerSelecting([row.url]) } label: { Image(systemName: "folder") }.help(row.url.path)
                 }
                 if row.removable && !row.removed {
-                    Button { uninstall = true; confirmation = true } label: {
+                    Button {
+                        guard let snapshot = model.result else { return }
+                        if let manual = snapshot.permissions.first(where: { !$0.canAutoReset }) {
+                            permissions = true
+                            model.message = ApplicationCatalog.UninstallIssue.manual([manual.displayName]).localizedDescription
+                            return
+                        }
+                        uninstallReview = snapshot
+                        confirmation = true
+                    } label: {
                         Label(tr("卸载应用…"), systemImage: "trash").foregroundStyle(.red)
                             .padding(.vertical, 8).padding(.horizontal, 14).background(.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-                    }.disabled(model.scanning)
+                    }.disabled(model.scanning || model.result == nil)
                 }
             }
             if model.scanning { ProgressView().progressViewStyle(.linear) }
-            else { storage(row) }
+            else if !row.removed || !files.isEmpty { storage(row) }
         }.padding(.horizontal, 28).padding(.vertical, 22)
     }
 
@@ -140,11 +177,11 @@ struct ApplicationManagerView: View {
         return VStack(spacing: 10) {
             GeometryReader { geo in
                 HStack(spacing: 0) {
-                    ForEach(0..<3) { i in colors[i].frame(width: geo.size.width * CGFloat(bytes[i]) / total) }
+                    ForEach((row.removed ? 1 : 0)..<3, id: \.self) { i in colors[i].frame(width: geo.size.width * CGFloat(bytes[i]) / total) }
                 }
             }.frame(height: 8).background(.primary.opacity(0.06)).clipShape(Capsule())
             HStack(spacing: 18) {
-                ForEach(0..<3) { i in
+                ForEach((row.removed ? 1 : 0)..<3, id: \.self) { i in
                     HStack(spacing: 5) {
                         Circle().fill(colors[i]).frame(width: 8, height: 8)
                         Text([tr("应用本体"), tr("应用数据"), tr("缓存与日志")][i]).foregroundStyle(.secondary)
@@ -177,9 +214,21 @@ struct ApplicationManagerView: View {
                         for i in files.indices { snapshot?.leftovers[i].isSelected = select }
                         model.result = snapshot
                     }.foregroundStyle(tint)
+                } else if permissions {
+                    let resettable = grants.filter(\.canAutoReset)
+                    if !resettable.isEmpty {
+                        Button(tr(selectedPermissions.count == resettable.count ? "取消全选" : "全选")) {
+                            let select = selectedPermissions.count != resettable.count
+                            var snapshot = model.result
+                            for i in grants.indices where grants[i].canAutoReset {
+                                snapshot?.permissions[i].isSelected = select
+                            }
+                            model.result = snapshot
+                        }.foregroundStyle(tint)
+                    }
                 }
             }.overlay(alignment: .bottom) { Divider() }
-            if row.removed {
+            if row.removed && !permissions && !files.isEmpty {
                 Text(tr("请核对应用标识和路径，部分文件可能由其他应用共用。")).font(.callout).foregroundStyle(.secondary)
             }
             if model.result?.missingFullDiskAccess == true {
@@ -229,8 +278,19 @@ struct ApplicationManagerView: View {
             }
             Label(grant.displayName, systemImage: grant.symbolName)
             Spacer()
-            if grant.canAutoReset { Text(tr("重置授权")).foregroundStyle(.secondary) }
-            Button(tr("打开设置")) { openSettings(grant.systemSettingsURLString) }.foregroundStyle(tint)
+            if grant.canAutoReset && grant.requiresAdmin {
+                Text(tr("需管理员"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.12), in: Capsule())
+            } else if grant.canAutoReset {
+                Text(tr("重置授权")).foregroundStyle(.secondary)
+            }
+            if !grant.systemSettingsURLString.isEmpty {
+                Button(tr("打开设置")) { openSettings(grant.systemSettingsURLString) }.foregroundStyle(tint)
+            }
         }.padding(14).background(.primary.opacity(0.032), in: RoundedRectangle(cornerRadius: 10))
     }
 
@@ -239,11 +299,21 @@ struct ApplicationManagerView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if model.working { ProgressView().controlSize(.small) }
-            else { Image(systemName: "checkmark.circle.fill").foregroundStyle(tint) }
-            Text(model.message.isEmpty ? summary : model.message).lineLimit(2).help(model.message)
+            else if model.cleanupFailed && !model.message.isEmpty && selected.isEmpty && selectedPermissions.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else if !model.message.isEmpty || model.selection != nil {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
+            }
+            if !model.message.isEmpty && selected.isEmpty && selectedPermissions.isEmpty {
+                Text(model.message).lineLimit(2).help(model.message)
+            } else if model.selection != nil {
+                Text(summary).lineLimit(2)
+            }
             Spacer()
-            Text(sizeLabel(selected.reduce(0) { $0 + $1.sizeBytes })).font(.headline.monospacedDigit())
-            Button(tr("清理所选项目…")) { uninstall = false; confirmation = true }
+            if !selected.isEmpty {
+                Text(sizeLabel(selected.reduce(0) { $0 + $1.sizeBytes })).font(.headline.monospacedDigit())
+            }
+            Button(tr("清理所选项目…")) { uninstallReview = nil; confirmation = true }
                 .buttonStyle(.borderedProminent).tint(tint).controlSize(.large)
                 .disabled(selected.isEmpty && selectedPermissions.isEmpty)
         }.padding(.horizontal, 28).frame(height: 66)
@@ -257,14 +327,19 @@ private struct ManagedIcon: View {
     var body: some View {
         Group {
             if let icon { Image(nsImage: icon).resizable() }
-            else { Image(systemName: row.removed ? "trash" : "app").font(.title2).foregroundStyle(.secondary) }
+            else if row.removed {
+                Text(row.title.prefix(1).uppercased())
+                    .font(.system(size: size * 0.45, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.teal).frame(width: size, height: size)
+                    .background(Color.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.23))
+                    .accessibilityHidden(true)
+            } else { Image(systemName: "app").font(.title2).foregroundStyle(.secondary) }
         }.frame(width: size, height: size)
-        .task(id: row.id) {
+        .task(id: row.url) {
             icon = nil
-            guard !row.removed else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            let loaded = await ApplicationCatalog.shared.icon(at: row.url)
+            let loaded = await ApplicationCatalog.shared.icon(for: row)
             if !Task.isCancelled { icon = loaded }
         }.onDisappear { icon = nil }
     }

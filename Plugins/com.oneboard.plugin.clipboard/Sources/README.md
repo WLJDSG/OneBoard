@@ -17,8 +17,6 @@ com.oneboard.plugin.clipboard/Sources 目录源码与资源。
 - `ClipboardRepository.swift`
 - `ClipboardRowView.swift`
 - `ClipboardSearchBar.swift`
-- `ClipboardTemplateStore.swift`
-- `ClipboardTemplatesView.swift`
 - `ClipboardThumbnailCache.swift`
 - `PasteboardMonitor.swift`
 - `PasteboardTypeMapper.swift`

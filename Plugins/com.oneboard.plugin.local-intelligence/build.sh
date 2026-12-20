@@ -9,6 +9,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 PLUGIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$PLUGIN_DIR/../.." && pwd)"
+source "$REPO_DIR/script/build_environment.sh"
 SDK_DIR="$PLUGIN_DIR/Sources/LocalIntelligence/_SDK"
 OUT_ROOT="${1:-$PLUGIN_DIR}"
 BUNDLE_DIR="$OUT_ROOT/LocalIntelligence.bundle"
@@ -22,8 +23,12 @@ SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
 BUILD_DIR="$REPO_DIR/.build-work/local-intelligence-swiftpm"
 
 mkdir -p "$SDK_DIR"
-cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSDK.swift" "$SDK_DIR/OneBoardPluginSDK.swift"
-cp "$PLUGIN_DIR/../_SDK/OneBoardPluginSQLite.swift" "$SDK_DIR/OneBoardPluginSQLite.swift"
+for file in OneBoardPluginSDK.swift OneBoardPluginSQLite.swift; do
+    src="$REPO_DIR/Plugins/_SDK/$file"
+    if ! cmp -s "$src" "$SDK_DIR/$file"; then
+        cp "$src" "$SDK_DIR/$file"
+    fi
+done
 
 # 旧版把插件的 checkouts 指向宿主目录。只解除旧链接，保留宿主依赖。
 if [ -L "$BUILD_DIR/checkouts" ] && [ "$(readlink "$BUILD_DIR/checkouts")" = "$REPO_DIR/OneBoard/.build/checkouts" ]; then
@@ -31,11 +36,9 @@ if [ -L "$BUILD_DIR/checkouts" ] && [ "$(readlink "$BUILD_DIR/checkouts")" = "$R
 fi
 
 echo "Building LocalIntelligence.bundle (${BUILD_ARCH})..."
-nice -n 10 swift build -c release -j 4 --disable-sandbox \
-    --package-path "$PLUGIN_DIR" \
-    --scratch-path "$BUILD_DIR"
-
-BIN_DIR="$(swift build -c release --disable-sandbox --package-path "$PLUGIN_DIR" --scratch-path "$BUILD_DIR" --show-bin-path)"
+build_args=(-c release -j 4 --disable-sandbox --package-path "$PLUGIN_DIR" --scratch-path "$BUILD_DIR")
+nice -n 10 /usr/bin/xcrun swift build "${build_args[@]}"
+BIN_DIR="$(/usr/bin/xcrun swift build "${build_args[@]}" --show-bin-path)"
 DYLIB_PATH="$BIN_DIR/libLocalIntelligence.dylib"
 if [ ! -f "$DYLIB_PATH" ]; then
     echo "Error: missing built dylib at $DYLIB_PATH" >&2
@@ -58,9 +61,8 @@ chmod +x "$MACOS_DIR/LocalIntelligence"
 install_name_tool -id "@rpath/LocalIntelligence" "$MACOS_DIR/LocalIntelligence" || true
 
 # 识别进程只链接系统框架，和插件共用图片校验、识别及通信代码。
-SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 nice -n 10 xcrun swiftc -j 4 -O -parse-as-library \
-    -target "${BUILD_ARCH}-apple-macosx15.0" -sdk "$SDK_PATH" -swift-version 5 \
+    -target "${BUILD_ARCH}-apple-macosx15.0" -sdk "$SDKROOT" -swift-version 5 \
     -module-cache-path "$BUILD_DIR/FileImageWorkerModuleCache" \
     "$PLUGIN_DIR/Helpers/FileImageWorker.swift" \
     "$SERVICES_DIR/FileImageChannel.swift" \

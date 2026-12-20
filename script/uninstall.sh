@@ -165,6 +165,10 @@ if ! /usr/bin/sudo -n /usr/local/bin/oneboard-gateway-helper --uninstall 2>/dev/
     sudo rm -f /etc/sudoers.d/oneboard-gateway 2>/dev/null || true
     sudo rm -f /etc/oneboard-gateway-allowed-ips.conf 2>/dev/null || true
 fi
+if ! /usr/bin/sudo -n /usr/local/bin/oneboard-uninstaller-helper --uninstall 2>/dev/null; then
+    sudo rm -f /usr/local/bin/oneboard-uninstaller-helper 2>/dev/null || true
+    sudo rm -f /etc/sudoers.d/oneboard-uninstaller 2>/dev/null || true
+fi
 
 # ---- 10. 重启系统服务 ----
 echo "🔄 重启系统服务..."

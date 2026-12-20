@@ -1,6 +1,14 @@
 import AppKit
 import Foundation
 
+// 插件独立更新，旧版宿主的译表尚未收录这些提示。
+enum UninstallText {
+    static func localized(_ key: String, english: String) -> String {
+        let value = PluginHostBridge.localize(key)
+        return value == key && UserDefaults.standard.string(forKey: "appLanguage") == "en" ? english : value
+    }
+}
+
 public struct TrashedAppInfo: Sendable, Equatable {
     let bundleURL: URL
     let bundleID: String
@@ -51,11 +59,35 @@ public struct AppPermissionItem: Identifiable, Sendable, Equatable {
     let displayName: String
     let symbolName: String
     let canAutoReset: Bool
+    let requiresAdmin: Bool
     let systemSettingsURLString: String
     var isSelected: Bool
 
+    init(
+        id: String,
+        serviceKey: String,
+        displayName: String,
+        symbolName: String,
+        canAutoReset: Bool,
+        requiresAdmin: Bool = false,
+        systemSettingsURLString: String,
+        isSelected: Bool
+    ) {
+        self.id = id
+        self.serviceKey = serviceKey
+        self.displayName = displayName
+        self.symbolName = symbolName
+        self.canAutoReset = canAutoReset
+        self.requiresAdmin = requiresAdmin
+        self.systemSettingsURLString = systemSettingsURLString
+        self.isSelected = isSelected
+    }
+
     var scopeLabel: String {
-        canAutoReset ? PluginHostBridge.localize("tccutil 自动重置") : PluginHostBridge.localize("系统级 · 前往系统设置")
+        if canAutoReset && requiresAdmin {
+            return PluginHostBridge.localize("需管理员")
+        }
+        return canAutoReset ? PluginHostBridge.localize("tccutil 自动重置") : PluginHostBridge.localize("系统级 · 前往系统设置")
     }
 }
 
@@ -64,6 +96,17 @@ public struct AppUninstallScanResult: Sendable, Equatable {
     var leftovers: [AppLeftoverItem]
     var permissions: [AppPermissionItem]
     var missingFullDiskAccess: Bool = false
+    var unreadablePermissionSources: Set<URL> = []
+
+    mutating func restoreSelections(from previous: Self) {
+        guard app.bundleID == previous.app.bundleID else { return }
+        let files = Set(previous.leftovers.filter(\.isSelected).map(\.url))
+        let grants = Set(previous.permissions.filter(\.isSelected).map(\.id))
+        for i in leftovers.indices { leftovers[i].isSelected = files.contains(leftovers[i].url) }
+        for i in permissions.indices {
+            permissions[i].isSelected = permissions[i].canAutoReset && grants.contains(permissions[i].id)
+        }
+    }
 
     var totalBytes: Int64 {
         leftovers.reduce(0) { $0 + $1.sizeBytes }

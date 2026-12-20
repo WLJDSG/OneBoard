@@ -34,7 +34,7 @@ private enum AIUsageMigrationProvider: DatabaseMigrationProvider {
 private enum ClipboardTemplateMigrationProvider: DatabaseMigrationProvider {
     static let migrationSteps: [DatabaseMigrationStep] = [
         DatabaseMigrationStep(order: 7, identifier: "v7_clipboard_templates") { _ in
-            // 剪贴板模板表结构已由 com.oneboard.plugin.clipboard 插件独立维护
+            // 历史迁移标识保留，避免影响已安装版本的迁移顺序。
         },
     ]
 }

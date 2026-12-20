@@ -75,7 +75,6 @@ struct ClipboardBrowserView: View {
 private struct ClipboardDetailView: View {
     let entry: ClipboardEntry
     @ObservedObject var viewModel: ClipboardListViewModel
-    @State private var templateDraft: ClipboardTemplate?
     @State private var previewImage: NSImage?
     @State private var resolvedByteCount: Int?
     private var fileURL: URL? {
@@ -95,7 +94,6 @@ private struct ClipboardDetailView: View {
             }
             if !entry.isImage && entry.contentTypeEnum != .fileURL {
                 HStack {
-                    Button(L10n.tr("存为模板")) { templateDraft = ClipboardTemplate(title: String(entry.previewText.prefix(30)), content: entry.plainText ?? String(data: entry.data, encoding: .utf8) ?? "") }
                     if PluginHostBridge.isPluginEnabled("com.oneboard.plugin.text-tools"),
                        let raw = PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.text-tools", action: "allTools"),
                        let data = raw.data(using: .utf8),
@@ -136,7 +134,6 @@ private struct ClipboardDetailView: View {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(resolvedByteCount ?? entry.data.count), countStyle: .file))
             }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }.padding(16).featureCardStyle().padding(10)
-        .sheet(item: $templateDraft) { ClipboardTemplateEditor(template: $0) }
         .task(id: entry.id) {
             previewImage = nil
             resolvedByteCount = nil

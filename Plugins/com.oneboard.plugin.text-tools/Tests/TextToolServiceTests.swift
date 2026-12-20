@@ -157,7 +157,7 @@ final class TextToolServiceTests: XCTestCase {
     }
 }
 
-final class ClipboardTemplateTests: XCTestCase {
+final class ClipboardHistoryTests: XCTestCase {
     /// 与 v14_clipboard_ocr_text 迁移保持一致的测试库结构。
     private func makeClipboardQueue() throws -> DatabaseQueue {
         let queue = try DatabaseQueue()
@@ -169,28 +169,6 @@ final class ClipboardTemplateTests: XCTestCase {
             }
         }
         return queue
-    }
-
-    func testVariablesDoNotRecursivelyExpandAndDateIsAutomatic() throws {
-        let template = ClipboardTemplate(title: "日报", content: "{{项目}} / {{ 项目 }} / {{日期}} / {{时间}}")
-        XCTAssertEqual(template.variables, ["项目", "日期", "时间"])
-        XCTAssertEqual(try template.render(values: ["项目": "{{日期}}"], date: Date(timeIntervalSince1970: 0), timeZone: TimeZone(secondsFromGMT: 0)!), "{{日期}} / {{日期}} / 1970-01-01 / 00:00:00")
-        XCTAssertThrowsError(try template.render(values: [:]))
-    }
-
-    func testTemplatePersistsEditsAndDeletesInIsolatedDatabase() async throws {
-        let queue = try DatabaseQueue()
-        try await queue.write { try ClipboardTemplateStore.migrate($0) }
-        let store = ClipboardTemplateStore(queueProvider: { queue })
-        var template = ClipboardTemplate(title: "SQL", content: "select {{字段}} from {{表}}")
-        try await store.save(template)
-        template.content = "updated"
-        try await store.save(template)
-        let all = try await store.all()
-        XCTAssertEqual(all.count, 1); XCTAssertEqual(all.first?.content, "updated")
-        try await store.delete(template.id)
-        let remaining = try await store.all()
-        XCTAssertTrue(remaining.isEmpty)
     }
 
     func testFavoritesSurviveRetentionAndHaveIndependentSearch() async throws {

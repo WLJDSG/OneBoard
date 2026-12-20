@@ -1,13 +1,13 @@
 {
   "id": "com.oneboard.plugin.clipboard",
   "name": "剪贴板",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
   "entry": "Clipboard.bundle",
   "author": "OneBoard",
-  "summary": "剪贴板历史、图片 OCR、常用模板与顶部速览条",
+  "summary": "剪贴板历史、图片 OCR 与顶部速览条",
   "category": "dailyTools",
   "icon": "doc.on.clipboard.fill",
   "permissions": [
@@ -15,8 +15,7 @@
     "pasteboard"
   ],
   "providedCapabilities": [
-    "oneboard.capability.clipboard-history",
-    "oneboard.capability.clipboard-templates"
+    "oneboard.capability.clipboard-history"
   ],
   "systemPermissions": [
     {
@@ -27,7 +26,7 @@
   ],
   "highlights": [
     "自动记录文本、图片、文件与富文本剪贴板历史",
-    "内置离线 OCR 识别图片文字并支持变量模板",
+    "内置离线 OCR 识别图片文字",
     "顶部速览条与快捷键极速粘贴回当前应用"
   ],
   "usageSteps": [

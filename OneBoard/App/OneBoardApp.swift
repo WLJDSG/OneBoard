@@ -682,9 +682,7 @@ struct SettingsView: View {
                         ForEach(group.pages) { page in
                             let selected = page.id == activePage.id
                             Button {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85)) {
-                                    selectedTabRawValue = page.id
-                                }
+                                openSettingsPage(page, duration: 0.25)
                             } label: {
                                 HStack(spacing: 5) {
                                     OneBoardCustomIconView(
@@ -921,6 +919,14 @@ struct SettingsView: View {
 
     private static let coreLockedBuiltinTabs: Set<SettingsTab> = [.appSettings, .plugins]
 
+    private static let managerPageID = "appUninstaller.manager"
+
+    private func openSettingsPage(_ page: SettingsPageDescriptor, duration: Double) {
+        withAnimation(reduceMotion ? nil : .spring(response: duration, dampingFraction: 0.85)) {
+            selectedTabRawValue = page.id
+        }
+    }
+
     private var allPageDescriptors: [SettingsPageDescriptor] {
         let builtinSpec: [(SettingsGroupID, [SettingsTab])] = [
             (.dailyTools, [.history, .translation, .schedule, .files]),
@@ -942,6 +948,13 @@ struct SettingsView: View {
                     source: .builtin(tab.rawValue)
                 ))
             }
+        }
+        if pluginRegistry.isActive(OneBoardPluginID.appUninstaller) {
+            list.append(SettingsPageDescriptor(
+                id: Self.managerPageID, title: L10n.tr("应用管理"),
+                systemImage: "square.grid.2x2.fill", iconColorName: "teal", defaultGroup: .dailyTools,
+                source: .nativePlugin(pluginID: OneBoardPluginID.appUninstaller, slot: "settings.appUninstaller")
+            ))
         }
         for entry in pluginStore.activePluginSettingsPages() {
             let page = entry.page
@@ -1065,6 +1078,7 @@ struct SettingsView: View {
     @ViewBuilder
     private func navigationGroup(_ group: ResolvedSettingsGroup, allDescriptors: [SettingsPageDescriptor]) -> some View {
         let useMonochrome = themeManager.resolvedStyle.sidebarIconStyle == .monochrome
+        let resolvedSelectedID = resolveSelectedPage(in: allDescriptors).id
         VStack(alignment: .leading, spacing: 3) {
             Text(group.title)
                 .font(.system(size: 11, weight: .medium))
@@ -1114,7 +1128,7 @@ struct SettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
-                        SettingsPalette.hover.opacity(page.id == selectedTabRawValue ? 0.9 : 0.45),
+                        SettingsPalette.hover.opacity(page.id == resolvedSelectedID ? 0.9 : 0.45),
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -1130,12 +1144,10 @@ struct SettingsView: View {
                         icon: page.systemImage,
                         iconColor: Self.resolvedIconColor(page.iconColorName),
                         targetID: page.id,
-                        selected: page.id == selectedTabRawValue || (SettingsTab.resolve(selectedTabRawValue).rawValue == page.id),
+                        selected: page.id == resolvedSelectedID,
                         namespace: sidebarNamespace
                     ) {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                            selectedTabRawValue = page.id
-                        }
+                        openSettingsPage(page, duration: 0.28)
                     }
                 }
             }
@@ -1284,7 +1296,7 @@ struct SettingsView: View {
             permissionRow(title: L10n.tr("完全磁盘访问权限"), icon: "internaldrive", iconColor: .gray, description: summary, isGranted: systemCapabilities.fullDiskAccessGranted, isRequesting: false, onRequest: { PermissionManager.shared.openFullDiskAccessSettings() }, onRevoke: { PermissionManager.shared.openFullDiskAccessSettings() })
         case .automation:
             automationPermissionRow(detail: summary)
-        case .gatewayHelper, .finderExtension, .folderPreview, .appManagement:
+        case .gatewayHelper, .uninstallerHelper, .finderExtension, .folderPreview, .appManagement:
             EmptyView()
         }
     }
@@ -1302,6 +1314,16 @@ struct SettingsView: View {
                 operation: systemCapabilities.gatewayHelperOperation,
                 onEnable: { systemCapabilities.setGatewayHelperEnabled(true) },
                 onDisable: { systemCapabilities.setGatewayHelperEnabled(false) }
+            )
+        case .uninstallerHelper:
+            capabilityRow(
+                title: L10n.tr("应用清理 Helper"),
+                iconColor: .teal,
+                description: summary,
+                isGranted: systemCapabilities.uninstallerHelperInstalled,
+                operation: systemCapabilities.uninstallerHelperOperation,
+                onEnable: { systemCapabilities.setUninstallerHelperEnabled(true) },
+                onDisable: { systemCapabilities.setUninstallerHelperEnabled(false) }
             )
         case .finderExtension:
             finderExtensionRow(detail: summary)

@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.app-uninstaller",
   "name": "应用卸载残留清理",
-  "version": "1.0.3",
+  "version": "1.0.13",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -21,16 +21,21 @@
       "kind": "fullDiskAccess",
       "isRequired": false,
       "reason": "扫描应用关联残留文件"
+    },
+    {
+      "kind": "uninstallerHelper",
+      "isRequired": false,
+      "reason": "使用触控 ID 验证后免密清理系统残留与隐私授权"
     }
   ],
   "highlights": [
     "独立管理已安装应用，支持从启动台定位、卸载与扫描残留",
-    "精准识别 Preferences、Caches 与 LaunchAgents 关联文件",
+    "识别访达服务、快速操作、预览插件、启动项与应用数据",
     "支持查看并重置该应用曾申请的系统隐私权限"
   ],
   "usageSteps": [
-    "在启动台右键空白处选择「应用管理」，或从「文件与访达」打开应用管理",
-    "选择应用，查看关联文件和隐私授权，点击「卸载应用」将应用移入废纸篓",
+    "从设置侧栏打开「应用管理」，也可在「文件与访达」底部或启动台右键菜单打开",
+    "选择应用查看关联文件和隐私授权，或在「已移除」查看自动扫描的残留",
     "按需勾选文件和授权，确认清理所选项目"
   ],
   "previewImages": [

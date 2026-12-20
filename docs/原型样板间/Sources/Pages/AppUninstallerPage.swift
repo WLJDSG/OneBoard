@@ -119,9 +119,16 @@ struct AppUninstallerPrototypeView: View {
                 (scope == "全部" ? category != "已移除" : category == scope)
         }
     }
+    @ViewBuilder
     private func icon(_ name: String, _ size: CGFloat) -> some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: "/Applications/\(name).app"))
-            .resizable().frame(width: size, height: size)
+        if name == "旧版编辑器" {
+            Text(String(name.prefix(1))).font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(tint).frame(width: size, height: size)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.23))
+        } else {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: "/Applications/\(name).app"))
+                .resizable().frame(width: size, height: size)
+        }
     }
 
     var body: some View {
@@ -147,7 +154,9 @@ struct AppUninstallerPrototypeView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
                     Text(cleanedMessage ?? "已选 \(selectedFilesCount) 个文件 · \(selectedPermissionsCount) 项授权")
                     Spacer()
-                    Text(String(format: "%.1f MB", selectedTotalMB)).font(.headline.monospacedDigit())
+                    if cleanedMessage == nil && selectedFilesCount > 0 {
+                        Text(String(format: "%.1f MB", selectedTotalMB)).font(.headline.monospacedDigit())
+                    }
                     Button("清理所选项目…") { cleanedMessage = "确认清理所选项目" }
                         .buttonStyle(.borderedProminent).tint(tint).controlSize(.large)
                         .disabled(selectedFilesCount + selectedPermissionsCount == 0)
@@ -202,10 +211,6 @@ struct AppUninstallerPrototypeView: View {
                     }
                 }
             }.hideAppKitScrollIndicators()
-            Divider()
-            Button { scope = "已移除"; selectedPreset = "旧版编辑器" } label: {
-                Label("扫描已移除应用的残留", systemImage: "sparkle.magnifyingglass").foregroundStyle(tint)
-            }.padding(.vertical, 7)
         }.padding(18)
     }
 
@@ -218,11 +223,13 @@ struct AppUninstallerPrototypeView: View {
                     HStack {
                         Text(samples.first { $0.0 == selectedPreset }?.1 ?? "")
                         Text("·")
-                        Text(selectedPreset == "Google Chrome" ? "com.google.Chrome" : selectedPreset + ".app")
+                        Text(selectedPreset == "旧版编辑器" ? "com.example.editor" : selectedPreset == "Google Chrome" ? "com.google.Chrome" : selectedPreset + ".app")
                     }.foregroundStyle(.secondary).font(.callout)
                 }
                 Spacer()
-                Button { cleanedMessage = "扫描完成" } label: { Image(systemName: "arrow.clockwise") }.help("重新扫描")
+                if scope != "已移除" {
+                    Button { cleanedMessage = "扫描完成" } label: { Image(systemName: "arrow.clockwise") }.help("重新扫描")
+                }
                 Button { cleanedMessage = "在访达中显示" } label: { Image(systemName: "folder") }.help("在访达中显示")
                 if !["Safari", "OneBoard", "旧版编辑器"].contains(selectedPreset) {
                     Button { cleanedMessage = "确认将应用移入废纸篓" } label: {
@@ -233,12 +240,12 @@ struct AppUninstallerPrototypeView: View {
             }
             VStack(spacing: 12) {
                 HStack(spacing: 2) {
-                    ForEach(0..<3) { i in
+                    ForEach((scope == "已移除" ? 1 : 0)..<3, id: \.self) { i in
                         [tint, Color.indigo, Color.orange][i].frame(maxWidth: i == 0 ? .infinity : i == 1 ? 210 : 92)
                     }
                 }.frame(height: 8).clipShape(Capsule())
                 HStack(spacing: 22) {
-                    ForEach(0..<3) { i in
+                    ForEach((scope == "已移除" ? 1 : 0)..<3, id: \.self) { i in
                         HStack(spacing: 6) {
                             Circle().fill([tint, Color.indigo, Color.orange][i]).frame(width: 8, height: 8)
                             Text(["应用本体", "应用数据", "缓存与日志"][i]).foregroundStyle(.secondary)

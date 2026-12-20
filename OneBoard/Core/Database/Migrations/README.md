@@ -10,6 +10,6 @@
 - [V10_AddTodoReminderIdentifier.swift](V10_AddTodoReminderIdentifier.swift) — 待办关联提醒事项的唯一标识
 - [V11_AddTodoListMetadata.swift](V11_AddTodoListMetadata.swift) — 提醒事项列表标识、名称与颜色
 
-追加约定：只新增下一个编号文件并在 `DatabaseManager` 注册，不改已发布迁移的 identifier 或 SQL；V6–V9 由 AIUsageStore、ClipboardTemplateStore、CryptoKeyStore、CaptureRepository 各自提供。
+追加约定：只新增下一个编号文件并在 `DatabaseManager` 注册，不改已发布迁移的 identifier 或 SQL；V6、V8、V9 分别对应 AI 用量、密钥与抓包记录，V7 保留历史迁移标识。
 
 [返回 Database](../README.md) · [工程结构](../../../README.md)

@@ -292,6 +292,7 @@ extension MenuBarManager {
 
         # 当前 Helper 可在 sudoers 允许范围内自卸载，不再弹管理员密码框。
         /usr/bin/sudo -n /usr/local/bin/oneboard-gateway-helper --uninstall >/dev/null 2>&1
+        /usr/bin/sudo -n /usr/local/bin/oneboard-uninstaller-helper --uninstall >/dev/null 2>&1
 
         /usr/bin/python3 - <<'PY' >/dev/null 2>&1
         import os

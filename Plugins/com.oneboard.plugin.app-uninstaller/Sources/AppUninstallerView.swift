@@ -78,17 +78,20 @@ struct AppUninstallerPopupView: View {
         result.permissions.filter { $0.canAutoReset && $0.isSelected }.count
     }
 
-    private var appIcon: NSImage {
-        NSWorkspace.shared.icon(forFile: result.app.bundleURL.path)
-    }
+    @State private var appIcon: NSImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Image(nsImage: appIcon)
+                Image(nsImage: appIcon ?? NSImage(named: NSImage.applicationIconName) ?? NSImage())
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 42, height: 42)
+                    .task(id: result.app.bundleID) {
+                        let app = result.app
+                        appIcon = await ApplicationCatalog.shared.icon(for: ManagedApplication(url: app.bundleURL,
+                            bundleID: app.bundleID, title: app.primaryTitle, version: "", removable: false, removed: true))
+                    }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -386,7 +389,7 @@ struct AppUninstallerPopupView: View {
                 .padding(.vertical, 2)
                 .background((item.canAutoReset ? Color.primary.opacity(0.06) : Color.orange.opacity(0.12)), in: Capsule())
 
-            if !item.canAutoReset, let url = URL(string: item.systemSettingsURLString) {
+            if !item.systemSettingsURLString.isEmpty, let url = URL(string: item.systemSettingsURLString) {
                 Button(PluginHostBridge.localize("打开设置")) {
                     NSWorkspace.shared.open(url)
                 }
@@ -402,13 +405,16 @@ struct AppUninstallerPopupView: View {
     private func performCleanup() {
         isCleaning = true
         let snapshot = result
+        let includeSystem = UserDefaults.standard.bool(forKey: "app_uninstaller_include_system_library")
         Task {
             let cleanupReport = await Task.detached(priority: .userInitiated) {
-                AppLeftoverCleaner.clean(result: snapshot)
+                AppLeftoverCleaner.clean(result: snapshot, removedHome: FileManager.default.homeDirectoryForCurrentUser)
             }.value
+            await ApplicationCatalog.shared.finishCleanup(snapshot, report: cleanupReport, includeSystem: includeSystem)
             await MainActor.run {
                 self.isCleaning = false
                 self.report = cleanupReport
+                refreshPermissions()
             }
         }
     }
@@ -418,7 +424,10 @@ struct AppUninstallerPopupView: View {
         let includeSystem = UserDefaults.standard.bool(forKey: "app_uninstaller_include_system_library")
         Task {
             let refreshed = await Task.detached(priority: .userInitiated) {
-                AppLeftoverScanner.scan(app: appInfo, includeSystemLibrary: includeSystem)
+                let installed = InstalledComponents(home: FileManager.default.homeDirectoryForCurrentUser)
+                var scan = AppLeftoverScanner.scan(app: appInfo, includeSystemLibrary: includeSystem)
+                scan.leftovers.removeAll { installed.contains(appInfo.bundleID) || installed.protects($0.url) }
+                return scan
             }.value
             await MainActor.run {
                 self.result = refreshed
@@ -433,17 +442,13 @@ struct AppUninstallerPopupView: View {
             let refreshed = await Task.detached(priority: .utility) {
                 AppLeftoverScanner.scanTCCPermissions(for: bundleID)
             }.value
-            await MainActor.run {
-                let previousSelection = Dictionary(
-                    uniqueKeysWithValues: self.result.permissions.map { ($0.id, $0.isSelected) }
-                )
-                self.result.permissions = refreshed.map { item in
-                    var updated = item
-                    if updated.canAutoReset, let prev = previousSelection[updated.id] {
-                        updated.isSelected = prev
-                    }
-                    return updated
-                }
+            guard !isCleaning, result.app.bundleID == bundleID else { return }
+            let previous = result
+            result.permissions = refreshed
+            result.restoreSelections(from: previous)
+            if result.isEmpty && !result.missingFullDiskAccess && report == nil {
+                await ApplicationCatalog.shared.discardIfEmpty(result)
+                onClose()
             }
         }
     }
@@ -514,5 +519,54 @@ public struct AppUninstallerSettingsCard: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+}
+
+/// 设置侧栏「应用管理」对应的常规设置页，保留独立应用管理窗口入口。
+public struct AppUninstallerSettingsPage: View {
+    public init() {}
+    @AppStorage("app_uninstaller_sentinel_enabled") private var sentinelEnabled = true
+    @AppStorage("app_uninstaller_include_system_library") private var includeSystemLibrary = false
+
+    public var body: some View {
+        PluginSettingsForm {
+            Section {
+                HStack(spacing: 12) {
+                    PluginBadgeIcon(symbol: "square.grid.2x2.fill", color: .teal, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(PluginHostBridge.localize("应用管理"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(PluginHostBridge.localize("查看应用、卸载与扫描残留"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Text(sentinelEnabled ? PluginHostBridge.localize("监听中") : PluginHostBridge.localize("已暂停"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(sentinelEnabled ? Color(nsColor: .systemTeal) : .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background((sentinelEnabled ? Color(nsColor: .systemTeal) : Color.primary).opacity(0.08), in: Capsule())
+                    Button(PluginHostBridge.localize("打开应用管理…")) {
+                        ApplicationManager.shared.show()
+                    }
+                    .buttonStyle(PluginActionStyle(prominent: true))
+                    .controlSize(.regular)
+                }
+
+                Toggle(PluginHostBridge.localize("移入废纸篓时自动检测残留"), isOn: $sentinelEnabled)
+                    .onChange(of: sentinelEnabled) { _, newValue in
+                        if newValue {
+                            AppTrashSentinel.shared.start()
+                        } else {
+                            AppTrashSentinel.shared.stop()
+                        }
+                    }
+
+                Toggle(PluginHostBridge.localize("包含系统目录残留（清理需管理员授权）"), isOn: $includeSystemLibrary)
+            } header: {
+                Text(PluginHostBridge.localize("卸载监听与扫描"))
+            }
+        }
     }
 }

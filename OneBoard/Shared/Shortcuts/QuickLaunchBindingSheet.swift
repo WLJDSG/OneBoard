@@ -651,6 +651,7 @@ struct QuickLaunchBindingSheet: View {
 
     private static func toolSubtitle(for target: String) -> String {
         switch target {
+        case "appManager": return L10n.tr("查看应用、卸载与扫描残留")
         case "clipboard": return L10n.tr("查看与粘贴剪贴板历史")
         case "screenshot": return L10n.tr("区域截图与标注")
         case "screenshotHistory": return L10n.tr("浏览与回看历史截图和录屏")

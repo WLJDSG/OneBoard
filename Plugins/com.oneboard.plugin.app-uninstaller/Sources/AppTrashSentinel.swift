@@ -73,6 +73,7 @@ public final class AppTrashSentinel: ObservableObject {
                 AppTrashSentinel.shared.installedAppsIndex = index
                 sentinelLogger.info("[AppTrashSentinel] 已索引 \(index.count) 个已安装应用元数据")
             }
+            await ApplicationCatalog.shared.rememberInstalled(index.values.map(\.bundleURL))
         }
 
         var watchPaths: [String] = [systemAppsURL.path, trashURL.path]
@@ -174,6 +175,7 @@ public final class AppTrashSentinel: ObservableObject {
                             AppTrashSentinel.shared.installedAppsIndex[k] = v
                         }
                     }
+                    await ApplicationCatalog.shared.rememberInstalled(updates.values.map(\.bundleURL))
                 }
             }
         }
@@ -187,7 +189,8 @@ public final class AppTrashSentinel: ObservableObject {
 
         // 通道 1（主通道，无 TCC 限制）：从 /Applications 或 ~/Applications 移出的应用
         for appFileName in removedFromSystem.union(removedFromUser) {
-            let cachedInfo = installedAppsIndex[appFileName.lowercased()]
+            guard !currentSystem.contains(appFileName), !currentUser.contains(appFileName) else { continue }
+            let cachedInfo = installedAppsIndex.removeValue(forKey: appFileName.lowercased())
             scheduleInspection(for: appFileName, cachedInfo: cachedInfo)
         }
 
@@ -198,6 +201,14 @@ public final class AppTrashSentinel: ObservableObject {
                 scheduleInspection(for: appFileName, cachedInfo: installedAppsIndex[key])
             }
         }
+    }
+
+    var knownDisplayNames: [String: String] {
+        var names = [String: String]()
+        for app in installedAppsIndex.values where !app.bundleID.isEmpty && !app.primaryTitle.isEmpty {
+            names[app.bundleID.lowercased()] = app.primaryTitle
+        }
+        return names
     }
 
     func markManaged(_ id: String) {
@@ -262,8 +273,12 @@ public final class AppTrashSentinel: ObservableObject {
                     return nil
                 }
 
-                let result = AppLeftoverScanner.scan(app: resolvedInfo, includeSystemLibrary: includeSystem)
+                let installed = InstalledComponents(home: fm.homeDirectoryForCurrentUser, files: fm)
+                guard !installed.contains(resolvedInfo.bundleID) else { return nil }
+                var result = AppLeftoverScanner.scan(app: resolvedInfo, includeSystemLibrary: includeSystem)
+                result.leftovers.removeAll { installed.protects($0.url) }
                 if result.isEmpty && !result.missingFullDiskAccess {
+                    await ApplicationCatalog.shared.discardIfEmpty(result)
                     sentinelLogger.info("[AppTrashSentinel] 应用 \(resolvedInfo.primaryTitle) 未发现残留文件或权限，静默跳过")
                     return nil
                 }

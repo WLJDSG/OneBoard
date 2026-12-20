@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT_DIR/script/build_environment.sh"
 BUILD_DIR="$ROOT_DIR/build"
 WORK_DIR="$ROOT_DIR/.build-work"
 APP_DIR="$WORK_DIR/OneBoard.app"
@@ -48,7 +49,7 @@ if [ -d "$DMG_ARTWORK" ]; then mv "$DMG_ARTWORK" "/tmp/ob_stale_dmg_artwork_$(da
 if [ -e "$STAGED_DMG" ]; then mv "$STAGED_DMG" "/tmp/ob_stale_dmg_$(date +%s)_$$"; fi
 mkdir -p "$DMG_ARTWORK"
 
-swift "$ROOT_DIR/script/dmg_background.swift" "$DMG_ARTWORK"
+/usr/bin/xcrun swift "$ROOT_DIR/script/dmg_background.swift" "$DMG_ARTWORK"
 tiffutil -cathidpicheck "$DMG_ARTWORK/installer.png" "$DMG_ARTWORK/installer@2x.png" \
     -out "$DMG_ARTWORK/installer.tiff"
 "$DMG_PYTHON" "$ROOT_DIR/script/build_dmg.py" "$STAGED_DMG"

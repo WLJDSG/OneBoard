@@ -1611,6 +1611,7 @@ struct BuiltinPluginsSettingsView: View {
             case .fullDiskAccess: granted = cap.fullDiskAccessGranted
             case .automation: granted = !PermissionManager.shared.checkBrowserAutomationStatus().grantedNames.isEmpty
             case .gatewayHelper: granted = cap.gatewayHelperInstalled
+            case .uninstallerHelper: granted = cap.uninstallerHelperInstalled
             case .finderExtension: granted = cap.finderExtensionEnabled
             case .folderPreview: granted = cap.folderPreviewEnabled
             case .appManagement: granted = (cap.appManagementGranted == true)
@@ -1658,6 +1659,10 @@ struct BuiltinPluginsSettingsView: View {
             case .gatewayHelper:
                 if !cap.gatewayHelperInstalled {
                     names.append(L10n.tr("网关安全 Helper"))
+                }
+            case .uninstallerHelper:
+                if !cap.uninstallerHelperInstalled {
+                    names.append(L10n.tr("应用清理 Helper"))
                 }
             case .finderExtension:
                 var finderEnabled = cap.finderExtensionEnabled
@@ -2967,6 +2972,11 @@ private struct PluginPostInstallPermissionSheet: View {
                                 .buttonStyle(SettingsActionStyle())
                                 .controlSize(.small)
                                 .disabled(true)
+                        } else if req.kind == .uninstallerHelper, let operation = capabilities.uninstallerHelperOperation {
+                            Button(L10n.tr(operation == .installing ? "安装中" : "卸载中")) {}
+                                .buttonStyle(SettingsActionStyle())
+                                .controlSize(.small)
+                                .disabled(true)
                         } else {
                             Button(L10n.tr("前往授权")) {
                                 triggerAuth(for: req.kind)
@@ -3008,6 +3018,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .fullDiskAccess: return L10n.tr("完全磁盘访问权限")
         case .automation: return L10n.tr("自动化")
         case .gatewayHelper: return L10n.tr("网关安全 Helper")
+        case .uninstallerHelper: return L10n.tr("应用清理 Helper")
         case .finderExtension: return L10n.tr("访达右键扩展")
         case .folderPreview: return L10n.tr("文件夹预览")
         case .appManagement: return L10n.tr("App 管理")
@@ -3025,6 +3036,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .fullDiskAccess: return capabilities.fullDiskAccessGranted
         case .automation: return !capabilities.browserAutomationGrantedNames.isEmpty
         case .gatewayHelper: return capabilities.gatewayHelperInstalled
+        case .uninstallerHelper: return capabilities.uninstallerHelperInstalled
         case .finderExtension: return capabilities.finderExtensionEnabled
         case .folderPreview: return capabilities.folderPreviewEnabled
         case .appManagement: return (capabilities.appManagementGranted == true)
@@ -3042,6 +3054,7 @@ private struct PluginPostInstallPermissionSheet: View {
         case .fullDiskAccess: PermissionManager.shared.openFullDiskAccessSettings()
         case .automation: PermissionManager.shared.openAutomationSettings()
         case .gatewayHelper: capabilities.setGatewayHelperEnabled(true)
+        case .uninstallerHelper: capabilities.setUninstallerHelperEnabled(true)
         case .finderExtension: PermissionManager.shared.openSystemCapability(.finderExtension)
         case .folderPreview: PermissionManager.shared.openSystemCapability(.folderPreview)
         case .appManagement: PermissionManager.shared.openSystemCapability(.appManagement)

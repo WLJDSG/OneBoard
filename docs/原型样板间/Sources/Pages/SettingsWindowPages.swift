@@ -715,6 +715,14 @@ struct SettingsWindowPrototypeView: View {
                         ) {
                             state.selectedSettingsTab = tab
                         }
+                        if tab == .files {
+                            WorkspaceNavigationItem(
+                                title: "应用管理", icon: "square.grid.2x2.fill",
+                                iconColor: state.styleSidebarIcon == "monochrome" ? nil : .teal,
+                                selected: false, namespace: sidebarNamespace
+                            ) { state.surface = .appUninstaller }
+                            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                        }
                     }
                 }
             }
@@ -1654,13 +1662,18 @@ struct SettingsWindowPrototypeView: View {
                 .foregroundStyle(.secondary)
 
             let options: [(String, String, Color)] = [
+                ("应用管理", "square.grid.2x2.fill", .teal),
+                ("扫码互传", "qrcode.viewfinder", .green),
+                ("翻译面板", "character.bubble.fill", .blue),
+                ("Agent 客户端", "sparkles.rectangle.stack.fill", .indigo),
+                ("供应商", "square.stack.3d.up.fill", .blue),
                 ("归档当前网页", "globe", .teal),
                 ("文本 Diff 对比", "arrow.left.arrow.right.square", .blue),
                 ("二维码扫码", "qrcode.viewfinder", .green),
                 ("录屏", "record.circle.fill", .red),
                 ("剪贴板", "doc.on.clipboard.fill", .indigo),
             ]
-            VStack(spacing: 6) {
+            ScrollView {
                 ForEach(options, id: \.0) { item in
                     Button {
                         state.keyBindings[key] = .init(title: item.0, symbol: item.1, color: item.2)
@@ -1677,7 +1690,7 @@ struct SettingsWindowPrototypeView: View {
                     }
                     .buttonStyle(.plain)
                 }
-            }
+            }.frame(height: 300)
             HStack {
                 if state.keyBindings[key] != nil {
                     Button("清除绑定") {

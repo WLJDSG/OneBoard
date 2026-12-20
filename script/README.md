@@ -6,6 +6,7 @@
 
 | 脚本 | 用途 |
 | --- | --- |
+| `build_environment.sh` | 宿主与插件构建共用的 Xcode 和 macOS SDK 选择逻辑 |
 | `build_crypto_library.sh` | 下载并校验 OpenSSL 源码，准备 CryptoBridge 静态密码库 |
 | `build_capture_runtime.sh` | 下载并校验锁定版本的 mitmproxy 抓包运行时 |
 | `build_folder_preview.sh` | 构建并签名文件夹 Quick Look 预览扩展 |

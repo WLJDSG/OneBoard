@@ -175,6 +175,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func openTodoFromPopover() { closeMainMenuPanel(); openTodoPanel() }
     @MainActor func openTextToolsFromPopover() { closeMainMenuPanel(); openTextTools() }
     @MainActor func openNetworkCaptureFromPopover() { closeMainMenuPanel(); openNetworkCapture() }
+    @MainActor func openAppManagerFromPopover() { closeMainMenuPanel(); openApplicationManager() }
     @MainActor func openGatewayFromPopover() { closeMainMenuPanel(); openGatewaySwitcher() }
     @MainActor func openCommandPaletteFromPopover() {
         closeMainMenuPanel()
@@ -311,6 +312,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             menu.addItem(actionItem(L10n.tr("文件处理…"), icon: "square.stack.3d.up.fill", action: #selector(openFileProcessing)))
         }
         menu.addItem(actionItem(L10n.tr("网络抓包…"), icon: "network", action: #selector(openNetworkCapture)))
+        if FeaturePluginRegistry.shared.isActive(OneBoardPluginID.appUninstaller) {
+            menu.addItem(actionItem(L10n.tr("应用管理…"), icon: "square.grid.2x2.fill", action: #selector(openApplicationManager)))
+        }
         menu.addItem(desktop)
         menu.addItem(.separator())
         menu.addItem(actionItem(L10n.tr("网关切换…"), icon: "network", action: #selector(openGatewaySwitcher), key: "g"))
@@ -390,6 +394,13 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         Task { @MainActor in
             guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.fileProcessing) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
+        }
+    }
+
+    @objc private func openApplicationManager() {
+        Task { @MainActor in
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.appUninstaller) else { return }
+            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.appUninstaller, action: "openApplicationManager")
         }
     }
 

@@ -51,6 +51,7 @@ public enum OneBoardSystemPermissionKind: String, CaseIterable, Hashable, Sendab
     case fullDiskAccess
     case automation
     case gatewayHelper
+    case uninstallerHelper
     case finderExtension
     case folderPreview
     case appManagement
@@ -59,7 +60,7 @@ public enum OneBoardSystemPermissionKind: String, CaseIterable, Hashable, Sendab
         switch self {
         case .accessibility, .screenRecording, .notifications, .calendar, .location, .reminders, .fullDiskAccess, .automation:
             return true
-        case .gatewayHelper, .finderExtension, .folderPreview, .appManagement:
+        case .gatewayHelper, .uninstallerHelper, .finderExtension, .folderPreview, .appManagement:
             return false
         }
     }

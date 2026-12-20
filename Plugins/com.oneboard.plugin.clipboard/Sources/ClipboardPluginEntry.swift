@@ -27,18 +27,18 @@ final class ClipboardPopoverHostController {
     }
 
     @MainActor
-    func togglePopover(initialTemplates: Bool = false) {
+    func togglePopover() {
         if let panel, panel.isVisible {
             panel.orderOut(nil)
             return
         }
-        openPopover(initialTemplates: initialTemplates)
+        openPopover()
     }
 
     @MainActor
-    func openPopover(initialTemplates: Bool = false) {
+    func openPopover() {
         capturePasteTarget()
-        let rootView = ClipboardPopoverHostView(initialTemplates: initialTemplates)
+        let rootView = ClipboardPopoverHostView()
         let hosting = NSHostingView(rootView: rootView)
         hosting.frame = NSRect(x: 0, y: 0, width: 920, height: 680)
         if let panel {
@@ -70,7 +70,6 @@ final class ClipboardPopoverHostController {
 }
 
 private struct ClipboardPopoverHostView: View {
-    let initialTemplates: Bool
     var body: some View {
         ClipboardPopoverView()
             .frame(width: 920, height: 680)
@@ -160,9 +159,6 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
         case "togglePopover", "openBrowser":
             ClipboardPopoverHostController.shared.togglePopover()
             return "{\"ok\":true}"
-        case "openTemplates":
-            ClipboardPopoverHostController.shared.openPopover(initialTemplates: true)
-            return "{\"ok\":true}"
         case "openTopClipboard":
             TopAcrylicClipboardWindowManager.shared.show(onClose: {})
             return "{\"ok\":true}"
@@ -196,28 +192,6 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
                     "sourceAppBundleId": entry.sourceAppBundleId ?? "",
                     "isPinned": entry.isPinned,
                     "createdAt": entry.createdAt.timeIntervalSince1970
-                ]
-            }
-            if let data = try? JSONSerialization.data(withJSONObject: ["items": mapped]),
-               let json = String(data: data, encoding: .utf8) {
-                return json
-            }
-            return "{\"items\":[]}"
-        case "listTemplates":
-            let store = ClipboardTemplateStore()
-            let sem = DispatchSemaphore(value: 0)
-            var templates: [ClipboardTemplate] = []
-            Task.detached {
-                templates = (try? await store.all()) ?? []
-                sem.signal()
-            }
-            _ = sem.wait(timeout: .now() + 1.5)
-            let mapped: [[String: Any]] = templates.map { tpl in
-                [
-                    "id": tpl.id,
-                    "title": tpl.title,
-                    "groupName": tpl.groupName,
-                    "content": tpl.content
                 ]
             }
             if let data = try? JSONSerialization.data(withJSONObject: ["items": mapped]),
