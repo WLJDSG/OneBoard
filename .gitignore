@@ -24,7 +24,7 @@ Carthage/Build/
 .DS_Store
 *.swp
 *.lock
-!OneBoard/Modules/AIModels/ProxyRuntime/Cargo.lock
+!Plugins/com.oneboard.plugin.ai-hub/ProxyRuntime/Cargo.lock
 Thumbs.db
 
 # App bundle
