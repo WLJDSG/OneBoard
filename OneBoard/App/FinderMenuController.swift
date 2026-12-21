@@ -37,6 +37,7 @@ final class FinderMenuController: NSObject {
         let popup: NSPoint
         let entries: [FinderNativeEntry]
         let background: Bool
+        let trash: Bool
         let window: FinderAX?
         let owner: FinderAX?
         let selection: [FinderAX]
@@ -286,10 +287,15 @@ final class FinderMenuController: NSObject {
         }
         if lastRegistryQuery.map({ now - $0 >= 60 }) ?? true { checkRegistrations() }
         let scene = FinderScene(target.context)
+        let trash = scene == .background ? target.window.isTrashWindow :
+            target.context.selectedItemURLs.contains(where: FinderAX.inTrash) || target.window.isTrashWindow
+        if scene == .background {
+            AppLogger.app.debug("[FinderMenu] background directory resolved=\(target.context.directoryURL != nil, privacy: .public)")
+        }
         let entries = FinderNativeEntry.templates(scene, owner: target.owner)
         let popup = NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
         let snapshot = Snapshot(point: point, popup: popup,
-                                entries: entries, background: scene == .background, window: target.window,
+                                entries: entries, background: scene == .background, trash: trash, window: target.window,
                                 owner: target.owner, selection: target.rows)
         if !target.rows.isEmpty, let requests = root.selectedServices(),
            target.owner.stillSelects(target.rows), let globals = Self.globalServices() {
@@ -453,8 +459,8 @@ final class FinderMenuController: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let choices = populate(menu, entries: snapshot.entries, tools: tools, scene: scene,
-                               policy: policy, visibility: visibilityItems(context))
-        FinderMenuCatalog.shared.record(choices, scene: scene)
+                               policy: policy, visibility: visibilityItems(context), trash: snapshot.trash)
+        if !snapshot.trash { FinderMenuCatalog.shared.record(choices, scene: scene) }
         let nested = menu.items.first { $0.title == L10n.tr("更多访达操作") }?.submenu
         if let item = (menu.items + (nested?.items ?? [])).first(where: { $0.title == L10n.tr("打开方式") }),
            context.selectedItemURLs.count == 1, let file = context.selectedItemURLs.first {
@@ -491,7 +497,7 @@ final class FinderMenuController: NSObject {
             }
         }
         let systemCount = menu.numberOfItems
-        if snapshot.background, context.directoryURL == nil, settings.masterEnabled,
+        if snapshot.background, !snapshot.trash, context.directoryURL == nil, settings.masterEnabled,
            let owner = snapshot.owner, SystemCapabilityViewModel.shared.finderExtensionEnabled {
             appendExtensionActions(to: menu, owner: owner, settings: settings)
         }
@@ -665,11 +671,23 @@ final class FinderMenuController: NSObject {
     }
 
     func populate(_ menu: NSMenu, entries: [FinderNativeEntry], tools: NSMenu?,
-                  scene: FinderScene, policy: FinderMenuPolicy, visibility: [String: NSMenuItem] = [:]) -> [FinderMenuChoice] {
+                  scene: FinderScene, policy: FinderMenuPolicy, visibility: [String: NSMenuItem] = [:],
+                  trash: Bool = false) -> [FinderMenuChoice] {
         remainingItems = 384
         paths.removeAll()
         if entries.first?.descriptor.role == "FinderTemplate" {
-            return populateTemplates(menu, entries: entries, scene: scene, policy: policy, visibility: visibility)
+            let applicable = trash ? entries.filter { !["移到废纸篓", "新建文件夹", "粘贴项目", "精确粘贴项目"].contains($0.choice.id) } : entries
+            if trash {
+                let commands: [TrashCommand] = scene == .background ? [.empty] : [.putBack, .deleteImmediately]
+                for command in commands {
+                    let item = menu.addItem(withTitle: command.title, action: #selector(runTrashCommand(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = command
+                    item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+                }
+                separate(menu)
+            }
+            return populateTemplates(menu, entries: applicable, scene: scene, policy: policy, visibility: visibility)
         }
         var choices = [FinderMenuChoice]()
         for entry in entries {
@@ -755,11 +773,82 @@ final class FinderMenuController: NSObject {
         }
     }
 
+    enum TrashCommand {
+        case empty, putBack, deleteImmediately
+
+        var title: String {
+            switch self {
+            case .empty: L10n.tr("清倒废纸篓")
+            case .putBack: L10n.tr("放回原处")
+            case .deleteImmediately: L10n.tr("立即删除")
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .empty: "trash"
+            case .putBack: "arrow.uturn.backward"
+            case .deleteImmediately: "trash.slash"
+            }
+        }
+
+        // Finder handles confirmation. Never send the silent empty shortcut.
+        var flags: CGEventFlags {
+            switch self {
+            case .empty: [.maskCommand, .maskShift]
+            case .putBack: .maskCommand
+            case .deleteImmediately: [.maskCommand, .maskAlternate]
+            }
+        }
+
+        func accepts(files: [URL], current: [URL?], trashWindow: Bool) -> Bool {
+            if self == .empty { return trashWindow && files.isEmpty && current.isEmpty }
+            guard !files.isEmpty, files.count == current.count else { return false }
+            return zip(files, current).allSatisfy { file, selected in
+                file == selected?.standardizedFileURL && (trashWindow || FinderAX.inTrash(file))
+            }
+        }
+    }
+
+    @objc private func runTrashCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? TrashCommand, let snapshot = presenting,
+              snapshot.trash, snapshot.background == (command == .empty),
+              let files = snapshot.context?.selectedItemURLs, let window = snapshot.window,
+              let owner = snapshot.owner else { return }
+        inFinder { [weak self] finder in
+            guard let app = self?.application,
+                  command.accepts(files: files, current: snapshot.selection.map { $0.fileURL },
+                                  trashWindow: window.isTrashWindow),
+                  snapshot.background || owner.stillSelects(snapshot.selection),
+                  app.element("AXFocusedWindow")?.matches(window) == true, finder.isActive,
+                  let down = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: false) else { return }
+            for event in [down, up] {
+                event.flags = command.flags
+                event.postToPid(finder.processIdentifier)
+            }
+        }
+    }
+
     @objc private func runOriginal(_ sender: NSMenuItem) {
         guard let presenting, paths.indices.contains(sender.tag) else { return }
         let path = paths[sender.tag]
         let kind = path.first.flatMap { FinderMenuPolicy.category($0.descriptor.title) } ?? "other"
         AppLogger.app.debug("[FinderMenu] action=\(kind, privacy: .public) depth=\(path.count, privacy: .public)")
+        if path.count == 1, let command = path.first?.descriptor,
+           command.role == "FinderTemplate", command.identifier == "cmdMoveToTrash:" {
+            // Recycle the captured URLs directly. Never replay a destructive command at the pointer.
+            guard command.enabled, let files = presenting.context?.selectedItemURLs,
+                  let window = presenting.window, application?.element("AXFocusedWindow")?.matches(window) == true,
+                  Self.canRecycle(files, current: presenting.selection.map { $0.fileURL }),
+                  presenting.owner?.stillSelects(presenting.selection) == true else { return }
+            NSWorkspace.shared.recycle(files) { _, error in
+                if let error {
+                    DispatchQueue.main.async { NSApp.presentError(error) }
+                }
+            }
+            return
+        }
         // Finder can discard the contextual menu as soon as its service publishes the selection.
         // Opening one folder has a complete, immutable target even when AX exposes no selection rows.
         if path.count == 1, let entry = path.first, entry.descriptor.enabled,
@@ -795,6 +884,16 @@ final class FinderMenuController: NSObject {
             let sameWindow = snapshot.window.map { app.element("AXFocusedWindow")?.matches($0) == true } ?? true
             AppLogger.app.debug("[FinderMenu] stable=\(stable, privacy: .public) window=\(sameWindow, privacy: .public)")
             guard sameWindow else { return }
+            if stable, path.count == 2, let service = path.last,
+               service.descriptor.role == "FinderExtensionTemplate", service.descriptor.identifier == "_processRequest:",
+               let entries = app.selectedServices(),
+               let match = service.resolveCommand(in: entries, original: []),
+               match.descriptor.enabled, match.descriptor.submenu == nil,
+               finder.isActive, snapshot.owner?.stillSelects(snapshot.selection) == true,
+               let window = snapshot.window, app.element("AXFocusedWindow")?.matches(window) == true {
+                _ = match.element.perform("AXPress")
+                return
+            }
             if path.count == 1, let command = path.first, command.descriptor.submenu == nil,
                command.descriptor.role != "FinderExtensionTemplate",
                stable, !["paste:", "cmdPasteExactly:", "cmdSetLabel:"].contains(command.descriptor.identifier),
@@ -805,14 +904,18 @@ final class FinderMenuController: NSObject {
                 AppLogger.app.debug("[FinderMenu] forwarded menu bar command")
                 return
             }
-            if stable, path.count == 1, let command = path.first,
-               ["cmdOpenInNewTab:", "cmdRename:"].contains(command.descriptor.identifier),
-               let group = app.fileGroup, let owner = snapshot.owner,
-               owner.stillSelects(snapshot.selection) {
-                // Finder creates the menu items on the next event loop turn. Opening a
-                // group synchronously can time out even though its menu is about to appear.
-                _ = group.perform("AXPress")
-                self.pickFileCommand(command, group: group, snapshot: snapshot, finder: finder)
+            if path.count == 1, let command = path.first?.descriptor, command.role == "FinderTemplate",
+               let shortcut = Self.shortcut(command.identifier, background: snapshot.background) {
+                guard command.enabled, finder.isActive, let owner = snapshot.owner,
+                      snapshot.background ? app.selection(background: true, owner: owner, inspectIcons: true)?.directoryURL == snapshot.context?.directoryURL
+                                          : owner.stillSelects(snapshot.selection),
+                      let window = snapshot.window, app.element("AXFocusedWindow")?.matches(window) == true,
+                      let down = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.key, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.key, keyDown: false) else { return }
+                for event in [down, up] {
+                    event.flags = shortcut.flags
+                    event.postToPid(finder.processIdentifier)
+                }
                 return
             }
             let replay = Replay(snapshot: snapshot, path: path, until: self.now + 0.85)
@@ -821,28 +924,33 @@ final class FinderMenuController: NSObject {
         }
     }
 
-    private func pickFileCommand(_ command: FinderNativeEntry, group: FinderAX,
-                                 snapshot: Snapshot, finder: NSRunningApplication) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
-            let menu = group.list(limit: 1).first
-            guard let self, let app = self.application, finder.isActive,
-                  snapshot.owner?.stillSelects(snapshot.selection) == true,
-                  snapshot.window.map({ app.element("AXFocusedWindow")?.matches($0) == true }) ?? true,
-                  let menu, let entries = FinderNativeEntry.entries(menu) else {
-                _ = menu?.perform("AXCancel")
-                _ = group.perform("AXCancel")
-                return
-            }
-            let matches = entries.filter {
-                $0.descriptor.title == command.descriptor.title && $0.descriptor.enabled && $0.descriptor.submenu == nil
-            }
-            if matches.count == 1, let item = matches.first, item.element.perform("AXPress") {
-                AppLogger.app.debug("[FinderMenu] selected File menu command")
-                return
-            }
-            _ = menu.perform("AXCancel")
-            _ = group.perform("AXCancel")
-            AppLogger.app.debug("[FinderMenu] File menu matches=\(matches.count, privacy: .public)")
+    static func canRecycle(_ files: [URL], current: [URL?]) -> Bool {
+        guard !files.isEmpty, files.count == current.count else { return false }
+        return zip(files, current).allSatisfy { file, selected in
+            file.isFileURL && file.path != "/" && file == selected?.standardizedFileURL &&
+                !FinderAX.inTrash(file)
+        }
+    }
+
+    // Never substitute a window shortcut for a command targeting a specific folder.
+    static func shortcut(_ identifier: String, background: Bool = false) -> (key: CGKeyCode, flags: CGEventFlags)? {
+        if background {
+            return identifier == "cmdToggleViewOptions:" ? (38, .maskCommand) : nil
+        }
+        switch identifier {
+        case "cmdRename:": return (36, [])
+        case "cmdOpenInNewTab:": return (31, [.maskCommand, .maskControl])
+        case "cmdOpen:": return (31, .maskCommand)
+        case "cmdShowStaticInfo:": return (34, .maskCommand)
+        case "cmdShowInspector:": return (34, [.maskCommand, .maskAlternate])
+        case "cmdDuplicate:": return (2, .maskCommand)
+        case "cmdDuplicateExactly:": return (2, [.maskCommand, .maskShift, .maskAlternate])
+        case "cmdMakeAlias:": return (0, [.maskCommand, .maskControl])
+        case "cmdQuickLook:": return (49, [])
+        case "cmdSlideshow:": return (49, .maskAlternate)
+        case "copy:": return (8, .maskCommand)
+        case "cmdCopyAsPathname:": return (8, [.maskCommand, .maskAlternate])
+        default: return nil
         }
     }
 
@@ -876,7 +984,7 @@ final class FinderMenuController: NSObject {
                 event.setIntegerValueField(.eventSourceUserData, value: Self.marker)
                 event.setIntegerValueField(.mouseEventClickState, value: 1)
                 event.flags = request.path.first?.eventFlags ?? []
-                event.post(tap: .cghidEventTap)
+                event.postToPid(finder.processIdentifier)
             }
         } else if retry {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
@@ -917,7 +1025,7 @@ final class FinderMenuController: NSObject {
                   entries.contains(where: \.isBackgroundMarker), !entries.contains(where: \.isSelectionMarker)
             else { return }
         } else if !stable {
-            guard let current = app.selection(background: request.snapshot.background, owner: menu.parent),
+            guard let current = app.selection(background: request.snapshot.background, owner: request.snapshot.owner ?? menu.parent, inspectIcons: true),
                   current.copyTargetURLs.map(\.path).sorted() == original.copyTargetURLs.map(\.path).sorted() else {
                 AppLogger.app.debug("[FinderMenu] original retained, selection unavailable")
                 return

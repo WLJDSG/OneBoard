@@ -4,6 +4,79 @@ import OneBoardCore
 @testable import OneBoardKit
 
 final class FinderCustomMenuTests: XCTestCase {
+    @MainActor func testTrashCommandsStayInCustomMenuAndReplaceMoveToTrash() {
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        let controller = FinderMenuController()
+        for scene in FinderScene.allCases {
+            let entries = FinderNativeEntry.templates(scene, owner: owner)
+            for trash in [false, true] {
+                let menu = NSMenu()
+                _ = controller.populate(menu, entries: entries, tools: nil, scene: scene, policy: .init(), trash: trash)
+                let rows = menu.items + menu.items.compactMap(\.submenu).flatMap(\.items)
+                let commands = rows.compactMap { $0.representedObject as? FinderMenuController.TrashCommand }
+                XCTAssertEqual(commands, !trash ? [] : scene == .background ? [.empty] : [.putBack, .deleteImmediately])
+                XCTAssertEqual(rows.contains { $0.title == L10n.tr("移到废纸篓") }, !trash && scene != .background)
+                XCTAssertTrue(rows.contains { $0.title == L10n.tr("显示简介") })
+                for row in rows where row.representedObject is FinderMenuController.TrashCommand {
+                    XCTAssertEqual(row.action.map(NSStringFromSelector), "runTrashCommand:")
+                    XCTAssertNotNil(row.image)
+                }
+            }
+        }
+    }
+
+    @MainActor func testTrashCommandsRejectChangedTargetsAndSilentEmpty() {
+        typealias Command = FinderMenuController.TrashCommand
+        let item = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash/a", isDirectory: false)
+        let other = URL(fileURLWithPath: "/tmp/Trash/a", isDirectory: false)
+        XCTAssertTrue(FinderAX.inTrash(URL(fileURLWithPath: "/Volumes/Disk/.Trashes/\(getuid())/a", isDirectory: false)))
+        XCTAssertFalse(FinderAX.inTrash(other))
+        XCTAssertFalse(FinderAX.inTrash(URL(fileURLWithPath: "/tmp/.Trashes/\(getuid())/a", isDirectory: false)))
+        XCTAssertTrue(Command.empty.accepts(files: [], current: [], trashWindow: true))
+        XCTAssertFalse(Command.empty.accepts(files: [], current: [], trashWindow: false))
+        XCTAssertFalse(Command.empty.accepts(files: [item], current: [item], trashWindow: true))
+        XCTAssertEqual(Command.empty.flags, [.maskCommand, .maskShift])
+        XCTAssertEqual(Command.putBack.flags, .maskCommand)
+        XCTAssertEqual(Command.deleteImmediately.flags, [.maskCommand, .maskAlternate])
+        for command in [Command.putBack, .deleteImmediately] {
+            XCTAssertTrue(command.accepts(files: [item], current: [item], trashWindow: true))
+            XCTAssertFalse(command.accepts(files: [item], current: [other], trashWindow: true))
+            XCTAssertFalse(command.accepts(files: [other], current: [other], trashWindow: false))
+            XCTAssertFalse(command.accepts(files: [item], current: [nil], trashWindow: true))
+        }
+    }
+
+    @MainActor func testRecycleRequiresUnchangedNonTrashSelection() {
+        let a = URL(fileURLWithPath: "/tmp/a.txt", isDirectory: false)
+        let b = URL(fileURLWithPath: "/tmp/b.txt", isDirectory: false)
+        let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash/a.txt", isDirectory: false)
+        XCTAssertTrue(FinderMenuController.canRecycle([a,b], current: [a,b]))
+        XCTAssertFalse(FinderMenuController.canRecycle([a], current: [b]))
+        XCTAssertFalse(FinderMenuController.canRecycle([a,b], current: [a,nil]))
+        XCTAssertFalse(FinderMenuController.canRecycle([a,b], current: [a]))
+        XCTAssertFalse(FinderMenuController.canRecycle([trash], current: [trash]))
+        XCTAssertFalse(FinderMenuController.canRecycle([], current: []))
+        XCTAssertNil(FinderMenuController.shortcut("cmdMoveToTrash:"))
+        XCTAssertNil(FinderMenuController.shortcut("executePlugInCommand:"))
+        XCTAssertNil(FinderMenuController.shortcut("paste:"))
+        XCTAssertNil(FinderMenuController.shortcut("cmdRename:", background: true))
+        XCTAssertEqual(FinderMenuController.shortcut("cmdToggleViewOptions:", background: true)?.key, 38)
+        XCTAssertEqual(FinderMenuController.shortcut("cmdRename:")?.key, 36)
+        XCTAssertEqual(FinderMenuController.shortcut("cmdCopyAsPathname:")?.flags, [.maskCommand, .maskAlternate])
+    }
+
+    func testDragPreviewMovesNeighboursBeforeCommittingFilteredOrder() {
+        let ids = ["打开", "拷贝", "服务"]
+        let preview = SettingsReorder.moving(ids[0], relativeTo: ids[2], after: true, in: ids)
+        XCTAssertEqual(preview, ["拷贝", "服务", "打开"])
+        XCTAssertEqual(SettingsReorder.moving(ids[0], relativeTo: ids[1], after: false, in: preview), ids)
+        var policy = FinderMenuPolicy()
+        let all = ["打开", "压缩", "拷贝", "服务"]
+        policy.move(ids[0], to: ids[2], scene: .file, keys: all)
+        XCTAssertEqual(policy.sorted(ids, scene: .file, id: { $0 }), preview)
+        XCTAssertTrue(policy.nested(ids[0], in: .file))
+    }
+
     @MainActor func testCutUsesPrivatePasteboardRevisionAndPreservesPasteKey() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

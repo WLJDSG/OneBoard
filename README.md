@@ -43,4 +43,4 @@
 
 使用 App 菜单“彻底卸载并清理残留”；该操作会清理本机配置和凭据。
 
-项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可。源码在 [OneBoard 公开仓库](https://github.com/WLJDSG/OneBoard) 维护，1.0.31 的对应源码链接见[发布说明](https://github.com/WLJDSG/OneBoard-Releases/releases/tag/v1.0.31)。
+项目采用 [GPL-3.0](LICENSE)。第三方源码保留原有版权及许可。源码在 [OneBoard 公开仓库](https://github.com/WLJDSG/OneBoard) 维护，1.0.32 的对应源码链接见[发布说明](https://github.com/WLJDSG/OneBoard-Releases/releases/tag/v1.0.32)。

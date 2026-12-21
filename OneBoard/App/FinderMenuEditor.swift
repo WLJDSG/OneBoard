@@ -227,45 +227,43 @@ struct FinderMenuEditor<Actions: View>: View {
                 Text(query.isEmpty ? (viewingHidden ? L10n.tr("暂无隐藏操作") : (section == .extensions ? L10n.tr("暂无操作") : L10n.tr("访达操作已全部隐藏"))) : L10n.tr("没有匹配的操作"))
                     .foregroundStyle(.secondary).padding(.top, 24)
             }
-            ForEach(matches) { item in
+            SettingsReorderList(items: matches, title: { $0.displayTitle }, canMove: canMove, onMove: { id, target in
+                policy.move(id, to: target, scene: scene, keys: choices.map(\.id))
+            }) { item, handle in
                 let hot = hovered == item.id
                 let action = viewingHidden ? L10n.tr("恢复") : L10n.tr("隐藏")
-                HStack(spacing: 2) {
-                    if canMove(item) {
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                            .frame(width: 18, height: 28).draggable(item.id)
+                VStack(spacing: 0) {
+                    HStack(spacing: 2) {
+                        if canMove(item) {
+                            handle
+                        }
+                        Button { toggleItem(item) } label: {
+                            HStack(spacing: 6) {
+                                Text(item.displayTitle).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                if let hint = variant(item.id), !hot && !viewingHidden {
+                                    Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle).help(hint)
+                                }
+                                if item.id == FinderMenuPolicy.visibilityID && !hot && !viewingHidden {
+                                    Text("⇧⌘.").foregroundStyle(.secondary)
+                                }
+                                if hot || viewingHidden {
+                                    Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
+                                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
+                                }
+                            }.padding(.horizontal, 8).frame(height: 30)
+                                .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).font(.system(size: 12.5))
+                            .accessibilityLabel(Text(action + " " + item.displayTitle))
+                            .onHover { inside in if inside { hovered = item.id } else if hot { hovered = nil } }
+                        if section == .finder && !viewingHidden && canMove(item) {
+                            placementButton(item)
+                        }
                     }
-                    Button { toggleItem(item) } label: {
-                        HStack(spacing: 6) {
-                            Text(item.displayTitle).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 4)
-                            if let hint = variant(item.id), !hot && !viewingHidden {
-                                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
-                                    .lineLimit(1).truncationMode(.middle).help(hint)
-                            }
-                            if item.id == FinderMenuPolicy.visibilityID && !hot && !viewingHidden {
-                                Text("⇧⌘.").foregroundStyle(.secondary)
-                            }
-                            if hot || viewingHidden {
-                                Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
-                                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
-                            }
-                        }.padding(.horizontal, 8).frame(height: 30)
-                            .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).font(.system(size: 12.5))
-                        .accessibilityLabel(Text(action + " " + item.displayTitle))
-                        .onHover { inside in if inside { hovered = item.id } else if hot { hovered = nil } }
-                    if section == .finder && !viewingHidden && canMove(item) {
-                        placementButton(item)
-                    }
-                }.dropDestination(for: String.self) { ids, _ in
-                    guard canMove(item), let id = ids.first,
-                          let source = entries.first(where: { $0.id == id }), canMove(source) else { return false }
-                    policy.move(id, to: item.id, scene: scene, keys: choices.map(\.id))
-                    return true
+                    Divider().opacity(0.38).padding(.horizontal, 8)
                 }
-                Divider().opacity(0.38).padding(.horizontal, 8)
             }
         }.frame(maxWidth: .infinity)
     }

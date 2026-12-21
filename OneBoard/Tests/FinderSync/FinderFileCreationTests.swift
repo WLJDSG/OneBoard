@@ -80,6 +80,40 @@ final class FinderFileCreationTests: XCTestCase {
         XCTAssertEqual(FinderFileCreationRequest(commandURL: try XCTUnwrap(request.commandURL))?.directoryURL.path, target.path)
     }
 
+    @MainActor func testIconBackgroundCreatesFilesInCapturedDirectoryWithoutExtensionReplay() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Finder home & \(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let children = ["Pictures", "Downloads"].map { folder.appendingPathComponent($0, isDirectory: true) }
+        let context = try XCTUnwrap(FinderAX.iconBackground(title: folder.lastPathComponent, children: children))
+        XCTAssertTrue(context.selectedItemURLs.isEmpty)
+        var settings = FinderContextMenuSettings()
+        settings.enabledFileTypes = ["txt", "docx", "xlsx", "md"]
+        let commands = FinderMenuCommands()
+        let menu = try XCTUnwrap(FinderMenuBuilder.make(context: context, settings: settings,
+            enabledPluginIDs: ["com.oneboard.plugin.finder-enhancements"], commands: commands,
+            target: self, action: #selector(NSResponder.cancelOperation(_:))))
+        let files = try XCTUnwrap(menu.item(withTitle: "新建文件")?.submenu)
+        XCTAssertEqual(files.numberOfItems, 4)
+        for item in files.items {
+            let command = try XCTUnwrap(commands.command(for: item.tag))
+            let request = try XCTUnwrap(FinderFileCreationRequest(commandURL: command))
+            XCTAssertEqual(request.kind.title, item.title)
+            let file = try FinderFileCreator.create(kind: request.kind, in: request.creationDirectory())
+            XCTAssertEqual(file.deletingLastPathComponent().path, folder.path)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testIconBackgroundRejectsAmbiguousOrVirtualLocations() {
+        let a = URL(fileURLWithPath: "/Users/sample/a", isDirectory: false)
+        let b = URL(fileURLWithPath: "/tmp/sample/b", isDirectory: false)
+        XCTAssertNil(FinderAX.iconBackground(title: "sample", children: []))
+        XCTAssertNil(FinderAX.iconBackground(title: "sample", children: [a, b]))
+        XCTAssertNil(FinderAX.iconBackground(title: "Recents", children: [a]))
+        XCTAssertNil(FinderAX.iconBackground(title: "sample", children: [URL(string: "https://example.org/sample/a")!]))
+    }
+
     func testMissingMenuContextNeverFallsBackToDesktop() {
         XCTAssertNil(FinderMenuContext(targetedURL: nil).directoryURL)
         XCTAssertNil(FinderMenuContext(targetedURL: URL(string: "https://example.com")).directoryURL)

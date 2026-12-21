@@ -44,6 +44,7 @@ PROTO_FILES=(
   "$repo_dir/Plugins/com.oneboard.plugin.file-processing/Sources/FileToolPanels.swift"
   "$repo_dir/OneBoard/Core/Utilities/Constants.swift"
   "$repo_dir/OneBoard/Shared/UI/AIVendorBrandIcon.swift"
+  "$repo_dir/OneBoard/Shared/UI/SettingsReorderList.swift"
   "$repo_dir/OneBoard/Shared/Widgets/WidgetSharedSnapshot.swift"
   "$repo_dir/OneBoard/Widgets/DesktopWidgetViews.swift"
   "$page_dir/Sources/Pages/DesktopWidgetsPage.swift"

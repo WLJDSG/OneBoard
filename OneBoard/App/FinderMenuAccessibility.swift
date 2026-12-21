@@ -134,10 +134,6 @@ struct FinderAX {
         return entries
     }
 
-    var fileGroup: FinderAX? {
-        element("AXMenuBar")?.list(limit: 20).first { ["File", "文件", "檔案"].contains($0.string("AXTitle")) }
-    }
-
     func pressBarCommand(_ source: Descriptor, stillValid: () -> Bool) -> Bool {
         guard source.enabled, source.submenu == nil, let bar = element("AXMenuBar") else { return false }
         let edit = source.identifier == "copy:" || source.identifier == "cmdCopyAsPathname:"
@@ -162,14 +158,22 @@ struct FinderAX {
     }
 
     /// Only explicit file URLs are valid. A display name can hide an extension or be localized.
-    func selection(background: Bool, owner: FinderAX? = nil) -> FinderMenuContext? {
+    func selection(background: Bool, owner: FinderAX? = nil, inspectIcons: Bool = false) -> FinderMenuContext? {
         let focused = element("AXFocusedUIElement")
         let window = owner?.element("AXWindow") ?? element("AXFocusedWindow")
         let root = window?.file("AXDocument") ?? window?.file("AXURL")
             ?? window?.element("AXProxy")?.file("AXURL")
         if background {
-            guard let root = root ?? owner?.file("AXURL"), root.hasDirectoryPath || window?.file("AXDocument") != nil else { return nil }
-            return FinderMenuContext(targetedURL: URL(fileURLWithPath: root.path, isDirectory: true), location: .background)
+            // Finder can omit the trailing slash on a window or container URL.
+            let container = owner.flatMap { node in
+                ["AXList", "AXOutline", "AXTable", "AXScrollArea"].contains(node.role) ? node.file("AXURL") : nil
+            }
+            if let directory = root ?? container {
+                return FinderMenuContext(targetedURL: directory, location: .background)
+            }
+            guard inspectIcons, let owner, let window, owner.string("AXSubrole") == "AXCollectionList",
+                  (owner.element("AXWindow") ?? owner.ancestors().last)?.matches(window) == true, !window.isTrashWindow else { return nil }
+            return owner.iconBackground(in: window)
         }
         var nodes = (owner.map { [$0] } ?? []) + (focused?.ancestors() ?? [])
         if let window {
@@ -271,6 +275,29 @@ extension FinderAX {
         let rows: [FinderAX]
     }
 
+    static func inTrash(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let parts = url.standardizedFileURL.pathComponents
+        if parts.starts(with: FileManager.default.homeDirectoryForCurrentUser.pathComponents + [".Trash"]) { return true }
+        let volumeTrash = [".Trashes", String(getuid())]
+        return parts.starts(with: ["/"] + volumeTrash) ||
+            (parts.starts(with: ["/", "Volumes"]) && parts.dropFirst(3).starts(with: volumeTrash))
+    }
+
+    // Finder's aggregate Trash often has no AXDocument. A title alone could be
+    // an ordinary folder, so also require the Empty button in the content header.
+    var isTrashWindow: Bool {
+        if let url = file("AXDocument") ?? file("AXURL") { return Self.inTrash(url) }
+        guard ["废纸篓", "廢紙簍", "垃圾桶", "Trash", "Bin"].contains(string("AXTitle")) else { return false }
+        let groups = list(limit: 16).filter { $0.role == "AXSplitGroup" }
+        let content = groups.flatMap { $0.list(limit: 8) }.filter { $0.role == "AXSplitGroup" }
+        return (groups + content).contains { group in
+            group.list(limit: 12).contains {
+                $0.role == "AXButton" && ["清倒", "清空", "Empty", "Empty Trash", "Empty Bin"].contains($0.string("AXTitle"))
+            }
+        }
+    }
+
     struct ContentHit {
         let window: FinderAX
         let owner: FinderAX
@@ -298,11 +325,36 @@ extension FinderAX {
         return ContentHit(window: window, owner: owner, row: row)
     }
 
+    // Icon views may omit AXDocument and AXProxy. Only use direct child URLs
+    // from this collection, never a sidebar selection or a path built from the title.
+    private func iconBackground(in window: FinderAX) -> FinderMenuContext? {
+        let title = window.string("AXTitle")
+        guard !title.isEmpty else { return nil }
+        var urls: [URL] = []
+        for section in list(limit: 4) where section.string("AXSubrole") == "AXSectionList" {
+            for icon in section.list(limit: 4) where icon.role == "AXGroup" {
+                guard let url = icon.fileURL else { return nil }
+                urls.append(url)
+            }
+        }
+        guard window.string("AXTitle") == title else { return nil }
+        return Self.iconBackground(title: title, children: urls)
+    }
+
+    static func iconBackground(title: String, children: [URL]) -> FinderMenuContext? {
+        guard let first = children.first, first.isFileURL else { return nil }
+        let directory = first.standardizedFileURL.deletingLastPathComponent()
+        guard !title.isEmpty, directory.lastPathComponent == title, !FinderAX.inTrash(directory),
+              children.allSatisfy({ $0.isFileURL && $0.standardizedFileURL.deletingLastPathComponent().path == directory.path })
+        else { return nil }
+        return FinderMenuContext(targetedURL: directory, location: .background)
+    }
+
     // Resolve files and change selection only after a completed click.
     func contentTarget(_ hit: ContentHit) -> ContentTarget? {
         let window = hit.window, owner = hit.owner
         guard element("AXFocusedWindow")?.matches(window) == true else { return nil }
-        let directory = selection(background: true, owner: owner)
+        let directory = selection(background: true, owner: owner, inspectIcons: hit.row == nil)
         let key = owner.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows"
         guard let row = hit.row else {
             return ContentTarget(context: directory ?? FinderMenuContext(targetedURL: nil, location: .background), window: window, owner: owner, rows: [])
@@ -321,7 +373,7 @@ extension FinderAX {
         return ContentTarget(context: context, window: window, owner: owner, rows: rows)
     }
 
-    private var fileURL: URL? {
+    var fileURL: URL? {
         if let url = file("AXURL") { return url }
         for child in list(limit: 8) {
             if let url = child.file("AXURL") { return url }

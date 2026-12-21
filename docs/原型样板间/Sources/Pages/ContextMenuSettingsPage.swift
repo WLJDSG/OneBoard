@@ -564,6 +564,8 @@ extension SettingsWindowPrototypeView {
     }
 }
 
+private struct MenuDemoRow: Identifiable { let id: String }
+
 /// 样板间只编辑演示选项，不监听真实鼠标，也不改变 Finder 的设置。
 @MainActor
 private struct FinderMenuEditorDemo<Actions: View>: View {
@@ -774,54 +776,55 @@ private struct FinderMenuEditorDemo<Actions: View>: View {
                 Text(query.isEmpty ? (viewingHidden ? "暂无隐藏操作" : "访达操作已全部隐藏") : "没有匹配的操作")
                     .foregroundStyle(.secondary).padding(.top, 24)
             }
-            ForEach(matches, id: \.self) { item in
+            SettingsReorderList(items: matches.map { MenuDemoRow(id: $0) }, title: { $0.id }, onMove: { id, item in
+                var keys = items
+                guard let a = keys.firstIndex(of: id), let b = keys.firstIndex(of: item) else { return }
+                keys.insert(keys.remove(at: a), at: b)
+                if section == "访达操作" && more.contains(id) != more.contains(item) {
+                    if more.contains(item) { more.append(id) } else { more.removeAll { $0 == id } }
+                }
+                order[scene + (section == "第三方应用" ? ".extensions" : "")] = keys
+            }) { row, handle in
+                let item = row.id
                 let hot = hovered == item
                 let action = viewingHidden ? "恢复" : "隐藏"
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal").font(.system(size: 11)).foregroundStyle(.tertiary)
-                        .frame(width: 18, height: 28).draggable(item)
-                    Button { toggleItem(item) } label: {
+                VStack(spacing: 0) {
                     HStack(spacing: 6) {
-                        Text(item == visibility ? visibilityTitle : item).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        if let hint = variants[item], !hot && !viewingHidden {
-                            Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                        handle
+                        Button { toggleItem(item) } label: {
+                            HStack(spacing: 6) {
+                                Text(item == visibility ? visibilityTitle : item).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                if let hint = variants[item], !hot && !viewingHidden {
+                                    Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                                }
+                                if item == visibility && !hot && !viewingHidden { Text("⇧⌘.").foregroundStyle(.secondary) }
+                                if hot || viewingHidden {
+                                    Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
+                                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
+                                }
+                            }.padding(.horizontal, 8).frame(height: 30)
+                                .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).font(.system(size: 12.5))
+                            .accessibilityLabel(Text(action + " " + item))
+                            .onHover { inside in if inside { hovered = item } else if hot { hovered = nil } }
+                        if !viewingHidden && section == "访达操作" {
+                            let nested = more.contains(item)
+                            let placement = nested ? "收进子菜单" : "直接显示"
+                            Button {
+                                if nested { more.removeAll { $0 == item } } else { more.append(item) }
+                            } label: {
+                                Image(systemName: nested ? "arrow.turn.down.right" : "list.bullet.rectangle")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Color.secondary)
+                                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(placement)
+                                .accessibilityLabel(Text(item + "，" + placement))
                         }
-                        if item == visibility && !hot && !viewingHidden { Text("⇧⌘.").foregroundStyle(.secondary) }
-                        if hot || viewingHidden {
-                            Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
-                                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
-                        }
-                    }.padding(.horizontal, 8).frame(height: 30)
-                        .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).font(.system(size: 12.5))
-                    .accessibilityLabel(Text(action + " " + item))
-                    .onHover { inside in if inside { hovered = item } else if hot { hovered = nil } }
-                    if !viewingHidden && section == "访达操作" {
-                        let nested = more.contains(item)
-                        let placement = nested ? "收进子菜单" : "直接显示"
-                        Button {
-                            if nested { more.removeAll { $0 == item } } else { more.append(item) }
-                        } label: {
-                            Image(systemName: nested ? "arrow.turn.down.right" : "list.bullet.rectangle")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color.secondary)
-                                .frame(width: 28, height: 28).contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(placement)
-                            .accessibilityLabel(Text(item + "，" + placement))
                     }
-                }.dropDestination(for: String.self) { ids, _ in
-                    var keys = items
-                    guard let id = ids.first, let a = keys.firstIndex(of: id), let b = keys.firstIndex(of: item) else { return false }
-                    keys.insert(keys.remove(at: a), at: b)
-                    if section == "访达操作" && more.contains(id) != more.contains(item) {
-                        if more.contains(item) { more.append(id) } else { more.removeAll { $0 == id } }
-                    }
-                    order[scene + (section == "第三方应用" ? ".extensions" : "")] = keys
-                    return true
+                    Divider().opacity(0.38).padding(.horizontal, 8)
                 }
-                Divider().opacity(0.38).padding(.horizontal, 8)
             }
         }.frame(maxWidth: .infinity)
     }

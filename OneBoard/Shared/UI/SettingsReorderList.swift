@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import OneBoardCore
 
 enum SettingsReorder {
     static func moving<ID: Equatable>(_ source: ID, relativeTo target: ID, after: Bool, in ids: [ID]) -> [ID] {
@@ -15,7 +16,8 @@ enum SettingsReorder {
 struct SettingsReorderList<Item: Identifiable, Content: View>: View {
     let items: [Item]
     let title: (Item) -> String
-    let onCommit: ([Item.ID]) -> Void
+    private let onCommit: (Item.ID, [Item.ID]) -> Void
+    private var canMove: (Item) -> Bool = { _ in true }
     var showsSeparators = false
     var rowSpacing: CGFloat?
     private let embedsHandle: Bool
@@ -33,7 +35,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View {
     ) {
         self.items = items
         self.title = title
-        self.onCommit = onCommit
+        self.onCommit = { _, ids in onCommit(ids) }
         self.showsSeparators = showsSeparators
         self.embedsHandle = false
         self.rowContent = { item, _ in content(item) }
@@ -49,11 +51,31 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View {
     ) {
         self.items = items
         self.title = title
-        self.onCommit = onCommit
+        self.onCommit = { _, ids in onCommit(ids) }
         self.showsSeparators = showsSeparators
         self.rowSpacing = rowSpacing
         self.embedsHandle = true
         self.rowContent = content
+    }
+
+    init(
+        items: [Item],
+        title: @escaping (Item) -> String,
+        canMove: @escaping (Item) -> Bool = { _ in true },
+        onMove: @escaping (Item.ID, Item.ID) -> Void,
+        @ViewBuilder content: @escaping (Item, AnyView) -> Content
+    ) {
+        self.items = items
+        self.title = title
+        self.canMove = canMove
+        self.embedsHandle = true
+        self.rowSpacing = 0
+        self.rowContent = content
+        self.onCommit = { source, ids in
+            guard let index = ids.firstIndex(of: source), items.indices.contains(index),
+                  items[index].id != source, canMove(items[index]) else { return }
+            onMove(source, items[index].id)
+        }
     }
 
     private var ordered: [Item] {
@@ -80,7 +102,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View {
                 }
                 .onDrop(of: [SettingsReorderHandle.pasteboardType.rawValue], delegate: SettingsReorderDrop(
                     target: item.id, draggedID: $draggedID, previewIDs: $previewIDs,
-                    animate: !reduceMotion, onCommit: onCommit))
+                    animate: !reduceMotion, movable: canMove(item), onCommit: onCommit))
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: previewIDs)
@@ -123,7 +145,7 @@ struct SettingsReorderList<Item: Identifiable, Content: View>: View {
     private func step(_ id: Item.ID, direction: Int) {
         let ids = items.map(\.id)
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + direction) else { return }
-        onCommit(SettingsReorder.moving(id, relativeTo: ids[index + direction], after: direction > 0, in: ids))
+        onCommit(id, SettingsReorder.moving(id, relativeTo: ids[index + direction], after: direction > 0, in: ids))
     }
 }
 
@@ -132,19 +154,20 @@ private struct SettingsReorderDrop<ID: Hashable>: DropDelegate {
     @Binding var draggedID: ID?
     @Binding var previewIDs: [ID]
     let animate: Bool
-    let onCommit: ([ID]) -> Void
+    let movable: Bool
+    let onCommit: (ID, [ID]) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool { draggedID != nil }
+    func validateDrop(info: DropInfo) -> Bool { movable && draggedID != nil }
     func dropEntered(info: DropInfo) {
-        guard let source = draggedID, let from = previewIDs.firstIndex(of: source),
+        guard movable, let source = draggedID, let from = previewIDs.firstIndex(of: source),
               let to = previewIDs.firstIndex(of: target), source != target else { return }
         let updated = SettingsReorder.moving(source, relativeTo: target, after: from < to, in: previewIDs)
         withAnimation(animate ? .spring(response: 0.28, dampingFraction: 0.86) : nil) { previewIDs = updated }
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        guard draggedID != nil else { return false }
-        onCommit(previewIDs)
+        guard movable, let dragged = draggedID else { return false }
+        onCommit(dragged, previewIDs)
         draggedID = nil
         previewIDs = []
         return true
