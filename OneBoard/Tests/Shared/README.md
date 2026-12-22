@@ -10,6 +10,6 @@
 - [SensitiveOperationAuthorizerTests.swift](SensitiveOperationAuthorizerTests.swift) — 生物识别不可用/失败时给出可操作说明并保留系统原因。
 - [SystemCapabilityViewModelTests.swift](SystemCapabilityViewModelTests.swift) — 初始化不在主线程探测 Helper、退出不触发权限重启、刷新/取消/禁用辅助功能与录屏、登录启动失败提示、网关 Helper 安装/禁用鉴权。
 - [WorkspaceNavigationLayoutTests.swift](WorkspaceNavigationLayoutTests.swift) — 长侧边栏标题选中时保持单行。
-- [WorkspaceNavigationTests.swift](WorkspaceNavigationTests.swift) — 日常工具可达、维护分组独立、桌面创建不依赖 Finder 扩展菜单、菜单分组、持久化设置目标有效、菜单栏管理页移除。
+- [WorkspaceNavigationTests.swift](WorkspaceNavigationTests.swift) — 日常工具可达、维护分组独立、桌面创建不依赖 Finder 扩展菜单、菜单分组、持久化设置目标有效、菜单栏布局恢复、跨区排序与卡片数量限制。
 
 [返回 Tests](../README.md)

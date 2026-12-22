@@ -18,8 +18,38 @@ public final class OneBoardTextToolsPluginEntry: NSObject, OneBoardNativePluginE
         PluginHostBridge.log(level: "info", "TextTools native plugin activated")
     }
 
+    private var shortcutTask: Task<Void, Never>?
+
     public func deactivate() {
+        automation.cancelAll()
+        shortcutTask?.cancel()
+        shortcutTask = nil
+        TextToolsWindowManager.shared.close()
         PluginHostBridge.log(level: "info", "TextTools native plugin deactivated")
+    }
+
+    private let automation = PluginAutomationTasks()
+
+    public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                                  completion: @escaping @Sendable (String) -> Void) {
+        automation.start(id, completion: completion) {
+            try await Self.formatSuppliedJSON(requestJSON)
+        }
+    }
+
+    public func cancelAutomation(_ id: String) { automation.cancel(id) }
+
+    private struct FormatArguments: Codable, Sendable {
+        let text: String
+        let compact: Bool
+    }
+
+    private nonisolated static func formatSuppliedJSON(_ requestJSON: String) async throws -> String {
+        let request = try PluginAutomationRequest<FormatArguments>.decode(requestJSON)
+        guard request.actionID == "text.format_json" else { throw PluginAutomationError.denied }
+        try Task.checkCancellation()
+        return try TextToolsCoreRustBridge.Loader.automation.formatForAutomation(
+            text: request.arguments.text, compact: request.arguments.compact)
     }
 
     private static func resolveTool(_ raw: String) -> TextTool {
@@ -71,18 +101,12 @@ public final class OneBoardTextToolsPluginEntry: NSObject, OneBoardNativePluginE
                 TextToolsWindowManager.shared.show(tool: tool, text: text, autoRun: autoRun)
             }
             return "{\"ok\":true}"
-        case "showFromShortcut":
-            let rawTool = payload["tool"] as? String ?? ""
-            let tool = Self.resolveTool(rawTool)
-            Task { @MainActor in
+        case "showFromShortcut", "showSelected":
+            let tool = Self.resolveTool(payload["tool"] as? String ?? "")
+            shortcutTask?.cancel()
+            shortcutTask = Task { @MainActor in
+                guard !Task.isCancelled else { return }
                 await TextToolsWindowManager.shared.showFromShortcut(tool: tool)
-            }
-            return "{\"ok\":true}"
-        case "showSelected":
-            let rawTool = payload["tool"] as? String ?? ""
-            let tool = Self.resolveTool(rawTool)
-            Task { @MainActor in
-                await TextToolsWindowManager.shared.showSelected(tool: tool)
             }
             return "{\"ok\":true}"
         case "allTools":

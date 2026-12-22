@@ -79,7 +79,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             mainMenuPanel.makeKeyAndOrderFront(nil)
             return
         }
-        if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.aiHub) {
+        if FeaturePluginRegistry.shared.isActive(OneBoardPluginID.aiHub) {
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.aiHub, action: "syncAntigravity")
         }
 
@@ -179,12 +179,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     @MainActor func openGatewayFromPopover() { closeMainMenuPanel(); openGatewaySwitcher() }
     @MainActor func openCommandPaletteFromPopover() {
         closeMainMenuPanel()
-        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.launcher) else { return }
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.launcher) else { return }
         _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "openCommandPalette")
     }
     @MainActor func openLaunchpadFromPopover() {
         closeMainMenuPanel()
-        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.launcher) else { return }
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.launcher) else { return }
         _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "openLaunchpad")
     }
     @MainActor func openScreenshotHistoryFromPopover() { closeMainMenuPanel(); _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "openHistory") }
@@ -346,46 +346,46 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     @MainActor @objc private func captureScreenshot() {
-        guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.screenshot) else { return }
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) else { return }
         BasicInteractionHost.shared.capture()
     }
 
     @objc private func openTranslation() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.translation) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.translation) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "openTranslationPanel", payloadJSON: "{\"text\":\"\"}")
         }
     }
 
     @objc private func openNetworkCapture() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.networkCapture) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.networkCapture) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "show")
         }
     }
     @objc private func openTextTools() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.textTools) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "show")
         }
     }
     @objc private func openLocalIP() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.textTools) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.textTools) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "localIP")
         }
     }
 
     @objc private func openClipboard() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.clipboard) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.clipboard) else { return }
             showClipboardAsFloatingWindow()
         }
     }
 
     @objc private func openFileShelf() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.fileStaging) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.fileStaging) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging, action: "openShelf")
         }
     }
@@ -405,17 +405,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     @objc private func openCalendar() {
-        Task { @MainActor in
-            if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.calendar) {
-                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.calendar, action: "toggle")
-            } else if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) {
-                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "toggle")
-            }
-        }
+        Task { @MainActor in Self.routeSchedule("toggle", registry: .shared) }
     }
+
     @objc private func openMacStatus() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.systemStatus) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.systemStatus) else { return }
             _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.systemStatus, action: "toggle")
         }
     }
@@ -431,7 +426,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openSettings() {
         Task { @MainActor in
-            SettingsWindowManager.shared.show()
+            SettingsWindowManager.shared.show(pageID: UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.selectedSettingsTab) ?? SettingsTab.history.rawValue)
         }
     }
 
@@ -494,7 +489,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func openGatewaySwitcher() {
         Task { @MainActor in
-            guard FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.gateway) else { return }
+            guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.gateway) else { return }
             showGatewaySwitcherPanel()
         }
     }

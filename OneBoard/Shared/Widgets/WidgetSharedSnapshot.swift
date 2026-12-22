@@ -329,19 +329,31 @@ enum WidgetSnapshotStore {
     }
 
     private static func save<T: Encodable>(_ value: T, fileName: String) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(value) else { return }
-        let dir = containerDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(fileName)
-        try? data.write(to: url, options: .atomic)
+        WidgetSnapshotFiles(directory: containerDirectory).save(value, fileName: fileName)
     }
 
     private static func load<T: Decodable>(_ type: T.Type, fileName: String) -> T? {
+        WidgetSnapshotFiles(directory: containerDirectory).load(type, fileName: fileName)
+    }
+}
+
+/// 快照文件与 App Group 的定位分开，读写时始终使用传入的目录。
+struct WidgetSnapshotFiles: Sendable {
+    let directory: URL
+
+    func save<T: Encodable>(_ value: T, fileName: String) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(value) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(fileName)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    func load<T: Decodable>(_ type: T.Type, fileName: String) -> T? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let url = containerDirectory.appendingPathComponent(fileName)
+        let url = directory.appendingPathComponent(fileName)
         guard let data = try? Data(contentsOf: url),
               let decoded = try? decoder.decode(type, from: data) else {
             return nil

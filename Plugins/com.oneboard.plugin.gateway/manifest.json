@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.gateway",
   "name": "网关",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",

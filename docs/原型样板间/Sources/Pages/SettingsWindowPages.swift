@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsWindowPrototypeView: View {
     @ObservedObject var state: PrototypeState
     @Namespace private var sidebarNamespace
+    @State private var networkDemo: PrototypeSurface?
     @State private var previewHoldPanel = false
     @State private var defaultList = "系统默认"
     @State private var excludedLists: Set<String> = []
@@ -53,6 +54,89 @@ struct SettingsWindowPrototypeView: View {
     @State private var holdKey = PhysicalHoldKey(58)?.label ?? "⌥"
 
     var body: some View {
+        Group {
+            if state.workspace {
+                SettingsWorkspace(state: state) { tabContent }
+            } else {
+                baseline
+            }
+        }
+        .sheet(isPresented: Binding(get: { !previewHoldPanel && state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
+            if let key = state.editingKeycap {
+                ProtoQuickLaunchBindingSheet(state: state, keyLabel: key, initialTab: "网页") {
+                    state.editingKeycap = nil
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { state.pluginPendingInstallID != nil }, set: { if !$0 { state.pluginPendingInstallID = nil } })) {
+            if let id = state.pluginPendingInstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                pluginInstallSheet(for: item)
+            }
+        }
+        .sheet(isPresented: Binding(get: { state.pluginPendingUninstallID != nil }, set: { if !$0 { state.pluginPendingUninstallID = nil } })) {
+            if let id = state.pluginPendingUninstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                pluginUninstallSheet(for: item)
+            }
+        }
+        .sheet(isPresented: $state.showDeveloperSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("开发者工具")
+                        .font(.system(size: 16, weight: .semibold))
+                    Spacer()
+                    Button("完成") { state.showDeveloperSheet = false }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                }
+                ScrollView {
+                    pluginsDeveloperView
+                }
+                .scrollIndicators(.hidden)
+                .hideAppKitScrollIndicators()
+            }
+            .padding(20)
+            .frame(width: 680, height: 520)
+        }
+        .sheet(isPresented: Binding(get: { state.activeDetailPluginID != nil }, set: { if !$0 { state.activeDetailPluginID = nil } })) {
+            if let id = state.activeDetailPluginID, let item = state.pluginItems.first(where: { $0.id == id }) {
+                let sourceName = state.marketplaceSources.first(where: { $0.id == item.sourceID })?.name ?? "OneBoard 官方"
+                VStack(spacing: 0) {
+                    ProtoPluginDetailView(
+                        item: item,
+                        sourceName: sourceName,
+                        isDownloading: state.downloadingPluginIDs.contains(item.id),
+                        showRuntimeSwitch: item.isInstalled,
+                        onInstall: {
+                            if item.isOfficial {
+                                state.installPlugin(item.id)
+                            } else {
+                                state.activeDetailPluginID = nil
+                                state.pluginPendingInstallID = item.id
+                            }
+                        },
+                        onToggleEnabled: {
+                            state.togglePluginEnabled(item.id)
+                        },
+                        onUninstall: {
+                            state.activeDetailPluginID = nil
+                            state.pluginUninstallDeleteData = false
+                            state.pluginPendingUninstallID = item.id
+                        }
+                    )
+                    Divider().opacity(0.35)
+                    HStack {
+                        Spacer()
+                        Button("完成") { state.activeDetailPluginID = nil }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                }
+                .frame(width: 640, height: 580)
+            }
+        }
+    }
+
+    private var baseline: some View {
         HStack(spacing: 0) {
             // 1:1 还原真实左侧分组侧栏（宽度 214pt）
             VStack(alignment: .leading, spacing: 0) {
@@ -224,79 +308,7 @@ struct SettingsWindowPrototypeView: View {
         .overlay {
             showcaseOverlayView
         }
-        .sheet(isPresented: Binding(get: { !previewHoldPanel && state.editingKeycap != nil }, set: { if !$0 { state.editingKeycap = nil } })) {
-            if let key = state.editingKeycap {
-                ProtoQuickLaunchBindingSheet(state: state, keyLabel: key, initialTab: "网页") {
-                    state.editingKeycap = nil
-                }
-            }
-        }
-        .sheet(isPresented: Binding(get: { state.pluginPendingInstallID != nil }, set: { if !$0 { state.pluginPendingInstallID = nil } })) {
-            if let id = state.pluginPendingInstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
-                pluginInstallSheet(for: item)
-            }
-        }
-        .sheet(isPresented: Binding(get: { state.pluginPendingUninstallID != nil }, set: { if !$0 { state.pluginPendingUninstallID = nil } })) {
-            if let id = state.pluginPendingUninstallID, let item = state.pluginItems.first(where: { $0.id == id }) {
-                pluginUninstallSheet(for: item)
-            }
-        }
-        .sheet(isPresented: $state.showDeveloperSheet) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("开发者工具")
-                        .font(.system(size: 16, weight: .semibold))
-                    Spacer()
-                    Button("完成") { state.showDeveloperSheet = false }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-                }
-                ScrollView {
-                    pluginsDeveloperView
-                }
-                .scrollIndicators(.hidden)
-                .hideAppKitScrollIndicators()
-            }
-            .padding(20)
-            .frame(width: 680, height: 520)
-        }
-        .sheet(isPresented: Binding(get: { state.activeDetailPluginID != nil }, set: { if !$0 { state.activeDetailPluginID = nil } })) {
-            if let id = state.activeDetailPluginID, let item = state.pluginItems.first(where: { $0.id == id }) {
-                let sourceName = state.marketplaceSources.first(where: { $0.id == item.sourceID })?.name ?? "OneBoard 官方"
-                VStack(spacing: 0) {
-                    ProtoPluginDetailView(
-                        item: item,
-                        sourceName: sourceName,
-                        isDownloading: state.downloadingPluginIDs.contains(item.id),
-                        showRuntimeSwitch: item.isInstalled,
-                        onInstall: {
-                            if item.isOfficial {
-                                state.installPlugin(item.id)
-                            } else {
-                                state.activeDetailPluginID = nil
-                                state.pluginPendingInstallID = item.id
-                            }
-                        },
-                        onToggleEnabled: {
-                            state.togglePluginEnabled(item.id)
-                        },
-                        onUninstall: {
-                            state.activeDetailPluginID = nil
-                            state.pluginUninstallDeleteData = false
-                            state.pluginPendingUninstallID = item.id
-                        }
-                    )
-                    Divider().opacity(0.35)
-                    HStack {
-                        Spacer()
-                        Button("完成") { state.activeDetailPluginID = nil }
-                            .buttonStyle(SettingsActionStyle(prominent: true))
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                }
-                .frame(width: 640, height: 580)
-            }
-        }
+
     }
 
     @ViewBuilder
@@ -732,6 +744,8 @@ struct SettingsWindowPrototypeView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch state.selectedSettingsTab {
+        case .menuLayout, .recordings, .memory:
+            PanelDesigner(state: state)
         case .plugins:
             pluginsPage
         case .hotkeys:
@@ -825,115 +839,125 @@ struct SettingsWindowPrototypeView: View {
             }
         case .schedule:
             SettingsForm {
-                Section {
-                    SettingsSegmentedPicker(
-                        title: "每周开始于",
-                        selection: $state.calendarWeekStart,
-                        options: ["周日", "周一"].map { SettingsPickerOption($0, $0) }
-                    )
-                    Toggle("在菜单栏显示日程", isOn: $state.calendarShowInMenuBar)
-                    Toggle("同步系统日历", isOn: $state.calendarSyncApple)
-                } header: { Text("日历") }
-
-                Section {
-                    SettingsDropdownPicker(
-                        title: "历史保留天数",
-                        selection: $state.todoRetentionDays,
-                        options: [
-                            SettingsPickerOption(7, "7 天"),
-                            SettingsPickerOption(14, "14 天"),
-                            SettingsPickerOption(30, "30 天"),
-                            SettingsPickerOption(90, "90 天"),
-                            SettingsPickerOption(-1, "永久（默认）"),
-                        ]
-                    )
-                    Toggle("到期提醒通知", isOn: $state.todoNotifyEnabled)
-                    Toggle("同步系统提醒事项", isOn: $state.todoSyncReminders)
-                    if state.todoSyncReminders {
-                        SettingsDropdownPicker(
-                            title: "默认新建列表",
-                            selection: $defaultList,
-                            options: (["系统默认"] + reminderLists).map { SettingsPickerOption($0, $0) }
+                if state.available("calendar") {
+                    Section {
+                        SettingsSegmentedPicker(
+                            title: "每周开始于",
+                            selection: $state.calendarWeekStart,
+                            options: ["周日", "周一"].map { SettingsPickerOption($0, $0) }
                         )
-                        reminderGroups
-                            .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
-                    }
-                } header: { Text("待办") }
+                        Toggle("在菜单栏显示日程", isOn: $state.calendarShowInMenuBar)
+                        Toggle("同步系统日历", isOn: $state.calendarSyncApple)
+                    } header: { Text("日历") }
+                }
+
+                if state.available("todo") {
+                    Section {
+                        SettingsDropdownPicker(
+                            title: "历史保留天数",
+                            selection: $state.todoRetentionDays,
+                            options: [
+                                SettingsPickerOption(7, "7 天"),
+                                SettingsPickerOption(14, "14 天"),
+                                SettingsPickerOption(30, "30 天"),
+                                SettingsPickerOption(90, "90 天"),
+                                SettingsPickerOption(-1, "永久（默认）"),
+                            ]
+                        )
+                        Toggle("到期提醒通知", isOn: $state.todoNotifyEnabled)
+                        Toggle("同步系统提醒事项", isOn: $state.todoSyncReminders)
+                        if state.todoSyncReminders {
+                            SettingsDropdownPicker(
+                                title: "默认新建列表",
+                                selection: $defaultList,
+                                options: (["系统默认"] + reminderLists).map { SettingsPickerOption($0, $0) }
+                            )
+                            reminderGroups
+                                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                        }
+                    } header: { Text("待办") }
+                }
             }
         case .files, .contextMenu:
             filesAndFinderPage
         case .launcher, .mouseScrolling:
             // 合并页：启动器（快捷搜索 + 启动台）+ 鼠标滚动
             SettingsForm {
-                Section {
-                    Toggle("启用快捷搜索", isOn: $state.commandPaletteEnabled)
-                    if state.commandPaletteEnabled {
-                        Toggle("替代系统聚焦搜索（⌘Space）", isOn: $state.replaceSpotlightEnabled)
-                        Toggle("搜索本机文件（支持 f / file 前缀）", isOn: $state.fileSearchEnabled)
-                        if state.fileSearchEnabled {
-                            SettingsDropdownPicker(
-                                title: "搜索范围",
-                                selection: $state.fileSearchScope,
-                                options: ["主目录（~）", "桌面与文稿", "自定义目录"].map { SettingsPickerOption($0, $0) }
-                            )
-                        }
-                        Toggle("搜索浏览器标签页（支持 tab / t 前缀）", isOn: $state.browserTabSearchEnabled)
-                        LabeledContent("终端命令速查（sh / cmd）") {
-                            Text("本地模板 + AI 生成与静态高危拦截")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } header: { Text("快捷搜索") }
-
-                Section {
-                    Toggle("启用全屏启动台", isOn: $state.launchpadEnabled)
-                    if state.launchpadEnabled {
-                        Toggle("触控板四指 / 五指捏合打开", isOn: $state.pinchEnabled)
-                    }
-                } header: { Text("全屏启动台") }
-
-                Section {
-                    Toggle("启用鼠标滚动调整", isOn: $state.mouseScrollMasterEnabled)
-                    if state.mouseScrollMasterEnabled {
-                        Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
-                        Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
-                        SettingsSegmentedPicker(
-                            title: "手感预设",
-                            selection: $state.mouseScrollPreset,
-                            options: ["柔和", "标准", "跟手"].map { SettingsPickerOption($0, $0) },
-                            compact: true
-                        )
-                        DisclosureGroup("高级参数", isExpanded: $state.showMouseScrollAdvanced) {
-                            VStack(spacing: 10) {
-                                HStack {
-                                    Text("最短步长").font(.system(size: 12)).frame(width: 68, alignment: .leading)
-                                    Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
-                                    Text("\(Int(state.scrollMinStep)) px").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
-                                }
-                                HStack {
-                                    Text("速度增益").font(.system(size: 12)).frame(width: 68, alignment: .leading)
-                                    Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
-                                    Text(String(format: "%.1fx", state.scrollSpeed)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
-                                }
-                                HStack {
-                                    Text("持续时间").font(.system(size: 12)).frame(width: 68, alignment: .leading)
-                                    Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
-                                    Text(String(format: "%.2fs", state.scrollDuration)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
-                                }
-                                HStack {
-                                    Spacer()
-                                    Button("恢复默认参数") {
-                                        state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
-                                    }
-                                    .buttonStyle(SettingsActionStyle())
-                                    .controlSize(.small)
-                                }
+                if state.available("launcher") {
+                    Section {
+                        Toggle("启用快捷搜索", isOn: $state.commandPaletteEnabled)
+                        if state.commandPaletteEnabled {
+                            Toggle("替代系统聚焦搜索（⌘Space）", isOn: $state.replaceSpotlightEnabled)
+                            Toggle("搜索本机文件（支持 f / file 前缀）", isOn: $state.fileSearchEnabled)
+                            if state.fileSearchEnabled {
+                                SettingsDropdownPicker(
+                                    title: "搜索范围",
+                                    selection: $state.fileSearchScope,
+                                    options: ["主目录（~）", "桌面与文稿", "自定义目录"].map { SettingsPickerOption($0, $0) }
+                                )
                             }
-                            .padding(.top, 6)
+                            Toggle("搜索浏览器标签页（支持 tab / t 前缀）", isOn: $state.browserTabSearchEnabled)
+                            LabeledContent("终端命令速查（sh / cmd）") {
+                                Text("本地模板 + AI 生成与静态高危拦截")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                } header: { Text("鼠标滚动") }
-                .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    } header: { Text("快捷搜索") }
+                }
+
+                if state.available("launcher") {
+                    Section {
+                        Toggle("启用全屏启动台", isOn: $state.launchpadEnabled)
+                        if state.launchpadEnabled {
+                            Toggle("触控板四指 / 五指捏合打开", isOn: $state.pinchEnabled)
+                        }
+                    } header: { Text("全屏启动台") }
+                }
+
+                if state.available("mouse-scrolling") {
+                    Section {
+                        Toggle("启用鼠标滚动调整", isOn: $state.mouseScrollMasterEnabled)
+                        if state.mouseScrollMasterEnabled {
+                            Toggle("平滑滚动", isOn: $state.smoothScrollEnabled)
+                            Toggle("反转滚轮方向", isOn: $state.reverseScrollEnabled)
+                            SettingsSegmentedPicker(
+                                title: "手感预设",
+                                selection: $state.mouseScrollPreset,
+                                options: ["柔和", "标准", "跟手"].map { SettingsPickerOption($0, $0) },
+                                compact: true
+                            )
+                            DisclosureGroup("高级参数", isExpanded: $state.showMouseScrollAdvanced) {
+                                VStack(spacing: 10) {
+                                    HStack {
+                                        Text("最短步长").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                        Slider(value: $state.scrollMinStep, in: 1...100, step: 1)
+                                        Text("\(Int(state.scrollMinStep)) px").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                    }
+                                    HStack {
+                                        Text("速度增益").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                        Slider(value: $state.scrollSpeed, in: 0.1...5.0, step: 0.1)
+                                        Text(String(format: "%.1fx", state.scrollSpeed)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                    }
+                                    HStack {
+                                        Text("持续时间").font(.system(size: 12)).frame(width: 68, alignment: .leading)
+                                        Slider(value: $state.scrollDuration, in: 0.1...2.0, step: 0.05)
+                                        Text(String(format: "%.2fs", state.scrollDuration)).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                                    }
+                                    HStack {
+                                        Spacer()
+                                        Button("恢复默认参数") {
+                                            state.scrollMinStep = 24; state.scrollSpeed = 1.6; state.scrollDuration = 0.45
+                                        }
+                                        .buttonStyle(SettingsActionStyle())
+                                        .controlSize(.small)
+                                    }
+                                }
+                                .padding(.top, 6)
+                            }
+                        }
+                    } header: { Text("鼠标滚动") }
+                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                }
             }
         case .macStatus:
             SettingsForm {
@@ -994,48 +1018,67 @@ struct SettingsWindowPrototypeView: View {
         case .gateway:
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    SettingsCard {
-                        HStack(spacing: 12) {
-                            Circle().fill(Color.teal).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text("代理网关").font(.system(size: 14, weight: .semibold))
-                                    Text("Wi-Fi · en0").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7).padding(.vertical, 2)
-                                        .background(Color.primary.opacity(0.05), in: Capsule())
-                                }
-                                Text("本机 192.168.31.147  ·  网关 192.168.31.3  ·  DNS 192.168.31.3")
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("刷新") {}
-                                .buttonStyle(SettingsActionStyle())
-                        }
-                        .padding(14)
-                    }
-                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
-
-                    SettingsCard {
-                        VStack(alignment: .leading, spacing: 10) {
+                    if state.workspace {
+                        SettingsCard {
                             HStack {
-                                Text("网关配置").font(.system(size: 14, weight: .semibold))
-                                Text("2").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7).padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                Label("网络工具", systemImage: "network")
                                 Spacer()
-                                Button("+ 新增网关") {}.buttonStyle(SettingsActionStyle(prominent: true))
-                            }
-                            gatewayProfileRow("国内网关", "网关 192.168.31.1 · DNS 192.168.31.1", active: state.selectedGateway.contains("10.0.1.1") == false && state.selectedGateway.contains("192.168.31.1")) {
-                                state.selectedGateway = "国内网关 (192.168.31.1)"
-                            }
-                            gatewayProfileRow("代理网关", "网关 192.168.31.3 · DNS 192.168.31.3", active: state.selectedGateway.contains("10.0.1.1") || state.selectedGateway.contains("192.168.31.3")) {
-                                state.selectedGateway = "代理网关 (192.168.31.3)"
-                            }
+                                if state.available("network-capture") { Button("网络抓包") { networkDemo = .networkAndCapture } }
+                                Button("远程桌面") { networkDemo = .remoteDesktop }
+                            }.padding(14)
                         }
-                        .padding(14)
+                        .sheet(item: $networkDemo) { surface in
+                            VStack {
+                                HStack { Text(surface.shortTitle); Spacer(); Button("完成") { networkDemo = nil } }
+                                if surface == .remoteDesktop { RemoteDesktopPrototypeView(state: state) }
+                                else { NetworkCaptureMockDiffPrototypeView(state: state) }
+                            }.padding().frame(width: 1000, height: 700)
+                        }
                     }
-                    .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    if state.available("gateway") {
+                        SettingsCard {
+                            HStack(spacing: 12) {
+                                Circle().fill(Color.teal).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text("代理网关").font(.system(size: 14, weight: .semibold))
+                                        Text("Wi-Fi · en0").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(Color.primary.opacity(0.05), in: Capsule())
+                                    }
+                                    Text("本机 192.168.31.147  ·  网关 192.168.31.3  ·  DNS 192.168.31.3")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("刷新") {}
+                                    .buttonStyle(SettingsActionStyle())
+                            }
+                            .padding(14)
+                        }
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+
+                        SettingsCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text("网关配置").font(.system(size: 14, weight: .semibold))
+                                    Text("2").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                    Spacer()
+                                    Button("+ 新增网关") {}.buttonStyle(SettingsActionStyle(prominent: true))
+                                }
+                                gatewayProfileRow("国内网关", "网关 192.168.31.1 · DNS 192.168.31.1", active: state.selectedGateway.contains("10.0.1.1") == false && state.selectedGateway.contains("192.168.31.1")) {
+                                    state.selectedGateway = "国内网关 (192.168.31.1)"
+                                }
+                                gatewayProfileRow("代理网关", "网关 192.168.31.3 · DNS 192.168.31.3", active: state.selectedGateway.contains("10.0.1.1") || state.selectedGateway.contains("192.168.31.3")) {
+                                    state.selectedGateway = "代理网关 (192.168.31.3)"
+                                }
+                            }
+                            .padding(14)
+                        }
+                        .prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+                    }
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 24)
@@ -1152,6 +1195,11 @@ struct SettingsWindowPrototypeView: View {
         case .appSettings, .about:
             // 合并页：通用（外观 / 语言 / 启动）+ 关于与更新
             SettingsForm {
+                if state.workspace && state.available("app-uninstaller") {
+                    Section {
+                        Toggle("应用移入废纸篓时扫描残留", isOn: $state.uninstallAutoDetect).toggleStyle(WorkspaceSwitch())
+                    } header: { Text("应用卸载") }
+                }
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("外观").font(.system(size: 13, weight: .semibold))
@@ -3562,7 +3610,7 @@ private struct ProtoMarketplaceSourcesSheet: View {
     }
 }
 
-private struct ProtoWorkspaceSidebarBrand: View {
+struct ProtoWorkspaceSidebarBrand: View {
     private static let appIconImage: NSImage? = {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let candidates = [

@@ -248,7 +248,7 @@ struct ScreenshotHistoryTimelineView: View {
 
             Button {
                 onClose()
-                PluginHostBridge.openSettings(tab: "history")
+                PluginHostBridge.openSettings(tab: "screenshotHistory")
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 11, weight: .medium))

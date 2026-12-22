@@ -15,6 +15,13 @@
         <key>NSExtensionPrincipalClass</key><string>FolderPreviewViewController</string>
         <key>NSExtensionAttributes</key><dict>
             <key>QLSupportedContentTypes</key><array>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-tar-archive</string>
+                <string>public.tar-bzip2-archive</string>
+                <string>org.tukaani.tar-xz-archive</string>
                 <string>public.folder</string>
                 <string>public.directory</string>
                 <string>net.daringfireball.markdown</string>

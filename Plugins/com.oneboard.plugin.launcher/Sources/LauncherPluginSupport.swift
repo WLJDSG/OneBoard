@@ -60,7 +60,7 @@ enum OneBoardPluginID {
     static let aiModels = "com.oneboard.plugin.ai-hub"
     static let aiAccounts = "com.oneboard.plugin.ai-hub"
     static let localIntelligence = "com.oneboard.plugin.local-intelligence"
-    static let screenMemory = "com.oneboard.plugin.local-intelligence"
+    static let screenMemory = "com.oneboard.plugin.screen-memory"
     static let launcher = "com.oneboard.plugin.launcher"
     static let updates = "updates"
     static let cloudSync = "cloudSync"
@@ -185,7 +185,8 @@ enum QuickLaunchBindings {
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.textTools)
         case "fileProcessing":
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.fileProcessing)
-        case "screenMemory", "knowledgeBase", "webArchive":
+        case "screenMemory": return PluginHostBridge.isPluginEnabled(OneBoardPluginID.screenMemory)
+        case "knowledgeBase", "webArchive":
             return PluginHostBridge.isPluginEnabled(OneBoardPluginID.localIntelligence)
         default:
             return true
@@ -216,8 +217,8 @@ enum QuickLaunchBindings {
         case "networkCapture": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.networkCapture, action: "show")
         case "polish": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.textTools, action: "show")
         case "fileProcessing": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
-        case "screenMemory": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"tab\":\"qa\"}")
-        case "knowledgeBase": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"tab\":\"knowledge\"}")
+        case "screenMemory": ScreenMemoryWindowManager.shared.show(initialTab: .qa)
+        case "knowledgeBase": ScreenMemoryWindowManager.shared.show(initialTab: .knowledge)
         case "webArchive": _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")
         default: break
         }
@@ -338,13 +339,18 @@ struct ScreenMemoryWindowManager {
     func show(initialQuery: String = "", initialTab: Tab = .qa, autoAsk: Bool = false, focusFrameID: String? = nil) {
         var payload: [String: Any] = [
             "query": initialQuery,
-            "tab": initialTab.rawValue,
+            "initialTab": initialTab.rawValue,
+            "tab": initialTab.rawValue, // Legacy knowledge plugins.
             "autoAsk": autoAsk
         ]
         if let focusFrameID { payload["focusFrameID"] = focusFrameID }
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
-        _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: json)
+        if initialTab == .qa && PluginHostBridge.isPluginEnabled(OneBoardPluginID.screenMemory) {
+            _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.screenMemory, action: "openWindow", payloadJSON: json)
+        } else {
+            _ = PluginHostBridge.performPluginAction(pluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: json)
+        }
     }
 }
 

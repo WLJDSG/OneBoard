@@ -13,14 +13,8 @@ extension ScreenMemoryExplorerView {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .onChange(of: fileIndexEnabled) { _, enabled in
-                            if enabled {
-                                ScreenMemoryFileIndexer.shared.startHotspotWatcher()
-                                ScreenMemoryFileIndexer.shared.startPeriodicBackgroundScan()
-                                ScreenMemoryFileIndexer.shared.triggerBackgroundScanNow(limit: 128)
-                            } else {
-                                ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
-                                ScreenMemoryFileIndexer.shared.stopPeriodicBackgroundScan()
-                            }
+                            IntelligenceServices.updateIndexing()
+                            if enabled { ScreenMemoryFileIndexer.shared.triggerBackgroundScanNow(limit: 128) }
                         }
 
                     Toggle(L10n.tr("包含代码与配置"), isOn: $fileIndexIncludeCode)

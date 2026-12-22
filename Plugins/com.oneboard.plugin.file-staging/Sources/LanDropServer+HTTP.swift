@@ -10,8 +10,6 @@ extension LanDropServer {
     // MARK: - 连接与 HTTP 路由
 
     nonisolated func handleNewConnection(_ connection: NWConnection) {
-        sessionState.registerConnection(connection)
-
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
             case .failed, .cancelled:
@@ -125,26 +123,39 @@ extension LanDropServer {
                 sendSimpleResponse(status: "404 Not Found", body: "File not found", on: connection)
                 return
             }
-            handleFileDownload(file: file, headers: headers, on: connection)
+            handleFileDownload(session: snap.token, file: file, headers: headers, on: connection)
         } else if method == "GET" && subPath == "zip" {
-            handleZipDownload(files: snap.orderedFiles, on: connection)
-        } else if method == "POST" && subPath == "text" {
-            if headers["expect"]?.lowercased().contains("100-continue") == true {
-                connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+            handleZipDownload(session: snap.token, files: snap.orderedFiles, on: connection)
+        } else if method == "POST" && (subPath == "text" || subPath == "upload") {
+            let name = queryItems.first(where: { $0.name == "name" })?.value ?? "upload.bin"
+            let session = snap.token
+            let requestHeaders = headers
+            @Sendable func receive(_ allowed: Bool) {
+                let current = self.sessionState.snapshot()
+                guard allowed, Self.enabled, !current.token.isEmpty, current.token == session else {
+                    self.sendSimpleResponse(status: "403 Forbidden", body: "Declined", on: connection)
+                    return
+                }
+                if requestHeaders["expect"]?.lowercased().contains("100-continue") == true {
+                    connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+                }
+                if subPath == "text" {
+                    self.handleTextUpload(session: session, headers: requestHeaders, bodyRemainder: bodyRemainder, on: connection)
+                } else {
+                    self.handleFileUpload(session: session, rawFileName: name, receiveDirectoryURL: current.receiveDirectoryURL,
+                        headers: requestHeaders, bodyRemainder: bodyRemainder, on: connection)
+                }
             }
-            handleTextUpload(headers: headers, bodyRemainder: bodyRemainder, on: connection)
-        } else if method == "POST" && subPath == "upload" {
-            if headers["expect"]?.lowercased().contains("100-continue") == true {
-                connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .contentProcessed { _ in })
-            }
-            let rawName = queryItems.first(where: { $0.name == "name" })?.value ?? "upload.bin"
-            handleFileUpload(
-                rawFileName: rawName,
-                receiveDirectoryURL: snap.receiveDirectoryURL,
-                headers: headers,
-                bodyRemainder: bodyRemainder,
-                on: connection
-            )
+            if UserDefaults.standard.bool(forKey: "lanDrop.ask") {
+                guard sessionState.snapshot().token == session else { connection.cancel(); return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isRunning, self.token == session else { connection.cancel(); return }
+                    let label = subPath == "text" ? L10n.tr("文本") : String(Self.sanitizeUploadFileName(name).prefix(120))
+                    LanDropWindowManager.shared.confirmReceive(label) { accepted in
+                        self.serverQueue.async { receive(accepted) }
+                    }
+                }
+            } else { receive(true) }
         } else {
             sendSimpleResponse(status: "404 Not Found", body: "Not found", on: connection)
         }
@@ -181,6 +192,7 @@ extension LanDropServer {
     }
 
     private nonisolated func handleFileDownload(
+        session: String,
         file: LanDropSharedFile,
         headers: [String: String],
         on connection: NWConnection
@@ -221,13 +233,13 @@ extension LanDropServer {
 
         let headerBytes = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
 
-        Task { @MainActor [weak self] in self?.beginTransfer() }
+        self.inCurrentSession(session) { $0.beginTransfer() }
 
         do {
             try handle.seek(toOffset: UInt64(startOffset))
         } catch {
             try? handle.close()
-            Task { @MainActor [weak self] in self?.endTransfer() }
+            self.inCurrentSession(session) { $0.endTransfer() }
             sendSimpleResponse(status: "500 Internal Server Error", body: "Seek error", on: connection)
             return
         }
@@ -237,19 +249,19 @@ extension LanDropServer {
                 AppLogger.shared.debug("[LanDropServer] 发送下载头失败: \(error.localizedDescription, privacy: .public)")
                 try? handle.close()
                 connection.cancel()
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self?.inCurrentSession(session) { $0.endTransfer() }
                 return
             }
-            self?.streamFileChunks(handle: handle, remainingBytes: lengthToSend, on: connection)
+            self?.streamFileChunks(session: session, handle: handle, remainingBytes: lengthToSend, on: connection)
         })
     }
 
-    private nonisolated func streamFileChunks(handle: FileHandle, remainingBytes: Int64, on connection: NWConnection) {
+    private nonisolated func streamFileChunks(session: String, handle: FileHandle, remainingBytes: Int64, on connection: NWConnection) {
         guard remainingBytes > 0 else {
             try? handle.close()
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
                 connection.cancel()
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self?.inCurrentSession(session) { $0.endTransfer() }
             })
             return
         }
@@ -259,7 +271,7 @@ extension LanDropServer {
         if chunk.isEmpty {
             try? handle.close()
             connection.cancel()
-            Task { @MainActor [weak self] in self?.endTransfer() }
+            self.inCurrentSession(session) { $0.endTransfer() }
             return
         }
 
@@ -268,14 +280,14 @@ extension LanDropServer {
             if error != nil {
                 try? handle.close()
                 connection.cancel()
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self?.inCurrentSession(session) { $0.endTransfer() }
                 return
             }
-            self?.streamFileChunks(handle: handle, remainingBytes: nextRemaining, on: connection)
+            self?.streamFileChunks(session: session, handle: handle, remainingBytes: nextRemaining, on: connection)
         })
     }
 
-    private nonisolated func handleZipDownload(files: [LanDropSharedFile], on connection: NWConnection) {
+    private nonisolated func handleZipDownload(session: String, files: [LanDropSharedFile], on connection: NWConnection) {
         guard !files.isEmpty else {
             sendSimpleResponse(status: "404 Not Found", body: "No files to zip", on: connection)
             return
@@ -316,7 +328,11 @@ extension LanDropServer {
             return
         }
 
-        sessionState.registerTempZip(zipURL)
+        guard sessionState.registerTempZip(zipURL, session: session) else {
+            try? fm.removeItem(at: zipURL)
+            connection.cancel()
+            return
+        }
         let zipFile = LanDropSharedFile(
             id: "zip",
             url: zipURL,
@@ -324,10 +340,11 @@ extension LanDropServer {
             size: size,
             mimeType: "application/zip"
         )
-        handleFileDownload(file: zipFile, headers: [:], on: connection)
+        handleFileDownload(session: session, file: zipFile, headers: [:], on: connection)
     }
 
     private nonisolated func handleTextUpload(
+        session: String,
         headers: [String: String],
         bodyRemainder: Data,
         on connection: NWConnection
@@ -354,9 +371,7 @@ extension LanDropServer {
                 self.sendSimpleResponse(status: "400 Bad Request", body: "Empty text", on: connection)
                 return
             }
-            Task { @MainActor [weak self] in
-                self?.recordReceivedText(text)
-            }
+            self.inCurrentSession(session) { $0.recordReceivedText(text) }
             self.sendResponse(
                 status: "200 OK",
                 contentType: "application/json; charset=utf-8",
@@ -394,6 +409,7 @@ extension LanDropServer {
     }
 
     private nonisolated func handleFileUpload(
+        session: String,
         rawFileName: String,
         receiveDirectoryURL: URL,
         headers: [String: String],
@@ -443,7 +459,7 @@ extension LanDropServer {
             return
         }
 
-        Task { @MainActor [weak self] in self?.beginTransfer() }
+        self.inCurrentSession(session) { $0.beginTransfer() }
 
         var written: Int64 = 0
         if !bodyRemainder.isEmpty {
@@ -454,16 +470,17 @@ extension LanDropServer {
             } catch {
                 try? handle.close()
                 try? fm.removeItem(at: destURL)
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self.inCurrentSession(session) { $0.endTransfer() }
                 sendSimpleResponse(status: "500 Internal Server Error", body: "Write failed", on: connection)
                 return
             }
         }
 
         if written >= contentLength {
-            finishUpload(handle: handle, destURL: destURL, totalBytes: written, on: connection)
+            finishUpload(session: session, handle: handle, destURL: destURL, totalBytes: written, on: connection)
         } else {
             streamUploadChunks(
+                session: session,
                 handle: handle,
                 destURL: destURL,
                 writtenBytes: written,
@@ -474,6 +491,7 @@ extension LanDropServer {
     }
 
     private nonisolated func streamUploadChunks(
+        session: String,
         handle: FileHandle,
         destURL: URL,
         writtenBytes: Int64,
@@ -485,11 +503,11 @@ extension LanDropServer {
                 try? handle.close()
                 return
             }
-            if error != nil {
+            if error != nil || self.sessionState.snapshot().token != session {
                 try? handle.close()
                 try? FileManager.default.removeItem(at: destURL)
                 connection.cancel()
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self.inCurrentSession(session) { $0.endTransfer() }
                 return
             }
 
@@ -503,21 +521,22 @@ extension LanDropServer {
                 } catch {
                     try? handle.close()
                     try? FileManager.default.removeItem(at: destURL)
-                    Task { @MainActor [weak self] in self?.endTransfer() }
+                    self.inCurrentSession(session) { $0.endTransfer() }
                     self.sendSimpleResponse(status: "500 Internal Server Error", body: "Disk write error", on: connection)
                     return
                 }
             }
 
             if totalWritten >= expectedBytes {
-                self.finishUpload(handle: handle, destURL: destURL, totalBytes: totalWritten, on: connection)
+                self.finishUpload(session: session, handle: handle, destURL: destURL, totalBytes: totalWritten, on: connection)
             } else if isComplete {
                 try? handle.close()
                 try? FileManager.default.removeItem(at: destURL)
                 connection.cancel()
-                Task { @MainActor [weak self] in self?.endTransfer() }
+                self.inCurrentSession(session) { $0.endTransfer() }
             } else {
                 self.streamUploadChunks(
+                    session: session,
                     handle: handle,
                     destURL: destURL,
                     writtenBytes: totalWritten,
@@ -529,15 +548,21 @@ extension LanDropServer {
     }
 
     private nonisolated func finishUpload(
+        session: String,
         handle: FileHandle,
         destURL: URL,
         totalBytes: Int64,
         on connection: NWConnection
     ) {
         try? handle.close()
-        Task { @MainActor [weak self] in
-            self?.recordReceivedFile(url: destURL, size: totalBytes)
-            self?.endTransfer()
+        guard sessionState.snapshot().token == session else {
+            try? FileManager.default.removeItem(at: destURL)
+            connection.cancel()
+            return
+        }
+        inCurrentSession(session) { server in
+            server.recordReceivedFile(url: destURL, size: totalBytes)
+            server.endTransfer()
         }
         let payload = (try? JSONSerialization.data(withJSONObject: [
             "ok": true,

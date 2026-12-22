@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 「设置 → 本地知识库」：回想开关、本地模型状态、文件索引范围与隐私黑名单。
+/// 两个设置入口共用插件状态、授权流程和原有偏好。
 public struct LocalIntelligenceSettingsView: View {
     @ObservedObject private var hostBridge = LocalIntelligenceHostBridge.shared
     @ObservedObject private var modelManager = LocalModelManager.shared
@@ -23,7 +23,10 @@ public struct LocalIntelligenceSettingsView: View {
     @State private var showingDownloadConfirm = false
     @State private var showingBlacklistPicker = false
 
-    public init() {
+    private let memoryOnly: Bool
+
+    public init(memoryOnly: Bool = false) {
+        self.memoryOnly = memoryOnly
         let bridge = LocalIntelligenceHostBridge.shared
         _fileIndexEnabled = AppStorage(wrappedValue: true, bridge.fileIndexEnabledDefaultsKey)
         _fileIndexScopeRaw = AppStorage(wrappedValue: bridge.defaultFileIndexScopeRawValue, bridge.fileIndexScopeModeDefaultsKey)
@@ -35,197 +38,92 @@ public struct LocalIntelligenceSettingsView: View {
 
     public var body: some View {
         SettingsForm {
-            // MARK: - 1. 回想
-            Section {
-                Toggle(L10n.tr("开启回想"), isOn: Binding(
-                    get: { hostBridge.isMemoryCaptureEnabled() },
-                    set: { next in
-                        if next {
-                            if PermissionManager.shared.hasScreenRecordingPermission {
-                                pendingCaptureAfterAuth = false
-                                hostBridge.setMemoryCaptureEnabled(true)
-                                if modelManager.shouldPromptDownloadOnEnable {
-                                    showingDownloadConfirm = true
+            if memoryOnly {
+                // MARK: - 回想
+                Section {
+                    Toggle(L10n.tr("开启回想"), isOn: Binding(
+                        get: { hostBridge.isMemoryCaptureEnabled() },
+                        set: { next in
+                            if next {
+                                if PermissionManager.shared.hasScreenRecordingPermission {
+                                    pendingCaptureAfterAuth = false
+                                    hostBridge.setMemoryCaptureEnabled(true)
+                                    if modelManager.shouldPromptDownloadOnEnable {
+                                        showingDownloadConfirm = true
+                                    }
+                                } else {
+                                    pendingCaptureAfterAuth = true
+                                    hostBridge.setMemoryCaptureEnabled(false)
+                                    PermissionManager.shared.openSystemCapability(.screenRecording)
                                 }
                             } else {
-                                pendingCaptureAfterAuth = true
+                                pendingCaptureAfterAuth = false
                                 hostBridge.setMemoryCaptureEnabled(false)
-                                PermissionManager.shared.openSystemCapability(.screenRecording)
                             }
-                        } else {
-                            pendingCaptureAfterAuth = false
-                            hostBridge.setMemoryCaptureEnabled(false)
                         }
-                    }
-                ))
+                    ))
 
-                SettingsDropdownPicker(
-                    title: L10n.tr("原图保留"),
-                    selection: $frameRetentionDays,
-                    options: [
-                        SettingsPickerOption(3, L10n.tr("3 天")),
-                        SettingsPickerOption(7, L10n.tr("7 天")),
-                        SettingsPickerOption(14, L10n.tr("14 天")),
-                        SettingsPickerOption(30, L10n.tr("30 天")),
-                    ],
-                    width: 108
-                )
-
-                SettingsDropdownPicker(
-                    title: L10n.tr("摘要保留"),
-                    selection: $sessionRetentionDays,
-                    options: [
-                        SettingsPickerOption(90, L10n.tr("90 天")),
-                        SettingsPickerOption(180, L10n.tr("180 天")),
-                        SettingsPickerOption(365, L10n.tr("365 天")),
-                    ],
-                    width: 108
-                )
-
-                HStack(spacing: 8) {
-                    hostBridge.makeIndexStatusView()
-                    Spacer(minLength: 8)
-                    Button(L10n.tr("知识库")) {
-                        hostBridge.openKnowledgeBase()
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    Button(L10n.tr("打开回想")) {
-                        hostBridge.openRecallWindow()
-                    }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
-                }
-            } header: {
-                Text(L10n.tr("回想"))
-            }
-
-            // MARK: - 2. 本地模型
-            Section {
-                hardwareRecommendationBanner
-
-                embeddingModelPickerRow
-
-                inferenceModelPickerRow
-
-                if backendRouter.activeInferenceOption.backend == .ollama {
-                    localRuntimeRow
-                }
-
-                HStack(spacing: 8) {
-                    if modelManager.totalInstalledBytes > 0 {
-                        Text(L10n.format("共 %@", formatBytes(modelManager.totalInstalledBytes)))
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L10n.tr("打开目录")) {
-                        revealModelsDirectory()
-                    }
-                    .buttonStyle(SettingsActionStyle())
-
-                    if modelManager.isDownloadingAny {
-                        Button(L10n.tr("取消下载")) {
-                            modelManager.cancelDownloads()
-                        }
-                        .buttonStyle(SettingsActionStyle())
-                    } else if !modelManager.allModelsInstalled {
-                        Button(L10n.tr("下载本地模型")) {
-                            showingDownloadConfirm = true
-                        }
-                        .buttonStyle(SettingsActionStyle(prominent: true))
-                    } else {
-                        Button(L10n.tr("重新校验")) {
-                            modelManager.refreshStatus()
-                        }
-                        .buttonStyle(SettingsActionStyle())
-                    }
-                }
-            } header: {
-                Text(L10n.tr("本地模型"))
-            }
-
-            // MARK: - 3. 文件索引
-            Section {
-                Toggle(L10n.tr("索引本机与 NAS 文档"), isOn: $fileIndexEnabled)
-
-                if fileIndexEnabled {
                     SettingsDropdownPicker(
-                        title: L10n.tr("本机范围"),
-                        selection: $fileIndexScopeRaw,
-                        options: hostBridge.fileIndexScopeOptions.map {
-                            SettingsPickerOption($0.rawValue, L10n.tr($0.displayName))
-                        },
-                        width: 150
+                        title: L10n.tr("原图保留"),
+                        selection: $frameRetentionDays,
+                        options: [
+                            SettingsPickerOption(3, L10n.tr("3 天")),
+                            SettingsPickerOption(7, L10n.tr("7 天")),
+                            SettingsPickerOption(14, L10n.tr("14 天")),
+                            SettingsPickerOption(30, L10n.tr("30 天")),
+                        ],
+                        width: 108
                     )
 
-                    if fileIndexScopeRaw == hostBridge.customFileIndexScopeRawValue {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(L10n.tr("自定义目录"))
-                                    .font(.system(size: 13, weight: .medium))
-                                Spacer()
-                                Button(L10n.tr("+ 添加目录")) {
-                                    chooseCustomScanDirectories()
-                                }
-                                .buttonStyle(SettingsActionStyle())
-                                .controlSize(.small)
-                            }
-                            if !customDirectories.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 6) {
-                                        ForEach(customDirectories, id: \.path) { dir in
-                                            HStack(spacing: 4) {
-                                                Text(dir.lastPathComponent).font(.system(size: 11))
-                                                Button {
-                                                    customDirectories.removeAll { $0 == dir }
-                                                    hostBridge.setCustomDirectories(customDirectories)
-                                                } label: {
-                                                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Color.secondary.opacity(0.1), in: Capsule())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    SettingsDropdownPicker(
+                        title: L10n.tr("摘要保留"),
+                        selection: $sessionRetentionDays,
+                        options: [
+                            SettingsPickerOption(90, L10n.tr("90 天")),
+                            SettingsPickerOption(180, L10n.tr("180 天")),
+                            SettingsPickerOption(365, L10n.tr("365 天")),
+                        ],
+                        width: 108
+                    )
 
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 8)
+                        Button(L10n.tr("打开回想")) {
+                            hostBridge.openRecallWindow()
+                        }
+                        .buttonStyle(SettingsActionStyle(prominent: true))
+                    }
+                } header: {
+                    Text(L10n.tr("回想"))
+                }
+
+                // MARK: - 隐私黑名单
+                Section {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(L10n.tr("NAS 目录"))
+                            Text(L10n.tr("不记录指定应用"))
                                 .font(.system(size: 13, weight: .medium))
-                            Spacer()
-                            Button(L10n.tr("+ 添加目录")) {
-                                chooseNetworkDirectories()
+                            Spacer(minLength: 8)
+                            Button(L10n.tr("+ 添加应用")) {
+                                chooseBlacklistApp()
                             }
                             .buttonStyle(SettingsActionStyle())
                             .controlSize(.small)
                         }
 
-                        if !networkDirectories.isEmpty {
+                        if !customBlacklist.isEmpty {
                             VStack(spacing: 6) {
-                                ForEach(networkDirectories, id: \.path) { dir in
-                                    let online = nasOnlineByPath[dir.standardizedFileURL.path] ?? false
+                                ForEach(customBlacklist, id: \.self) { bundleID in
                                     HStack(spacing: 8) {
-                                        Circle()
-                                            .fill(online ? Color.green : Color.orange)
-                                            .frame(width: 6, height: 6)
-                                        Text(dir.lastPathComponent)
+                                        Text(appDisplayName(for: bundleID))
                                             .font(.system(size: 12, weight: .medium))
-                                        Text(dir.path)
+                                        Text(bundleID)
                                             .font(.system(size: 10.5, design: .monospaced))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer(minLength: 6)
-                                        Text(online ? L10n.tr("已挂载") : L10n.tr("离线"))
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(online ? Color.secondary : Color.orange)
+                                        Spacer()
                                         Button(L10n.tr("移除")) {
-                                            removeNetworkDirectory(dir)
+                                            removeBlacklistBundleID(bundleID)
                                         }
                                         .buttonStyle(SettingsActionStyle())
                                         .controlSize(.small)
@@ -237,88 +135,204 @@ public struct LocalIntelligenceSettingsView: View {
                             }
                         }
                     }
+                } header: {
+                    Text(L10n.tr("隐私黑名单"))
                 }
+            } else {
+                // MARK: - 本地模型
+                Section {
+                    hardwareRecommendationBanner
 
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.tr("网页离线归档"))
-                            .font(.system(size: 13, weight: .medium))
-                        Text(webArchiveDirPath.isEmpty ? L10n.tr("未设置归档目录") : webArchiveDirPath)
-                            .font(.system(size: 11, design: webArchiveDirPath.isEmpty ? .default : .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    embeddingModelPickerRow
+
+                    rerankerModelPickerRow
+
+                    inferenceModelPickerRow
+
+                    if backendRouter.activeInferenceOption.backend == .ollama {
+                        localRuntimeRow
                     }
-                    Spacer(minLength: 8)
-                    if !webArchiveDirPath.isEmpty {
-                        Button(L10n.tr("打开")) {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: webArchiveDirPath))
+
+                    HStack(spacing: 8) {
+                        if modelManager.totalInstalledBytes > 0 {
+                            Text(L10n.format("共 %@", formatBytes(modelManager.totalInstalledBytes)))
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(L10n.tr("打开目录")) {
+                            revealModelsDirectory()
                         }
                         .buttonStyle(SettingsActionStyle())
-                        .controlSize(.small)
-                    }
-                    Button(webArchiveDirPath.isEmpty ? L10n.tr("选择目录") : L10n.tr("更改目录")) {
-                        chooseWebArchiveDirectory()
-                    }
-                    .buttonStyle(SettingsActionStyle())
-                    .controlSize(.small)
-                }
-            } header: {
-                Text(L10n.tr("文件索引"))
-            }
 
-            // MARK: - 4. 隐私黑名单
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(L10n.tr("不记录指定应用"))
-                            .font(.system(size: 13, weight: .medium))
+                        if modelManager.isDownloadingAny {
+                            Button(L10n.tr("取消下载")) {
+                                modelManager.cancelDownloads()
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                        } else if !modelManager.allModelsInstalled {
+                            Button(L10n.tr("下载本地模型")) {
+                                showingDownloadConfirm = true
+                            }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                        } else {
+                            Button(L10n.tr("重新校验")) {
+                                modelManager.refreshStatus()
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                        }
+                    }
+                } header: {
+                    Text(L10n.tr("本地模型"))
+                }
+
+                // MARK: - 文件索引
+                Section {
+                    HStack(spacing: 8) {
+                        hostBridge.makeIndexStatusView()
                         Spacer(minLength: 8)
-                        Button(L10n.tr("+ 添加应用")) {
-                            chooseBlacklistApp()
+                        Button(L10n.tr("知识库")) {
+                            hostBridge.openKnowledgeBase()
                         }
                         .buttonStyle(SettingsActionStyle())
-                        .controlSize(.small)
                     }
+                    Toggle(L10n.tr("索引本机与 NAS 文档"), isOn: $fileIndexEnabled)
+                        .onChange(of: fileIndexEnabled) { _, _ in IntelligenceServices.updateIndexing() }
 
-                    if !customBlacklist.isEmpty {
-                        VStack(spacing: 6) {
-                            ForEach(customBlacklist, id: \.self) { bundleID in
-                                HStack(spacing: 8) {
-                                    Text(appDisplayName(for: bundleID))
-                                        .font(.system(size: 12, weight: .medium))
-                                    Text(bundleID)
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                    if fileIndexEnabled {
+                        SettingsDropdownPicker(
+                            title: L10n.tr("本机范围"),
+                            selection: $fileIndexScopeRaw,
+                            options: hostBridge.fileIndexScopeOptions.map {
+                                SettingsPickerOption($0.rawValue, L10n.tr($0.displayName))
+                            },
+                            width: 150
+                        )
+
+                        if fileIndexScopeRaw == hostBridge.customFileIndexScopeRawValue {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(L10n.tr("自定义目录"))
+                                        .font(.system(size: 13, weight: .medium))
                                     Spacer()
-                                    Button(L10n.tr("移除")) {
-                                        removeBlacklistBundleID(bundleID)
+                                    Button(L10n.tr("+ 添加目录")) {
+                                        chooseCustomScanDirectories()
                                     }
                                     .buttonStyle(SettingsActionStyle())
                                     .controlSize(.small)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                                if !customDirectories.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(customDirectories, id: \.path) { dir in
+                                                HStack(spacing: 4) {
+                                                    Text(dir.lastPathComponent).font(.system(size: 11))
+                                                    Button {
+                                                        customDirectories.removeAll { $0 == dir }
+                                                        hostBridge.setCustomDirectories(customDirectories)
+                                                    } label: {
+                                                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Color.secondary.opacity(0.1), in: Capsule())
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(L10n.tr("NAS 目录"))
+                                    .font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Button(L10n.tr("+ 添加目录")) {
+                                    chooseNetworkDirectories()
+                                }
+                                .buttonStyle(SettingsActionStyle())
+                                .controlSize(.small)
+                            }
+
+                            if !networkDirectories.isEmpty {
+                                VStack(spacing: 6) {
+                                    ForEach(networkDirectories, id: \.path) { dir in
+                                        let online = nasOnlineByPath[dir.standardizedFileURL.path] ?? false
+                                        HStack(spacing: 8) {
+                                            Circle()
+                                                .fill(online ? Color.green : Color.orange)
+                                                .frame(width: 6, height: 6)
+                                            Text(dir.lastPathComponent)
+                                                .font(.system(size: 12, weight: .medium))
+                                            Text(dir.path)
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Spacer(minLength: 6)
+                                            Text(online ? L10n.tr("已挂载") : L10n.tr("离线"))
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(online ? Color.secondary : Color.orange)
+                                            Button(L10n.tr("移除")) {
+                                                removeNetworkDirectory(dir)
+                                            }
+                                            .buttonStyle(SettingsActionStyle())
+                                            .controlSize(.small)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                                    }
+                                }
                             }
                         }
                     }
+
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.tr("网页离线归档"))
+                                .font(.system(size: 13, weight: .medium))
+                            Text(webArchiveDirPath.isEmpty ? L10n.tr("未设置归档目录") : webArchiveDirPath)
+                                .font(.system(size: 11, design: webArchiveDirPath.isEmpty ? .default : .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        if !webArchiveDirPath.isEmpty {
+                            Button(L10n.tr("打开")) {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: webArchiveDirPath))
+                            }
+                            .buttonStyle(SettingsActionStyle())
+                            .controlSize(.small)
+                        }
+                        Button(webArchiveDirPath.isEmpty ? L10n.tr("选择目录") : L10n.tr("更改目录")) {
+                            chooseWebArchiveDirectory()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .controlSize(.small)
+                    }
+                } header: {
+                    Text(L10n.tr("文件索引"))
                 }
-            } header: {
-                Text(L10n.tr("隐私黑名单"))
             }
         }
         .onAppear {
             modelManager.refreshStatus()
+            if memoryOnly {
+                loadCustomBlacklist()
+                return
+            }
             customDirectories = hostBridge.getCustomDirectories()
             networkDirectories = hostBridge.getNetworkDirectories()
             refreshNASOnlineStatus()
-            loadCustomBlacklist()
             Task { await backendRouter.refreshLocalServiceStatus() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if pendingCaptureAfterAuth && PermissionManager.shared.hasScreenRecordingPermission {
+            if IntelligenceServices.memory && pendingCaptureAfterAuth && PermissionManager.shared.hasScreenRecordingPermission {
                 pendingCaptureAfterAuth = false
                 hostBridge.setMemoryCaptureEnabled(true)
                 if modelManager.shouldPromptDownloadOnEnable {
@@ -432,6 +446,66 @@ public struct LocalIntelligenceSettingsView: View {
                     modelManager.downloadEmbeddingOption(active)
                 }
                 .buttonStyle(SettingsActionStyle(prominent: true))
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var rerankerModelPickerRow: some View {
+        let active = modelManager.activeRerankerOption
+        let state = modelManager.rerankerOptionStates[active.id] ?? .notInstalled
+        let options = modelManager.rerankerCatalog.map { option in
+            let installed = (modelManager.rerankerOptionStates[option.id]?.isInstalled == true)
+            let tag = installed ? L10n.tr("已下载") : L10n.tr(option.estimatedSizeLabel)
+            return SettingsPickerOption(option.id, "\(option.displayName)（\(tag)）")
+        }
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("精排模型（可选）"))
+                    .font(.system(size: 13, weight: .medium))
+                Text(L10n.tr(active.summary))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            SettingsDropdownPicker(
+                title: "",
+                selection: $modelManager.selectedRerankerModelID,
+                options: options,
+                width: 230
+            )
+            .fixedSize()
+
+            switch state {
+            case .installed(let bytes):
+                Text(L10n.format("已就绪 · %@", formatBytes(bytes)))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.green)
+                    .fixedSize()
+            case .downloading(let progress):
+                HStack(spacing: 6) {
+                    ProgressView(value: progress).frame(width: 48)
+                    Text("\(Int(progress * 100))%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button(L10n.tr("取消")) {
+                        modelManager.cancelRerankerDownload(active.id)
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                    .controlSize(.small)
+                }
+            case .failed:
+                Button(L10n.tr("重试")) {
+                    modelManager.downloadRerankerOption(active)
+                }
+                .buttonStyle(SettingsActionStyle())
+                .controlSize(.small)
+            case .notInstalled:
+                Button(L10n.tr("下载")) {
+                    modelManager.downloadRerankerOption(active)
+                }
+                .buttonStyle(SettingsActionStyle())
                 .controlSize(.small)
             }
         }
@@ -664,8 +738,14 @@ public struct LocalIntelligenceSettingsView: View {
         let onlineProbe = hostBridge.isNetworkDirectoryOnline
         DispatchQueue.global(qos: .utility).async {
             var result: [String: Bool] = [:]
+            var hasOffline = false
             for dir in dirs {
-                result[dir.standardizedFileURL.path] = onlineProbe(dir)
+                let online = onlineProbe(dir)
+                result[dir.standardizedFileURL.path] = online
+                if !online { hasOffline = true }
+            }
+            if hasOffline {
+                ScreenMemoryFileIndexer.attemptRemountOfflineNetworkDirectories()
             }
             let finalResult = result
             Task { @MainActor in self.nasOnlineByPath = finalResult }

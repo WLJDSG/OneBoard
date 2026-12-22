@@ -48,6 +48,23 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(WidgetQuotaRingItem(id: "w", label: "7 天", percent: 10, isDisabled: false, resetText: nil).period, "weekly")
     }
 
+    func testScheduleSnapshotDecodesCountdownWithAndWithoutTodos() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        for hasTodo in [true, false] {
+            let item = hasTodo ? #"{"id":"1","title":"A","isOverdue":false,"isCompleted":false}"# : ""
+            let json = """
+            {"todayDateText":"今天","lunarText":"","updatedAt":"2026-12-21T00:00:00Z",
+             "countdowns":[{"id":"2","title":"B","daysRemaining":1,"targetDateText":"2026/12/22"}],
+             "todos":[\(item)],"pendingCount":\(hasTodo ? 1 : 0)}
+            """
+            let snapshot = try decoder.decode(WidgetScheduleSnapshot.self, from: Data(json.utf8))
+            XCTAssertEqual(snapshot.countdowns.map(\.id), ["2"])
+            XCTAssertEqual(snapshot.todos.map(\.id), hasTodo ? ["1"] : [])
+            XCTAssertEqual(snapshot.pendingCount, snapshot.todos.count)
+        }
+    }
+
     func testScheduleAdvancesAcrossMidnightWithoutPluginWrite() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
@@ -183,8 +200,8 @@ final class WidgetSnapshotTests: XCTestCase {
 
     func testExternalChangesAndReactivationShareOneBudget() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        var battery = WidgetReloadBudget()
-        var quota = WidgetReloadBudget()
+        var battery = WidgetReloadBudget(kind: .battery)
+        var quota = WidgetReloadBudget(kind: .quota)
 
         XCTAssertEqual(battery.consider("19%", now: now), .reload)
         XCTAssertEqual(battery.consider("19%", now: now.addingTimeInterval(30)), .unchanged)
@@ -198,11 +215,23 @@ final class WidgetSnapshotTests: XCTestCase {
 
     func testRevertedChangeDoesNotConsumeNextReloadWindow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        var budget = WidgetReloadBudget()
+        var budget = WidgetReloadBudget(kind: .battery)
         XCTAssertEqual(budget.consider("85%", now: now), .reload)
         XCTAssertEqual(budget.consider("86%", now: now.addingTimeInterval(30)), .wait(1_170))
         XCTAssertEqual(budget.consider("85%", now: now.addingTimeInterval(60)), .unchanged)
         XCTAssertEqual(budget.consider("87%", now: now.addingTimeInterval(1_200)), .reload)
+    }
+
+    func testDeletingLastTodoCoalescesBurstWithoutWaitingForDeviceBudget() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var budget = WidgetReloadBudget(kind: .schedule)
+        XCTAssertEqual(budget.consider("one", now: now), .reload)
+        XCTAssertEqual(budget.consider("edited", now: now.addingTimeInterval(0.5)), .wait(1.5))
+        XCTAssertEqual(budget.consider("empty", now: now.addingTimeInterval(1)), .wait(1))
+        XCTAssertEqual(budget.consider("empty", now: now.addingTimeInterval(2)), .reload)
+        XCTAssertEqual(budget.consider("empty", now: now.addingTimeInterval(3)), .unchanged)
+        XCTAssertEqual(budget.consider("new", now: now.addingTimeInterval(4)), .reload)
+        XCTAssertEqual(budget.consider("empty", now: now.addingTimeInterval(-60)), .reload)
     }
 
     func testWidgetConfigurationDistinguishesUnconfiguredFromQueryFailure() {

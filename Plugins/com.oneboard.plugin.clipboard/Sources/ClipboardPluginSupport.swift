@@ -325,6 +325,12 @@ enum Constants {
     enum UserDefaultsKeys {
         static let maxClipboardItems = "maxClipboardItems"
         static let retentionDays = "retentionDays"
+        static let images = "clipboard.recordImages"
+        static let files = "clipboard.recordFiles"
+        static let formatted = "clipboard.keepFormatting"
+        static let protectFavorites = "clipboard.protectFavorites"
+        static let ignorePasswords = "clipboard.ignorePasswordManagers"
+        static let directPaste = "clipboard.directPaste"
     }
 }
 

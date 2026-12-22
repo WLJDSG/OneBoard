@@ -83,10 +83,44 @@ public struct LocalEmbeddingModelOption: Identifiable, Sendable, Equatable {
     }
 }
 
+public struct LocalRerankerModelOption: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let displayName: String
+    public let folderName: String
+    public let repoID: String
+    public let requiredFiles: [String]
+    public let estimatedSizeLabel: String
+    public let summary: String
+
+    public var directoryURL: URL {
+        AppStoragePaths.localModelsDir.appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    static public let selectedDefaultsKey = "localModels.selectedRerankerModelID"
+
+    static public let catalog: [LocalRerankerModelOption] = [
+        LocalRerankerModelOption(
+            id: "bge-reranker-base",
+            displayName: "bge-reranker-base",
+            folderName: "bge-reranker-base",
+            repoID: "BAAI/bge-reranker-base",
+            requiredFiles: ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"],
+            estimatedSizeLabel: "约 1.1 GB",
+            summary: "中英双语 Cross-Encoder 精排，未安装时自动回退推理模型精排"
+        ),
+    ]
+
+    nonisolated static public var current: LocalRerankerModelOption {
+        let saved = UserDefaults.standard.string(forKey: selectedDefaultsKey) ?? "bge-reranker-base"
+        return catalog.first { $0.id == saved } ?? catalog[0]
+    }
+}
+
 /// 本地 MLX 模型标识：统一存放在 ~/Library/Application Support/OneBoard/Models（独立于 .app 包）。
 public enum LocalMLXModelKind: String, CaseIterable, Identifiable, Sendable {
     case embedding
     case generation
+    case reranker
 
     public var id: String { rawValue }
 }
@@ -138,19 +172,28 @@ public final class LocalModelManager: ObservableObject {
     @Published public private(set) var states: [LocalMLXModelKind: LocalMLXModelState] = [
         .embedding: .notInstalled,
         .generation: .notInstalled,
+        .reranker: .notInstalled,
     ]
     @Published public private(set) var totalInstalledBytes: Int64 = 0
     @Published public private(set) var optionStates: [String: LocalMLXModelState] = [:]
     @Published public private(set) var embeddingOptionStates: [String: LocalMLXModelState] = [:]
+    @Published public private(set) var rerankerOptionStates: [String: LocalMLXModelState] = [:]
     @Published public var selectedEmbeddingModelID: String = LocalEmbeddingModelOption.current.id {
         didSet {
             UserDefaults.standard.set(selectedEmbeddingModelID, forKey: LocalEmbeddingModelOption.selectedDefaultsKey)
             Task { await OneBoardModuleHooks.onSemanticEmbeddingModelChanged() }
         }
     }
+    @Published public var selectedRerankerModelID: String = LocalRerankerModelOption.current.id {
+        didSet {
+            UserDefaults.standard.set(selectedRerankerModelID, forKey: LocalRerankerModelOption.selectedDefaultsKey)
+            Task { await ScreenMemoryCrossEncoderReranker.shared.reloadForActiveModelChange() }
+        }
+    }
 
     public let descriptors: [LocalMLXModelDescriptor]
     public let embeddingCatalog: [LocalEmbeddingModelOption] = LocalEmbeddingModelOption.catalog
+    public let rerankerCatalog: [LocalRerankerModelOption] = LocalRerankerModelOption.catalog
     public let inferenceCatalog: [LocalInferenceModelOption] = [
         LocalInferenceModelOption(
             id: "mlx:qwen2.5-0.5b-4bit",
@@ -296,6 +339,7 @@ public final class LocalModelManager: ObservableObject {
     public var isDownloadingAny: Bool {
         states.values.contains { $0.isDownloading }
             || embeddingOptionStates.values.contains { $0.isDownloading }
+            || rerankerOptionStates.values.contains { $0.isDownloading }
             || optionStates.values.contains { $0.isDownloading }
     }
 
@@ -324,6 +368,97 @@ public final class LocalModelManager: ObservableObject {
         totalInstalledBytes = total
         refreshInferenceOptionStates()
         refreshEmbeddingOptionStates()
+        refreshRerankerOptionStates()
+        for state in rerankerOptionStates.values {
+            if case .installed(let bytes) = state {
+                totalInstalledBytes += bytes
+            }
+        }
+    }
+
+    public var activeRerankerOption: LocalRerankerModelOption {
+        rerankerCatalog.first { $0.id == selectedRerankerModelID } ?? rerankerCatalog[0]
+    }
+
+    public func refreshRerankerOptionStates() {
+        for option in rerankerCatalog {
+            if case .downloading = rerankerOptionStates[option.id] { continue }
+            let desc = LocalMLXModelDescriptor(
+                kind: .reranker,
+                id: option.id,
+                displayName: option.displayName,
+                folderName: option.folderName,
+                repoID: option.repoID,
+                requiredFiles: option.requiredFiles,
+                estimatedSizeLabel: option.estimatedSizeLabel,
+                purposeSummary: option.summary
+            )
+            if Self.verifyInstalled(descriptor: desc) {
+                let bytes = Self.directorySize(at: desc.directoryURL)
+                rerankerOptionStates[option.id] = .installed(bytes: bytes)
+                if option.id == activeRerankerOption.id {
+                    states[.reranker] = .installed(bytes: bytes)
+                }
+            } else {
+                rerankerOptionStates[option.id] = .notInstalled
+                if option.id == activeRerankerOption.id && states[.reranker]?.isDownloading != true {
+                    states[.reranker] = .notInstalled
+                }
+            }
+        }
+    }
+
+    public func downloadRerankerOption(_ option: LocalRerankerModelOption) {
+        if case .downloading = rerankerOptionStates[option.id] { return }
+        let desc = LocalMLXModelDescriptor(
+            kind: .reranker,
+            id: option.id,
+            displayName: option.displayName,
+            folderName: option.folderName,
+            repoID: option.repoID,
+            requiredFiles: option.requiredFiles,
+            estimatedSizeLabel: option.estimatedSizeLabel,
+            purposeSummary: option.summary
+        )
+        if Self.verifyInstalled(descriptor: desc) {
+            let bytes = Self.directorySize(at: desc.directoryURL)
+            rerankerOptionStates[option.id] = .installed(bytes: bytes)
+            states[.reranker] = .installed(bytes: bytes)
+            return
+        }
+        rerankerOptionStates[option.id] = .downloading(progress: 0.02)
+        states[.reranker] = .downloading(progress: 0.02)
+        optionDownloadTasks["rerank:\(option.id)"] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.download(descriptor: desc) { fraction in
+                    Task { @MainActor in
+                        self.rerankerOptionStates[option.id] = .downloading(progress: fraction)
+                        self.states[.reranker] = .downloading(progress: fraction)
+                    }
+                }
+                let bytes = Self.directorySize(at: desc.directoryURL)
+                self.rerankerOptionStates[option.id] = .installed(bytes: bytes)
+                self.states[.reranker] = .installed(bytes: bytes)
+                self.refreshStatus()
+            } catch is CancellationError {
+                self.rerankerOptionStates[option.id] = .notInstalled
+                self.states[.reranker] = .notInstalled
+            } catch {
+                self.rerankerOptionStates[option.id] = .failed(error.localizedDescription)
+                self.states[.reranker] = .failed(error.localizedDescription)
+            }
+            self.optionDownloadTasks["rerank:\(option.id)"] = nil
+        }
+    }
+
+    public func cancelRerankerDownload(_ optionID: String) {
+        optionDownloadTasks["rerank:\(optionID)"]?.cancel()
+        optionDownloadTasks["rerank:\(optionID)"] = nil
+        if states[.reranker]?.isDownloading == true {
+            states[.reranker] = .notInstalled
+        }
+        refreshRerankerOptionStates()
     }
 
     public var activeEmbeddingOption: LocalEmbeddingModelOption {
@@ -606,6 +741,9 @@ public final class LocalModelManager: ObservableObject {
         }
         for key in embeddingOptionStates.keys where embeddingOptionStates[key]?.isDownloading == true {
             embeddingOptionStates[key] = .notInstalled
+        }
+        for key in rerankerOptionStates.keys where rerankerOptionStates[key]?.isDownloading == true {
+            rerankerOptionStates[key] = .notInstalled
         }
         for key in optionStates.keys where optionStates[key]?.isDownloading == true {
             optionStates[key] = .notInstalled

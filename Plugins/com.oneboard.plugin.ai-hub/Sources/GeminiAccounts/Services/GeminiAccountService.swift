@@ -222,6 +222,10 @@ final class GeminiAccountService {
 
             try? modelConfigWriter.clearAntigravityCustomModel()
             store.activeAccountID = target.id
+            if var updated = profiles.first(where: { $0.id == target.id }), updated.statusError != nil {
+                updated.statusError = nil
+                store.update(updated)
+            }
             AppLogger.app.info("[GeminiAccountService] 已完成 Antigravity 隔离账号钥匙串切换: \(target.displayTitle)")
         } catch {
             if wasRunning {

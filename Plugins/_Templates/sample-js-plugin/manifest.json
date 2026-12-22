@@ -17,6 +17,10 @@
       "keyword": "fmt"
     }
   ],
+  "features": [
+    { "id": "format", "title": "格式化剪贴板文本", "command": "formatClipboard", "menu": true, "shortcut": true },
+    { "id": "preferences", "title": "格式化设置", "settingsPage": "main", "shortcut": true }
+  ],
   "settingsPages": [
     {
       "id": "main",

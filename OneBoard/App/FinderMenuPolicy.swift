@@ -1,6 +1,15 @@
 import AppKit
 import CryptoKit
+#if !FINDER_PLUGIN
 import OneBoardCore
+#endif
+
+extension FinderMenuContext {
+    // The aggregate Trash has no writable directory, even when Finder exposes a URL.
+    func forMenu(trash: Bool) -> Self {
+        trash && selectedItemURLs.isEmpty ? Self(targetedURL: nil, location: .background) : self
+    }
+}
 
 enum FinderScene: String, CaseIterable {
     case background, file, folder, archive
@@ -31,7 +40,7 @@ enum FinderScene: String, CaseIterable {
         let importing = self == .folder ? ["从 iPhone 或 iPad 导入"] : []
         let common = ["移到废纸篓", "显示简介", "重新命名", "压缩", "制作副本", "精确复制",
                       "制作替身", "快速查看", "剪切", "拷贝", "共享", "标签"]
-        return opening + paste + common + importing + ["快速操作", "服务"]
+        return opening + paste + common.filter { self != .archive || $0 != "压缩" } + importing + ["快速操作", "服务"]
     }
 }
 
@@ -104,6 +113,28 @@ struct FinderMenuPolicy: Equatable {
     }
     var hidden: [String: Set<String>] = [:]
 
+    static let excludedInTrash: Set<String> = ["移到废纸篓", "新建文件夹", "粘贴项目", "精确粘贴项目"]
+    private static func trashKey(_ scene: FinderScene) -> String {
+        scene == .background ? "trash.background" : "trash.item"
+    }
+
+    // Until edited, Trash follows the existing Finder preferences for that type.
+    func forTrash(_ scene: FinderScene) -> Self {
+        var copy = self
+        let key = Self.trashKey(scene)
+        if let value = hidden[key] { copy.hidden[scene.rawValue] = value }
+        if let value = placements[key] { copy.placements[scene.rawValue] = value }
+        if let value = order[key] { copy.order[scene.rawValue] = value }
+        return copy
+    }
+
+    mutating func updateTrash(_ scene: FinderScene, from edited: Self) {
+        let key = Self.trashKey(scene)
+        hidden[key] = edited.hidden[scene.rawValue] ?? []
+        placements[key] = edited.placements[scene.rawValue] ?? Self.more
+        order[key] = edited.order[scene.rawValue] ?? []
+    }
+
     static func load(_ defaults: UserDefaults = .standard) -> Self {
         var result = Self()
         result.groupExtensions = defaults.object(forKey: groupKey) as? Bool ?? true
@@ -123,6 +154,11 @@ struct FinderMenuPolicy: Equatable {
                 result.hidden[scene.rawValue] = Set((flags[scene.rawValue] ?? []).prefix(256))
             }
         }
+        for key in ["trash.background", "trash.item"] {
+            if let values = defaults.dictionary(forKey: hiddenKey)?[key] as? [String] { result.hidden[key] = Set(values.prefix(256)) }
+            if let values = defaults.dictionary(forKey: placementKey)?[key] as? [String] { result.placements[key] = Set(values.prefix(128)) }
+            if let values = defaults.dictionary(forKey: orderKey)?[key] as? [String] { result.order[key] = Array(values.prefix(256)) }
+        }
         if defaults.object(forKey: visibilityKey) as? Bool == false {
             result.visibilityCommand = false
         }
@@ -139,7 +175,8 @@ struct FinderMenuPolicy: Equatable {
     }
 
     func shows(_ id: String, in scene: FinderScene) -> Bool {
-        hidden[scene.rawValue]?.contains(id) != true
+        if scene == .archive && id == "压缩" { return false }
+        return hidden[scene.rawValue]?.contains(id) != true
     }
 
     mutating func set(_ id: String, in scene: FinderScene, shown: Bool) {

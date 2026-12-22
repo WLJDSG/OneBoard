@@ -120,3 +120,13 @@ stateDiagram-v2
 | `shell` / `fullDiskAccess` / `automation` | 高 | **高危与不可信第三方插件强制运行于 `isolatedProcess` 或 JS 沙箱**，禁止直接注入宿主进程内存 |
 
 [返回架构与技术](README.md) · [查看跨平台架构总纲](Windows端跨平台架构与实施方案.md)
+
+## 6. 开发测试接口
+
+遵循[测试组织约定](../../AGENTS.md#测试组织)及[覆盖清单](MCP全功能自动化覆盖清单.md)。新增功能在业务层提供可调用动作、只读快照、明确错误以及取消和停用处理。将时钟、数据库、偏好、文件权限、外部服务和同步作为依赖注入。界面、快捷键和测试调用同一实现。测试替身只替换依赖，不复制业务算法。
+
+1. 独立测试目标显式引入 [PluginTestSupport.swift](../../Plugins/_SDK/Testing/PluginTestSupport.swift)，在测试编译时定义 `ONEBOARD_SDK_TESTING`。按插件定义 `Action`、`Result` 和可比较的 `State`。用 `perform` 调用真实命令，用 `snapshot` 核对结果和副作用，用 `stop` 验证取消、拒绝旧回调和释放。保留用户界面已有调用方式。
+2. 测试宿主在启动前生成独立 UUID 和空私有目录，注入临时库、偏好、文件夹和替身。`OneBoardPluginTestFiles` 负责检查目录及派生路径。宿主必须另行限制进程对真实文件、钥匙串、网络、通知、剪贴板和同步服务的访问。写入前后核对状态，模拟退出后检查事务和未完成任务，只清理本次目录。
+3. [可运行样例](../../script/tests/mcp_sdk_sample.swift)使用 JavaScriptCore 加载[模板原命令](../../Plugins/_Templates/sample-js-plugin/main.js)，注入内存剪贴板与临时设置，验证成功、拒权、停用和中断回滚。运行 `python3 script/tests/test_mcp_sdk.py`。此用例验证测试适配方式，不具备第三方插件生产准入效力。
+4. 正式原生协议继续保留可选 `performAutomation:requestJSON:beginCommit:completion:` 与 `cancelAutomation:`。`automation.contractVersion` 和 `actions` 只声明能力。旧插件、未知版本、未批准提供方、JS、开发链接、缺签名或缺隔离时不注册新工具，已有合法 UI 与命令沿用原路由。进程内原生代码需匹配宿主签名团队，市场与清单的团队约束共同生效。
+5. [原生示例](../../Plugins/_Templates/sample-native-plugin/README.md)在独立沙箱中验证好坏签名、异步结果、并发上限、取消、升级、卸载、回退及旧命令。对照正式代理的工具列表、实际调用拒绝和撤销后的游标。保留空权限示例，不装入用户目录。将多阶段测试值交给[临时句柄](../../Plugins/_SDK/Testing/README.md)，每步重新核验主体、连接和授权，禁止跨会话传递文件路径或清理指令。

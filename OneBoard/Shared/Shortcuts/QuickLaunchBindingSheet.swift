@@ -43,7 +43,8 @@ struct QuickLaunchBindingSheet: View {
     let keyLabel: String
     let existing: QuickLaunchBinding?
     let isHoldOverlay: Bool
-    let onBind: (QuickLaunchBinding) -> Void
+    private let commitBinding: (QuickLaunchBinding) -> Void
+    @State private var registrationIssue: String?
     let onUnbind: () -> Void
     let onCancel: () -> Void
 
@@ -68,7 +69,7 @@ struct QuickLaunchBindingSheet: View {
         self.keyLabel = keyLabel
         self.existing = existing
         self.isHoldOverlay = isHoldOverlay
-        self.onBind = onBind
+        self.commitBinding = onBind
         self.onUnbind = onUnbind
         self.onCancel = onCancel
 
@@ -85,6 +86,14 @@ struct QuickLaunchBindingSheet: View {
         if existing?.kind == "web", let existing {
             _webDraft = State(initialValue: existing)
         }
+    }
+
+    private func onBind(_ binding: QuickLaunchBinding) {
+        if let issue = QuickLaunchBindings.registrationIssue(for: keyLabel, preset: .current()) {
+            registrationIssue = issue
+            return
+        }
+        commitBinding(binding)
     }
 
     private var trimmedQuery: String {
@@ -236,6 +245,15 @@ struct QuickLaunchBindingSheet: View {
         }
         .frame(width: 600, height: 520)
         .background(SettingsBackdrop())
+        .alert(registrationIssue ?? "", isPresented: Binding(
+            get: { registrationIssue != nil },
+            set: { if !$0 { registrationIssue = nil } }
+        )) {
+            Button(L10n.tr("好"), role: .cancel) { registrationIssue = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: QuickLaunchBindings.featuresChanged)) { _ in
+            toolEntries = nil
+        }
         .task(id: needsTools) {
             guard needsTools, toolEntries == nil else { return }
             let names = QuickLaunchBindings.tools.map { ($0, Self.toolSubtitle(for: $0.0)) }
@@ -650,6 +668,7 @@ struct QuickLaunchBindingSheet: View {
     }
 
     private static func toolSubtitle(for target: String) -> String {
+        if let owner = QuickLaunchBindings.featureOwner(target) { return owner }
         switch target {
         case "appManager": return L10n.tr("查看应用、卸载与扫描残留")
         case "clipboard": return L10n.tr("查看与粘贴剪贴板历史")

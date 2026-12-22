@@ -4,5 +4,6 @@
 
 - [sample-theme](sample-theme/README.md) — 声明式 `theme.json` 主题包示例
 - [sample-js-plugin](sample-js-plugin/README.md) — 带声明式 `settingsPages` 表单的 JS 插件示例
+- [sample-native-plugin](sample-native-plugin/README.md) — 原生只读动作、可选异步协议、取消与隔离验收
 
 [返回 Plugins](../README.md)

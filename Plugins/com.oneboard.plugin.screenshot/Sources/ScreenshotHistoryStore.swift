@@ -303,17 +303,11 @@ final class ScreenshotHistoryStore: ObservableObject {
         pixelWidth: Int,
         pixelHeight: Int,
         now: Date = Date()
-    ) -> ScreenshotHistoryRecord? {
+    ) async -> ScreenshotHistoryRecord? {
         guard let png = thumbnailImage.pngData else { return nil }
         let id = UUID()
         let folder = recordFolder(for: id)
-        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-
         let localCopyURL = folder.appendingPathComponent("recording.mp4")
-        if fileManager.fileExists(atPath: videoURL.path) {
-            try? fileManager.removeItem(at: localCopyURL)
-            try? fileManager.copyItem(at: videoURL, to: localCopyURL)
-        }
 
         let record = ScreenshotHistoryRecord(
             id: id,
@@ -331,22 +325,48 @@ final class ScreenshotHistoryStore: ObservableObject {
             videoPath: localCopyURL.path
         )
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-
         do {
-            try png.write(to: folder.appendingPathComponent("base.png"), options: .atomic)
-            try png.write(to: folder.appendingPathComponent("rendered.png"), options: .atomic)
-            let metaData = try encoder.encode(record)
-            try metaData.write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
+            try await Self.storeRecording(record, source: videoURL, thumbnail: png, folder: folder, manager: fileManager)
         } catch {
-            AppLogger.screenshot.error("[ScreenshotHistoryStore] 保存录屏记录失败: \(error)")
+            AppLogger.screenshot.error("[ScreenshotHistoryStore] 保存录屏记录失败，错误码 \((error as NSError).code)")
             return nil
         }
 
         didWrite(record)
         return record
+    }
+
+    // Metadata readers in the other process must never see a partially copied video.
+    private nonisolated static func storeRecording(_ record: ScreenshotHistoryRecord, source: URL,
+        thumbnail: Data, folder: URL, manager: FileManager) async throws {
+        let info = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink == false, let size = info.fileSize, size > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let root = folder.deletingLastPathComponent()
+        let staging = root.appendingPathComponent(".pending-\(record.id.uuidString)", isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        do {
+            try Task.checkCancellation()
+            let copy = staging.appendingPathComponent("recording.mp4")
+            try manager.copyItem(at: source, to: copy)
+            let saved = try copy.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard saved.isRegularFile == true, saved.isSymbolicLink == false, saved.fileSize == size else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try thumbnail.write(to: staging.appendingPathComponent("base.png"))
+            try thumbnail.write(to: staging.appendingPathComponent("rendered.png"))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(record).write(to: staging.appendingPathComponent("meta.json"))
+            try Task.checkCancellation()
+            try manager.moveItem(at: staging, to: folder)
+        } catch {
+            try? manager.removeItem(at: staging)
+            throw error
+        }
     }
 
     func videoURL(for record: ScreenshotHistoryRecord) -> URL? {

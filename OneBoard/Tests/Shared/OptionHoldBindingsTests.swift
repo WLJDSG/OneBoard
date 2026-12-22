@@ -1,9 +1,28 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 import OneBoardCore
 @testable import OneBoardKit
 
 final class OptionHoldBindingsTests: XCTestCase {
+    @MainActor
+    func testHotKeyProbeRejectsOccupiedCombinationAndReleasesItsOwnReservation() throws {
+        let preset = QuickLaunchModifierPreset.controlOption
+        let code = UInt32(kVK_ANSI_Z)
+        let modifiers = preset.carbonModifiers
+        var ref: EventHotKeyRef?
+        let result = RegisterEventHotKey(code, modifiers, EventHotKeyID(signature: 0x4F425453, id: 9),
+                                         GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
+        guard result == noErr, let ref else { throw XCTSkip("Control-Option-Z unavailable") }
+        XCTAssertEqual(QuickLaunchBindings.probeRegistration(code: code, modifiers: modifiers), OSStatus(eventHotKeyExistsErr))
+        XCTAssertNotNil(QuickLaunchBindings.registrationIssue(for: "Z", preset: preset))
+        XCTAssertEqual(UnregisterEventHotKey(ref), noErr)
+        for _ in 0..<2 {
+            XCTAssertEqual(QuickLaunchBindings.probeRegistration(code: code, modifiers: modifiers), noErr)
+        }
+        XCTAssertNotNil(QuickLaunchBindings.registrationIssue(for: "unknown", preset: preset))
+    }
+
     @MainActor
     func testShortcutCoverageForOfficialTools() throws {
         let ids = QuickLaunchBindings.tools.map { $0.0 }
@@ -27,7 +46,9 @@ final class OptionHoldBindingsTests: XCTestCase {
         XCTAssertTrue(searchIDs.contains("appManager"))
         XCTAssertTrue(searchIDs.subtracting(QuickLaunchBindings.hiddenAliasIDs).isSubset(of: visible),
                       "快捷搜索工具缺少快捷键入口 \(searchIDs.subtracting(visible))")
-        let registered = Set(ids.compactMap { QuickLaunchBindings.pluginID(forTool: $0) })
+        // Finder supplies the contextual new-file submenu, not a standalone global command.
+        XCTAssertEqual(PanelTool.newFile.info.plugin, OneBoardPluginID.finderEnhancements)
+        let registered = Set(ids.compactMap { QuickLaunchBindings.pluginID(forTool: $0) } + [PanelTool.newFile.info.plugin])
         // 仅提供持续生效的系统行为或主题编辑，没有独立的工具动作。
         let settingsOnly: Set<String> = ["com.oneboard.plugin.mouse-scrolling", "com.oneboard.plugin.theme-studio"]
         let official = try FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)
@@ -36,9 +57,11 @@ final class OptionHoldBindingsTests: XCTestCase {
         for plugin in official where !settingsOnly.contains(plugin.lastPathComponent) {
             XCTAssertTrue(registered.contains(plugin.lastPathComponent), "请检查新增插件的快捷键入口 \(plugin.lastPathComponent)")
         }
-        for tool in QuickLaunchBindings.pluginTools {
+        for tool in QuickLaunchBindings.resolveFeatures([]) {
             let folder = plugins.appendingPathComponent(tool.plugin)
             switch tool.destination {
+            case .command:
+                XCTFail("旧版原生入口不能调用脚本命令")
             case .settings(let page):
                 // 设置页也可以来自独立分发的插件，源码随仓库提供时校验清单。
                 guard FileManager.default.fileExists(atPath: folder.path) else { continue }

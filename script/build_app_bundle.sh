@@ -93,6 +93,11 @@ codesign_with_stable_dr() {
     local bundle_id="$2"
     local entitlements="${3:-}"
     local args=(--force --sign "$ONEBOARD_CODESIGN_IDENTITY")
+    if [[ "$target" == *.dylib ]]; then
+        args+=(--identifier "$bundle_id")
+    elif [[ "$target" == */OneBoardMCP ]]; then
+        args+=(--identifier "$bundle_id" --options runtime)
+    fi
     if [ -n "$entitlements" ]; then
         args+=(--entitlements "$entitlements")
     fi
@@ -210,13 +215,26 @@ fi
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPERS_DIR"
 
 cp "$SWIFTPM_BIN_DIR/OneBoard" "$MACOS_DIR/OneBoard"
+MCP_BRIDGE="$HELPERS_DIR/OneBoardMCP"
+install -m 755 "$SWIFTPM_BIN_DIR/OneBoardMCP" "$MCP_BRIDGE"
 # Swift Build 的 Bundle.module 只在应用内查找资源，不能依赖开发目录。
 "$PYTHON_BIN" "$ROOT_DIR/script/bundle_resources.py" "$SWIFTPM_BIN_DIR" "$APP_DIR"
 cp "Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 chmod +x "$MACOS_DIR/OneBoard"
 # debug 二进制保留符号便于定位问题；release 交付前仍 strip。
 [ "$DEV_FAST" = "1" ] || strip -x "$MACOS_DIR/OneBoard"
+[ "$DEV_FAST" = "1" ] || strip -x "$MCP_BRIDGE"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/OneBoard-LICENSE.txt"
+
+# 仅供已核准的自动化调用按需加载。独立文件名避免改变旧插件的可选 FFI 探测结果。
+AUTOMATION_CORE="$CONTENTS_DIR/Frameworks/OneBoardAutomation.dylib"
+mkdir -p "$CONTENTS_DIR/Frameworks"
+# 用 Apple strip 处理 Mach-O。Rust 的 symbols 模式在此工具链生成未对齐的 LINKEDIT。
+CARGO_PROFILE_RELEASE_STRIP=none MACOSX_DEPLOYMENT_TARGET=15.0 nice -n "$BUILD_NICE" cargo build --locked --release -j "$BUILD_JOBS" \
+    --manifest-path "$ROOT_DIR/CoreRust/Cargo.toml" --target-dir "$ROOT_DIR/CoreRust/target" -p oneboard-ffi
+cp "$ROOT_DIR/CoreRust/target/release/liboneboard_ffi.dylib" "$AUTOMATION_CORE"
+/usr/bin/install_name_tool -id @rpath/OneBoardAutomation.dylib "$AUTOMATION_CORE"
+/usr/bin/xcrun strip -x "$AUTOMATION_CORE"
 
 # --- Finder Sync Extension ---
 echo "Building Finder Sync Extension..."
@@ -373,6 +391,15 @@ if [ -d "$WIDGETS_EXTENSION_DIR" ]; then
     WIDGETS_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGETS_EXTENSION_DIR/Contents/Info.plist")"
     codesign_with_stable_dr "$WIDGETS_EXTENSION_DIR" "$WIDGETS_BUNDLE_ID" "Widgets/OneBoardWidgets.entitlements"
 fi
+codesign_with_stable_dr "$AUTOMATION_CORE" "${APP_BUNDLE_ID}.automation"
+codesign_with_stable_dr "$MCP_BRIDGE" "${APP_BUNDLE_ID}.mcp"
+/usr/bin/codesign --verify --strict "$MCP_BRIDGE"
+"$PYTHON_BIN" - "$AUTOMATION_CORE" <<'PYCORE'
+import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+for symbol in ('oneboard_ffi_automation', 'oneboard_ffi_free_bytes'):
+    getattr(lib, symbol)
+PYCORE
 codesign_with_stable_dr "$HELPER_APP" "${APP_BUNDLE_ID}-LaunchAtLoginHelper"
 # 嵌套扩展已经按各自 entitlement 签名；这里不能使用 --deep 重签，
 # 否则会剥掉 Finder 扩展的 app-sandbox entitlement，导致 PlugInKit 拒绝加载。

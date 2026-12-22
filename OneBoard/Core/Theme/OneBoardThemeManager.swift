@@ -16,6 +16,9 @@ public enum OneBoardThemeError: LocalizedError, Sendable {
     case fileWriteFailed(String)
     case archiveFailed(String)
     case invalidThemePackage
+    case invalidStylesheet
+    case unsupportedSchema
+    case pluginOwned
 
     public var errorDescription: String? {
         switch self {
@@ -31,6 +34,12 @@ public enum OneBoardThemeError: LocalizedError, Sendable {
             return L10n.format("主题包处理失败：%@", detail)
         case .invalidThemePackage:
             return L10n.tr("主题包缺少有效 theme.json。")
+        case .invalidStylesheet:
+            return L10n.tr("主题样式有误，请检查 CSS 文件。")
+        case .unsupportedSchema:
+            return L10n.tr("当前版本不支持此主题格式。")
+        case .pluginOwned:
+            return L10n.tr("请在插件管理中停用此主题。")
         }
     }
 }
@@ -106,6 +115,8 @@ public final class OneBoardThemeManager: ObservableObject {
     private let updatesSharedSnapshot: Bool
     private var themeDirectoriesByID: [String: URL] = [:]
     private var themeFilesByID: [String: URL] = [:]
+    private var pluginOwnedThemeIDs: Set<String> = []
+    var stagingDirectory: URL = FileManager.default.temporaryDirectory
     private var externalPluginThemesByPluginID: [String: (theme: OneBoardThemeDefinition, directoryURL: URL)] = [:]
     private var draftStagingDirectoryURL: URL?
 
@@ -186,7 +197,7 @@ public final class OneBoardThemeManager: ObservableObject {
 
     public func beginEditingDraft(basedOn theme: OneBoardThemeDefinition? = nil) {
         let base = theme ?? effectiveTheme
-        let stagingDir = FileManager.default.temporaryDirectory
+        let stagingDir = stagingDirectory
             .appendingPathComponent("oneboard-theme-draft-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
 
@@ -195,7 +206,7 @@ public final class OneBoardThemeManager: ObservableObject {
             for sub in ["assets", "icons"] {
                 let src = sourceDir.appendingPathComponent(sub, isDirectory: true)
                 let dst = stagingDir.appendingPathComponent(sub, isDirectory: true)
-                if FileManager.default.fileExists(atPath: src.path) {
+                if Self.containedFile(sub, in: sourceDir) != nil {
                     try? FileManager.default.copyItem(at: src, to: dst)
                 }
             }
@@ -288,21 +299,12 @@ public final class OneBoardThemeManager: ObservableObject {
 
     public func resolveAssetURL(relativePath: String, themeID: String? = nil) -> URL? {
         let clean = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !clean.hasPrefix("/"), !clean.contains("..") else { return nil }
-        if draftTheme != nil, (themeID == nil || themeID == draftTheme?.id), let staging = draftStagingDirectoryURL {
-            let candidate = staging.appendingPathComponent(clean)
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
+        if draftTheme != nil, (themeID == nil || themeID == draftTheme?.id), let staging = draftStagingDirectoryURL,
+           let asset = Self.containedFile(clean, in: staging) {
+            return asset
         }
         let targetThemeID = themeID ?? effectiveTheme.id
-        if let dir = themeDirectoriesByID[targetThemeID] {
-            let candidate = dir.appendingPathComponent(clean)
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return nil
+        return themeDirectoriesByID[targetThemeID].flatMap { Self.containedFile(clean, in: $0) }
     }
 
     public func loadAssetImage(relativePath: String, themeID: String? = nil) -> NSImage? {
@@ -318,14 +320,14 @@ public final class OneBoardThemeManager: ObservableObject {
 
     /// 注册第三方 `kind: "theme"` 插件提供的主题包（激活时自动接入，停用时自动注销）。
     public func registerExternalThemePlugin(pluginID: String, directoryURL: URL, themeEntry: String) {
-        let entryURL = directoryURL.appendingPathComponent(themeEntry)
-        guard FileManager.default.fileExists(atPath: entryURL.path),
+        guard let entryURL = Self.containedFile(themeEntry, in: directoryURL),
               let data = try? Data(contentsOf: entryURL),
               var theme = try? JSONDecoder().decode(OneBoardThemeDefinition.self, from: data) else {
             return
         }
         let trimmedID = theme.id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedID.isEmpty, !isBuiltinTheme(trimmedID) else { return }
+        guard !isBuiltinTheme(trimmedID), let valid = try? normalizeImportedMetadata(theme) else { return }
+        theme = valid
         theme.isBuiltin = false
         externalPluginThemesByPluginID[pluginID] = (theme, directoryURL)
         reloadCustomThemes(notify: true)
@@ -340,6 +342,7 @@ public final class OneBoardThemeManager: ObservableObject {
         var loadedCustom: [OneBoardThemeDefinition] = []
         var dirsMap: [String: URL] = [:]
         var filesMap: [String: URL] = [:]
+        var pluginOwned: Set<String> = []
         let fm = FileManager.default
         let builtinIDs = Set(OneBoardThemePresets.all.map(\.id))
 
@@ -360,17 +363,17 @@ public final class OneBoardThemeManager: ObservableObject {
                 } else {
                     continue
                 }
-                guard fm.fileExists(atPath: candidateURL.path),
+                let relative = isDir ? item.lastPathComponent + "/theme.json" : item.lastPathComponent
+                guard Self.containedFile(relative, in: themesDirectoryURL) != nil,
                       let data = try? Data(contentsOf: candidateURL),
                       var theme = try? decoder.decode(OneBoardThemeDefinition.self, from: data) else {
                     continue
                 }
                 let trimmedID = theme.id.trimmingCharacters(in: .whitespacesAndNewlines)
-                let trimmedName = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmedID.isEmpty, !trimmedName.isEmpty, !builtinIDs.contains(trimmedID) else {
+                guard !builtinIDs.contains(trimmedID), let valid = try? normalizeImportedMetadata(theme) else {
                     continue
                 }
-                theme.isBuiltin = false
+                theme = valid
                 if filesMap[trimmedID] == nil {
                     filesMap[trimmedID] = candidateURL
                     if isDir {
@@ -385,6 +388,7 @@ public final class OneBoardThemeManager: ObservableObject {
             _ = pluginID
             let t = entry.theme
             if filesMap[t.id] == nil {
+                pluginOwned.insert(t.id)
                 dirsMap[t.id] = entry.directoryURL
                 filesMap[t.id] = entry.directoryURL.appendingPathComponent("theme.json")
                 loadedCustom.append(t)
@@ -393,6 +397,7 @@ public final class OneBoardThemeManager: ObservableObject {
 
         self.themeDirectoriesByID = dirsMap
         self.themeFilesByID = filesMap
+        pluginOwnedThemeIDs = pluginOwned
         self.availableThemes = OneBoardThemePresets.all + loadedCustom
         if !availableThemes.contains(where: { $0.id == activeThemeID }) {
             activeThemeID = OneBoardThemePresets.defaultID
@@ -424,7 +429,7 @@ public final class OneBoardThemeManager: ObservableObject {
         }
 
         if lowerName.hasSuffix(".zip") {
-            let tempRoot = FileManager.default.temporaryDirectory
+            let tempRoot = stagingDirectory
                 .appendingPathComponent("oneboard-theme-export-\(UUID().uuidString)", isDirectory: true)
             let packageDir = tempRoot.appendingPathComponent(Self.slugify(exported.id), isDirectory: true)
             try FileManager.default.createDirectory(at: packageDir, withIntermediateDirectories: true)
@@ -443,8 +448,8 @@ public final class OneBoardThemeManager: ObservableObject {
                 for sub in ["assets", "icons"] {
                     let src = sourceAssetDir.appendingPathComponent(sub, isDirectory: true)
                     let dst = packageDir.appendingPathComponent(sub, isDirectory: true)
-                    if FileManager.default.fileExists(atPath: src.path) {
-                        try? FileManager.default.copyItem(at: src, to: dst)
+                    if Self.containedFile(sub, in: sourceAssetDir) != nil {
+                        try FileManager.default.copyItem(at: src, to: dst)
                     }
                 }
             }
@@ -475,13 +480,13 @@ public final class OneBoardThemeManager: ObservableObject {
         let fm = FileManager.default
 
         if lowerName.hasSuffix(".zip") {
-            let unzipDir = fm.temporaryDirectory
+            let unzipDir = stagingDirectory
                 .appendingPathComponent("oneboard-theme-import-\(UUID().uuidString)", isDirectory: true)
             try fm.createDirectory(at: unzipDir, withIntermediateDirectories: true)
             defer { try? fm.removeItem(at: unzipDir) }
 
             try Self.runDitto(arguments: ["-x", "-k", sourceURL.path, unzipDir.path])
-            guard let themeJSONURL = Self.locateThemeJSON(in: unzipDir) else {
+            guard Self.isRegularTree(unzipDir), let themeJSONURL = Self.locateThemeJSON(in: unzipDir) else {
                 throw OneBoardThemeError.invalidThemePackage
             }
             let packageRoot = themeJSONURL.deletingLastPathComponent()
@@ -507,6 +512,9 @@ public final class OneBoardThemeManager: ObservableObject {
             base.name = baseName.isEmpty ? L10n.tr("导入的 CSS 主题") : baseName
             base.isBuiltin = false
             let parsed = OneBoardCSSCompiler.parse(cssText, onto: base)
+            guard parsed.diagnostics.isEmpty, cssText.contains("{"), cssText.contains("}") else {
+                throw OneBoardThemeError.invalidStylesheet
+            }
             var theme = parsed.theme
             theme.schemaVersion = OneBoardThemeDefinition.currentSchemaVersion
             _ = try persistThemeBundle(theme, stagingDir: nil)
@@ -536,11 +544,13 @@ public final class OneBoardThemeManager: ObservableObject {
         guard !isBuiltinTheme(id) else {
             throw OneBoardThemeError.cannotDeleteBuiltinTheme
         }
-        if let dirURL = themeDirectoriesByID[id] {
-            try? FileManager.default.removeItem(at: dirURL)
-        } else if let fileURL = themeFilesByID[id] {
-            try? FileManager.default.removeItem(at: fileURL)
+        guard !pluginOwnedThemeIDs.contains(id) else { throw OneBoardThemeError.pluginOwned }
+        guard let local = themeDirectoriesByID[id] ?? themeFilesByID[id],
+              let owned = Self.containedFile(local.lastPathComponent, in: themesDirectoryURL),
+              owned.standardizedFileURL.path == local.standardizedFileURL.path else {
+            throw OneBoardThemeError.invalidThemeID
         }
+        try FileManager.default.removeItem(at: owned)
         if activeThemeID == id {
             activeThemeID = OneBoardThemePresets.defaultID
         }
@@ -566,8 +576,16 @@ public final class OneBoardThemeManager: ObservableObject {
         var theme = raw
         let trimmedID = theme.id.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedID.isEmpty else { throw OneBoardThemeError.invalidThemeID }
+        guard (1...OneBoardThemeDefinition.currentSchemaVersion).contains(raw.schemaVersion) else {
+            throw OneBoardThemeError.unsupportedSchema
+        }
+        guard Self.validRelativePath(trimmedID), !trimmedID.contains("/"), !trimmedID.hasPrefix(".") else {
+            throw OneBoardThemeError.invalidThemeID
+        }
         guard !trimmedName.isEmpty else { throw OneBoardThemeError.emptyThemeName }
+        let resources = [raw.background.wallpaperRelativePath, raw.background.mascotRelativePath].compactMap { $0 }
+            + raw.customIcons.values.filter { $0.kind == .image }.map(\.value)
+        guard resources.allSatisfy(Self.validRelativePath) else { throw OneBoardThemeError.invalidThemePackage }
         theme.id = isBuiltinTheme(trimmedID) ? "\(trimmedID).custom" : trimmedID
         theme.name = trimmedName
         theme.isBuiltin = false
@@ -576,38 +594,53 @@ public final class OneBoardThemeManager: ObservableObject {
 
     @discardableResult
     private func persistThemeBundle(_ theme: OneBoardThemeDefinition, stagingDir: URL?) throws -> URL {
+        _ = try normalizeImportedMetadata(theme)
         let fm = FileManager.default
         try fm.createDirectory(at: themesDirectoryURL, withIntermediateDirectories: true)
         let safeDirName = Self.slugify(theme.id)
         let destDir = themesDirectoryURL.appendingPathComponent(safeDirName, isDirectory: true)
-        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let staged = themesDirectoryURL.appendingPathComponent(".save-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staged) }
+        let replacing = fm.fileExists(atPath: destDir.path)
+        if replacing {
+            guard !pluginOwnedThemeIDs.contains(theme.id),
+                  themeDirectoriesByID[theme.id]?.standardizedFileURL.path == destDir.standardizedFileURL.path,
+                  Self.containedFile(safeDirName, in: themesDirectoryURL) != nil, Self.isRegularTree(destDir)
+            else { throw OneBoardThemeError.invalidThemeID }
+            try fm.copyItem(at: destDir, to: staged)
+        } else {
+            try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+        }
 
-        // 拷贝暂存资产目录
+        // 文件和资源全部就绪后才替换同一主题。保留旧包中本次未编辑的资源。
         if let stagingDir {
             for sub in ["assets", "icons"] {
                 let src = stagingDir.appendingPathComponent(sub, isDirectory: true)
-                let dst = destDir.appendingPathComponent(sub, isDirectory: true)
-                if fm.fileExists(atPath: src.path), src.standardizedFileURL != dst.standardizedFileURL {
-                    if fm.fileExists(atPath: dst.path) {
-                        try? fm.removeItem(at: dst)
-                    }
-                    try? fm.copyItem(at: src, to: dst)
+                let dst = staged.appendingPathComponent(sub, isDirectory: true)
+                guard fm.fileExists(atPath: src.path) else { continue }
+                guard Self.containedFile(sub, in: stagingDir) != nil, Self.isRegularTree(src) else {
+                    throw OneBoardThemeError.invalidThemePackage
                 }
+                if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+                try fm.copyItem(at: src, to: dst)
             }
-        }
-
-        // 若存在旧的单文件 <id>.json，移除避免重复
-        let legacyFile = themesDirectoryURL.appendingPathComponent("\(safeDirName).json")
-        if fm.fileExists(atPath: legacyFile.path) {
-            try? fm.removeItem(at: legacyFile)
         }
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let encoded = try encoder.encode(theme)
-        try encoded.write(to: destDir.appendingPathComponent("theme.json"), options: .atomic)
+        try encoded.write(to: staged.appendingPathComponent("theme.json"), options: .atomic)
         let css = OneBoardCSSCompiler.serialize(theme)
-        try Data(css.utf8).write(to: destDir.appendingPathComponent("style.css"), options: .atomic)
+        try Data(css.utf8).write(to: staged.appendingPathComponent("style.css"), options: .atomic)
+        if replacing {
+            _ = try fm.replaceItemAt(destDir, withItemAt: staged)
+        } else {
+            try fm.moveItem(at: staged, to: destDir)
+        }
+        let legacyFile = themesDirectoryURL.appendingPathComponent("\(safeDirName).json")
+        if !pluginOwnedThemeIDs.contains(theme.id), themeFilesByID[theme.id]?.path == legacyFile.path {
+            try? fm.removeItem(at: legacyFile)
+        }
         return destDir
     }
 
@@ -615,7 +648,7 @@ public final class OneBoardThemeManager: ObservableObject {
         if let existing = draftStagingDirectoryURL {
             return existing
         }
-        let dir = FileManager.default.temporaryDirectory
+        let dir = stagingDirectory
             .appendingPathComponent("oneboard-theme-draft-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         draftStagingDirectoryURL = dir
@@ -653,11 +686,37 @@ public final class OneBoardThemeManager: ObservableObject {
         }
     }
 
+    private static func validRelativePath(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("/") && !path.contains("\\") && !path.contains("\0")
+            && !path.split(separator: "/").contains("..")
+    }
+
+    private static func containedFile(_ path: String, in base: URL) -> URL? {
+        guard validRelativePath(path) else { return nil }
+        let root = base.resolvingSymlinksInPath().standardizedFileURL
+        let target = root.appendingPathComponent(path).standardizedFileURL
+        guard target.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: target.path),
+              target.resolvingSymlinksInPath().path == target.path else { return nil }
+        return base.appendingPathComponent(path)
+    }
+
+    private static func isRegularTree(_ directory: URL) -> Bool {
+        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]
+        guard let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys)) else {
+            return false
+        }
+        for case let file as URL in entries {
+            guard let values = try? file.resourceValues(forKeys: keys), values.isSymbolicLink != true,
+                  values.isRegularFile == true || values.isDirectory == true else { return false }
+        }
+        return true
+    }
+
     private static func slugify(_ raw: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
         let scalars = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
         let cleaned = String(scalars).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return cleaned.isEmpty ? "theme" : cleaned
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "theme" : cleaned
     }
 
     private static func locateThemeJSON(in root: URL) -> URL? {
@@ -675,17 +734,9 @@ public final class OneBoardThemeManager: ObservableObject {
     }
 
     private static func runDitto(arguments: [String]) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        proc.arguments = arguments
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        if proc.terminationStatus != 0 {
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            let errMsg = String(data: errData, encoding: .utf8) ?? "exit \(proc.terminationStatus)"
-            throw OneBoardThemeError.archiveFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+        let result = ProcessRunner.run(executablePath: "/usr/bin/ditto", arguments: arguments, timeout: 30)
+        if result.timedOut || result.exitCode != 0 {
+            throw OneBoardThemeError.archiveFailed(result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 }

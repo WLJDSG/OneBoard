@@ -50,6 +50,7 @@ final class CalendarMenuBarController {
             || defaults.bool(forKey: Constants.UserDefaultsKeys.calendarShowInMenuBar)
         item.isVisible = visible
         if visible {
+            if let button = item.button { CalendarPanelWindowManager.shared.attach(to: button) }
             updateIconIfNeeded(force: true)
             startTimerIfNeeded()
         } else {
@@ -69,7 +70,6 @@ final class CalendarMenuBarController {
     }
 
     @objc private func handleClick() {
-        TodoListViewModel.shared.refreshFromTodoPlugin()
         CalendarPanelWindowManager.shared.show()
     }
 
@@ -122,6 +122,8 @@ final class CalendarMenuBarController {
 @MainActor
 @objc(OneBoardCalendarPluginEntry)
 public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEntryPoint {
+    private var todoObserver: NSObjectProtocol?
+
     public override init() {
         super.init()
     }
@@ -131,14 +133,28 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
     }
 
     public func activate() {
+        guard todoObserver == nil else { return }
+        todoObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardPluginsDidChange"), object: nil, queue: .main
+        ) { note in
+            guard note.object as? String == "com.oneboard.plugin.todo" else { return }
+            MainActor.assumeIsolated {
+                guard CalendarPanelWindowManager.shared.card.isVisible else { return }
+                TodoListViewModel.shared.refreshFromTodoPlugin()
+                FeaturePluginRegistry.shared.objectWillChange.send()
+            }
+        }
         AppleCalendarSyncService.shared.startObserving()
         CalendarMenuBarController.shared.start()
         PluginHostBridge.log(level: "info", "Calendar native plugin activated")
     }
 
     public func deactivate() {
+        if let todoObserver { NotificationCenter.default.removeObserver(todoObserver) }
+        todoObserver = nil
+        AppleCalendarSyncService.shared.stopObserving()
         CalendarMenuBarController.shared.stop()
-        CalendarPanelWindowManager.shared.card.close()
+        HolidayStore.shared.stop()
         PluginHostBridge.log(level: "info", "Calendar native plugin deactivated")
     }
 
@@ -150,11 +166,9 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
         switch action {
         case "toggle":
-            TodoListViewModel.shared.refreshFromTodoPlugin()
             CalendarPanelWindowManager.shared.card.toggle()
             return "{\"ok\":true}"
         case "show":
-            TodoListViewModel.shared.refreshFromTodoPlugin()
             CalendarPanelWindowManager.shared.show()
             return "{\"ok\":true}"
         case "close":
@@ -172,6 +186,7 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
         switch topic {
         case "config.synced":
             CalendarMenuBarController.shared.updateVisibility()
+            AppleCalendarSyncService.shared.reloadCurrentMonth()
         case "capability.changed":
             AppleCalendarSyncService.shared.reloadCurrentMonth()
         default:

@@ -82,6 +82,23 @@ enum FileEngine {
         }
     }
 
+    static func exportMember(_ path: String, from source: URL, password: String, into root: URL) throws {
+        let parts = path.split(separator: "/")
+        guard let name = parts.last, !path.hasPrefix("/"), !parts.contains(".."), !parts.contains(".") else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let work = try makeJob()
+        defer { try? FileManager.default.removeItem(at: work) }
+        guard let base = try extract([source], options: .init(password: password, member: path), in: work).first else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let normal = base.appendingPathComponent(parts.joined(separator: "/"))
+        // The engine flattens a single enclosing folder matching the archive basename.
+        let candidate = FileManager.default.fileExists(atPath: normal.path) ? normal :
+            base.appendingPathComponent(parts.dropFirst().joined(separator: "/"))
+        try FileManager.default.moveItem(at: candidate, to: root.appendingPathComponent(String(name)))
+    }
+
     static func names(_ urls: [URL], _ rename: RenameOptions) throws -> [String] {
         let work = try makeJob()
         defer { try? FileManager.default.removeItem(at: work) }
@@ -92,17 +109,33 @@ enum FileEngine {
         guard urls.count == names.count else { throw StagedBatchError.noSupportedFiles }
         return try zip(urls, names).map { url, name in
             try Task.checkCancellation()
+            try validateComponent(name)
             let target = dir.appendingPathComponent(name, isDirectory: url.hasDirectoryPath)
-            guard !dir.path.hasPrefix(url.standardizedFileURL.path + "/") else {
-                throw FileToolError(L10n.tr("请选择其他输出位置"))
-            }
+            try validateOutput(dir, for: url)
             try FileManager.default.copyItem(at: url, to: target)
             return target
         }
     }
 
+    private static func validateComponent(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+            throw FileToolError(L10n.tr("文件名重复或无效，请调整名称"))
+        }
+    }
+
+    private static func validateOutput(_ directory: URL, for source: URL) throws {
+        let root = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let input = source.resolvingSymlinksInPath().standardizedFileURL.path
+        guard input != "/", root != input, !root.hasPrefix(input + "/") else {
+            throw FileToolError(L10n.tr("请选择其他输出位置"))
+        }
+    }
+
     static func save(_ urls: [URL], in dir: URL, singleName: String? = nil) throws -> [URL] {
         let fm = FileManager.default
+        guard !urls.isEmpty else { return [] }
+        if let singleName { try validateComponent(singleName) }
+        for url in urls { try validateOutput(dir, for: url) }
         // A split set must keep a common prefix, even if only a later volume already exists.
         var names = [URL: String]()
         if singleName == nil, urls.count > 1 {
@@ -134,23 +167,37 @@ enum FileEngine {
                 }
             }
         }
-        return try urls.map { url in
+        // Copy into a private sibling first. A bad or cancelled input must not
+        // leave earlier results (especially part of a split archive) on display.
+        let staging = dir.appendingPathComponent(".oneboard-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: staging) }
+        let copies = try urls.map { url in
             try Task.checkCancellation()
             let name = singleName ?? names[url] ?? url.lastPathComponent
+            try validateComponent(name)
             let base = url.hasDirectoryPath ? name : (name as NSString).deletingPathExtension
             let ext = String(name.dropFirst(base.count))
             var destination = dir.appendingPathComponent(name, isDirectory: url.hasDirectoryPath)
             var number = 2
-            while names[url] == nil && fm.fileExists(atPath: destination.path) {
+            while names[url] == nil && (fm.fileExists(atPath: destination.path) ||
+                    fm.fileExists(atPath: staging.appendingPathComponent(destination.lastPathComponent).path)) {
                 destination = dir.appendingPathComponent("\(base) \(number)\(ext)", isDirectory: url.hasDirectoryPath)
                 number += 1
             }
-            guard !dir.resolvingSymlinksInPath().path.hasPrefix(url.resolvingSymlinksInPath().path + "/") else {
-                throw FileToolError(L10n.tr("请选择其他输出位置"))
-            }
-            try fm.copyItem(at: url, to: destination)
-            return destination
+            let temporary = staging.appendingPathComponent(destination.lastPathComponent, isDirectory: url.hasDirectoryPath)
+            try fm.copyItem(at: url, to: temporary)
+            return (temporary, destination)
         }
+        try Task.checkCancellation()
+        // Commit only complete files. A concurrent user-created destination wins.
+        for (_, destination) in copies where fm.fileExists(atPath: destination.path) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        for (temporary, destination) in copies {
+            try fm.moveItem(at: temporary, to: destination)
+        }
+        return copies.map(\.1)
     }
 
     private struct Reply: Decodable {

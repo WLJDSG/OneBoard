@@ -8,7 +8,9 @@ import Foundation
 enum ScreenMemoryClipboardBridge {
     static let enabledDefaultsKey = "screenMemoryClipboardMemoryEnabled"
 
-    static var isEnabled: Bool { true }
+    static var isEnabled: Bool {
+        IntelligenceServices.memory && UserDefaults.standard.bool(forKey: enabledDefaultsKey)
+    }
 
     private static let maxTextLength = 8000
 
@@ -30,58 +32,41 @@ enum ScreenMemoryClipboardBridge {
     /// PasteboardMonitor 每次保存新条目后调用：纯文本条目镜像进记忆库。
     /// 幂等：相同文本短时间内重复复制不重复入库（按内容哈希与最近条目比对）。
     static func record(text: String, sourceAppBundleID: String?, createdAt: Date) {
-        guard isEnabled else { return }
-        if let sourceAppBundleID, ScreenMemoryCaptureScheduler.isOwnAppBundleID(sourceAppBundleID) {
-            return
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let sanitized = ScreenMemoryInputSanitizer.sanitize(trimmed)
-        guard !sanitized.isEmpty else { return }
-        let content = String(sanitized.prefix(maxTextLength))
-
-        Task.detached(priority: .utility) {
-            let store = ScreenMemoryStore.shared
-            // 与最近 3 条剪贴板记忆去重，避免反复复制同一段内容刷库。
-            let recent = (try? store.recentClipboardMemoryTexts(limit: 3)) ?? []
-            guard !recent.contains(where: { $0 == content }) else { return }
-            let title = content
-                .components(separatedBy: .newlines)
-                .first.map { String($0.prefix(40)) } ?? "剪贴板"
-            try? store.saveClipboardMemoryFrame(
-                text: content,
-                title: title,
-                sourceAppBundleID: sourceAppBundleID,
-                capturedAt: createdAt.timeIntervalSince1970
-            )
-        }
+        enqueue(text, source: sourceAppBundleID, date: createdAt, image: false)
     }
 
-    /// 剪贴板图片后台 Vision OCR 完成后调用：把图中文字也镜像进回想库（脱敏去重）。
+    /// 剪贴板图片后台 Vision OCR 完成后，把图中文字镜像进回想库。
     static func recordImageOCR(ocrText: String, sourceAppBundleID: String?, createdAt: Date = Date()) {
-        guard isEnabled else { return }
-        if let sourceAppBundleID, ScreenMemoryCaptureScheduler.isOwnAppBundleID(sourceAppBundleID) {
-            return
-        }
-        let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 4 else { return }
-        guard !isOwnScreenMemoryUIOCR(trimmed) else { return }
-        let sanitized = ScreenMemoryInputSanitizer.sanitize(trimmed)
-        guard !sanitized.isEmpty else { return }
-        let content = String(sanitized.prefix(maxTextLength))
+        enqueue(ocrText, source: sourceAppBundleID, date: createdAt, image: true)
+    }
 
-        Task.detached(priority: .utility) {
-            let store = ScreenMemoryStore.shared
-            let recent = (try? store.recentClipboardMemoryTexts(limit: 5)) ?? []
-            guard !recent.contains(where: { $0 == content }) else { return }
-            let firstLine = content
-                .components(separatedBy: .newlines)
-                .first.map { String($0.prefix(32)) } ?? "图片文字"
-            try? store.saveClipboardMemoryFrame(
-                text: content,
-                title: "截图文字 · \(firstLine)",
-                sourceAppBundleID: sourceAppBundleID,
-                capturedAt: createdAt.timeIntervalSince1970
+    // 与采集帧共用串行 I/O 队列，高峰期最多保留 16 条已脱敏的待写入记录。
+    private static let pending = DispatchSemaphore(value: 16)
+
+    private static func accepts(_ source: String?) -> Bool {
+        guard isEnabled else { return false }
+        guard let source else { return true }
+        let key = ScreenMemoryCaptureScheduler.blacklistDefaultsKey
+        let blocked = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        return !ScreenMemoryCaptureScheduler.shouldSkipCapture(
+            bundleID: source, windowTitle: "", isSecureInput: false, customBlacklist: blocked
+        )
+    }
+
+    private static func enqueue(_ text: String, source: String?, date: Date, image: Bool) {
+        guard let lease = IntelligenceServices.memoryLease, accepts(source) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !image || (trimmed.count >= 4 && !isOwnScreenMemoryUIOCR(trimmed)) else { return }
+        let content = String(ScreenMemoryInputSanitizer.sanitize(trimmed).prefix(maxTextLength))
+        guard !content.isEmpty, pending.wait(timeout: .now()) == .success else { return }
+        ScreenMemoryStore.ioQueue.async {
+            defer { pending.signal() }
+            guard IntelligenceServices.memoryLease == lease, accepts(source) else { return }
+            let line = content.prefix(while: { !$0.isNewline })
+            let title = image ? "截图文字 · \(line.prefix(32))" : String(line.prefix(40))
+            try? ScreenMemoryStore.shared.saveClipboardMemoryFrame(
+                text: content, title: title, sourceAppBundleID: source, capturedAt: date.timeIntervalSince1970,
+                lease: lease, recentLimit: image ? 5 : 3
             )
         }
     }

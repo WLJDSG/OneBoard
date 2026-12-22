@@ -32,9 +32,10 @@ public enum FileIconProvider {
             guard !cancelled else { continuation.resume(returning: nil); return }
             self.continuation = continuation
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { thumbnail, _ in
+                let image = thumbnail?.cgImage
                 Task.detached(priority: .utility) {
-                    let data = thumbnail.flatMap {
-                        NSBitmapImageRep(cgImage: $0.cgImage).representation(using: .png, properties: [:])
+                    let data = image.flatMap {
+                        NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
                     }
                     await self.finish(data)
                 }

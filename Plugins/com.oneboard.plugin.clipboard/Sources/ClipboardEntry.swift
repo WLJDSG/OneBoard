@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// 剪贴板历史条目模型
 struct ClipboardEntry: Codable, Identifiable {
@@ -13,6 +14,26 @@ struct ClipboardEntry: Codable, Identifiable {
     var ocrStatus: Int               // 0=待处理/不适用, 1=已完成, 2=无文字/跳过/失败
 
     // MARK: - Computed Properties
+
+    var copiedFileURL: URL? {
+        guard contentTypeEnum == .fileURL, let raw = String(data: data, encoding: .utf8) else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.hasPrefix("file://") ? URL(string: value) : URL(fileURLWithPath: value)
+    }
+
+    var fileType: UTType? {
+        guard let url = copiedFileURL else { return nil }
+        return UTType(filenameExtension: url.pathExtension)
+    }
+
+    var fileSymbol: String {
+        guard let type = fileType else { return "doc" }
+        if type.conforms(to: .movie) { return "film" }
+        if type.conforms(to: .audio) { return "music.note" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .archive) { return "doc.zipper" }
+        return "doc.text"
+    }
 
     var contentTypeEnum: PasteboardTypeMapper.ContentType? {
         PasteboardTypeMapper.ContentType(rawValue: contentType)
@@ -31,6 +52,7 @@ struct ClipboardEntry: Codable, Identifiable {
 
     /// 预览文本（截取前 100 个字符）
     var previewText: String {
+        if let url = copiedFileURL { return url.lastPathComponent }
         if let text = searchableText {
             let trimmed = String(text.prefix(100)).replacingOccurrences(of: "\n", with: " ")
             return String(trimmed.prefix(100))

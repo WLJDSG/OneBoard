@@ -7,31 +7,54 @@ private struct FileStagingSettingsSection: View {
     @AppStorage(Constants.UserDefaultsKeys.dragToStageEnabled) private var dragToStageEnabled = true
     @AppStorage(Constants.UserDefaultsKeys.fileStagingAutoCleanup) private var autoCleanup = false
 
+    @AppStorage("lanDrop.enabled") private var enabled = true
+    @AppStorage("lanDrop.ask") private var ask = false
+    @AppStorage("lanDrop.location") private var location = "downloads"
+
     var body: some View {
+        VStack(spacing: 16) {
+            PluginSettingsCard {
+                VStack(spacing: 0) {
+                    HStack {
+                        Label(L10n.tr("设备互传"), systemImage: "qrcode").font(.system(size: 13.5, weight: .semibold))
+                        Spacer()
+                        if enabled {
+                            Button(L10n.tr("扫码互传")) { LanDropWindowManager.shared.show() }
+                                .buttonStyle(PluginActionStyle())
+                        }
+                    }.padding(.horizontal, 16).frame(height: 44)
+                    Divider()
+                    compactToggleRow(L10n.tr("启用局域网扫码互传"), isOn: $enabled)
+                    if enabled {
+                        Divider()
+                        HStack {
+                            Text(L10n.tr("接收位置")).font(.system(size: 12.5))
+                            Spacer()
+                            PluginDropdownPicker(selection: $location, options: [
+                                PluginPickerOption("downloads", L10n.tr("下载")),
+                                PluginPickerOption("desktop", L10n.tr("桌面")),
+                                PluginPickerOption("staging", L10n.tr("文件暂存"))
+                            ])
+                        }.padding(.horizontal, 16).padding(.vertical, 9)
+                        Divider()
+                        compactToggleRow(L10n.tr("接收前询问"), isOn: $ask)
+                    }
+                }
+            }
+        }.onChange(of: enabled) { _, value in
+            if !value { LanDropWindowManager.shared.close() }
+        }.onChange(of: location) { _, _ in
+            LanDropServer.shared.updateDestination()
+        }
+    }
+
+    private var shelf: some View {
         PluginSettingsCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    PluginBadgeIcon(symbol: "tray.and.arrow.down.fill", color: .orange, size: 28)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(L10n.tr("文件暂存与扫码互传"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text(L10n.tr("屏幕顶部灵动岛中转与局域网互传"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    Button {
-                        LanDropWindowManager.shared.show()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "qrcode")
-                                .font(.system(size: 10.5))
-                            Text(L10n.tr("扫码互传"))
-                        }
-                    }
-                    .buttonStyle(PluginActionStyle())
-                    .controlSize(.small)
+                    Label(L10n.tr("文件暂存"), systemImage: "tray.and.arrow.down")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Spacer()
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -40,10 +63,12 @@ private struct FileStagingSettingsSection: View {
 
                 VStack(spacing: 0) {
                     compactToggleRow(L10n.tr("启用顶部灵动岛文件暂存区"), isOn: $notchShelfEnabled)
-                    Divider().opacity(0.4).padding(.horizontal, 16)
-                    compactToggleRow(L10n.tr("拖曳文件到屏幕顶部边缘自动展开暂存区"), isOn: $dragToStageEnabled)
-                    Divider().opacity(0.4).padding(.horizontal, 16)
-                    compactToggleRow(L10n.tr("拖出文件后自动从暂存列表移除"), isOn: $autoCleanup)
+                    if notchShelfEnabled {
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+                        compactToggleRow(L10n.tr("拖曳文件到屏幕顶部边缘自动展开暂存区"), isOn: $dragToStageEnabled)
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+                        compactToggleRow(L10n.tr("拖出文件后自动从暂存列表移除"), isOn: $autoCleanup)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -79,6 +104,7 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
 
     @MainActor
     public func activate() {
+        DynamicIslandStateStore.shared.activate()
         DragDetector.shared.start()
         FileStagingViewModel.shared.startNotchMonitoring()
         if let value = PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.screenshot",
@@ -90,8 +116,9 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
     @MainActor
     public func deactivate() {
         DragDetector.shared.stop()
+        LanDropWindowManager.shared.close()
+        DynamicIslandStateStore.shared.deactivate()
         FileStagingViewModel.shared.hideFloatingShelf()
-        DynamicIslandStateStore.shared.updateGuideCount(nil)
         FileStagingViewModel.shared.stopNotchMonitoring()
     }
 
@@ -134,6 +161,7 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
             FileStagingViewModel.shared.openProcessing()
             return "{\"ok\":true}"
         case "openLanDrop":
+            guard LanDropServer.enabled else { return nil }
             if let paths = dict["files"] as? [String], !paths.isEmpty {
                 LanDropWindowManager.shared.show(files: paths.map { URL(fileURLWithPath: $0) })
             } else if let text = dict["text"] as? String {

@@ -77,11 +77,7 @@ private struct ClipboardDetailView: View {
     @ObservedObject var viewModel: ClipboardListViewModel
     @State private var previewImage: NSImage?
     @State private var resolvedByteCount: Int?
-    private var fileURL: URL? {
-        guard entry.contentTypeEnum == .fileURL, let raw = String(data: entry.data, encoding: .utf8) else { return nil }
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.hasPrefix("file://") ? URL(string: value) : URL(fileURLWithPath: value)
-    }
+
     var body: some View {
         VStack(spacing: 16) {
             HStack {
@@ -118,7 +114,7 @@ private struct ClipboardDetailView: View {
                     if let image = previewImage {
                         Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                } else if let url = fileURL {
+                } else if let url = entry.copiedFileURL {
                     ClipboardFilePreview(url: url)
                 } else {
                     ScrollView {

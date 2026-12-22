@@ -36,9 +36,8 @@ struct PermissionManager {
     static let shared = PermissionManager()
     let hasScreenRecordingPermission = true
 }
-struct ScreenMemoryFileIndexer {
-    static let shared = ScreenMemoryFileIndexer()
-    func startHotspotWatcher() {}
+enum IntelligenceServices {
+    static var memory = false
 }
 struct AppLogger {
     static let shared = AppLogger()
@@ -226,6 +225,9 @@ CHECKS = r"""
 
     static func run() async throws {
         let scheduler = ScreenMemoryCaptureScheduler()
+        scheduler.startIfPermitted()
+        precondition(scheduler.probeTimer == nil && scheduler.pruneTimer == nil)
+        IntelligenceServices.memory = true
         await scheduler.checkStorage()
         try await scheduler.checkGeneration()
         try await scheduler.checkQueue()

@@ -156,12 +156,13 @@ enum ScreenMemoryQAComposer {
         }
     }
 
-    /// 拼问答上下文：前置注入 L3 长期个人知识库事实，再按检索真实相关性拼接命中核心窗口。
+    /// 拼问答上下文：前置注入 L3 长期个人知识库事实，再按检索真实相关性拼接命中核心窗口与相邻分块衔接。
     static func composeEvidenceContext(
         hits: [ScreenMemorySearchHit],
         entities: [ScreenMemoryEntity],
         facts: [ScreenMemoryFactRecord] = [],
         queryTerms: [String] = [],
+        neighborContextByFrameID: [String: (prev: String?, next: String?)] = [:],
         summaryLimit: Int = 400,
         perFrameLimit: Int = 900,
         maxTotalChars: Int = 5400
@@ -215,7 +216,22 @@ enum ScreenMemoryQAComposer {
                     window = String(body.prefix(effectiveLimit))
                 }
                 if let window, !window.isEmpty {
-                    lines.append(window)
+                    if let neighbor = neighborContextByFrameID[frame.id] {
+                        let neighborBudget = max(0, min(320, (maxTotalChars - usedChars - window.count) / 2))
+                        if neighborBudget >= 60 {
+                            if let prev = neighbor.prev, !prev.isEmpty {
+                                lines.append("[上文衔接] \(String(prev.suffix(neighborBudget)))")
+                            }
+                            lines.append(window)
+                            if let next = neighbor.next, !next.isEmpty {
+                                lines.append("[下文衔接] \(String(next.prefix(neighborBudget)))")
+                            }
+                        } else {
+                            lines.append(window)
+                        }
+                    } else {
+                        lines.append(window)
+                    }
                 }
             }
             if lines.count <= (group.frameCount > 1 ? 1 : 0) {

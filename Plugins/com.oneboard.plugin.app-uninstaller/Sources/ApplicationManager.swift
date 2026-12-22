@@ -224,7 +224,7 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    func perform(uninstall: Bool, confirmed: AppUninstallScanResult? = nil) {
+    func perform(uninstall: Bool, confirmed: AppUninstallScanResult? = nil, cleanLeftovers: Bool = false) {
         guard let row = selection, !working, !loading, !scanning else { return }
         if !row.removed && !NSRunningApplication.runningApplications(withBundleIdentifier: row.bundleID).isEmpty {
             message = PluginHostBridge.localize("请先退出该应用")
@@ -244,19 +244,37 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
                     apps.removeAll { $0.id == row.id }
                     sizes.removeValue(forKey: row.id)
                     var previous = row
-                    let hadDiscovery = discovery != nil
                     discovery?.cancel()
                     discovery = nil
                     if let destination { previous.url = destination }
                     previous.removed = true
                     previous.removedInfo = snapshot.app
+                    if cleanLeftovers && !snapshot.leftovers.isEmpty {
+                        var batch = snapshot
+                        for i in batch.leftovers.indices { batch.leftovers[i].isSelected = true }
+                        for i in batch.permissions.indices { batch.permissions[i].isSelected = false }
+                        let report = try await catalog.clean(batch, row: previous)
+                        if report.failedPaths.isEmpty {
+                            removed.removeAll { $0.bundleID == row.bundleID }
+                            discoverRemoved()
+                            select(visible.first, feedback: PluginHostBridge.localize("已卸载并清理残留"), immediate: true)
+                            return
+                        }
+                        cleanupFailed = true
+                        removed.removeAll { $0.bundleID == row.bundleID }
+                        removed.insert(previous, at: 0)
+                        scope = .removed
+                        query = ""
+                        discoverRemoved(preserving: previous)
+                        select(previous, feedback: row.title + " · " + report.summaryText, immediate: true)
+                        return
+                    }
                     removed.removeAll { $0.bundleID == row.bundleID }
                     removed.insert(previous, at: 0)
                     scope = .removed
                     query = ""
-                    if hadDiscovery {
-                        discoverRemoved(preserving: previous)
-                    }
+                    self.result = snapshot
+                    discoverRemoved(preserving: previous)
                     select(previous, feedback: PluginHostBridge.localize("已移入废纸篓"), immediate: true)
                 } else {
                     let report = try await catalog.clean(snapshot, row: row)

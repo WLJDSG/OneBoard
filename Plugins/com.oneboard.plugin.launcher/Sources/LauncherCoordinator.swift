@@ -10,6 +10,8 @@ final class LauncherCoordinator: ObservableObject {
     private let store = LauncherStore.shared
     private var started = false
     private var pinchWarmup: Timer?
+    private var pinch = DesktopPinch()
+    private let desktop = DesktopReveal()
 
     // 等应用索引及启动期的主线程工作结束，手势先到时复用已有窗口。
     private func schedulePinchWarmup() {
@@ -30,6 +32,8 @@ final class LauncherCoordinator: ObservableObject {
     private func stopPinch() {
         pinchWarmup?.invalidate()
         pinchWarmup = nil
+        pinch = DesktopPinch()
+        desktop.reset()
         TrackpadPinchMonitor.shared.stop()
         LaunchpadWindowController.releaseIfLoaded()
     }
@@ -54,14 +58,30 @@ final class LauncherCoordinator: ObservableObject {
     func applyPreferences() {
         let defaults = UserDefaults.standard
         if isLaunchpadEnabled && defaults.bool(forKey: LauncherDefaultsKeys.pinchEnabled) {
+            pinch = DesktopPinch()
             TrackpadPinchMonitor.shared.start(
                 onPinchIn: { [weak self] in self?.openLaunchpad() },
                 onPinchOut: { [weak self] in self?.closeLaunchpad() },
-                onPinchChanged: { ratio, velocity in
-                    LaunchpadWindowController.shared.handleInteractivePinchChanged(ratio: ratio, velocity: velocity)
+                onPinchChanged: { [weak self] fingers, ratio, velocity in
+                    guard let self, self.started, TrackpadPinchMonitor.shared.isMonitoring else { return }
+                    let controller = LaunchpadWindowController.shared
+                    let reveal = self.desktop
+                    let route = self.pinch.update(fingers: fingers, ratio: ratio, launchpad: controller.isVisible,
+                                                  scene: reveal.scene())
+                    if route == .launchpad {
+                        controller.handleInteractivePinchChanged(ratio: ratio, velocity: velocity)
+                    }
                 },
-                onPinchEnded: { ratio, velocity in
-                    LaunchpadWindowController.shared.handleInteractivePinchEnded(ratio: ratio, velocity: velocity)
+                onPinchEnded: { [weak self] ratio, velocity in
+                    guard let self, self.started, TrackpadPinchMonitor.shared.isMonitoring else { return }
+                    switch self.pinch.finish(ratio: ratio) {
+                    case .launchpad:
+                        LaunchpadWindowController.shared.handleInteractivePinchEnded(ratio: ratio, velocity: velocity)
+                    case .reveal, .restore:
+                        guard !LaunchpadWindowController.shared.isVisible else { return }
+                        self.desktop.setShowing(ratio > 1)
+                    case .ignore: break
+                    }
                 }
             )
             schedulePinchWarmup()

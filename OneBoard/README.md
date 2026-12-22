@@ -5,6 +5,8 @@
 | 目录 | 负责什么 |
 | --- | --- |
 | [App_minimal](App_minimal/README.md) | 极简程序入口，创建并持有菜单栏状态项 |
+| [MCP](MCP/README.md) | 按连接启动的标准输入输出桥接程序 |
+| [MCPTransport](MCPTransport/README.md) | 桥接程序和宿主共用的本机通信与进程身份校验 |
 | [App](App/README.md) | 应用启动、退出、全局设置及模块装配 |
 | [Core](Core/README.md) | 数据库、主题、本地化、微内核插件底座及基础工具 |
 | [Modules](Modules/README.md) | 22 个用户功能模块，含各模块职责说明 |

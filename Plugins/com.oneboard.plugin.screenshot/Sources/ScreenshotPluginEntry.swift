@@ -47,6 +47,11 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
     }
 
     @MainActor
+    private var captureTask: Task<Void, Never>?
+    @MainActor
+    private var translationTask: Task<Void, Never>?
+
+    @MainActor
     public func configure(host: OneBoardPluginHostContext) {
         PluginHostBridge.context = host
     }
@@ -62,6 +67,13 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
 
     @MainActor
     public func deactivate() {
+        captureTask?.cancel()
+        translationTask?.cancel()
+        ScreenRecordingEngine.shared.deactivate()
+        ScreenRecordingOverlayController.shared.cleanupWindows()
+        RecordingPreviewWindowManager.shared.close()
+        ScreenshotHistoryTimelineWindowManager.shared.close()
+        TranslationPanelWindowManager.shared.closePanel()
         StepGuideRecorder.shared.stopRecording()
         ScreenshotViewModel.shared.closeActiveScreenshotSession()
     }
@@ -85,7 +97,9 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
 
         switch action {
         case "startAreaCapture", "startWindowCapture", "startFullScreenCapture", "startLongScreenshot", "startOCR":
-            Task { @MainActor in
+            captureTask?.cancel()
+            captureTask = Task { @MainActor in
+                guard !Task.isCancelled else { return }
                 await ScreenshotViewModel.shared.startCapture()
             }
             return "{\"ok\":true}"
@@ -111,7 +125,9 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
             StepGuideRecorder.shared.stopRecordingAndOpenEditor()
             return "{\"ok\":true}"
         case "translateSelectedText":
-            Task { @MainActor in
+            translationTask?.cancel()
+            translationTask = Task { @MainActor in
+                guard !Task.isCancelled else { return }
                 await ScreenshotViewModel.shared.translateSelectedText()
             }
             return "{\"ok\":true}"

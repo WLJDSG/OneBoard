@@ -26,12 +26,12 @@ final class TodoListViewModel: ObservableObject {
 
     init(
         repository: TodoRepository = TodoRepository(),
-        reminderService: TodoReminderService = .shared,
+        reminderService: TodoReminderService? = nil,
         appleRemindersSync: AppleRemindersSyncService? = nil,
         loadsOnInit: Bool = true
     ) {
         self.repository = repository
-        self.reminderService = reminderService
+        self.reminderService = reminderService ?? .shared
         self.appleRemindersSync = appleRemindersSync ?? .shared
         if loadsOnInit { Task { await loadActive() } }
     }
@@ -71,6 +71,7 @@ final class TodoListViewModel: ObservableObject {
 
     func syncWithAppleReminders() async {
         _ = await appleRemindersSync.sync(repository: repository)
+        guard !Task.isCancelled else { return }
         await loadActive()
         await loadRecentlyCompleted()
         await rescheduleActiveReminders()

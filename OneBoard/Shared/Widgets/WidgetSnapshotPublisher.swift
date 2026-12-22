@@ -12,10 +12,13 @@ struct WidgetReloadBudget {
 
     private(set) var lastSignature: String?
     private var lastReload = Date.distantPast
+    private let kind: OneBoardWidgetKind
+
+    init(kind: OneBoardWidgetKind) { self.kind = kind }
 
     mutating func consider(_ signature: String, now: Date, immediate: Bool = false) -> Decision {
         guard immediate || signature != lastSignature else { return .unchanged }
-        let delay = WidgetSnapshotPublisher.reloadDelay(since: lastReload, now: now)
+        let delay = WidgetSnapshotPublisher.reloadDelay(since: lastReload, now: now, kind: kind)
         if !immediate, delay > 0 { return .wait(delay) }
         lastSignature = signature
         lastReload = now
@@ -56,10 +59,13 @@ final class WidgetSnapshotPublisher {
 
     private init() {}
 
-    nonisolated static func reloadDelay(since lastReload: Date, now: Date = Date()) -> TimeInterval {
+    nonisolated static func reloadDelay(since lastReload: Date, now: Date = Date(),
+                                       kind: OneBoardWidgetKind = .battery) -> TimeInterval {
         let elapsed = now.timeIntervalSince(lastReload)
+        // 日程由用户增删、勾选等操作触发。短时间内的连续编辑合并后重读最终值。
+        let interval: TimeInterval = kind == .schedule ? 2 : 20 * 60
         // 回拨系统时钟后不能把待办重载推迟数天。
-        return elapsed < 0 ? 0 : max(0, 20 * 60 - elapsed)
+        return elapsed < 0 ? 0 : max(0, interval - elapsed)
     }
 
     /// 等宿主检查旧扩展后再收取启动阶段各插件的最新快照，避免先用上次退出时的值耗掉刷新机会。
@@ -103,6 +109,7 @@ final class WidgetSnapshotPublisher {
         configuration.update(widgets?.map(\.kind), at: Date())
         for kind in OneBoardWidgetKind.allCases where !configuration.contains(kind) {
             pendingReloads.removeValue(forKey: kind)?.cancel()
+            budgets[kind] = nil
         }
         guard !checkedInitialConfiguration else { return }
         checkedInitialConfiguration = true
@@ -142,7 +149,8 @@ final class WidgetSnapshotPublisher {
         let kind = snapshot.kind
         let now = Date()
         let firstRequest = budgets[kind] == nil
-        switch budgets[kind, default: WidgetReloadBudget()].consider(snapshot.signature, now: now, immediate: immediate) {
+        switch budgets[kind, default: WidgetReloadBudget(kind: kind)].consider(snapshot.signature, now: now,
+                                                                             immediate: immediate) {
         case .unchanged:
             pendingReloads.removeValue(forKey: kind)?.cancel()
         case .wait(let delay):

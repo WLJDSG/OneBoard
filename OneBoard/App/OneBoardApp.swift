@@ -7,6 +7,22 @@ import OneBoardCore
 // 入口点已移至 App_minimal/main.swift（模块隔离架构）
 // 此文件仅保留设置窗口相关类型
 
+extension SettingsPageDescriptor {
+    // Keep the full title for window headers, search, help and VoiceOver.
+    func sidebarTitle(language: String = L10n.language) -> String {
+        guard language == "en", case .builtin(let key) = source else { return title }
+        let label: String
+        switch SettingsTab(rawValue: key) {
+        case .screenshotHistory: label = "屏幕捕捉"
+        case .gateway: label = "网络"
+        case .intelligence: label = "知识库"
+        case .appearance: label = "外观"
+        default: return title
+        }
+        return L10n.translate(label, language: language)
+    }
+}
+
 public enum SettingsTab: String, CaseIterable, Identifiable {
     case history
     case schedule
@@ -15,6 +31,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case screenshotHistory
     case appSettings
     case appearance
+    case menuLayout
     case authorization
     case hotkeys
     case gateway
@@ -34,6 +51,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case mouseScrolling
     case macStatus
     case launcher
+    case appManager
     case plugins
     case storage
     case iCloud
@@ -41,11 +59,17 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    /// 旧版本把剪贴板与截图历史拆成两个设置页，读取时统一落到历史记录页。
+    /// 保留旧设置深链。
     static func resolve(_ rawValue: String) -> SettingsTab {
         switch rawValue {
-        case "general", "screenshotHistory":
+        case "recognition", "ocr":
+            return .translation
+        case "screenshot", "screenRecording":
+            return .screenshotHistory
+        case "general":
             return .history
+        case SettingsView.themePageID: return .appearance
+        case "appUninstaller.manager": return .appSettings
         case "todo", "calendar":
             return .schedule
         case "folderPreview":
@@ -67,14 +91,15 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return L10n.tr("通用")
         case .appearance: return L10n.tr("外观与主题")
-        case .history: return L10n.tr("历史记录")
-        case .schedule: return L10n.tr("日程")
+        case .menuLayout: return L10n.tr("菜单栏")
+        case .history: return L10n.tr("剪贴板")
+        case .schedule: return L10n.tr("日历与待办")
         case .general: return L10n.tr("剪贴板")
-        case .screenshotHistory: return L10n.tr("截图历史")
+        case .screenshotHistory: return L10n.tr("截图与录屏")
         case .authorization: return L10n.tr("授权")
         case .hotkeys: return L10n.tr("快捷键")
-        case .gateway: return L10n.tr("网关")
-        case .aiModels: return L10n.tr("Agent 客户端")
+        case .gateway: return L10n.tr("网络与连接")
+        case .aiModels: return L10n.tr("AI 中心")
         case .aiAccounts: return L10n.tr("供应商")
         case .intelligence: return L10n.tr("本地知识库")
         case .claudeAccounts: return L10n.tr("Claude Code 账号")
@@ -90,7 +115,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return L10n.tr("日历")
         case .macStatus: return L10n.tr("Mac 状态")
         case .launcher: return L10n.tr("启动与交互")
-        case .plugins: return L10n.tr("插件")
+        case .appManager: return L10n.tr("应用管理")
+        case .plugins: return L10n.tr("插件市场")
         case .storage: return L10n.tr("数据与备份")
         case .iCloud: return L10n.tr("iCloud 备份")
         case .about: return L10n.tr("关于")
@@ -101,7 +127,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return L10n.tr("调整界面语言、开机自启与版本更新。")
         case .appearance: return L10n.tr("自定义配色主题、界面密度、材质与侧边栏布局。")
-        case .history: return L10n.tr("统一管理剪贴板、截图与录屏历史的保留周期和容量。")
+        case .menuLayout: return L10n.tr("快捷卡片、操作列表、更多工具与状态图标")
+        case .history: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
         case .schedule: return L10n.tr("在一个面板里管理日历、倒数日与待办。")
         case .general: return L10n.tr("管理剪贴板历史容量和自动清理周期。")
         case .screenshotHistory: return L10n.tr("管理截图与录屏历史的保留天数与容量。")
@@ -110,20 +137,21 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .gateway: return L10n.tr("查看网络状态，快速切换连接配置。")
         case .aiModels: return L10n.tr("为 ChatGPT、Claude Code、Antigravity 与内置功能选择供应商和模型。")
         case .aiAccounts: return L10n.tr("统一添加并管理各厂商官方账号与 API 供应商，查看实时额度与余额。")
-        case .intelligence: return L10n.tr("管理回想记录、本地模型、文件索引范围与隐私黑名单。")
+        case .intelligence: return L10n.tr("管理本地模型和文件索引范围。")
         case .claudeAccounts: return L10n.tr("管理官方登录、切换账号与重新授权。")
         case .codexAccounts: return L10n.tr("统一管理账号、订阅和可用额度。")
         case .geminiAccounts: return L10n.tr("管理 Google 授权、订阅方案和模型额度。")
         case .deepseekAccounts: return L10n.tr("管理 DeepSeek API Key，实时查看账户余额与可用状态。")
         case .recognition: return L10n.tr("选择文字识别服务和默认识别语言。")
         case .translation: return L10n.tr("设置翻译与文字识别的默认语言。")
-        case .files: return L10n.tr("管理访达右键菜单、新建文件类型、文件暂存与卸载残留清理。")
+        case .files: return L10n.tr("管理访达右键菜单、新建文件类型、文件暂存与设备互传。")
         case .contextMenu: return L10n.tr("管理访达右键菜单功能项与新建文件类型。")
         case .todo: return L10n.tr("管理待办提醒、历史保留和面板收起行为。")
         case .mouseScrolling: return L10n.tr("调整鼠标滚轮的平滑效果、方向和步长。")
         case .calendar: return L10n.tr("设置月历的周起始日和菜单栏入口。")
         case .macStatus: return L10n.tr("选择菜单栏显示的图标与实时指标。")
         case .launcher: return L10n.tr("配置快捷搜索、全屏启动台、触控板手势与鼠标滚轮平滑。")
+        case .appManager: return L10n.tr("管理已安装应用与卸载残留自动清理。")
         case .plugins: return L10n.tr("启用或停用内置功能模块，按需精简常驻服务与侧边栏。")
         case .storage: return L10n.tr("查看本机占用，把设置备份到 iCloud。")
         case .iCloud: return L10n.tr("备份 OneBoard 配置，在重装后恢复。")
@@ -135,10 +163,11 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appSettings: return "slider.horizontal.3"
         case .appearance: return "paintbrush.fill"
-        case .history: return "clock.arrow.circlepath"
+        case .menuLayout: return "menubar.rectangle"
+        case .history: return "doc.on.clipboard.fill"
         case .schedule: return "calendar.badge.clock"
         case .general: return "doc.on.clipboard.fill"
-        case .screenshotHistory: return "clock.arrow.circlepath"
+        case .screenshotHistory: return "viewfinder"
         case .authorization: return "lock.shield.fill"
         case .hotkeys: return "keyboard.fill"
         case .gateway: return "network"
@@ -158,6 +187,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .macStatus: return "cpu.fill"
         case .launcher: return "square.grid.3x3.fill"
+        case .appManager: return "trash.circle.fill"
         case .plugins: return "puzzlepiece.extension.fill"
         case .storage: return "externaldrive.badge.icloud"
         case .iCloud: return "icloud.fill"
@@ -180,6 +210,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .mouseScrolling: return .blue
         case .macStatus: return .purple
         case .launcher: return .indigo
+        case .appManager: return .red
         case .gateway: return .cyan
         case .aiModels: return .indigo
         case .aiAccounts: return .blue
@@ -190,6 +221,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .deepseekAccounts: return .cyan
         case .appSettings: return .gray
         case .appearance: return .pink
+        case .menuLayout: return .blue
         case .hotkeys: return .purple
         case .authorization: return .blue
         case .plugins: return .purple
@@ -208,22 +240,13 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public var isWindowVisible: Bool { window?.isVisible == true }
 
     private var window: NSWindow?
-    private var auxiliaryObserver: Any?
     private var bringToFrontObserver: Any?
     private var deferredReleaseTask: Task<Void, Never>?
 
-    private override init() {
+    init(window: NSWindow? = nil, notifications: NotificationCenter = .default) {
+        self.window = window
         super.init()
-        auxiliaryObserver = NotificationCenter.default.addObserver(
-            forName: .oneBoardWillActivateAuxiliaryWindow,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.hideIfInactiveForAuxiliaryWindow()
-            }
-        }
-        bringToFrontObserver = NotificationCenter.default.addObserver(
+        bringToFrontObserver = notifications.addObserver(
             forName: Notification.Name("OneBoardBringSettingsToFrontIfVisible"),
             object: nil,
             queue: nil
@@ -234,15 +257,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 快捷键唤起独立浮窗（剪贴板/回想/启动器等）时，收起后台或最小化的设置窗口，避免被 NSApp.activate 一并拉到前台。
-    public func hideIfInactiveForAuxiliaryWindow() {
-        guard let window else { return }
-        if (window.isVisible || window.isMiniaturized) && (!NSApp.isActive || !window.isKeyWindow) {
-            window.orderOut(nil)
-            syncActivationPolicy(forSettingsVisible: false)
-        }
-    }
-
+    // 浮窗获得焦点不代表用户关闭设置。窗口显隐与 Dock 状态由设置自身的打开、关闭操作管理。
     public func show(selectedTab: SettingsTab = .history) {
         let resolvedTab: SettingsTab
         switch selectedTab {
@@ -272,7 +287,10 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(pageID, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
 
         if let window {
-            window.center()
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
+                window.center()
+            }
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -335,6 +353,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        ToolAccessController.shared.dismissPrompt()
+        ToolAccessController.shared.showingTools = false
         NotificationCenter.default.post(name: Notification.Name("OneBoardSettingsWindowDidHide"), object: nil)
         sender.orderOut(nil)
         syncActivationPolicy(forSettingsVisible: false)
@@ -362,6 +382,11 @@ struct SettingsView: View {
     @AppStorage(Constants.UserDefaultsKeys.selectedSettingsTab) private var selectedTabRawValue = SettingsTab.history.rawValue
     @AppStorage(Constants.UserDefaultsKeys.todoShowNotifications) private var todoShowNotifications = true
     @State private var pluginSectionTab: PluginsSectionTab = .installed
+    @State private var search = ""
+    @FocusState private var sidebarSearchFocused: Bool
+    @State private var fileSearch = ""
+    @State private var showingTools = ToolAccessController.shared.showingTools
+    @AppStorage("settings.collapsedGroups.v1") private var foldedGroups = ""
     @State private var isEditingSidebar = false
     @State private var isLiveThemeCanvasActive = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
@@ -487,7 +512,12 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .oneBoardPluginsDidChange)) { _ in
             systemCapabilities.scheduleDebouncedRefresh()
         }
-        .onChange(of: selectedTabRawValue) { _, _ in
+        .onReceive(ToolAccessController.shared.$showingTools.removeDuplicates()) { showingTools = $0 }
+        .onChange(of: selectedTabRawValue) { previous, _ in
+            if previous == SettingsTab.authorization.rawValue {
+                ToolAccessController.shared.dismissPrompt()
+                ToolAccessController.shared.showingTools = false
+            }
             pluginsToolbarBridge.dismissAllSheets()
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OneBoardSettingsWindowDidHide"))) { _ in
@@ -503,11 +533,63 @@ struct SettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSidebarBrand()
+            if !isEditingSidebar {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(L10n.tr("搜索设置"), text: $search)
+                        .textFieldStyle(.plain)
+                        .focused($sidebarSearchFocused)
+                        .accessibilityIdentifier("settings.sidebar.search")
+                        .onSubmit {
+                            let results = resolvedGroups.flatMap(\.pages).filter {
+                                $0.id != SettingsTab.plugins.rawValue && matches($0)
+                            }
+                            guard let page = Self.submittedPage(query: search, matches: results) else { return }
+                            openSettingsPage(page, duration: 0.25)
+                            // Return can reselect the field after SwiftUI has cleared its focus.
+                            // End editing once the event has finished in this settings window.
+                            DispatchQueue.main.async {
+                                guard let window = NSApp.keyWindow, window.identifier?.rawValue == "SettingsWindow",
+                                      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                                      editor.string.isEmpty else { return }
+                                window.makeFirstResponder(nil)
+                            }
+                        }
+                        .onExitCommand {
+                            if search.isEmpty { sidebarSearchFocused = false } else { search = "" }
+                        }
+                    if !search.isEmpty {
+                        Button {
+                            search = ""
+                            sidebarSearchFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 20, height: 22).contentShape(Rectangle())
+                        }
+                            .accessibilityLabel(L10n.tr("清空搜索"))
+                            .buttonStyle(.plain).help(L10n.tr("清空搜索"))
+                    }
+                }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
+                    .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 8))
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(resolvedGroups) { group in
-                        navigationGroup(group, allDescriptors: descriptors)
+                        let pages = group.pages.filter { $0.id != SettingsTab.plugins.rawValue && matches($0) }
+                        if !pages.isEmpty {
+                            navigationGroup(ResolvedSettingsGroup(id: group.id, title: group.title, pages: pages), allDescriptors: descriptors)
+                        }
+                    }
+                    if !search.isEmpty && !isEditingSidebar {
+                        Button {
+                            pluginsToolbarBridge.marketQuery = search
+                            pluginSectionTab = .market
+                            selectedTabRawValue = SettingsTab.plugins.rawValue
+                            search = ""
+                        } label: {
+                            Label(L10n.tr("在插件市场搜索"), systemImage: "magnifyingglass")
+                                .font(.system(size: 12)).padding(10)
+                        }.buttonStyle(.plain).foregroundStyle(SettingsPalette.accent)
                     }
                 }
             }
@@ -516,6 +598,13 @@ struct SettingsView: View {
 
             Divider().opacity(0.45).padding(.top, 6)
 
+            if let market = descriptors.first(where: { $0.id == SettingsTab.plugins.rawValue }) {
+                WorkspaceNavigationItem(title: market.title, icon: market.systemImage,
+                    iconColor: Self.resolvedIconColor(market.iconColorName), targetID: market.id,
+                    selected: resolveSelectedPage(in: descriptors).id == market.id, namespace: sidebarNamespace) {
+                        openSettingsPage(market, duration: 0.25)
+                    }
+            }
             sidebarOrganizeBar
                 .padding(.horizontal, 6)
                 .padding(.top, 8)
@@ -773,6 +862,7 @@ struct SettingsView: View {
                 .controlSize(.small)
             } else {
                 Button {
+                    search = ""
                     isEditingSidebar = true
                 } label: {
                     Label(L10n.tr("整理"), systemImage: "line.3.horizontal.decrease")
@@ -838,7 +928,16 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 28)
             .padding(.top, 20)
-            .padding(.bottom, 16)
+            .padding(.bottom, activePage.id == SettingsTab.authorization.rawValue ? 12 : 16)
+
+            if activePage.id == SettingsTab.authorization.rawValue {
+                SettingsSegmentedPicker(selection: Binding(get: { showingTools }, set: {
+                    ToolAccessController.shared.showingTools = $0
+                }), options: [SettingsPickerOption(false, L10n.tr("系统权限")),
+                              SettingsPickerOption(true, L10n.tr("AI 工具访问"))], compact: true)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 10)
+            }
 
             if pluginStore.starterSeedingActive || pluginStore.starterSeedingError != nil {
                 HStack(spacing: 8) {
@@ -919,20 +1018,49 @@ struct SettingsView: View {
 
     private static let coreLockedBuiltinTabs: Set<SettingsTab> = [.appSettings, .plugins]
 
-    private static let managerPageID = "appUninstaller.manager"
+    private func matches(_ page: SettingsPageDescriptor) -> Bool {
+        guard !search.isEmpty && !isEditingSidebar else { return true }
+        return Self.matches(page, query: search, appManagement: pluginRegistry.isActive(OneBoardPluginID.appUninstaller),
+                            finder: pluginRegistry.isActive(OneBoardPluginID.finderEnhancements),
+                            staging: pluginRegistry.isActive(OneBoardPluginID.fileStaging),
+                            gateway: pluginRegistry.isActive(OneBoardPluginID.gateway),
+                            capture: pluginRegistry.isActive(OneBoardPluginID.networkCapture))
+    }
+
+    private var collapsed: Set<String> { Set(foldedGroups.split(separator: ",").map(String.init)) }
+
 
     private func openSettingsPage(_ page: SettingsPageDescriptor, duration: Double) {
+        sidebarSearchFocused = false
         withAnimation(reduceMotion ? nil : .spring(response: duration, dampingFraction: 0.85)) {
-            selectedTabRawValue = page.id
+            if page.id == SettingsTab.files.rawValue { fileSearch = search }
+            if page.id == SettingsTab.authorization.rawValue, !search.isEmpty {
+                ToolAccessController.shared.showingTools = Self.matchesToolAccess(search)
+            }
+            if let group = layoutStore.resolvedGroups(from: allPageDescriptors, includeHidden: false).first(where: { $0.pages.contains(page) }) {
+                foldedGroups = collapsed.subtracting([group.id.rawValue]).sorted().joined(separator: ",")
+            }
+            selectedTabRawValue = Self.searchDestination(page, query: search)
+            search = ""
         }
     }
 
+    nonisolated static let themePluginID = "com.oneboard.plugin.theme-studio"
+    nonisolated static let themePageID = SettingsPageDescriptor.pluginPageID(pluginID: themePluginID, pageID: "appearance")
+
     private var allPageDescriptors: [SettingsPageDescriptor] {
+        Self.pageDescriptors(pluginPages: pluginStore.activePluginSettingsPages(), isTabVisible: isTabVisible)
+    }
+
+    static func pageDescriptors(
+        pluginPages: [(pluginID: String, kind: OneBoardPluginKind, page: OneBoardPluginSettingsPageManifest)],
+        isTabVisible: (SettingsTab) -> Bool
+    ) -> [SettingsPageDescriptor] {
         let builtinSpec: [(SettingsGroupID, [SettingsTab])] = [
-            (.dailyTools, [.history, .translation, .schedule, .files]),
-            (.system, [.launcher, .macStatus, .gateway]),
-            (.aiHub, [.aiModels, .aiAccounts, .intelligence]),
-            (.app, [.appSettings, .hotkeys, .authorization, .plugins, .storage]),
+            (.dailyTools, [.history, .screenshotHistory, .translation, .schedule, .files]),
+            (.system, [.launcher, .macStatus, .gateway, .appManager]),
+            (.aiHub, [.aiModels, .intelligence]),
+            (.app, [.appSettings, .appearance, .menuLayout, .hotkeys, .authorization, .storage, .plugins]),
         ]
         var list: [SettingsPageDescriptor] = []
         for (group, tabs) in builtinSpec {
@@ -949,16 +1077,12 @@ struct SettingsView: View {
                 ))
             }
         }
-        if pluginRegistry.isActive(OneBoardPluginID.appUninstaller) {
-            list.append(SettingsPageDescriptor(
-                id: Self.managerPageID, title: L10n.tr("应用管理"),
-                systemImage: "square.grid.2x2.fill", iconColorName: "teal", defaultGroup: .dailyTools,
-                source: .nativePlugin(pluginID: OneBoardPluginID.appUninstaller, slot: "settings.appUninstaller")
-            ))
-        }
-        for entry in pluginStore.activePluginSettingsPages() {
+        var registered = Set(list.map(\.id))
+        for entry in pluginPages {
             let page = entry.page
             let pageID = SettingsPageDescriptor.pluginPageID(pluginID: entry.pluginID, pageID: page.id)
+            // Only the official studio is embedded. Third-party titles are not identifiers.
+            guard pageID != themePageID, registered.insert(pageID).inserted else { continue }
             let source: SettingsPageSource
             if entry.kind == .nativeBundle, let slot = page.slot, !slot.isEmpty {
                 source = .nativePlugin(pluginID: entry.pluginID, slot: slot)
@@ -967,11 +1091,12 @@ struct SettingsView: View {
             }
             list.append(SettingsPageDescriptor(
                 id: pageID,
-                title: page.title,
+                title: (entry.pluginID == OneBoardPluginID.screenMemory || entry.pluginID == PanelTool.remoteID)
+                    ? L10n.tr(page.title) : page.title,
                 subtitle: page.subtitle ?? "",
                 systemImage: page.icon ?? "puzzlepiece.extension.fill",
                 iconColorName: page.iconColor ?? "purple",
-                defaultGroup: SettingsGroupID.resolve(page.group),
+                defaultGroup: entry.pluginID == PanelTool.remoteID ? .system : SettingsGroupID.resolve(page.group),
                 isCoreLocked: false,
                 source: source
             ))
@@ -980,11 +1105,16 @@ struct SettingsView: View {
     }
 
     private func resolveSelectedPage(in descriptors: [SettingsPageDescriptor]) -> SettingsPageDescriptor {
+        if showingTools, selectedTabRawValue == SettingsTab.authorization.rawValue,
+           let page = descriptors.first(where: { $0.id == selectedTabRawValue }) { return page }
         if let direct = descriptors.first(where: { $0.id == selectedTabRawValue }),
            direct.isCoreLocked || !layoutStore.isHidden(direct.id) {
             return direct
         }
-        let resolvedBuiltin = SettingsTab.resolve(selectedTabRawValue)
+        var resolvedBuiltin = SettingsTab.resolve(selectedTabRawValue)
+        if resolvedBuiltin.isProviderTab { resolvedBuiltin = .aiModels }
+        if resolvedBuiltin == .history && !isTabVisible(.history) { resolvedBuiltin = .screenshotHistory }
+        if resolvedBuiltin == .screenshotHistory && !isTabVisible(.screenshotHistory) { resolvedBuiltin = .history }
         if let mapped = descriptors.first(where: { $0.id == resolvedBuiltin.rawValue }),
            mapped.isCoreLocked || !layoutStore.isHidden(mapped.id) {
             return mapped
@@ -1007,8 +1137,8 @@ struct SettingsView: View {
     private static func colorName(for tab: SettingsTab) -> String {
         switch tab {
         case .history, .general, .launcher, .aiModels: return "indigo"
-        case .schedule, .calendar: return "red"
-        case .screenshotHistory, .recognition, .aiAccounts, .geminiAccounts, .authorization, .storage, .mouseScrolling: return "blue"
+        case .schedule, .calendar, .appManager: return "red"
+        case .menuLayout, .screenshotHistory, .recognition, .aiAccounts, .geminiAccounts, .authorization, .storage, .mouseScrolling: return "blue"
         case .translation, .contextMenu: return "teal"
         case .todo, .codexAccounts: return "green"
         case .files, .claudeAccounts: return "orange"
@@ -1041,9 +1171,10 @@ struct SettingsView: View {
 
     private func isTabVisible(_ tab: SettingsTab) -> Bool {
         switch tab {
-        case .history, .general, .screenshotHistory:
+        case .history, .general:
             return pluginRegistry.isActive(OneBoardPluginID.clipboard)
-                || pluginRegistry.isActive(OneBoardPluginID.screenshot)
+        case .screenshotHistory:
+            return pluginRegistry.isActive(OneBoardPluginID.screenshot)
                 || pluginRegistry.isActive(OneBoardPluginID.screenRecording)
         case .translation, .recognition:
             return pluginRegistry.isActive(OneBoardPluginID.ocr)
@@ -1054,7 +1185,6 @@ struct SettingsView: View {
         case .files, .contextMenu:
             return pluginRegistry.isActive(OneBoardPluginID.fileStaging)
                 || pluginRegistry.isActive(OneBoardPluginID.finderEnhancements)
-                || pluginRegistry.isActive(OneBoardPluginID.appUninstaller)
         case .launcher, .mouseScrolling:
             return pluginRegistry.isActive(OneBoardPluginID.launcher)
                 || pluginRegistry.isActive(OneBoardPluginID.mouseScrolling)
@@ -1062,15 +1192,17 @@ struct SettingsView: View {
             return pluginRegistry.isActive(OneBoardPluginID.systemStatus)
         case .gateway:
             return pluginRegistry.isActive(OneBoardPluginID.gateway)
+        case .appManager:
+            return pluginRegistry.isActive(OneBoardPluginID.appUninstaller)
         case .aiModels:
-            return pluginRegistry.isActive(OneBoardPluginID.aiModels)
+            return pluginRegistry.isActive(OneBoardPluginID.aiModels) || pluginRegistry.isActive(OneBoardPluginID.aiAccounts)
         case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
             return pluginRegistry.isActive(OneBoardPluginID.aiAccounts)
         case .intelligence:
             return pluginRegistry.isActive(OneBoardPluginID.localIntelligence)
         case .authorization:
-            return !pluginRegistry.activeSystemPermissions().isEmpty
-        case .appSettings, .appearance, .hotkeys, .plugins, .storage, .iCloud, .about:
+            return true
+        case .appSettings, .appearance, .menuLayout, .hotkeys, .plugins, .storage, .iCloud, .about:
             return true
         }
     }
@@ -1079,8 +1211,21 @@ struct SettingsView: View {
     private func navigationGroup(_ group: ResolvedSettingsGroup, allDescriptors: [SettingsPageDescriptor]) -> some View {
         let useMonochrome = themeManager.resolvedStyle.sidebarIconStyle == .monochrome
         let resolvedSelectedID = resolveSelectedPage(in: allDescriptors).id
-        VStack(alignment: .leading, spacing: 3) {
-            Text(group.title)
+        VStack(alignment: .leading, spacing: 0) {
+            let folded = collapsed.contains(group.id.rawValue) && !isEditingSidebar && search.isEmpty
+            Button {
+                var ids = collapsed
+                if folded { ids.remove(group.id.rawValue) } else { ids.insert(group.id.rawValue) }
+                foldedGroups = ids.sorted().joined(separator: ",")
+            } label: {
+                HStack {
+                    Text(group.title)
+                    Spacer()
+                    if !isEditingSidebar && search.isEmpty {
+                        Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 9))
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(isEditingSidebar || !search.isEmpty)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(sidebarMutedTextColor)
                 .padding(.horizontal, 13)
@@ -1088,12 +1233,14 @@ struct SettingsView: View {
                 .padding(.bottom, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dropDestination(for: String.self) { items, _ in
-                    guard isEditingSidebar, let draggedID = items.first else { return false }
+                    guard isEditingSidebar, items.count == 1, let draggedID = items.first,
+                          draggedID != SettingsTab.plugins.rawValue,
+                          allDescriptors.contains(where: { $0.id == draggedID }) else { return false }
                     layoutStore.movePage(draggedID, toGroup: group.id, before: nil, allDescriptors: allDescriptors)
                     return true
                 }
 
-            ForEach(group.pages) { page in
+            ForEach(folded ? [] : group.pages) { page in
                 if isEditingSidebar {
                     let isHidden = layoutStore.isHidden(page.id)
                     HStack(spacing: 6) {
@@ -1104,7 +1251,9 @@ struct SettingsView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(useMonochrome ? Color.secondary : Self.resolvedIconColor(page.iconColorName))
                             .frame(width: 16)
-                        Text(page.title)
+                        Text(page.sidebarTitle())
+                            .help(page.title)
+                            .accessibilityLabel(page.title)
                             .font(.system(size: 12.5))
                             .foregroundStyle(isHidden ? .tertiary : .primary)
                             .lineLimit(1)
@@ -1115,40 +1264,64 @@ struct SettingsView: View {
                                 .foregroundStyle(.tertiary)
                                 .help(L10n.tr("核心页面不可隐藏"))
                         } else {
+                            let action = isHidden ? L10n.format("显示侧栏中的%@页面", page.title)
+                                : L10n.format("隐藏侧栏中的%@页面", page.title)
                             Button {
                                 layoutStore.setHidden(!isHidden, for: page.id, isCoreLocked: false)
                             } label: {
                                 Image(systemName: isHidden ? "eye.slash" : "eye")
                                     .font(.system(size: 11))
                                     .foregroundStyle(isHidden ? Color.secondary : SettingsPalette.accent)
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(action)
+                            .help(action)
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .frame(minHeight: 26)
                     .background(
                         SettingsPalette.hover.opacity(page.id == resolvedSelectedID ? 0.9 : 0.45),
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .help(L10n.tr("拖拽调整顺序，也可右键上移或下移"))
+                    .contextMenu {
+                        if let index = group.pages.firstIndex(where: { $0.id == page.id }) {
+                            Button(L10n.tr("上移")) {
+                                layoutStore.movePage(page.id, onto: group.pages[index - 1].id, in: group, allDescriptors: allDescriptors)
+                            }.disabled(index == 0)
+                            Button(L10n.tr("下移")) {
+                                layoutStore.movePage(page.id, onto: group.pages[index + 1].id, in: group, allDescriptors: allDescriptors)
+                            }.disabled(index + 1 == group.pages.count)
+                        }
+                        Divider()
+                        ForEach(SettingsGroupID.allCases.filter { $0 != group.id }) { target in
+                            Button(L10n.format("移至%@", target.localizedTitle)) {
+                                layoutStore.movePage(page.id, toGroup: target, allDescriptors: allDescriptors)
+                            }
+                        }
+                    }
                     .draggable(page.id)
                     .dropDestination(for: String.self) { items, _ in
-                        guard let draggedID = items.first, draggedID != page.id else { return false }
-                        layoutStore.movePage(draggedID, toGroup: group.id, before: page.id, allDescriptors: allDescriptors)
-                        return true
+                        guard items.count == 1, let id = items.first, id != SettingsTab.plugins.rawValue else { return false }
+                        return layoutStore.movePage(id, onto: page.id, in: group, allDescriptors: allDescriptors)
                     }
                 } else {
                     WorkspaceNavigationItem(
-                        title: page.title,
+                        title: page.sidebarTitle(),
                         icon: page.systemImage,
                         iconColor: Self.resolvedIconColor(page.iconColorName),
                         targetID: page.id,
                         selected: page.id == resolvedSelectedID,
-                        namespace: sidebarNamespace
+                        namespace: sidebarNamespace, compact: true
                     ) {
                         openSettingsPage(page, duration: 0.28)
                     }
+                    .accessibilityLabel(page.title)
+                    .help(page.title)
                 }
             }
         }
@@ -1169,28 +1342,45 @@ struct SettingsView: View {
     @ViewBuilder
     private func builtinSettingsContent(for tab: SettingsTab, allDescriptors: [SettingsPageDescriptor]) -> some View {
         switch tab {
-        case .appSettings, .about, .appearance:
+        case .appSettings, .about:
             AppPreferencesView()
+        case .appManager:
+            AppManagerSettingsView()
+        case .appearance:
+            AppearanceSettingsView()
+        case .menuLayout:
+            MenuLayoutSettings()
         case .history, .general, .screenshotHistory:
-            HistorySettingsView()
+            HistorySettingsView(recordings: tab == .screenshotHistory)
         case .schedule, .todo, .calendar:
             ScheduleSettingsView()
         case .authorization:
-            authorizationSettings
+            if showingTools { ToolAccessPage(model: .shared) }
+            else { authorizationSettings }
         case .hotkeys:
             hotkeySettings
         case .gateway:
             PluginSlotHostView(pluginID: OneBoardPluginID.gateway, slot: "settings.gateway", fillsViewport: true)
-        case .aiModels:
-            PluginSlotHostView(pluginID: OneBoardPluginID.aiHub, slot: "settings.aiModels", fillsViewport: true)
-        case .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
-            PluginSlotHostView(pluginID: OneBoardPluginID.aiHub, slot: "settings.aiAccounts", fillsViewport: true)
+        case .aiModels, .aiAccounts, .codexAccounts, .claudeAccounts, .geminiAccounts, .deepseekAccounts:
+            let clients = pluginRegistry.isActive(OneBoardPluginID.aiModels)
+            let providers = pluginRegistry.isActive(OneBoardPluginID.aiAccounts)
+            let accounts = !clients || (providers && SettingsTab.resolve(selectedTabRawValue).isProviderTab)
+            VStack(alignment: .leading, spacing: 12) {
+                if clients && providers {
+                    SettingsSegmentedPicker(selection: $selectedTabRawValue, options: [
+                        SettingsPickerOption(SettingsTab.aiModels.rawValue, L10n.tr("Agent 客户端")),
+                        SettingsPickerOption(SettingsTab.aiAccounts.rawValue, L10n.tr("供应商"))
+                    ]).padding(.horizontal, InterfaceMetrics.pageInset)
+                }
+                PluginSlotHostView(pluginID: OneBoardPluginID.aiHub,
+                    slot: accounts ? "settings.aiAccounts" : "settings.aiModels", fillsViewport: true).id(accounts)
+            }
         case .intelligence:
             PluginSlotHostView(pluginID: OneBoardPluginID.localIntelligence, slot: "settings.intelligence", fillsViewport: true)
         case .recognition, .translation:
             PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.translation", fillsViewport: true)
         case .files, .contextMenu:
-            FileSettingsView()
+            FileSettingsView(search: fileSearch)
         case .macStatus:
             PluginSlotHostView(pluginID: OneBoardPluginID.systemStatus, slot: "settings.macStatus", fillsViewport: true)
         case .launcher, .mouseScrolling:

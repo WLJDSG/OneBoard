@@ -154,7 +154,7 @@ struct LauncherSettingsView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(L10n.tr("触控板四指 / 五指捏合打开"))
-                            Text(L10n.tr("开启后自动接管系统原生捏合手势，关闭后自动恢复"))
+                            Text(L10n.tr("四指张开显示桌面，聚合恢复窗口。关闭后恢复系统手势。"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }

@@ -1,6 +1,5 @@
 import AppKit
 import Darwin
-import OneBoardCore
 
 /// Modify the BSD hidden flag on the selected item only. Never rename dotfiles or follow a symlink.
 enum FinderFileVisibility {

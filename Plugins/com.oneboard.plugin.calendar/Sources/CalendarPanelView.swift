@@ -2,52 +2,6 @@ import SwiftUI
 import LunarSwift
 import UserNotifications
 
-struct ChineseCalendarInfo: Sendable {
-    let lunar: String
-    let festival: String?
-    let term: String?
-    let work: Bool?
-
-    private struct CacheKey: Hashable {
-        let lang: String
-        let year: Int
-        let month: Int
-        let day: Int
-    }
-
-    private static let cacheLock = NSLock()
-    private nonisolated(unsafe) static var cache: [CacheKey: ChineseCalendarInfo] = [:]
-
-    static func cached(for date: Date, calendar: Calendar = .current) -> ChineseCalendarInfo {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        let key = CacheKey(lang: L10n.language, year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0)
-        cacheLock.lock()
-        if let hit = cache[key] {
-            cacheLock.unlock()
-            return hit
-        }
-        cacheLock.unlock()
-
-        let computed = ChineseCalendarInfo(date: date, calendar: calendar)
-        cacheLock.lock()
-        if cache.count > 2048 { cache.removeAll(keepingCapacity: true) }
-        cache[key] = computed
-        cacheLock.unlock()
-        return computed
-    }
-
-    init(date: Date, calendar: Calendar = .current) {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        let solar = Solar(year: c.year!, month: c.month!, day: c.day!)
-        let value = solar.lunar
-        lunar = value.day == 1 ? value.monthInChinese + L10n.tr("月") : value.dayInChinese
-        term = value.jieQi.isEmpty ? nil : value.jieQi
-        let holiday = HolidayUtil.getHolidayByYmd(year: c.year!, month: c.month!, day: c.day!)
-        work = holiday?.work
-        festival = holiday?.work == false ? holiday?.name : (solar.festivals + value.festivals).first
-    }
-}
-
 private enum ScheduleComposeKind {
     case event
     case todo
@@ -82,9 +36,10 @@ private struct CalendarVerticalMonthViewport<PageContent: View>: View {
 struct CalendarPanelView: View {
     @AppStorage(Constants.UserDefaultsKeys.calendarWeekStart) private var weekStartRaw = CalendarWeekStart.monday.rawValue
     @AppStorage("calendar.countdowns") private var countdownData = Data()
+    @ObservedObject private var holidays: HolidayStore
     @StateObject private var weather = CalendarWeather()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var month = Date()
+    @State private var month: Date
     @State private var selected = Date()
     @State private var composeKind: ScheduleComposeKind = .todo
     @State private var scrollDriver = CalendarVerticalScrollDriver()
@@ -104,7 +59,10 @@ struct CalendarPanelView: View {
     @ObservedObject private var todos: TodoListViewModel
     @ObservedObject private var appleCalendar = AppleCalendarSyncService.shared
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
-    init(todos: TodoListViewModel? = nil, showsTodos: Bool = false) {
+    init(todos: TodoListViewModel? = nil, showsTodos: Bool = false,
+         month: Date = Date(), holidays: HolidayStore? = nil) {
+        _month = State(initialValue: month)
+        self.holidays = holidays ?? .shared
         self.todos = todos ?? .shared
         let todoAvailable = FeaturePluginRegistry.shared.isCapabilityAvailable(.todoQuery)
         _composeKind = State(initialValue: (showsTodos && todoAvailable) ? .todo : .event)
@@ -203,8 +161,23 @@ struct CalendarPanelView: View {
         .task(id: weather.revision) { await weather.refreshWhileVisible() }
         .onChange(of: weather.locating) { _, active in card.setEditing(active) }
         .onDisappear { weather.stop(); card.setEditing(false) }
-        .onAppear { appleCalendar.loadMonth(containing: month, calendar: grid.calendar) }
-        .onChange(of: month) { _, newMonth in appleCalendar.loadMonth(containing: newMonth, calendar: grid.calendar) }
+        .onAppear {
+            holidays.refresh(month: month, calendar: grid.calendar)
+            appleCalendar.loadMonth(containing: month, calendar: grid.calendar)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            holidays.refresh(month: month, calendar: grid.calendar)
+        }
+        .onChange(of: month) { _, newMonth in
+            holidays.refresh(month: newMonth, calendar: grid.calendar)
+            appleCalendar.loadMonth(containing: newMonth, calendar: grid.calendar)
+        }
+        .onChange(of: todoCapabilityAvailable) { _, available in
+            if !available && composeKind == .todo {
+                adding = false
+                composeKind = .event
+            }
+        }
         .onChange(of: todos.manualAddRequestID) { _, _ in
             beginAdding(kind: .todo)
         }
@@ -229,7 +202,7 @@ struct CalendarPanelView: View {
     }
 
     private func dayCell(_ day: CalendarDay, count: Int) -> some View {
-        let info = ChineseCalendarInfo.cached(for: day.date, calendar: grid.calendar)
+        let info = ChineseCalendarInfo.cached(for: day.date, calendar: grid.calendar).display(using: holidays.years)
         let active = grid.calendar.isDate(selected, inSameDayAs: day.date)
         let forecast = weather.day(day.date)
         let pending = weather.showsPlaceholder(on: day.date)
@@ -626,7 +599,7 @@ struct CalendarPanelView: View {
         let today = Calendar.current.startOfDay(for: Date())
         for offset in 0..<65 {
             let date = Calendar.current.date(byAdding: .day, value: offset, to: today)!
-            let info = ChineseCalendarInfo.cached(for: date)
+            let info = ChineseCalendarInfo.cached(for: date, calendar: grid.calendar).display(using: holidays.years)
             if let term = info.term { result.append(Event(title: term, date: date, kind: L10n.tr("24 节气"))) }
             if let festival = info.festival, festival != previousHoliday {
                 result.append(Event(title: festival, date: date, kind: L10n.tr("节假日")))

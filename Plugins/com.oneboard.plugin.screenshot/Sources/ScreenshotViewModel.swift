@@ -172,7 +172,9 @@ final class ScreenshotViewModel: ObservableObject {
 
     /// 开始截图（快捷键触发）
     func startCapture() async {
-        guard await PermissionManager.shared.checkScreenRecordingPermissionLive() else {
+        let granted = await PermissionManager.shared.checkScreenRecordingPermissionLive()
+        guard !Task.isCancelled else { return }
+        guard granted else {
             AppLogger.screenshot.warning("[ScreenshotViewModel] 缺少屏幕录制权限，无法截图")
             PermissionManager.shared.promptScreenRecordingPermission()
             return
@@ -184,6 +186,7 @@ final class ScreenshotViewModel: ObservableObject {
             AppLogger.screenshot.error("[ScreenshotViewModel] 截图取消或失败")
             return
         }
+        guard !Task.isCancelled else { return }
         capturedImage = result.action == .pin ? nil : result.image
         switch ScreenshotLockedRoute.route(for: result.action) {
         case .annotation(let tool):
@@ -811,7 +814,7 @@ final class ScreenshotViewModel: ObservableObject {
                 if let text = await readSelectedTextViaAccessibility(), !text.isEmpty { return text }
                 return await SelectedTextReader.readSelectedText()
             },
-            translate: { TranslationPanelWindowManager.shared.show(sourceText: $0) }
+            translate: { if !Task.isCancelled { TranslationPanelWindowManager.shared.show(sourceText: $0) } }
         )
     }
 

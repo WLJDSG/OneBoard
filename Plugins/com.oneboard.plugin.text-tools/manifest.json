@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.text-tools",
   "name": "文本与密码工具",
-  "version": "1.0.5",
+  "version": "1.0.7",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -27,5 +27,11 @@
   ],
   "previewImages": [
     "previews/01.png"
-  ]
+  ],
+  "automation": {
+    "contractVersion": 1,
+    "actions": [
+      "text.format_json"
+    ]
+  }
 }

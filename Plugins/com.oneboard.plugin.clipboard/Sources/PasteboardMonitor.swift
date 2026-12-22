@@ -71,20 +71,11 @@ final class PasteboardMonitor {
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
 
-        guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return }
-
-        for item in items {
-            guard let entry = extractEntry(from: item, pasteboard: pasteboard) else { continue }
-
-            // 去重：与上一次内容比较
-            let contentHash = entry.data.hashValue
-            guard contentHash != lastContentHash else { continue }
-            lastContentHash = contentHash
-
-            // 直接保存到数据库
-            saveEntryToDatabase(entry)
-            break  // 每次轮询只处理第一个有效条目
-        }
+        guard let entry = forceRecordCurrent() else { return }
+        let contentHash = entry.data.hashValue
+        guard contentHash != lastContentHash else { return }
+        lastContentHash = contentHash
+        saveEntryToDatabase(entry)
     }
 
     /// 直接保存条目到数据库
@@ -134,28 +125,49 @@ final class PasteboardMonitor {
         let pasteboard = NSPasteboard.general
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return nil }
 
+        let defaults = UserDefaults.standard
+        let sourceAppBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if defaults.object(forKey: Constants.UserDefaultsKeys.ignorePasswords) as? Bool ?? true {
+            let sensitive = ["org.nspasteboard.ConcealedType", "com.agilebits.onepassword", "com.1password.1password"]
+            let managers = ["com.apple.Passwords", "com.1password.1password", "com.agilebits.onepassword7",
+                            "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.dashlane.dashlanephonefinal"]
+            if pasteboard.types?.contains(where: { sensitive.contains($0.rawValue) }) == true ||
+                managers.contains(sourceAppBundleId ?? "") { return nil }
+        }
+        if defaults.object(forKey: Constants.UserDefaultsKeys.images) as? Bool != false,
+           let bytes = PasteboardTypeMapper.preferredImage(in: items, source: sourceAppBundleId) {
+            return ClipboardEntry(contentType: "image", plainText: nil, data: bytes, sourceAppBundleId: sourceAppBundleId)
+        }
+        // 附件与封面分成多个剪贴板项时，也要优先保留附件。
+        if let file = items.first(where: { $0.types.contains(.fileURL) }) {
+            return extractEntry(from: file, pasteboard: pasteboard, sourceAppBundleId: sourceAppBundleId)
+        }
         for item in items {
-            if let entry = extractEntry(from: item, pasteboard: pasteboard) {
+            if let entry = extractEntry(from: item, pasteboard: pasteboard, sourceAppBundleId: sourceAppBundleId) {
                 return entry
             }
         }
         return nil
     }
 
-    // MARK: - Data Extraction
-
-    private func extractEntry(from item: NSPasteboardItem, pasteboard: NSPasteboard) -> ClipboardEntry? {
-        guard let contentType = PasteboardTypeMapper.inferContentType(from: item) else {
+    private func extractEntry(from item: NSPasteboardItem, pasteboard: NSPasteboard, sourceAppBundleId: String?) -> ClipboardEntry? {
+        let defaults = UserDefaults.standard
+        guard var contentType = PasteboardTypeMapper.inferContentType(from: item) else {
             return nil
         }
 
+        if contentType == .image && defaults.object(forKey: Constants.UserDefaultsKeys.images) as? Bool == false { return nil }
+        if contentType == .fileURL && defaults.object(forKey: Constants.UserDefaultsKeys.files) as? Bool == false { return nil }
         let plainText = PasteboardTypeMapper.readPlainText(from: item)
-        guard let data = PasteboardTypeMapper.readRawData(from: item, contentType: contentType, pasteboard: pasteboard) else {
-            return nil
+        let data: Data
+        if (contentType == .html || contentType == .rtf) && defaults.object(forKey: Constants.UserDefaultsKeys.formatted) as? Bool == false {
+            guard let plainText, !plainText.isEmpty else { return nil }
+            contentType = .text
+            data = Data(plainText.utf8)
+        } else {
+            guard let raw = PasteboardTypeMapper.readRawData(from: item, contentType: contentType, pasteboard: pasteboard) else { return nil }
+            data = raw
         }
-
-        // 获取来源应用
-        let sourceAppBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
 
         return ClipboardEntry(
             contentType: contentType.rawValue,

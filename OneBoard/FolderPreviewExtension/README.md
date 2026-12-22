@@ -1,7 +1,9 @@
 # FolderPreviewExtension · 文件夹预览
 
-独立沙盒 Quick Look 扩展。Finder 和桌面负责空格打开、关闭预览；扩展只提供目录内容和右侧普通文件预览，不依赖主应用运行。
+独立沙盒 Quick Look 扩展。Finder 和桌面负责空格打开、关闭预览；扩展提供目录、格式化文档和压缩包预览，不依赖主应用运行。沙盒保留用户选择文件只读权限，拖出通过本地 com.apple.coredrag 与接收窗口通信。
 
+- `ArchiveReader.h`、`ArchiveReader.swift`：系统 libarchive 接口与沙盒内 ZIP、7z、RAR、TAR 系列目录读取和按需导出，最多 10000 项，路径总计 2 MB，单次拖出最多 512 MiB。
+- `ArchiveBrowser.swift`：与文件处理插件共用的目录导航、搜索结果和AppKit 文件 URL 拖出。
 - `FolderContents.swift`：直接子项读取、排序、偏好、访问作用域、异步目录占用大小统计与可取消导航会话。
 - `FormattedDocumentPreview.swift`：离线沙盒 `WKWebView` 格式化文档渲染器与「预览 / 源码」视图（支持 Markdown/JSON/YAML/TOML/XML/CSV/TSV/HTML/常见代码）。
 - `PreviewViewController.swift`：AppKit 文件夹双栏视图与单文件格式化文档视图分流、路径导航和局部事件路由。

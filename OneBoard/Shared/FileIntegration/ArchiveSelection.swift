@@ -13,7 +13,8 @@ enum ArchiveSelection {
     enum Operation: String, Codable { case zip, pack, extract, preview }
     static func actions(for urls: [URL]) -> [Operation] {
         guard !urls.isEmpty, urls.count <= 512 else { return [] }
-        let count = urls.filter(isArchive).count
-        return (count < urls.count ? [.zip, .pack] : []) + (count > 0 ? [.extract, .preview] : [])
+        // Mixed selections are packed as a whole. Never silently skip non-archives.
+        guard urls.allSatisfy(isArchive) else { return [.zip, .pack] }
+        return urls.count == 1 ? [.extract, .preview] : [.extract]
     }
 }

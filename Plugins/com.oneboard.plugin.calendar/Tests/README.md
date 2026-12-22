@@ -9,3 +9,4 @@
 - `MenuCalendarInteractionTests.swift` — 菜单与日历交互。
 
 [返回插件目录](../README.md)
+- `CalendarHolidayTests.swift` 在隔离偏好和离屏窗口中，用同一个月格面板验证年度数据恢复、纠错、缓存、时区和失败响应，运行 [test_calendar_holidays.py](../../../script/tests/test_calendar_holidays.py)。

@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import Foundation
 
 enum FormattedDocumentKind: String, Sendable {
@@ -133,7 +134,7 @@ enum FormattedDocumentRenderer {
             ?? ""
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
         let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(max(0, sizeBytes)), countStyle: .file)
-        let meta = "\(kind.badgeTitle) · \(formattedSize) · \(lines) \(docTr("行"))"
+        let meta = "\(formattedSize) · \(lines) \(docTr("行"))"
         return LoadedDocument(url: url, kind: kind, text: text, metaSummary: meta, isTruncated: isTruncated)
     }
 
@@ -797,6 +798,7 @@ enum FormattedDocumentRenderer {
 
 @MainActor
 final class FormattedDocumentPreviewView: NSView {
+    private let fileIcon = NSImageView()
     private let toolbar = NSStackView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
@@ -822,9 +824,8 @@ final class FormattedDocumentPreviewView: NSView {
 
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
-        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        metaLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
         metaLabel.textColor = .secondaryLabelColor
 
         modeControl.segmentCount = 2
@@ -837,8 +838,11 @@ final class FormattedDocumentPreviewView: NSView {
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        fileIcon.imageScaling = .scaleProportionallyUpOrDown
+        fileIcon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        fileIcon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        toolbar.addArrangedSubview(fileIcon)
         toolbar.addArrangedSubview(titleLabel)
-        toolbar.addArrangedSubview(metaLabel)
         toolbar.addArrangedSubview(spacer)
         toolbar.addArrangedSubview(modeControl)
 
@@ -861,22 +865,33 @@ final class FormattedDocumentPreviewView: NSView {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
 
-        for child in [toolbar, divider, scrollView] {
+        let rule = NSBox()
+        rule.boxType = .separator
+        metaLabel.alignment = .center
+        metaLabel.font = .systemFont(ofSize: 11)
+        for child in [toolbar, divider, scrollView, rule, metaLabel] {
             addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            toolbar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            toolbar.heightAnchor.constraint(equalToConstant: 26),
-            divider.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
+            toolbar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            toolbar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            toolbar.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            toolbar.heightAnchor.constraint(equalToConstant: 30),
+            divider.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
             divider.leadingAnchor.constraint(equalTo: leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: divider.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: rule.topAnchor),
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rule.bottomAnchor.constraint(equalTo: metaLabel.topAnchor),
+            metaLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            metaLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            metaLabel.heightAnchor.constraint(equalToConstant: 32),
+            metaLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -887,7 +902,9 @@ final class FormattedDocumentPreviewView: NSView {
 
     func load(url: URL, kind: FormattedDocumentKind) {
         currentURL = url
-        titleLabel.stringValue = url.lastPathComponent
+        fileIcon.image = NSWorkspace.shared.icon(for: UTType(filenameExtension: url.pathExtension) ?? .data)
+        titleLabel.stringValue = kind.badgeTitle
+        titleLabel.toolTip = url.lastPathComponent
         metaLabel.stringValue = FPText.tr("读取中…")
         showingSource = false
         modeControl.selectedSegment = 0

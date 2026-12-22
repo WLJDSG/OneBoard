@@ -269,7 +269,13 @@ final class CalendarWeather: ObservableObject {
 
     func useCurrent() { activate(Self.current) }
     func retry() { activate(selection) }
-    func stop() { location.stop(); locating = false }
+    // Invalidate callbacks even when a disappearing panel has no new selection.
+    private var session = UUID()
+    func stop() {
+        session = UUID()
+        location.stop()
+        locating = false
+    }
 
     private func activate(_ key: String?) {
         stop()
@@ -307,23 +313,23 @@ final class CalendarWeather: ObservableObject {
         return days[String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)]
     }
 
-    func refreshWhileVisible() async {
-        let generation = revision
+    func refreshWhileVisible(fetch: (WeatherCity) async throws -> [WeatherDay] = CalendarWeatherAPI.forecast) async {
+        let generation = session
         let prompt = allowPrompt
         allowPrompt = false
         guard selection != nil else { return }
         do {
             var first = true
-            while !Task.isCancelled && generation == revision {
+            while !Task.isCancelled && generation == session {
                 if automatic {
                     locating = true
                     let coordinate = try await location.coordinate(allowPrompt: first && prompt)
-                    guard generation == revision, !Task.isCancelled else { return }
+                    guard generation == session, !Task.isCancelled else { return }
                     locating = false
                     let result: WeatherCity = try await CalendarWeatherAPI.places(.init(
                         action: "nearest", zh: defaults.string(forKey: "app_language") != "en",
                         latitude: coordinate.latitude, longitude: coordinate.longitude))
-                    guard generation == revision, !Task.isCancelled else { return }
+                    guard generation == session, !Task.isCancelled else { return }
                     if city?.key != result.key { days = [:] }
                     city = result
                     locationError = nil
@@ -335,8 +341,8 @@ final class CalendarWeather: ObservableObject {
                 if let index = Self.cache.firstIndex(where: { $0.key == city.key }) {
                     entry = Self.cache.remove(at: index)
                 } else {
-                    let forecast = try await CalendarWeatherAPI.forecast(city)
-                    guard generation == revision, !Task.isCancelled else { return }
+                    let forecast = try await fetch(city)
+                    guard generation == session, !Task.isCancelled else { return }
                     let now = Date()
                     let midnight = city.localCalendar.dateInterval(of: .day, for: now)?.end ?? .distantFuture
                     entry = CacheEntry(key: city.key, days: Dictionary(uniqueKeysWithValues: forecast.map { ($0.date, $0) }),
@@ -349,7 +355,7 @@ final class CalendarWeather: ObservableObject {
                 try await Task.sleep(for: .seconds(max(1, entry.expiry.timeIntervalSinceNow)), tolerance: .seconds(1))
             }
         } catch {
-            guard generation == revision, !Task.isCancelled, !(error is CancellationError) else { return }
+            guard generation == session, !Task.isCancelled, !(error is CancellationError) else { return }
             locating = false
             days = [:]
             if let reason = error as? WeatherLocationError { locationError = reason; city = nil }

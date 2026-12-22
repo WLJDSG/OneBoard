@@ -52,7 +52,7 @@ public final class CoreRustBridge: @unchecked Sendable {
         UnsafePointer<UInt8>?, Int, UInt32,
         UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<Int>?
     ) -> Int32
-    private typealias FnToMarkdownTable = @convention(c) (
+    private typealias FnBytesTransform = @convention(c) (
         UnsafePointer<UInt8>?, Int,
         UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<Int>?
     ) -> Int32
@@ -74,7 +74,8 @@ public final class CoreRustBridge: @unchecked Sendable {
     private let fnHashBytes: FnHashBytes?
     private let fnFormatJson: FnFormatJson?
     private let fnRedactText: FnRedactText?
-    private let fnToMarkdownTable: FnToMarkdownTable?
+    private let fnAutomation: FnBytesTransform?
+    private let fnToMarkdownTable: FnBytesTransform?
     private let fnScoreSearch: FnScoreSearch?
     private let fnEncryptObbackup: FnObbackupCrypto?
     private let fnDecryptObbackup: FnObbackupCrypto?
@@ -84,8 +85,20 @@ public final class CoreRustBridge: @unchecked Sendable {
         handle != nil && fnFreeBytes != nil
     }
 
-    public init(explicitLibraryPath: String? = nil) {
-        let candidates = Self.candidateLibraryPaths(explicitLibraryPath: explicitLibraryPath)
+    public convenience init(explicitLibraryPath: String? = nil) {
+        self.init(candidates: Self.candidateLibraryPaths(explicitLibraryPath: explicitLibraryPath))
+    }
+
+    // 工具路由只使用同团队签名、随宿主分发的内核，禁止回退到环境变量或工作目录。
+    static func bundledAutomation() throws -> CoreRustBridge {
+        guard let team = OneBoardNativeCodeSignatureVerifier.currentHostTeamID(),
+              let url = Bundle.main.privateFrameworksURL?.appendingPathComponent("OneBoardAutomation.dylib"),
+              url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw BridgeError.libraryUnavailable }
+        try OneBoardNativeCodeSignatureVerifier.verifyCodeSignature(at: url, expectedTeamID: team)
+        return CoreRustBridge(candidates: [url.path])
+    }
+
+    private init(candidates: [String]) {
         var openedHandle: UnsafeMutableRawPointer?
         var resolvedPath: String?
 
@@ -111,7 +124,8 @@ public final class CoreRustBridge: @unchecked Sendable {
         self.fnHashBytes = load("oneboard_ffi_hash_bytes", as: FnHashBytes.self)
         self.fnFormatJson = load("oneboard_ffi_format_json", as: FnFormatJson.self)
         self.fnRedactText = load("oneboard_ffi_redact_text", as: FnRedactText.self)
-        self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnToMarkdownTable.self)
+        self.fnAutomation = load("oneboard_ffi_automation", as: FnBytesTransform.self)
+        self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnBytesTransform.self)
         self.fnScoreSearch = load("oneboard_ffi_score_search", as: FnScoreSearch.self)
         self.fnEncryptObbackup = load("oneboard_ffi_encrypt_obbackup", as: FnObbackupCrypto.self)
         self.fnDecryptObbackup = load("oneboard_ffi_decrypt_obbackup", as: FnObbackupCrypto.self)
@@ -170,6 +184,18 @@ public final class CoreRustBridge: @unchecked Sendable {
         return data.withUnsafeBytes { raw in
             fn(raw.bindMemory(to: UInt8.self).baseAddress, data.count)
         }
+    }
+
+    func automation(_ data: Data) throws -> Data {
+        guard let fn = fnAutomation, let freeBytes = fnFreeBytes else { throw BridgeError.libraryUnavailable }
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen = 0
+        let code = data.withUnsafeBytes { bytes in
+            fn(bytes.bindMemory(to: UInt8.self).baseAddress, data.count, &outPtr, &outLen)
+        }
+        guard code == 0, let outPtr else { throw BridgeError.rustError(code) }
+        defer { freeBytes(outPtr, outLen) }
+        return Data(bytes: outPtr, count: outLen)
     }
 
     public func formatJSON(_ input: String, compact: Bool = false) throws -> String {

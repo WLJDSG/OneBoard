@@ -9,7 +9,7 @@ oneboard.registerCommand("formatClipboard", "格式化剪贴板文本", function
 });
 
 function onConfigChanged(key, value) {
-    oneboard.log("info", "Config updated: " + key + " = " + value);
+    oneboard.log("info", "Config updated: " + key);
 }
 
 function onAction(actionID) {

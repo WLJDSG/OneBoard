@@ -1,17 +1,16 @@
 {
   "id": "com.oneboard.plugin.local-intelligence",
-  "name": "本地知识库与屏幕记忆",
-  "version": "1.1.13",
+  "name": "本地知识库",
+  "version": "1.2.1",
   "pluginApiVersion": 2,
-  "minHostVersion": "1.0.20",
+  "minHostVersion": "1.0.34",
   "kind": "nativeBundle",
   "entry": "LocalIntelligence.bundle",
   "author": "OneBoard",
-  "summary": "回想画面检索、全盘文件索引、网页归档、MLX 本地小模型与本机知识问答",
+  "summary": "本机知识问答、文件索引、网页归档与 MLX 本地模型。",
   "category": "aiHub",
   "icon": "books.vertical.fill",
   "permissions": [
-    "screenRecording",
     "fullDiskAccess",
     "automation"
   ],
@@ -19,11 +18,6 @@
     "oneboard.capability.local-intelligence"
   ],
   "systemPermissions": [
-    {
-      "kind": "screenRecording",
-      "isRequired": false,
-      "reason": "回想画面低功耗采集"
-    },
     {
       "kind": "fullDiskAccess",
       "isRequired": false,
@@ -36,14 +30,12 @@
     }
   ],
   "highlights": [
-    "低功耗定时采集屏幕画面与文字，随时回想检索历史内容",
     "全盘与 NAS 文档离线向量索引，支持本机 MLX 小模型问答",
     "一键归档当前浏览器网页为清洁 Markdown 并入库"
   ],
   "usageSteps": [
-    "在「本地知识库」设置页授权屏幕录制并开启回想",
     "按需下载推荐的本机嵌入与推理模型（MLX 原生）",
-    "点击「打开回想」按自然语言检索画面与文档"
+    "在「文件与范围」选择索引目录，打开知识库检索文档。"
   ],
   "previewImages": [
     "previews/01.png"

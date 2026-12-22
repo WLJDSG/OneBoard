@@ -211,16 +211,20 @@ fn pack(job: &Job) -> Result<Vec<String>> {
         let tar = format!("{base}.tar");
         cmd.args(["-ttar", "--", &tar]).args(&job.paths);
         run(&mut cmd, "", None, MAX_LIST)?;
-        let mut codec = if method == "zstd" {
-            let mut c = Command::new("/usr/bin/tar");
-            c.args(["--zstd", "-cf", &target, &format!("@{tar}")]);
-            c
+        if method == "zstd" {
+            // macOS tar invokes an optional zstd from PATH. Encode the existing TAR
+            // stream directly so Finder launches need no external helper.
+            let source = File::open(&tar).map_err(|_| "io")?;
+            if source.metadata().map_err(|_| "io")?.len() > LIMIT {
+                return Err("limit");
+            }
+            let output = File::create_new(&target).map_err(|_| "io")?;
+            zstd::stream::copy_encode(source, output, 3).map_err(|_| "io")?;
         } else {
             let mut c = seven()?;
             c.args(["a", "-bso0", &format!("-t{method}"), "--", &target, &tar]);
-            c
-        };
-        run(&mut codec, "", None, MAX_LIST)?;
+            run(&mut c, "", None, MAX_LIST)?;
+        }
         fs::remove_file(tar).map_err(|_| "io")?;
     }
     let mut files = fs::read_dir("result")

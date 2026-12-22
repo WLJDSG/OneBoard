@@ -6,6 +6,451 @@ import XCTest
 @testable import OneBoardKit
 
 final class FeaturePluginAndEventBusTests: XCTestCase {
+    @MainActor
+    func testIntelligenceSplit() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ONEBOARD_INTELLIGENCE_FIXTURE"],
+              let first = ProcessInfo.processInfo.environment["ONEBOARD_FIRST_ENTRY"] else {
+            throw XCTSkip("Run test_file_package.py --intelligence with signed plugin fixtures")
+        }
+        let knowledge = OneBoardPluginID.localIntelligence
+        let memory = OneBoardPluginID.screenMemory
+        let second = first == memory ? knowledge : memory
+        let old = OneBoardPluginID.screenMemoryClipboard
+        let (catalog, previous, key) = try await Task.detached {
+            let base = URL(fileURLWithPath: path)
+            func load(_ folder: String) throws -> OneBoardMarketplaceCatalog {
+                try JSONDecoder().decode(OneBoardMarketplaceCatalog.self,
+                    from: Data(contentsOf: base.appendingPathComponent(folder + "/catalog.json")))
+            }
+            return try (load("dist"), load("combined"),
+                        String(contentsOf: base.appendingPathComponent("test.pub"), encoding: .utf8)
+                            .trimmingCharacters(in: .whitespacesAndNewlines))
+        }.value
+        let suite = "split." + UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(args.merging(["screenMemory.enabled": false, "idleIntelligence.enabled": false,
+            "screenMemoryFileIndexEnabled": false, "screenMemoryClipboardMemoryEnabled": false,
+            "screenMemory.inputIntentEnabled": false]) { _, new in new },
+            forName: UserDefaults.argumentDomain)
+        defer {
+            UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+            prefs.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let registry = FeaturePluginRegistry(userDefaults: prefs)
+        let store = InstalledPluginStore(pluginsRootURL: root, registry: registry, userDefaults: prefs, officialPublicKeyBase64: key)
+        // XCTest exits without NSApplication.willTerminateNotification. Keep the cloned
+        // image in the fixture tree reclaimed by test_file_package.py after these hosts exit.
+        let staging = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        store.stagingDirectory = staging
+        defer { store.shutdownAllHelpers() }
+        func install(_ id: String, from source: OneBoardMarketplaceCatalog) async throws {
+            store.applyMarketplaceCatalog(source, saveCache: false)
+            let item = try XCTUnwrap(store.marketplaceCatalog.plugins.first { $0.id == id })
+            let record = try await store.installMarketplaceItemAsync(item)
+            XCTAssertNil(record.lastError)
+        }
+        func check(_ kb: Bool, _ recall: Bool) {
+            XCTAssertEqual(registry.isActive(knowledge), kb)
+            XCTAssertEqual(registry.isActive(memory), recall)
+            XCTAssertEqual(registry.isActive(old), recall)
+            XCTAssertEqual(registry.requiresSystemPermission(.screenRecording), recall)
+            XCTAssertEqual(registry.requiresSystemPermission(.accessibility), recall)
+            XCTAssertEqual(registry.requiresSystemPermission(.automation), kb)
+            XCTAssertEqual(registry.requiresSystemPermission(.fullDiskAccess), kb)
+            XCTAssertEqual(store.makeSettingsViewController(forPluginID: memory, slot: "settings.screenMemory") != nil, recall)
+            XCTAssertEqual(store.makeSettingsViewController(forPluginID: knowledge, slot: "settings.intelligence") != nil, kb)
+            XCTAssertNil(store.makeSettingsViewController(forPluginID: memory, slot: "settings.intelligence"))
+            XCTAssertNil(store.makeSettingsViewController(forPluginID: knowledge, slot: "settings.screenMemory"))
+            XCTAssertNil(store.performAction(forPluginID: memory, action: "exportFacts"))
+            XCTAssertNil(store.performAction(forPluginID: memory, action: "triggerArchive"))
+            XCTAssertEqual(store.performAction(forPluginID: knowledge, action: "rewriteSearchQuery") != nil, kb)
+        }
+        XCTAssertFalse(store.shouldSeedStarter(memory))
+        XCTAssertFalse(store.shouldSeedStarter(knowledge))
+        if first == "combined" {
+            try await install(knowledge, from: previous)
+            XCTAssertTrue(registry.isActive(old))
+            try await install(knowledge, from: catalog)
+            XCTAssertTrue(store.pendingRestartPluginIDs.isSuperset(of: [knowledge, memory]))
+            XCTAssertTrue(registry.requiresSystemPermission(.screenRecording))
+            XCTAssertTrue(store.activePluginSettingsPages().contains { $0.pluginID == knowledge && $0.page.id == "screenMemory" })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(memory + "/manifest.json").path))
+            do {
+                try await install(memory, from: catalog)
+                XCTFail("Legacy runtime still owns screen memory")
+            } catch OneBoardPluginValidationError.intelligenceRestartRequired { }
+            XCTAssertThrowsError(try store.uninstallPlugin(id: knowledge))
+            XCTAssertThrowsError(try store.reloadPlugin(id: knowledge))
+            XCTAssertFalse(store.isInstalled(memory))
+            return
+        }
+        try await install(first, from: catalog)
+        check(first == knowledge, first == memory)
+        if first == memory {
+            XCTAssertNil(prefs.persistentDomain(forName: suite)?["screenMemoryFileIndexEnabled"])
+        }
+        let entry = try XCTUnwrap(NSClassFromString("OneBoardScreenMemoryPluginEntry"))
+        let engine = Bundle(for: entry)
+        XCTAssertEqual(engine.object(forInfoDictionaryKey: "OneBoardIntelligenceABI") as? String, "1")
+        XCTAssertEqual(engine.bundleURL.deletingLastPathComponent().deletingLastPathComponent().path, staging.path)
+        try await install(second, from: catalog)
+        check(true, true)
+        XCTAssertFalse(prefs.bool(forKey: "screenMemoryFileIndexEnabled"))
+        XCTAssertEqual(engine.bundleURL, Bundle(for: try XCTUnwrap(NSClassFromString("OneBoardLocalIntelligencePluginEntry"))).bundleURL)
+        XCTAssertTrue(registry.disable(old))
+        check(true, false)
+        XCTAssertTrue(registry.enable(memory))
+        XCTAssertTrue(registry.disable(knowledge))
+        check(false, true)
+        XCTAssertTrue(registry.enable(knowledge))
+        try store.uninstallPlugin(id: first)
+        check(second == knowledge, second == memory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: engine.bundleURL.appendingPathComponent("Contents/Helpers/OneBoardFileImageWorker").path))
+        try await install(first, from: catalog)
+        check(true, true)
+        do {
+            try await install(knowledge, from: previous)
+            XCTFail("Combined package must not run alongside the split memory entry")
+        } catch OneBoardPluginValidationError.sourceConflict { }
+        check(true, true)
+        try store.uninstallPlugin(id: memory)
+        XCTAssertTrue(registry.disable(knowledge))
+        try store.uninstallPlugin(id: knowledge)
+        check(false, false)
+        // Roll back on disk with services disabled, then repeat upgrade without restoring removed memory.
+        try await install(knowledge, from: previous)
+        XCTAssertTrue(registry.isInstalled(old))
+        try await install(knowledge, from: catalog)
+        XCTAssertFalse(store.isInstalled(memory))
+        XCTAssertFalse(registry.isEnabled(knowledge))
+        let otherRoot = root.appendingPathComponent("legacy")
+        let legacy = FeaturePluginRegistry(userDefaults: prefs)
+        let upgrade = InstalledPluginStore(pluginsRootURL: otherRoot, registry: legacy, userDefaults: prefs, officialPublicKeyBase64: key)
+        upgrade.stagingDirectory = staging
+        defer { upgrade.shutdownAllHelpers() }
+        prefs.removeObject(forKey: "oneboard.plugins.screen-memory.removed")
+        for source in [previous, catalog] {
+            upgrade.applyMarketplaceCatalog(source, saveCache: false)
+            _ = try await upgrade.installMarketplaceItemAsync(try XCTUnwrap(source.plugins.first { $0.id == knowledge }))
+        }
+        XCTAssertEqual(Set(upgrade.installedPlugins.map(\.id)), [knowledge, memory])
+        XCTAssertFalse(legacy.isEnabled(memory))
+        XCTAssertFalse(legacy.isEnabled(knowledge))
+
+        // With the split engine mapped, a downgrade changes disk ownership only.
+        XCTAssertTrue(legacy.enable(knowledge))
+        try upgrade.uninstallPlugin(id: memory)
+        upgrade.applyMarketplaceCatalog(previous, saveCache: false)
+        _ = try await upgrade.installMarketplaceItemAsync(try XCTUnwrap(previous.plugins.first))
+        XCTAssertTrue(upgrade.pendingRestartPluginIDs.contains(knowledge))
+        XCTAssertFalse(upgrade.activePluginSettingsPages().contains { $0.page.id == "screenMemory" })
+        XCTAssertFalse(legacy.requiresSystemPermission(.screenRecording))
+        for id in [knowledge, memory] {
+            XCTAssertThrowsError(try upgrade.uninstallPlugin(id: id)) {
+                XCTAssertEqual($0 as? OneBoardPluginValidationError, .intelligenceRestartRequired)
+            }
+        }
+        XCTAssertThrowsError(try upgrade.reloadPlugin(id: knowledge))
+        upgrade.applyMarketplaceCatalog(catalog, saveCache: false)
+        do {
+            _ = try await upgrade.installMarketplaceItemAsync(try XCTUnwrap(catalog.plugins.first { $0.id == knowledge }))
+            XCTFail("Must restart before changing ownership again")
+        } catch OneBoardPluginValidationError.intelligenceRestartRequired { }
+        XCTAssertTrue(upgrade.installedPlugins.first { $0.id == knowledge }?.manifest.version == previous.plugins.first?.version)
+    }
+
+    @MainActor
+    func testFilePackageScopeAndRollback() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ONEBOARD_FILES_FIXTURE"] else {
+            throw XCTSkip("Set ONEBOARD_FILES_FIXTURE to the signed file package fixture")
+        }
+        let (catalog, publicKey) = try await Task.detached {
+            let dir = URL(fileURLWithPath: path)
+            let data = try Data(contentsOf: dir.appendingPathComponent("dist/catalog.json"))
+            let key = try String(contentsOf: dir.appendingPathComponent("test.pub"), encoding: .utf8)
+            return (try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: data),
+                    key.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.value
+        let schedule = catalog.scheduleComponents != nil
+        let first = schedule ? OneBoardPluginID.calendar : OneBoardPluginID.finderEnhancements
+        let second = schedule ? OneBoardPluginID.todo : OneBoardPluginID.fileStaging
+        let suite = "file.pair." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let key = schedule ? "todo_show_notifications" : "lanDrop.enabled"
+        defaults.set(false, forKey: key)
+        let registry = FeaturePluginRegistry(userDefaults: defaults)
+        if !schedule { registry.registerDescriptor(.init(id: first, displayName: "Finder")) }
+        let store = InstalledPluginStore(pluginsRootURL: root, registry: registry, userDefaults: defaults,
+                                         officialPublicKeyBase64: publicKey)
+        store.applyMarketplaceCatalog(catalog)
+        XCTAssertFalse(store.shouldSeedStarter(first))
+        XCTAssertEqual(store.shouldSeedStarter(second), !schedule)
+        XCTAssertEqual(Set(store.marketplaceCatalog.plugins.compactMap(\.downloadURL)).count, 1)
+        XCTAssertEqual(Set(catalog.plugins.compactMap(\.downloadURL)).count, 2)
+        let secondItem = try XCTUnwrap(store.marketplaceCatalog.plugins.first { $0.id == second })
+        let firstItem = try XCTUnwrap(store.marketplaceCatalog.plugins.first { $0.id == first })
+        XCTAssertTrue(registry.disable(second))
+        XCTAssertTrue(registry.disable(first))
+        _ = try await store.installMarketplaceItemAsync(secondItem)
+        XCTAssertEqual(store.installedPlugins.map(\.id), [second])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(first).path))
+        XCTAssertFalse(registry.isEnabled(first))
+        if schedule { XCTAssertFalse(registry.isInstalled(first)) }
+        try store.uninstallPlugin(id: second)
+        XCTAssertFalse(store.shouldSeedStarter(second))
+        _ = try await store.installMarketplaceItemAsync(firstItem)
+        XCTAssertEqual(store.installedPlugins.map(\.id), [first])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(second).path))
+        _ = try await store.installMarketplaceItemAsync(secondItem)
+        XCTAssertFalse(registry.isEnabled(second))
+        XCTAssertFalse(registry.isEnabled(first))
+
+        // Reload the cached catalog as a new client. The disk cache must still serve old hosts.
+        let cached = InstalledPluginStore(pluginsRootURL: root, registry: registry, userDefaults: defaults,
+                                          officialPublicKeyBase64: publicKey)
+        XCTAssertEqual(cached.marketplaceCatalog.plugins, store.marketplaceCatalog.plugins)
+        let bytes = try await Task.detached { try Data(contentsOf: root.appendingPathComponent("marketplace-cache.json")) }.value
+        XCTAssertEqual(try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: bytes).plugins, catalog.plugins)
+        var older = [OneBoardMarketplaceItem]()
+        for id in [first, second] {
+            let other = id == first ? second : first
+            let sibling = root.appendingPathComponent(other)
+            let before = try sibling.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            let rollback = try await Task.detached {
+                let url = URL(fileURLWithPath: path).appendingPathComponent(id).appendingPathComponent("catalog.json")
+                return try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: Data(contentsOf: url))
+            }.value
+            store.applyMarketplaceCatalog(rollback, saveCache: false)
+            let previous = try XCTUnwrap(store.marketplaceCatalog.plugins.first { $0.id == id })
+            older.append(previous)
+            let current = id == first ? firstItem : secondItem
+            XCTAssertTrue(InstalledPluginStore.isVersion(current.version, newerThan: previous.version))
+            XCTAssertEqual(store.marketplaceCatalog.plugins.first { $0.id == other }, id == first ? secondItem : firstItem)
+            let downgraded = try await store.installMarketplaceItemAsync(previous)
+            XCTAssertEqual(downgraded.manifest.version, previous.version)
+            store.applyMarketplaceCatalog(catalog, saveCache: false)
+            XCTAssertEqual(store.availableUpdates.map(\.id), [id])
+            let upgraded = try await store.installMarketplaceItemAsync(current)
+            XCTAssertEqual(upgraded.manifest.version, current.version)
+            let after = try sibling.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            XCTAssertTrue(try XCTUnwrap(before).isEqual(after))
+            XCTAssertFalse(registry.isEnabled(other))
+            XCTAssertFalse(registry.isEnabled(id))
+        }
+        store.applyMarketplaceCatalog(.init(plugins: older), saveCache: false)
+        for item in older { _ = try await store.installMarketplaceItemAsync(item) }
+        store.applyMarketplaceCatalog(catalog, saveCache: false)
+        let result = await store.updateAllAvailablePlugins()
+        XCTAssertTrue(result.failed.isEmpty)
+        XCTAssertEqual(result.updatedNames.count, 2)
+        XCTAssertTrue(store.availableUpdates.isEmpty)
+        XCTAssertFalse(registry.isEnabled(second))
+        XCTAssertFalse(registry.isEnabled(first))
+        _ = NSApplication.shared
+        XCTAssertTrue(registry.enable(first))
+        let action = schedule ? "updateVisibility" : "finder.protocol"
+        XCTAssertNotNil(store.performAction(forPluginID: first, action: action))
+        XCTAssertFalse(registry.isEnabled(second))
+        _ = try await store.installMarketplaceItemAsync(firstItem)
+        XCTAssertEqual(store.pendingRestartPluginIDs, [first])
+        XCTAssertTrue(registry.disable(first))
+        XCTAssertNil(store.performAction(forPluginID: first, action: action))
+        store.applyMarketplaceCatalog(.init(revoked: [first], plugins: catalog.plugins,
+                                            fileComponents: catalog.fileComponents, scheduleComponents: catalog.scheduleComponents), saveCache: false)
+        _ = try await store.installMarketplaceItemAsync(secondItem)
+        do {
+            _ = try await store.installMarketplaceItemAsync(firstItem)
+            XCTFail("Revoked component installed")
+        } catch OneBoardPluginValidationError.revokedPlugin(let id) { XCTAssertEqual(id, first) }
+        XCTAssertThrowsError(try store.installPluginArchive(data: Data("broken".utf8), item: secondItem))
+        XCTAssertEqual(Set(store.installedPlugins.map(\.id)), [first, second])
+        if schedule {
+            try store.uninstallPlugin(id: first)
+            try store.uninstallPlugin(id: second)
+            store.applyMarketplaceCatalog(catalog, saveCache: false)
+            for item in [firstItem, secondItem] {
+                _ = try await store.installMarketplaceItemAsync(item)
+                XCTAssertFalse(registry.isEnabled(item.id))
+            }
+        }
+        XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+    }
+
+    @MainActor
+    func testFinderReinstallRestoresChoiceBeforeActivation() throws {
+        for disabled in [false, true] {
+            let suite = "finder.reinstall." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let id = OneBoardPluginID.finderEnhancements
+            let descriptor = OneBoardPluginDescriptor(id: id, displayName: "Finder")
+            let original = FeaturePluginRegistry(userDefaults: defaults)
+            original.registerDescriptor(descriptor)
+            if disabled { original.disable(id) }
+            original.removeFinderBundle(keepData: true)
+            let restored = FeaturePluginRegistry(userDefaults: defaults)
+            var activations = 0
+            restored.registerDescriptor(descriptor, onEnable: { activations += 1 }, onDisable: {})
+            XCTAssertTrue(restored.reinstallBuiltin(id))
+            restored.startEnabledPlugins()
+            XCTAssertTrue(restored.isInstalled(id))
+            XCTAssertEqual(restored.isEnabled(id), !disabled)
+            XCTAssertEqual(activations, disabled ? 0 : 1)
+            XCTAssertTrue(restored.enable(id))
+            XCTAssertEqual(activations, 1)
+        }
+    }
+
+    @MainActor
+    func testFileMarketplaceArchivesPreserveDisabledState() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["ONEBOARD_FILE_ARCHIVES"] else {
+            throw XCTSkip("Set ONEBOARD_FILE_ARCHIVES to a directory with both signed file plugin archives")
+        }
+        let suite = "file.market." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let ids = [OneBoardPluginID.finderEnhancements, OneBoardPluginID.fileStaging]
+        let key = Curve25519.Signing.PrivateKey()
+        let plugins = root.appendingPathComponent("Plugins")
+        let items = try await Task.detached {
+            try FileManager.default.createDirectory(at: plugins, withIntermediateDirectories: true)
+            let archives = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: directory), includingPropertiesForKeys: nil)
+            let items = try ids.map { id in
+                let archive = try XCTUnwrap(archives.first { $0.lastPathComponent.hasPrefix(id + "-") && $0.pathExtension == "zip" })
+                let data = try Data(contentsOf: archive)
+                let version = String(archive.lastPathComponent.dropFirst(id.count + 1).dropLast(".obplugin.zip".count))
+                return OneBoardMarketplaceItem(id: id, name: id, version: version, author: "Test", summary: "",
+                    category: .dailyTools, kind: .nativeBundle, downloadURL: archive.absoluteString,
+                    sha256: OneBoardPluginSignatureVerifier.sha256Hex(of: data),
+                    signature: try key.signature(for: data).base64EncodedString(), expectedTeamID: "2P7R7KYFWG")
+            }
+            try JSONEncoder().encode(OneBoardMarketplaceCatalog(plugins: items))
+                .write(to: plugins.appendingPathComponent("marketplace-cache.json"))
+            return items
+        }.value
+        defaults.set(false, forKey: "lanDrop.enabled")
+        defaults.set(ids, forKey: "oneboard.plugins.disabled_ids")
+        for first in [true, false] {
+            let registry = FeaturePluginRegistry(userDefaults: defaults)
+            registry.registerDescriptor(.init(id: ids[0], displayName: "Finder"))
+            let store = InstalledPluginStore(pluginsRootURL: plugins, registry: registry, userDefaults: defaults,
+                officialPublicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString())
+            for item in items {
+                let record = try await store.installMarketplaceItemAsync(item)
+                XCTAssertEqual(record.manifest.version, item.version)
+                XCTAssertTrue(registry.isInstalled(item.id))
+                XCTAssertFalse(registry.isEnabled(item.id))
+                XCTAssertNil(store.performAction(forPluginID: item.id, action: "finder.protocol"))
+            }
+            if first {
+                try store.uninstallPlugin(id: ids[1])
+                XCTAssertTrue(store.isInstalled(ids[0]))
+                try store.uninstallPlugin(id: ids[0])
+                XCTAssertTrue(store.installedPlugins.isEmpty)
+            }
+            XCTAssertEqual(defaults.object(forKey: "lanDrop.enabled") as? Bool, false)
+        }
+    }
+
+    @MainActor
+    func testSourceConflictPreservesInstalledFilesRuntimeAndPreferences() async throws {
+        let suite = "ownership." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let plugins = root.appendingPathComponent("installed")
+        func makeStore() -> InstalledPluginStore {
+            InstalledPluginStore(pluginsRootURL: plugins,
+                registry: FeaturePluginRegistry(eventBus: DomainEventBus(), userDefaults: defaults, storageKey: "disabled"),
+                userDefaults: defaults, officialPublicKeyBase64: nil)
+        }
+        let store = makeStore()
+        let id = "dev.tests.own"
+        let a = try store.createSampleDeveloperPlugin(in: root.appendingPathComponent("A"), pluginID: id)
+        let b = try store.createSampleDeveloperPlugin(in: root.appendingPathComponent("B"), pluginID: id)
+        let installed = try store.installLocalPlugin(from: a)
+        let script = installed.directoryURL.appendingPathComponent("main.js")
+        let original = try Data(contentsOf: script)
+        store.writeJSPluginConfig(pluginID: id, key: "saved", value: "kept")
+        XCTAssertThrowsError(try store.linkDeveloperPlugin(at: b))
+        XCTAssertThrowsError(try store.installLocalPlugin(from: b))
+        XCTAssertEqual(try Data(contentsOf: script), original)
+        XCTAssertEqual(try store.invokeCommand(pluginID: id, commandID: "greet", input: "ok"), "Hello, ok (#1)")
+        let reopened = makeStore()
+        reopened.bootstrap()
+        XCTAssertThrowsError(try reopened.installLocalPlugin(from: b))
+        XCTAssertNoThrow(try reopened.installLocalPlugin(from: a))
+        XCTAssertEqual(reopened.readJSPluginConfig(pluginID: id, key: "saved"), "kept")
+        let reserved = try store.createSampleDeveloperPlugin(in: root, pluginID: OneBoardPluginID.appUninstaller)
+        XCTAssertThrowsError(try store.linkDeveloperPlugin(at: reserved))
+        XCTAssertThrowsError(try store.installLocalPlugin(from: reserved))
+        let devID = "dev.test.link"
+        let dev = try store.createSampleDeveloperPlugin(in: root.appendingPathComponent("C"), pluginID: devID)
+        let other = try store.createSampleDeveloperPlugin(in: root.appendingPathComponent("D"), pluginID: devID)
+        _ = try store.linkDeveloperPlugin(at: dev)
+        XCTAssertThrowsError(try store.linkDeveloperPlugin(at: other))
+        XCTAssertThrowsError(try store.installLocalPlugin(from: other))
+        try Data(contentsOf: b.appendingPathComponent("manifest.json")).write(to: dev.appendingPathComponent("manifest.json"))
+        XCTAssertThrowsError(try store.reloadPlugin(id: devID))
+        XCTAssertEqual(try store.invokeCommand(pluginID: devID, commandID: "greet", input: "ok"), "Hello, ok (#1)")
+
+        let marketID = "dev.tests.shared"
+        func listing(_ version: String, direct: String? = nil) -> OneBoardMarketplaceItem {
+            .init(id: marketID, name: "Test", version: version, author: "Same", summary: "", category: .developer,
+                  verified: false, bundledScript: "oneboard.registerCommand('v','Version',()=> '\(version)');",
+                  downloadURL: direct, sourceID: direct == nil ? nil : "thirdparty.direct")
+        }
+        func publish(_ name: String, version: String) throws -> URL {
+            let url = root.appendingPathComponent(name + ".json")
+            try JSONEncoder().encode(OneBoardMarketplaceCatalog(schemaVersion: 1, revoked: [], plugins: [listing(version)])).write(to: url)
+            return url
+        }
+        let first = try await store.addMarketplaceSource(name: "A", urlString: publish("a", version: "1").absoluteString)
+        let second = try await store.addMarketplaceSource(name: "B", urlString: publish("b", version: "9").absoluteString)
+        _ = try store.installMarketplaceItem(XCTUnwrap(store.items(forSourceID: first.id).first))
+        let wrong = try XCTUnwrap(store.items(forSourceID: second.id).first)
+        XCTAssertThrowsError(try store.installMarketplaceItem(wrong))
+        XCTAssertThrowsError(try store.installMarketplaceItem(listing("8", direct: "https://example.org/x.js")))
+        store.setMarketplaceSourceEnabled(id: first.id, enabled: false)
+        XCTAssertNil(store.availableUpdate(for: marketID))
+        XCTAssertEqual(try store.invokeCommand(pluginID: marketID, commandID: "v"), "1")
+        store.setMarketplaceSourceEnabled(id: first.id, enabled: true)
+        _ = try publish("a", version: "2")
+        await store.refreshMarketplaceSource(id: first.id)
+        let update = try XCTUnwrap(store.availableUpdate(for: marketID))
+        XCTAssertEqual(update.item.version, "2")
+        _ = try store.installMarketplaceItem(update.item)
+        XCTAssertEqual(try store.invokeCommand(pluginID: marketID, commandID: "v"), "2")
+        store.applyMarketplaceCatalog(.init(schemaVersion: 1, revoked: [], plugins: [listing("12")]), saveCache: false)
+        XCTAssertFalse(store.isOfficialInstallation(try XCTUnwrap(store.installedPlugins.first { $0.id == marketID })))
+        XCTAssertNil(store.availableUpdate(for: marketID))
+        XCTAssertThrowsError(try store.installMarketplaceItem(listing("12")))
+        let direct = "https://example.org/a/main.js"
+        func directItem(_ url: String) -> OneBoardMarketplaceItem {
+            .init(id: "dev.test.direct", name: "Script", version: "1", author: "Developer", summary: "",
+                  category: .developer, verified: false, bundledScript: "oneboard.registerCommand('ok','OK',()=> 'ok');",
+                  downloadURL: url, sourceID: "thirdparty.direct")
+        }
+        _ = try store.installMarketplaceItem(directItem(direct))
+        XCTAssertThrowsError(try store.installMarketplaceItem(directItem("https://example.org/b/main.js")))
+        XCTAssertNoThrow(try store.installMarketplaceItem(directItem(direct)))
+    }
+
     func testDomainEventBusPublishSubscribeAndUnsubscribe() {
         let bus = DomainEventBus()
         var received: [String] = []
@@ -773,6 +1218,10 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
             userDefaults: defaults,
             devLinksStorageKey: "dev_links"
         )
+        let mismatch = OneBoardMarketplaceItem(id: "dev.test.wrong", name: "Wrong", version: "1.0.0",
+            author: "Test", summary: "", category: .developer, kind: .js, downloadURL: archiveURL.absoluteString, sha256: sha)
+        XCTAssertThrowsError(try store.installPluginArchive(data: archiveData, item: mismatch))
+        XCTAssertFalse(store.isInstalled(marketItem.id))
         let installed = try await store.installMarketplaceItemAsync(marketItem)
         XCTAssertEqual(installed.id, "com.oneboard.archive.demo")
         XCTAssertTrue(fm.fileExists(atPath: pluginsDir.appendingPathComponent("com.oneboard.archive.demo").path))

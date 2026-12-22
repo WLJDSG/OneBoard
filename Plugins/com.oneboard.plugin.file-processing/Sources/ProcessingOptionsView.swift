@@ -20,7 +20,7 @@ struct ProcessingOptionsView: View {
     var body: some View {
         let files = sources
         let changed = kind == .rename && prepared != draft
-        FileToolPanel(kind: kind, names: files.map(\.lastPathComponent), draft: $draft,
+        FileToolPanel(kind: kind, archiveURL: kind == .preview && files.indices.contains(draft.index) ? files[draft.index] : nil, names: files.map(\.lastPathComponent), draft: $draft,
                       rows: changed ? [] : model.preview, busy: model.isBatchProcessing,
                       error: changed ? nil : model.sheetError, duration: duration,
                       besideSource: model.savesBesideSource, read: inspect, submit: submit) {

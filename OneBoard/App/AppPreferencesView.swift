@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AppPreferencesView: View {
-    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system.rawValue
+    @ObservedObject private var plugins = FeaturePluginRegistry.shared
     @AppStorage("appLanguage") private var language = "zh-Hans"
 
     @State private var showsLanguageNotice = false
@@ -14,34 +14,6 @@ struct AppPreferencesView: View {
 
     var body: some View {
         SettingsForm {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(L10n.tr("外观")).font(.system(size: 13, weight: .semibold))
-                    HStack(spacing: 10) {
-                        ForEach(AppAppearance.allCases) { item in
-                            Button {
-                                guard appearance != item.rawValue else { return }
-                                let currentIsDark = (NSApp.keyWindow?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                                if currentIsDark == item.effectiveIsDark {
-                                    appearance = item.rawValue
-                                    AppAppearance.applySaved()
-                                } else {
-                                    AppearanceReveal.perform {
-                                        appearance = item.rawValue
-                                        AppAppearance.applySaved()
-                                    }
-                                }
-                            } label: {
-                                Label(item.title, systemImage: item == .system ? "desktopcomputer" : item == .light ? "sun.max" : "moon")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(SettingsActionStyle(prominent: appearance == item.rawValue))
-                            .accessibilityAddTraits(appearance == item.rawValue ? .isSelected : [])
-                        }
-                    }
-                }
-            }
-
             Section {
                 SettingsDropdownPicker(
                     title: L10n.tr("界面语言"),
@@ -127,9 +99,7 @@ struct AppPreferencesView: View {
                 Text(L10n.tr("关于与更新"))
             }
         }
-        .sheet(isPresented: $showingChangelogSheet) {
-            ChangelogSheetView(coordinator: updateCoordinator)
-        }
+        .sheet(isPresented: $showingChangelogSheet) { ChangelogSheetView(coordinator: updateCoordinator) }
         .alert(selectedText("重启后切换语言"), isPresented: $showsLanguageNotice) {
             Button(selectedText("知道了"), role: .cancel) {}
         } message: {
@@ -184,6 +154,65 @@ struct AppPreferencesView: View {
             return L10n.tr("立即更新")
         default:
             return L10n.tr("检查更新")
+        }
+    }
+}
+
+struct AppearanceSettingsView: View {
+    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system.rawValue
+    @ObservedObject private var plugins = FeaturePluginRegistry.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L10n.tr("外观")).font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 10) {
+                        ForEach(AppAppearance.allCases) { item in
+                            Button {
+                                guard appearance != item.rawValue else { return }
+                                let currentIsDark = (NSApp.keyWindow?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                                if currentIsDark == item.effectiveIsDark {
+                                    appearance = item.rawValue
+                                    AppAppearance.applySaved()
+                                } else {
+                                    AppearanceReveal.perform {
+                                        appearance = item.rawValue
+                                        AppAppearance.applySaved()
+                                    }
+                                }
+                            } label: {
+                                Label(item.title, systemImage: item == .system ? "desktopcomputer" : item == .light ? "sun.max" : "moon")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(SettingsActionStyle(prominent: appearance == item.rawValue))
+                            .accessibilityAddTraits(appearance == item.rawValue ? .isSelected : [])
+                        }
+                    }
+                }
+                .padding(18)
+            }
+            .padding(.horizontal, InterfaceMetrics.pageInset)
+            if plugins.isActive(SettingsView.themePluginID) {
+                PluginSlotHostView(pluginID: SettingsView.themePluginID, slot: "settings.themeStudio", fillsViewport: true)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        .onAppear { DispatchQueue.main.async { AppearanceReveal.warmUp() } }
+    }
+}
+
+struct AppManagerSettingsView: View {
+    @ObservedObject private var plugins = FeaturePluginRegistry.shared
+
+    var body: some View {
+        SettingsForm {
+            if plugins.isActive(OneBoardPluginID.appUninstaller) {
+                Section {
+                    PluginSlotHostView(pluginID: OneBoardPluginID.appUninstaller, slot: "file.cleanupCard")
+                }
+            }
         }
     }
 }

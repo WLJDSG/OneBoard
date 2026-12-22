@@ -213,32 +213,32 @@ public final class JSPluginRuntime {
             Self.emitLogAsync(pluginID: pluginID, level: "error", message: message, onLog: logHandler)
         }
 
-        let kvConfigPrefix = Self.configPrefix(for: pluginID)
+        let config = Storage(pluginID, configuration: true)
 
         let configGetBlock: @convention(block) (String) -> String? = { key in
-            kvDefaults.value.string(forKey: kvConfigPrefix + key)
+            kvDefaults.value.string(forKey: config.key(key))
         }
 
         let configSetBlock: @convention(block) (String, String) -> Void = { key, value in
-            kvDefaults.value.set(value, forKey: kvConfigPrefix + key)
+            kvDefaults.value.set(value, forKey: config.key(key))
         }
 
-        let kvPrefix = Self.kvPrefix(for: pluginID)
+        let kv = Storage(pluginID, configuration: false)
 
         let logBlock: @convention(block) (String, String) -> Void = { level, message in
             Self.emitLogAsync(pluginID: pluginID, level: level, message: message, onLog: logHandler)
         }
 
         let kvGetBlock: @convention(block) (String) -> String? = { key in
-            kvDefaults.value.string(forKey: kvPrefix + key)
+            kvDefaults.value.string(forKey: kv.key(key))
         }
 
         let kvSetBlock: @convention(block) (String, String) -> Void = { key, value in
-            kvDefaults.value.set(value, forKey: kvPrefix + key)
+            kvDefaults.value.set(value, forKey: kv.key(key))
         }
 
         let kvRemoveBlock: @convention(block) (String) -> Void = { key in
-            kvDefaults.value.removeObject(forKey: kvPrefix + key)
+            kvDefaults.value.removeObject(forKey: kv.key(key))
         }
 
         let clipboardReadBlock: @convention(block) () -> String = {
@@ -514,18 +514,57 @@ public final class JSPluginRuntime {
         context = nil
     }
 
+    // A key such as "plus.runs" under a.b.c must never address "runs" under a.b.c.plus.
+    // Keep unambiguous legacy keys in place so previous versions still see their values.
+    struct Storage: Sendable {
+        let legacy: String
+        let scoped: String
+        let prefix: String
+
+        init(_ id: String, configuration: Bool) {
+            legacy = configuration ? "oneboard.plugin.\(id).config." : "oneboard.plugin.kv.\(id)."
+            scoped = "oneboard.js.\(configuration ? "config" : "kv")/\(id)/"
+            // These two historical formats could also coincide across KV and settings.
+            let overlaps = configuration ? id.hasPrefix("kv.") : id.hasSuffix(".config")
+            prefix = overlaps ? scoped : legacy
+        }
+
+        func key(_ name: String) -> String {
+            (name.contains(".") ? scoped : prefix) + name
+        }
+
+        func owns(_ key: String) -> Bool {
+            key.hasPrefix(scoped) || (key.hasPrefix(prefix) && !key.dropFirst(prefix.count).contains("."))
+        }
+    }
+
     public static func kvPrefix(for pluginID: String) -> String {
-        "oneboard.plugin.kv.\(pluginID)."
+        Storage(pluginID, configuration: false).prefix
     }
 
     public static func configPrefix(for pluginID: String) -> String {
-        "oneboard.plugin.\(pluginID).config."
+        Storage(pluginID, configuration: true).prefix
+    }
+
+    /// Resolve the longest existing namespace before executing any JS, including disabled plugins.
+    /// A tie or a conflicting new value leaves the old entry intact.
+    static func migrateLegacyStorage(for ids: Set<String>, userDefaults: UserDefaults) {
+        guard !ids.isEmpty else { return }
+        let spaces = ids.flatMap { [Storage($0, configuration: true), Storage($0, configuration: false)] }
+            .sorted { $0.legacy.count > $1.legacy.count }
+        for (key, value) in userDefaults.dictionaryRepresentation() where key.hasPrefix("oneboard.plugin.") {
+            guard let value = value as? String, let space = spaces.first(where: { key.hasPrefix($0.legacy) }),
+                  !space.owns(key), spaces.filter({ $0.legacy == space.legacy }).count == 1 else { continue }
+            let target = space.key(String(key.dropFirst(space.legacy.count)))
+            if userDefaults.object(forKey: target) == nil { userDefaults.set(value, forKey: target) }
+            if userDefaults.string(forKey: target) == value { userDefaults.removeObject(forKey: key) }
+        }
     }
 
     public static func clearKVStorage(for pluginID: String, userDefaults: UserDefaults = .standard) {
-        let prefix = kvPrefix(for: pluginID)
-        let cfgPrefix = configPrefix(for: pluginID)
-        for key in userDefaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) || key.hasPrefix(cfgPrefix) {
+        let kv = Storage(pluginID, configuration: false)
+        let config = Storage(pluginID, configuration: true)
+        for key in userDefaults.dictionaryRepresentation().keys where kv.owns(key) || config.owns(key) {
             userDefaults.removeObject(forKey: key)
         }
     }

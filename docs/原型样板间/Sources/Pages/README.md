@@ -4,9 +4,14 @@
 
 | 文件 | 覆盖窗口与模块 |
 | --- | --- |
+| [SettingsWorkspace.swift](SettingsWorkspace.swift) | 迭代中的设置中心、侧栏搜索与整理、剪贴板单页和现有设置页导航 |
+| [ToolAccessPage.swift](ToolAccessPage.swift) | 「授权」下 AI 工具访问的配对、授权、逐次确认、连接管理与演示操作 |
+| [ToolAccessPreview.swift](ToolAccessPreview.swift) | 仅驻留在样板间的请求、工具和连接状态，处理到期、拒绝与撤销 |
+| [ToolAccessExamples.swift](ToolAccessExamples.swift) | AI 工具访问的渲染场景和可重复执行的交互检查 |
+| [MenuWorkspace.swift](MenuWorkspace.swift) | 迭代中的快捷面板、菜单栏布局编辑器、跨区排序与状态图标设置与会话数据 |
 | [SettingsWindowPages.swift](SettingsWindowPages.swift) | 1:1 还原 4 大分组 14 个设置页（含「启动与交互」「通用」、本地知识库、数据与备份及实体键盘快捷键页及绑定窗口预览） |
 | [AppearanceThemePrototypePage.swift](AppearanceThemePrototypePage.swift) | 1:1 还原「外观与主题」设置页、主题预设与样式微调、插件声明式设置页示例 |
-| [ContextMenuSettingsPage.swift](ContextMenuSettingsPage.swift) | 1:1 还原合并后的「文件与访达」设置页（访达操作与 OneBoard 操作共用预览、隐藏文件与选区可见性、新建文件类型、文件暂存区与卸载残留清理） |
+| [ContextMenuSettingsPage.swift](ContextMenuSettingsPage.swift) | 「文件与访达」双分页与废纸篓场景，以及已上线设置页（访达操作与 OneBoard 操作共用预览、隐藏文件与选区可见性、新建文件类型、文件暂存区与卸载残留清理） |
 | [LocalKnowledgeBasePage.swift](LocalKnowledgeBasePage.swift) | 1:1 还原「回想 / 个人知识库 / 文件与范围」三标签窗口与本机问答/知识库详情布局 |
 | [TextToolsWorkbenchPage.swift](TextToolsWorkbenchPage.swift) | 1:1 还原开发工具箱（3 分类手风琴侧栏及离线本地开发工具交互） |
 | [LauncherAndMenuBarPage.swift](LauncherAndMenuBarPage.swift) | 1:1 还原主菜单栏浮窗、可打字命令面板（含 `sh` 终端速查）与全屏启动台的网格、列表、分区搜索、二级选模和 AI 排版全量归组预览 |

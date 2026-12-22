@@ -190,6 +190,46 @@ public struct OneBoardPluginSettingsPageManifest: Codable, Identifiable, Hashabl
     }
 }
 
+/// Declarative, local UI entry. The containing manifest owns the destination.
+public struct OneBoardPluginFeatureManifest: Codable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let icon: String?
+    public let detail: String?
+    public let action: String?
+    public let command: String?
+    public let settingsPage: String?
+    public let menu: Bool?
+    public let shortcut: Bool?
+    public let finderSelection: Bool?
+
+    public init(id: String, title: String, icon: String? = nil, detail: String? = nil,
+                action: String? = nil, command: String? = nil, settingsPage: String? = nil,
+                menu: Bool = false, shortcut: Bool = false, finderSelection: Bool = false) {
+        self.id = id
+        self.title = title
+        self.icon = icon
+        self.detail = detail
+        self.action = action
+        self.command = command
+        self.settingsPage = settingsPage
+        self.menu = menu
+        self.shortcut = shortcut
+        self.finderSelection = finderSelection
+    }
+}
+
+/// 只声明申请接入的动作。签名提供方、参数和权限以宿主的共享契约为准。
+public struct PluginAutomationManifest: Codable, Hashable, Sendable {
+    public let contractVersion: Int
+    public let actions: [String]
+
+    public init(contractVersion: Int, actions: [String]) {
+        self.contractVersion = contractVersion
+        self.actions = actions
+    }
+}
+
 /// 插件清单（manifest.json）结构定义（兼容 v1 与 v2 微内核规范）。
 public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable {
     public let id: String
@@ -214,6 +254,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
     public let providedCapabilities: [OneBoardPluginCapabilityID]?
     public let optionalCapabilities: [OneBoardPluginCapabilityID]?
     public let commands: [OneBoardPluginCommandManifest]?
+    public let automation: PluginAutomationManifest?
+    public let features: [OneBoardPluginFeatureManifest]?
     public let settingsPages: [OneBoardPluginSettingsPageManifest]?
     public let themeEntry: String?
     public let dataSubdirectories: [String]?
@@ -244,6 +286,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         providedCapabilities: [OneBoardPluginCapabilityID]? = nil,
         optionalCapabilities: [OneBoardPluginCapabilityID]? = nil,
         commands: [OneBoardPluginCommandManifest]? = nil,
+        automation: PluginAutomationManifest? = nil,
+        features: [OneBoardPluginFeatureManifest]? = nil,
         settingsPages: [OneBoardPluginSettingsPageManifest]? = nil,
         themeEntry: String? = nil,
         dataSubdirectories: [String]? = nil,
@@ -273,6 +317,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.providedCapabilities = providedCapabilities
         self.optionalCapabilities = optionalCapabilities
         self.commands = commands
+        self.automation = automation
+        self.features = features
         self.settingsPages = settingsPages
         self.themeEntry = themeEntry
         self.dataSubdirectories = dataSubdirectories
@@ -284,8 +330,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, pluginApiVersion, minHostVersion, kind, entry, helperEntry
         case author, summary, highlights, usageSteps, previewImages, previewVideoURL, category, icon, permissions, requiredPluginIDs
-        case systemPermissions, providedCapabilities, optionalCapabilities, commands, settingsPages, themeEntry
-        case dataSubdirectories, expectedTeamID, sha256, signature
+        case systemPermissions, providedCapabilities, optionalCapabilities, commands, features, settingsPages, themeEntry
+        case dataSubdirectories, expectedTeamID, sha256, signature, automation
     }
 
     public init(from decoder: Decoder) throws {
@@ -316,6 +362,9 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.providedCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .providedCapabilities))?.elements
         self.optionalCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .optionalCapabilities))?.elements
         self.commands = try c.decodeIfPresent([OneBoardPluginCommandManifest].self, forKey: .commands)
+        // 未知或损坏的可选声明不能阻断原有菜单和设置，也不能授予调用权。
+        self.automation = try? c.decode(PluginAutomationManifest.self, forKey: .automation)
+        self.features = try? c.decode(OneBoardLossyCodableArray<OneBoardPluginFeatureManifest>.self, forKey: .features).elements
         self.settingsPages = try c.decodeIfPresent([OneBoardPluginSettingsPageManifest].self, forKey: .settingsPages)
         self.themeEntry = try c.decodeIfPresent(String.self, forKey: .themeEntry)
         self.dataSubdirectories = try c.decodeIfPresent([String].self, forKey: .dataSubdirectories)
@@ -328,6 +377,8 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
 /// 插件清单与安全校验错误。
 public enum OneBoardPluginValidationError: LocalizedError, Equatable, Sendable {
     case invalidPluginID(String)
+    case intelligenceRestartRequired
+    case sourceConflict(String)
     case emptyField(String)
     case unsafeEntryPath(String)
     case missingEntryFile(String)
@@ -346,6 +397,8 @@ public enum OneBoardPluginValidationError: LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .intelligenceRestartRequired: return L10n.tr("请重启 OneBoard，再管理本地知识库和屏幕记忆。")
+        case .sourceConflict(let id): return L10n.format("插件 %@ 的标识或来源冲突，已取消安装。", id)
         case .invalidPluginID(let id): return "Invalid plugin ID: \(id)"
         case .emptyField(let name): return "Required manifest field is empty: \(name)"
         case .unsafeEntryPath(let path): return "Unsafe plugin entry path: \(path)"

@@ -5,6 +5,7 @@
 - [manifest.json](manifest.json) 提供文件处理能力，无常驻权限申请。
 - [Info.plist](Info.plist) 声明原生 bundle 入口。
 - [build.sh](build.sh) 编译共享引擎和视频导出代码，校验固定版本的 7-Zip 与 libwebp 并附带许可。运行时无需 Homebrew。
+- [Zstd-LICENSE.txt](Zstd-LICENSE.txt) 随包分发的 Zstandard 和 Rust 绑定许可。
 - [Sources/](Sources/README.md) 窗口、任务调度和平台媒体适配。
 
 同时启用「访达增强」和「文件处理」后，可在「设置 → 文件与访达 → 右键菜单项」分别设置压缩、解压和查看压缩包内容。压缩开关控制快速 ZIP 和其他压缩格式。开关只影响访达入口。部分云盘位置缺少扩展菜单时，可选中项目后使用「服务 → OneBoard 文件操作…」。

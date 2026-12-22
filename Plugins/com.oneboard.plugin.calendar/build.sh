@@ -97,6 +97,8 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
 
 check_deployment "$MACOS_DIR/Calendar" bundle
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
+mkdir -p "$BUNDLE_DIR/Contents/Resources/Holidays"
+cp "$REPO_DIR"/calendar-holidays/cn/v1/*.json "$BUNDLE_DIR/Contents/Resources/Holidays/"
 chmod +x "$MACOS_DIR/Calendar"
 
 if [ "$SIGN_IDENTITY" != "-" ]; then

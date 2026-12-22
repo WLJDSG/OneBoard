@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CryptoKit
 import Foundation
+import NetFS
 import PDFKit
 
 /// 文件索引范围模式：默认「整个用户主目录」，也支持高频目录与自定义目录。
@@ -42,6 +43,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     static let scopeModeDefaultsKey = "screenMemoryFileIndexScopeMode"
     static let directoriesDefaultsKey = "screenMemoryFileIndexDirectories"
     static let networkDirectoriesDefaultsKey = "screenMemoryFileIndexNetworkDirectories"
+    static let networkRemountURLsDefaultsKey = "screenMemoryFileIndexNetworkRemountURLs"
     static let lastScanAtDefaultsKey = "screenMemoryFileIndexLastScanAt"
     private static let pptxRepairKey = "screenMemoryFileIndex.pptxPipeRepairV1"
     private static let pdfRescanV2DefaultsKey = "screenMemoryFileIndex.pdfRescanV2Done"
@@ -116,7 +118,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
 
     /// 是否启用（设置页开关，默认开）。
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+        IntelligenceServices.knowledge && (UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true)
     }
 
     /// 索引范围模式（默认：整个用户主目录）。
@@ -163,7 +165,89 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             var seen = Set<String>()
             let unique = newValue.map(\.standardizedFileURL.path).filter { seen.insert($0).inserted }
             UserDefaults.standard.set(unique, forKey: networkDirectoriesDefaultsKey)
+            let existing = Set(unique)
+            var saved = networkRemountURLs.filter { existing.contains($0.key) }
+            for url in newValue {
+                let key = url.standardizedFileURL.path
+                if let remount = (try? url.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting)?.absoluteString,
+                   !remount.isEmpty {
+                    saved[key] = remount
+                }
+            }
+            UserDefaults.standard.set(saved, forKey: networkRemountURLsDefaultsKey)
         }
+    }
+
+    static var networkRemountURLs: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: networkRemountURLsDefaultsKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: networkRemountURLsDefaultsKey) }
+    }
+
+    /// 记录当前在线 NAS 目录的 SMB/AFP/NFS 重连地址，便于回到局域网后无感重挂。
+    static func captureRemountURL(for url: URL) {
+        guard let remount = (try? url.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting)?.absoluteString,
+              !remount.isEmpty else { return }
+        var map = networkRemountURLs
+        let key = url.standardizedFileURL.path
+        if map[key] != remount {
+            map[key] = remount
+            networkRemountURLs = map
+        }
+    }
+
+    private static let remountLock = NSLock()
+    private static var lastRemountAttempt: [String: TimeInterval] = [:]
+
+    /// 对离线但已保存重连地址（或可从当前已挂载同源网络卷推断）的 NAS 目录发起静默后台重挂（使用钥匙串凭据，不弹认证框）。
+    @discardableResult
+    static func attemptRemountOfflineNetworkDirectories() -> Int {
+        let offline = networkDirectories.filter { !isNetworkDirectoryOnline($0) }
+        guard !offline.isEmpty else { return 0 }
+        let remounts = networkRemountURLs
+        let baseURLs: [URL] = mountedNetworkVolumes().compactMap { vol in
+            guard let remount = (try? vol.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting) else { return nil }
+            let stripped = remount.deletingLastPathComponent()
+            return stripped.host != nil ? stripped : nil
+        }
+        var seenBases = Set<String>()
+        let uniqueBaseURLs = baseURLs.filter { seenBases.insert($0.absoluteString).inserted }
+        let now = ProcessInfo.processInfo.systemUptime
+        var triggered = 0
+        for dir in offline {
+            let key = dir.standardizedFileURL.path
+            var candidates: [URL] = []
+            if let raw = remounts[key], let saved = URL(string: raw) {
+                candidates.append(saved)
+            } else if dir.path.hasPrefix("/Volumes/"), !dir.lastPathComponent.isEmpty {
+                for base in uniqueBaseURLs {
+                    candidates.append(base.appendingPathComponent(dir.lastPathComponent))
+                }
+            }
+            guard !candidates.isEmpty else { continue }
+            let allowed = remountLock.withLock { () -> Bool in
+                if let last = lastRemountAttempt[key], now - last < 60 { return false }
+                lastRemountAttempt[key] = now
+                return true
+            }
+            guard allowed else { continue }
+            triggered += 1
+            DispatchQueue.global(qos: .utility).async {
+                let openOptions = NSMutableDictionary(dictionary: [kNAUIOptionKey: kNAUIOptionNoUI])
+                for shareURL in candidates {
+                    var mountpoints: Unmanaged<CFArray>?
+                    _ = NetFSMountURLSync(shareURL as CFURL, nil, nil, nil, openOptions, nil, &mountpoints)
+                    mountpoints?.release()
+                    if isNetworkDirectoryOnline(dir) {
+                        captureRemountURL(for: dir)
+                        DispatchQueue.main.async {
+                            NotificationCenter.default.post(name: NSWorkspace.didMountNotification, object: nil, userInfo: [NSWorkspace.volumeURLUserInfoKey: dir])
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return triggered
     }
 
     /// 检测当前 macOS 已挂载的网络卷（SMB / AFP / NFS / WebDAV 等 NAS 共享卷）。
@@ -391,13 +475,59 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                 let paths = slice.compactMap { $0.isImage ? nil : $0.path }
                 if paths.isEmpty { cursor.documents = slice.endIndex; continue }
                 let metadata = try store.indexedMetadata(paths: paths)
-                for file in slice {
-                    if indexed >= end { break }
-                    cursor.documents += 1
-                    guard !file.isImage else { continue }
-                    try Task.checkCancellation()
-                    try updateDocument(file, previous: metadata[file.path])
+                let batchSlice = slice.filter { !$0.isImage }
+                let toParse = batchSlice.filter { file in
+                    let path = file.path
+                    guard !Self.isRuntimeLog(path), file.modified.timeIntervalSince1970 > 0 else { return false }
+                    let ext = file.ext
+                    let mtime = file.modified.timeIntervalSince1970
+                    let previous = metadata[path]
+                    let repairPDF = needPDFRescan && ext == "pdf" && previous?.count == 16
+                    if !cursor.repairs.contains(path), let previous, abs(previous.time - mtime) < 1 {
+                        return repairPDF && (!automatic || !repairedPDFs.shouldWait(path, modified: mtime))
+                    }
+                    return true
+                }.prefix(max(0, end - indexed))
+                if !toParse.isEmpty {
+                    let items = Array(toParse)
+                    var extracted = [String?](repeating: nil, count: items.count)
+                    extracted.withUnsafeMutableBufferPointer { buffer in
+                        DispatchQueue.concurrentPerform(iterations: items.count) { idx in
+                            let file = items[idx]
+                            buffer[idx] = autoreleasepool { Self.extractText(from: file.url) }
+                        }
+                    }
+                    for (idx, file) in items.enumerated() {
+                        if indexed >= end { break }
+                        try Task.checkCancellation()
+                        guard Self.isEnabled, let text = extracted[idx], !text.isEmpty else { continue }
+                        if text.count >= 200 {
+                            let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                            if !seenContentHashes.insert(hash).inserted { continue }
+                        }
+                        let mtime = file.modified.timeIntervalSince1970
+                        let previous = metadata[file.path]
+                        let maxChunks = Self.documentExtensions.contains(file.ext) ? Self.maxDocumentChunksPerFile : Self.maxCodeChunksPerFile
+                        let chunks = Self.chunkText(text, maxChunks: maxChunks)
+                        guard !chunks.isEmpty else { continue }
+                        let saved = try store.saveFileChunks(
+                            path: file.path,
+                            fileName: file.url.lastPathComponent,
+                            modifiedAt: mtime,
+                            chunks: chunks,
+                            snapshot: .init(modifiedAt: previous?.time)
+                        )
+                        guard saved else { continue }
+                        let repairPDF = needPDFRescan && file.ext == "pdf" && previous?.count == 16
+                        if repairPDF { repairedPDFs.record(file.path, modified: mtime, now: ProcessInfo.processInfo.systemUptime) }
+                        if cursor.repairs.contains(file.path) {
+                            repairIDs.remove(ScreenMemoryStore.fileFrameID(path: file.path))
+                            defaults.set(Array(repairIDs), forKey: Self.pptxRepairKey)
+                        }
+                        indexed += 1
+                    }
                 }
+                cursor.documents = slice.endIndex
             }
             while imageAttempts < imageEnd, cursor.images < batch.count, !imagesPaused {
                 try Task.checkCancellation()
@@ -442,7 +572,9 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         try indexBatch(local.files, cursor: &cursor, until: localLimit, imageEnd: networkRoots.isEmpty ? imageLimit : imageLimit / 2)
         try Task.checkCancellation()
         guard Self.isEnabled, shouldYield?() != true else { return indexed + imageCount }
+        Self.attemptRemountOfflineNetworkDirectories()
         let onlineNetworkRoots = networkRoots.filter { Self.isNetworkDirectoryOnline($0) }
+        for dir in onlineNetworkRoots { Self.captureRemountURL(for: dir) }
         let offlineNetworkPrefixes = Set(networkRoots.map(\.path)).subtracting(onlineNetworkRoots.map(\.path))
         let overlap = onlineNetworkRoots.contains { net in localRoots.contains { root in
             let left = root.standardizedFileURL.path + "/"

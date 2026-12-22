@@ -51,6 +51,11 @@ public final class OneBoardFileProcessingPluginEntry: NSObject, OneBoardNativePl
             let operation: ArchiveSelection.Operation?
         }
         let input = payloadJSON.flatMap { try? JSONDecoder().decode(Input.self, from: Data($0.utf8)) }
+        if let input, !input.paths.isEmpty, input.operation == .zip || input.operation == .extract {
+            FileProcessingModel.shared.quickArchive(input.paths.map { URL(fileURLWithPath: $0, isDirectory: false) },
+                                                    extract: input.operation == .extract)
+            return "{\"ok\":true}"
+        }
         FileProcessingWindowManager.shared.show()
         if let input, !input.paths.isEmpty {
             FileProcessingModel.shared.add(input.paths.map { URL(fileURLWithPath: $0, isDirectory: false) },
@@ -159,7 +164,39 @@ final class FileProcessingModel: ObservableObject {
     func cancel() { current?.cancel() }
     func finishPendingPreview() async { await current?.value }
 
+    // Keep the workbench selection and unsaved outputs intact during Finder actions.
+    func quickArchive(_ sources: [URL], extract: Bool) {
+        guard !sources.isEmpty, sources.count <= 512, !isBatchProcessing, sheet == nil else {
+            FileProcessingWindowManager.shared.show()
+            stagingError = L10n.tr("请等待当前任务完成")
+            return
+        }
+        run({
+            let files = try sources.map { try ProcessingInput($0).url }
+            let targets = extract ? files.filter(ArchiveSelection.isArchive) : files
+            guard let first = targets.first else { throw StagedBatchError.noSupportedFiles }
+            for url in targets { try await ProcessingInput.prepareCloudFile(url) }
+            let dir = try FileEngine.makeJob()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let job: FileJob = extract ? .extract(.init()) : .pack(.init())
+            let (results, _) = try await job.execute(targets, in: dir)
+            try Task.checkCancellation()
+            guard !results.isEmpty else { throw StagedBatchError.noSupportedFiles }
+            let name = !extract && targets.count == 1 && ArchiveSelection.isArchive(first)
+                ? first.lastPathComponent + ".zip" : nil
+            return try FileEngine.save(results, in: first.deletingLastPathComponent(), singleName: name)
+        }, failure: { [weak self] error in
+            FileProcessingWindowManager.shared.show()
+            if extract, error is FileToolError {
+                self?.add(sources, replace: true, operation: .extract, passwordError: error.localizedDescription)
+            } else { self?.stagingError = error.localizedDescription }
+        }) { [weak self] files in
+            self?.batchStatusText = L10n.format("已生成 %@ 项", String(files.count))
+        }
+    }
+
     private func run<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T,
+                                  failure: ((Error) -> Void)? = nil,
                                   complete: @escaping (T) -> Void) {
         guard !isBatchProcessing, resources.taskScheduler.tryEnqueue(taskId: "file-processing") else {
             stagingError = L10n.tr("请等待当前任务完成")
@@ -178,13 +215,14 @@ final class FileProcessingModel: ObservableObject {
             case .success(let value): complete(value)
             case .failure(let error):
                 if Task.isCancelled || error is CancellationError { return }
+                if let failure { failure(error); return }
                 if sheet != nil { sheetError = error.localizedDescription }
                 else { stagingError = error.localizedDescription }
             }
         }
     }
 
-    func add(_ sources: [URL], replace: Bool = false, operation: ArchiveSelection.Operation? = nil) {
+    func add(_ sources: [URL], replace: Bool = false, operation: ArchiveSelection.Operation? = nil, passwordError: String? = nil) {
         guard sheet == nil else { return }
         let existing = replace ? [] : inputs
         guard !sources.isEmpty, sources.count + existing.count <= 512 else {
@@ -203,7 +241,8 @@ final class FileProcessingModel: ObservableObject {
             case .zip: process(.pack(.init()), urls)
             case .pack: present(.pack)
             case .extract:
-                if !archives.isEmpty { process(.extract(.init()), archives, retryPassword: true) }
+                if let passwordError { present(.extract); sheetError = passwordError }
+                else if !archives.isEmpty { process(.extract(.init()), archives, retryPassword: true) }
                 else { present(.pack) }
             case .preview: present(.preview)
             case nil: break
@@ -294,7 +333,7 @@ final class FileProcessingModel: ObservableObject {
             processingOutputs = Array((outputs + processingOutputs).prefix(10000))
             batchStatusText = summary ?? L10n.format("已生成 %@ 项",String(outputs.count))
             if send { transfer(outputs.map(\.url)) }
-            if destination != nil { NSWorkspace.shared.activateFileViewerSelecting(outputs.prefix(100).map(\.url)) }
+
         }
     }
 

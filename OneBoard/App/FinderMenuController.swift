@@ -1,15 +1,20 @@
 import AppKit
+#if !FINDER_PLUGIN
 import OneBoardCore
+#endif
 
 /// Intercept verified Finder content clicks before the native menu opens. Observe only explicit command replays.
 @MainActor
 final class FinderMenuController: NSObject {
     static let shared = FinderMenuController()
     private weak var services: FinderServices?
+    private var generation: UInt64 = 0
     private var observer: AXObserver?
     private var finder: NSRunningApplication?
     private var mouse: CFMachPort?
     private var source: CFRunLoopSource?
+    private let targetQueue = ResourceManager.BoundedTaskScheduler(capacity: 2)
+    private var clickRevision: UInt64 = 0
     private var held: (gesture: RightPress, hit: FinderAX.ContentHit)?
     private var launch: NSObjectProtocol?
     private var activation: NSObjectProtocol?
@@ -26,6 +31,7 @@ final class FinderMenuController: NSObject {
     private var presenting: Snapshot?
     private let visibilityQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
     private var remainingItems = 0
+    private let sortQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
     private let cutQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
     private var pendingCut: FinderMenuCut?
     private var policy = FinderMenuPolicy()
@@ -41,7 +47,9 @@ final class FinderMenuController: NSObject {
         let window: FinderAX?
         let owner: FinderAX?
         let selection: [FinderAX]
+        var recovered: [Int: URL] = [:]
         var context: FinderMenuContext?
+        var backgroundTitle: String?
     }
     private struct Replay {
         let snapshot: Snapshot
@@ -121,7 +129,7 @@ final class FinderMenuController: NSObject {
         if let provider { services = provider }
         policy = .load()
         guard policy.enabled, AXIsProcessTrusted(),
-              FeaturePluginRegistry.shared.isActive(OneBoardPluginID.finderEnhancements) else {
+              FinderServices.activeIDs.contains("com.oneboard.plugin.finder-enhancements") else {
             stop()
             return
         }
@@ -148,6 +156,7 @@ final class FinderMenuController: NSObject {
     }
 
     private func detach() {
+        generation &+= 1
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let mouse { CFMachPortInvalidate(mouse) }
@@ -162,6 +171,7 @@ final class FinderMenuController: NSObject {
     }
 
     func stop() {
+        policy.enabled = false
         if let launch { NSWorkspace.shared.notificationCenter.removeObserver(launch) }
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         if let settingsClosed { NSWorkspace.shared.notificationCenter.removeObserver(settingsClosed) }
@@ -235,10 +245,11 @@ final class FinderMenuController: NSObject {
         }
         guard event.getIntegerValueField(.eventSourceUserData) != Self.marker else { return true }
         if type == .rightMouseDown {
+            clickRevision &+= 1
             if let replay, now > replay.until { self.replay = nil }
             held = nil
             nativeClick = nil
-            guard let finder, finder.isActive, policy.enabled else { return true }
+            guard let finder, policy.enabled else { return true }
             // Check the actual window under the pointer, including floating windows of other apps.
             let system = AXUIElementCreateSystemWide()
             AXUIElementSetMessagingTimeout(system, 0.04)
@@ -246,6 +257,7 @@ final class FinderMenuController: NSObject {
             guard let hit = FinderAX(system).hit(event.location),
                   AXUIElementGetPid(hit.ref, &pid) == .success, pid == finder.processIdentifier else { return true }
             if event.flags.contains(.maskCommand) {
+                guard finder.isActive else { return true }
                 let deadline = now + 1.5
                 nativeClick = (event.location, deadline, nil)
                 // Finder publishes Services after the open notification. Read the populated menu once.
@@ -258,7 +270,8 @@ final class FinderMenuController: NSObject {
                 }
                 return true
             }
-            guard let root = application, let content = root.contentHit(hit) else { return true }
+            guard let root = application, let content = root.contentHit(hit),
+                  finder.isActive || content.window.isDesktopArea else { return true }
             active?.cancelTracking()
             replay = nil
             held = (RightPress(origin: event.location, timestamp: event.timestamp), content)
@@ -272,16 +285,22 @@ final class FinderMenuController: NSObject {
         }
         held = nil
         guard type == .rightMouseUp, !press.gesture.dragged else { return false }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.finder?.isActive == true, self.held == nil else { return }
-            self.presentClick(press.gesture.origin, hit: press.hit)
+        let revision = clickRevision, session = generation
+        guard targetQueue.tryEnqueue(taskId: "finder.click.\(revision)") else { return false }
+        Task { @MainActor [weak self, targetQueue] in
+            defer { _ = targetQueue.dequeue() }
+            guard let self, self.generation == session, self.clickRevision == revision, self.held == nil,
+                  press.hit.window.isDesktopArea || self.finder?.isActive == true else { return }
+            await self.presentClick(press.gesture.origin, hit: press.hit)
         }
         return false
     }
 
-    private func presentClick(_ point: CGPoint, hit: FinderAX.ContentHit) {
+    private func presentClick(_ point: CGPoint, hit: FinderAX.ContentHit) async {
+        let revision = clickRevision, session = generation
         guard active == nil, replay == nil, policy.enabled, let root = application,
-              let target = root.contentTarget(hit) else {
+              let target = await root.contentTarget(hit), session == generation, revision == clickRevision,
+              active == nil, replay == nil, policy.enabled, target.window.isDesktopArea || finder?.isActive == true else {
             AppLogger.app.debug("[FinderMenu] captured target unavailable")
             return
         }
@@ -292,12 +311,29 @@ final class FinderMenuController: NSObject {
         if scene == .background {
             AppLogger.app.debug("[FinderMenu] background directory resolved=\(target.context.directoryURL != nil, privacy: .public)")
         }
-        let entries = FinderNativeEntry.templates(scene, owner: target.owner)
+        let activePolicy = trash ? policy.forTrash(scene) : policy
+        let desktop = target.window.isDesktopArea
+        let showView = scene == .background && !desktop && activePolicy.shows("显示", in: scene)
+        let showSort = scene == .background && activePolicy.shows("排序方式", in: scene)
+        let focused = (showView || showSort) && root.hasCommandFocus(target.window)
+        let viewMode = showView && focused ? root.currentViewMode() : nil
+        var sort: FinderSort?
+        if showSort {
+            let options = focused ? root.sortOptions() : []
+            let desktopSettings = desktop
+                ? CFPreferencesCopyAppValue("DesktopViewSettings" as CFString, "com.apple.finder" as CFString) as? [String: Any]
+                : nil
+            let icons = desktopSettings?["IconViewSettings"] as? [String: Any]
+            sort = FinderSort.current(in: options, desktopArrangement: icons?["arrangeBy"] as? String)
+        }
+        let entries = FinderNativeEntry.templates(scene, owner: target.owner, sort: sort,
+                                                  surface: desktop ? .desktop(focused: focused) : .window,
+                                                  viewMode: viewMode)
         let popup = NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
         let snapshot = Snapshot(point: point, popup: popup,
                                 entries: entries, background: scene == .background, trash: trash, window: target.window,
-                                owner: target.owner, selection: target.rows)
-        if !target.rows.isEmpty, let requests = root.selectedServices(),
+                                owner: target.owner, selection: target.rows, recovered: target.recovered)
+        if !target.window.isDesktopArea, !target.rows.isEmpty, let requests = root.selectedServices(),
            target.owner.stillSelects(target.rows), let globals = Self.globalServices() {
             let services = Self.serviceChoices(requests, excluding: globals)
             FinderMenuCatalog.shared.recordServices(services, context: target.context)
@@ -377,9 +413,11 @@ final class FinderMenuController: NSObject {
     // Finder may clear AXFocusedWindow while a contextual menu tracks. In that case
     // require both the main window and the actual menu owner to identify the same document.
     private func trackingWindow(_ menu: FinderAX, app: FinderAX) -> FinderAX? {
-        guard let owner = menu.parent,
-              let window = app.element("AXFocusedWindow") ?? app.element("AXMainWindow"),
-              owner.ancestors().contains(where: { $0.matches(window) }) else { return nil }
+        guard let owner = menu.parent else { return nil }
+        let chain = owner.ancestors()
+        if let area = chain.first(where: { $0.isDesktopArea && app.ownsDesktop($0) }) { return area }
+        guard let window = app.element("AXFocusedWindow") ?? app.element("AXMainWindow"),
+              chain.contains(where: { $0.matches(window) }) else { return nil }
         return window
     }
 
@@ -423,7 +461,7 @@ final class FinderMenuController: NSObject {
         }
     }
 
-    private func visibilityItems(_ context: FinderMenuContext) -> [String: NSMenuItem] {
+    private func visibilityItems(_ context: FinderMenuContext, policy: FinderMenuPolicy) -> [String: NSMenuItem] {
         var result: [String: NSMenuItem] = [:]
         let scene = FinderScene(context)
         if policy.shows(FinderMenuPolicy.selectionID, in: scene), !context.selectedItemURLs.isEmpty, context.selectedItemURLs.allSatisfy({ !$0.lastPathComponent.hasPrefix(".") }) {
@@ -452,14 +490,18 @@ final class FinderMenuController: NSObject {
     private func show(_ original: Snapshot, context: FinderMenuContext) {
         var snapshot = original
         snapshot.context = context
+        if snapshot.background && context.directoryURL == nil {
+            snapshot.backgroundTitle = snapshot.window?.string("AXTitle")
+        }
         let scene = FinderScene(context)
+        let policy = snapshot.trash ? self.policy.forTrash(scene) : self.policy
         let settings = FinderContextMenuSettings.load()
-        let tools = services?.actionsMenu(context, settings: settings)
+        let tools = services?.actionsMenu(context.forMenu(trash: snapshot.trash), settings: settings, trash: snapshot.trash)
         if pendingCut?.matches(.general) == false { pendingCut = nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let choices = populate(menu, entries: snapshot.entries, tools: tools, scene: scene,
-                               policy: policy, visibility: visibilityItems(context), trash: snapshot.trash)
+                               policy: policy, visibility: visibilityItems(context, policy: policy), trash: snapshot.trash)
         if !snapshot.trash { FinderMenuCatalog.shared.record(choices, scene: scene) }
         let nested = menu.items.first { $0.title == L10n.tr("更多访达操作") }?.submenu
         if let item = (menu.items + (nested?.items ?? [])).first(where: { $0.title == L10n.tr("打开方式") }),
@@ -498,7 +540,7 @@ final class FinderMenuController: NSObject {
         }
         let systemCount = menu.numberOfItems
         if snapshot.background, !snapshot.trash, context.directoryURL == nil, settings.masterEnabled,
-           let owner = snapshot.owner, SystemCapabilityViewModel.shared.finderExtensionEnabled {
+           let owner = snapshot.owner, FinderServices.extensionEnabled {
             appendExtensionActions(to: menu, owner: owner, settings: settings)
         }
         if let tools {
@@ -514,7 +556,7 @@ final class FinderMenuController: NSObject {
         let modifiers = Self.trackModifiers(in: menu)
         defer { modifiers?.invalidate() }
         let selected = menu.popUp(positioning: nil, at: anchor, in: nil)
-        if !selected, NSApp.isActive { finder?.activate() }
+        if !selected, NSApp.isActive, snapshot.window?.isDesktopArea != true { finder?.activate() }
         AppLogger.app.debug("[FinderMenu] picked=\(selected, privacy: .public)")
     }
 
@@ -676,9 +718,9 @@ final class FinderMenuController: NSObject {
         remainingItems = 384
         paths.removeAll()
         if entries.first?.descriptor.role == "FinderTemplate" {
-            let applicable = trash ? entries.filter { !["移到废纸篓", "新建文件夹", "粘贴项目", "精确粘贴项目"].contains($0.choice.id) } : entries
+            let applicable = trash ? entries.filter { !FinderMenuPolicy.excludedInTrash.contains($0.choice.id) } : entries
             if trash {
-                let commands: [TrashCommand] = scene == .background ? [.empty] : [.putBack, .deleteImmediately]
+                let commands = TrashCommand.commands(for: scene)
                 for command in commands {
                     let item = menu.addItem(withTitle: command.title, action: #selector(runTrashCommand(_:)), keyEquivalent: "")
                     item.target = self
@@ -750,7 +792,14 @@ final class FinderMenuController: NSObject {
             let entries = entry.children
             let submenu = NSMenu(title: name)
             submenu.autoenablesItems = false
-            for sub in entries where !sub.isService { append(sub, to: submenu, parents: path) }
+            let isSortTemplate = info.role == "FinderTemplate" && info.title == "排序方式"
+            for sub in entries where !sub.isService {
+                if isSortTemplate, let sort = FinderSort(rawValue: sub.descriptor.title),
+                   sort == .grid || sort == .name {
+                    separate(submenu)
+                }
+                append(sub, to: submenu, parents: path)
+            }
             if submenu.numberOfItems > 0 { item.submenu = submenu }
         }
     }
@@ -774,6 +823,10 @@ final class FinderMenuController: NSObject {
     }
 
     enum TrashCommand {
+        static func commands(for scene: FinderScene) -> [Self] {
+            scene == .background ? [.empty] : [.putBack, .deleteImmediately]
+        }
+
         case empty, putBack, deleteImmediately
 
         var title: String {
@@ -839,8 +892,16 @@ final class FinderMenuController: NSObject {
            command.role == "FinderTemplate", command.identifier == "cmdMoveToTrash:" {
             // Recycle the captured URLs directly. Never replay a destructive command at the pointer.
             guard command.enabled, let files = presenting.context?.selectedItemURLs,
-                  let window = presenting.window, application?.element("AXFocusedWindow")?.matches(window) == true,
-                  Self.canRecycle(files, current: presenting.selection.map { $0.fileURL }),
+                  let window = presenting.window, let app = application,
+                  app.ownsDesktop(window) || app.element("AXFocusedWindow")?.matches(window) == true,
+                  Self.canRecycle(files, current: presenting.selection.enumerated().map { index, row in
+                      if let url = row.fileURL { return url }
+                      guard let url = presenting.recovered[index], row.filename == url.lastPathComponent,
+                            let owner = presenting.owner,
+                            app.selection(background: true, owner: owner)?.directoryURL?.path == url.deletingLastPathComponent().path
+                      else { return nil }
+                      return url
+                  }),
                   presenting.owner?.stillSelects(presenting.selection) == true else { return }
             NSWorkspace.shared.recycle(files) { _, error in
                 if let error {
@@ -863,16 +924,82 @@ final class FinderMenuController: NSObject {
             }
             return
         }
+        if path.count == 2, kind == "显示", let option = path.last {
+            guard presenting.background, let window = presenting.window, !window.isDesktopArea,
+                  let mode = FinderViewMode(rawValue: option.descriptor.title) else { return }
+            // Reopening the contextual menu can lose its submenu. Use the same View menu as the checkmark.
+            inFinder { [weak self] finder in
+                guard let app = self?.application, app.hasCommandFocus(window),
+                      let entry = mode.command(in: app.viewOptions()),
+                      finder.isActive, app.hasCommandFocus(window) else { return }
+                if !entry.descriptor.checked && !entry.element.perform("AXPress") {
+                    AppLogger.app.warning("[FinderMenu] view switch failed")
+                    NSSound.beep()
+                }
+            }
+            return
+        }
+        if path.count == 2, kind == "排序方式", let option = path.last {
+            guard let sort = FinderSort(title: option.descriptor.title) else { NSSound.beep(); return }
+            applySort(sort, to: presenting)
+            return
+        }
         restore(presenting, path: path)
     }
 
     private func inFinder(_ perform: @escaping (NSRunningApplication) -> Void) {
         guard let finder, !finder.isTerminated else { return }
-        DispatchQueue.main.async {
+        let session = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == session else { return }
             finder.activate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                guard finder.isActive, AXIsProcessTrusted() else { return }
+                guard self.generation == session, finder.isActive, AXIsProcessTrusted() else { return }
                 perform(finder)
+            }
+        }
+    }
+
+    private func applySort(_ sort: FinderSort, to snapshot: Snapshot) {
+        guard snapshot.background, let window = snapshot.window else { return }
+        // The intercepted click can leave a folder focused. Target the actual
+        // desktop directly instead of activating and sorting that folder.
+        if let app = application, app.ownsDesktop(window), !app.hasCommandFocus(window) {
+            applyDesktopSort(sort)
+            return
+        }
+        inFinder { [weak self] finder in
+            guard let self, let app = self.application else { return }
+            if app.hasCommandFocus(window), let entry = sort.command(in: app.sortOptions()),
+               entry.descriptor.enabled, finder.isActive, app.hasCommandFocus(window) {
+                if entry.descriptor.checked || entry.element.perform("AXPress") { return }
+            }
+            if app.ownsDesktop(window) { self.applyDesktopSort(sort) }
+            else { NSSound.beep() }
+        }
+    }
+
+    private func applyDesktopSort(_ sort: FinderSort) {
+        guard let arrangement = sort.desktopArrangement,
+              sortQueue.tryEnqueue(taskId: "finder.desktop.sort") else {
+            NSSound.beep()
+            return
+        }
+        let script = """
+        tell application id "com.apple.finder"
+            set options to icon view options of window of desktop
+            set arrangement of options to \(arrangement)
+            if arrangement of options is not \(arrangement) then error number -10000
+        end tell
+        """
+        Task { [sortQueue] in
+            defer { _ = sortQueue.dequeue() }
+            let result = await Task.detached(priority: .userInitiated) {
+                ProcessRunner.run(executablePath: "/usr/bin/osascript", arguments: ["-e", script], timeout: 5)
+            }.value
+            if result.timedOut || result.exitCode != 0 {
+                AppLogger.app.warning("[FinderMenu] desktop sort failed")
+                NSSound.beep()
             }
         }
     }
@@ -881,7 +1008,7 @@ final class FinderMenuController: NSObject {
         inFinder { [weak self] finder in
             guard let self, let app = self.application else { return }
             let stable = snapshot.owner?.stillSelects(snapshot.selection) == true
-            let sameWindow = snapshot.window.map { app.element("AXFocusedWindow")?.matches($0) == true } ?? true
+            let sameWindow = snapshot.window.map { app.ownsDesktop($0) || app.element("AXFocusedWindow")?.matches($0) == true } ?? true
             AppLogger.app.debug("[FinderMenu] stable=\(stable, privacy: .public) window=\(sameWindow, privacy: .public)")
             guard sameWindow else { return }
             if stable, path.count == 2, let service = path.last,
@@ -899,17 +1026,28 @@ final class FinderMenuController: NSObject {
                stable, !["paste:", "cmdPasteExactly:", "cmdSetLabel:"].contains(command.descriptor.identifier),
                app.pressBarCommand(command.descriptor, stillValid: {
                    finder.isActive && snapshot.owner?.stillSelects(snapshot.selection) == true &&
-                       (snapshot.window.map { app.element("AXFocusedWindow")?.matches($0) == true } ?? true)
+                       (snapshot.window.map { app.hasCommandFocus($0) } ?? true)
                }) {
                 AppLogger.app.debug("[FinderMenu] forwarded menu bar command")
                 return
             }
             if path.count == 1, let command = path.first?.descriptor, command.role == "FinderTemplate",
-               let shortcut = Self.shortcut(command.identifier, background: snapshot.background) {
-                guard command.enabled, finder.isActive, let owner = snapshot.owner,
-                      snapshot.background ? app.selection(background: true, owner: owner, inspectIcons: true)?.directoryURL == snapshot.context?.directoryURL
-                                          : owner.stillSelects(snapshot.selection),
-                      let window = snapshot.window, app.element("AXFocusedWindow")?.matches(window) == true,
+               let shortcut = Self.shortcut(command.identifier, background: snapshot.background,
+                                            desktop: snapshot.window?.isDesktopArea == true) {
+                guard command.enabled, let owner = snapshot.owner, let window = snapshot.window else { return }
+                if snapshot.background {
+                    let current = app.selection(background: true, owner: owner, inspectIcons: true)?.directoryURL
+                    if command.identifier == "cmdNewFolderAtMouseLocation:" {
+                        // iCloud Drive can omit the directory URL. Never build a path from the title.
+                        guard !snapshot.trash, !window.isTrashWindow,
+                              (owner.element("AXWindow") ?? owner.ancestors().last)?.matches(window) == true,
+                              Self.sameFolderTarget(original: snapshot.context?.directoryURL, current: current,
+                                                    title: snapshot.backgroundTitle, currentTitle: window.string("AXTitle"))
+                        else { return }
+                        AppLogger.app.debug("[FinderMenu] new folder in verified Finder window")
+                    } else if current != snapshot.context?.directoryURL { return }
+                } else if !owner.stillSelects(snapshot.selection) { return }
+                guard finder.isActive, app.hasCommandFocus(window),
                       let down = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.key, keyDown: true),
                       let up = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.key, keyDown: false) else { return }
                 for event in [down, up] {
@@ -933,8 +1071,14 @@ final class FinderMenuController: NSObject {
     }
 
     // Never substitute a window shortcut for a command targeting a specific folder.
-    static func shortcut(_ identifier: String, background: Bool = false) -> (key: CGKeyCode, flags: CGEventFlags)? {
+    static func sameFolderTarget(original: URL?, current: URL?, title: String?, currentTitle: String) -> Bool {
+        if let original { return current == original }
+        return current == nil && !currentTitle.isEmpty && currentTitle == title
+    }
+
+    static func shortcut(_ identifier: String, background: Bool = false, desktop: Bool = false) -> (key: CGKeyCode, flags: CGEventFlags)? {
         if background {
+            if identifier == "cmdNewFolderAtMouseLocation:", !desktop { return (45, [.maskCommand, .maskShift]) }
             return identifier == "cmdToggleViewOptions:" ? (38, .maskCommand) : nil
         }
         switch identifier {
@@ -958,7 +1102,7 @@ final class FinderMenuController: NSObject {
         guard replay?.until == request.until else { return }
         let snapshot = request.snapshot
         guard finder.isActive, now < request.until,
-              snapshot.window.map({ app.element("AXFocusedWindow")?.matches($0) == true }) ?? true else {
+              snapshot.window.map({ app.ownsDesktop($0) || app.element("AXFocusedWindow")?.matches($0) == true }) ?? true else {
             replay = nil
             return
         }
@@ -1059,6 +1203,7 @@ final class FinderMenuController: NSObject {
     @objc private func cutSelection() {
         guard let files = presenting?.context?.selectedItemURLs, !files.isEmpty, files.count <= 512,
               cutQueue.tryEnqueue(taskId: "finder.cut") else { NSSound.beep(); return }
+        let session = generation
         let revision = NSPasteboard.general.changeCount
         pendingCut = nil
         Task { [cutQueue] in
@@ -1066,7 +1211,7 @@ final class FinderMenuController: NSObject {
             let items = await Task.detached(priority: .userInitiated) {
                 try? files.map(FinderMenuCut.Item.init)
             }.value
-            guard policy.enabled, NSPasteboard.general.changeCount == revision else { return }
+            guard generation == session, policy.enabled, NSPasteboard.general.changeCount == revision else { return }
             guard let items, let cut = FinderMenuCut.write(items, to: .general) else {
                 let alert = NSAlert()
                 alert.messageText = L10n.tr("无法剪切所选项目")
@@ -1083,9 +1228,12 @@ final class FinderMenuController: NSObject {
               context.selectedItemURLs.isEmpty || context.selectedItemURLs == [directory],
               cutQueue.tryEnqueue(taskId: "finder.pasteCut") else { NSSound.beep(); return }
         pendingCut = nil
+        let session = generation
         Task { [cutQueue] in
             defer { _ = cutQueue.dequeue() }
+            guard generation == session else { return }
             let failed = await Task.detached(priority: .userInitiated) { cut.move(to: directory) }.value
+            guard generation == session else { return }
             if cut.matches(.general) {
                 if failed.isEmpty { NSPasteboard.general.clearContents() }
                 else if policy.enabled { pendingCut = FinderMenuCut.write(failed, to: .general) }

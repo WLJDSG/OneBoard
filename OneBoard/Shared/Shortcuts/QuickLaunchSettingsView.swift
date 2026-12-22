@@ -37,6 +37,7 @@ struct QuickLaunchSettingsView: View {
     @State private var editingKey: String?
     @AppStorage(BindingsHoldKey.storageKey) private var holdKey = "⌥"
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
+    @ObservedObject private var registration = QuickLaunchBindings.registration
     @ObservedObject private var secureInput = SecureInputMonitor.shared
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
 
@@ -92,6 +93,19 @@ struct QuickLaunchSettingsView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
                 )
+            }
+
+            if !registration.inactive.isEmpty {
+                HStack {
+                    Label(L10n.format("以下快捷键未生效：%@", registration.inactive.map {
+                        modifierPreset.symbol + $0
+                    }.joined(separator: L10n.tr("、"))), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    Spacer()
+                    Button(L10n.tr("重试")) { QuickLaunchBindings.register(forceScreenshotSync: true) }
+                        .buttonStyle(SettingsActionStyle())
+                }
+                .font(.callout)
             }
 
             if isHoldOverlay {

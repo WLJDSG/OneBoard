@@ -15,7 +15,7 @@ final class NotchPomodoroPillWindowManager {
 
     func updateVisibility() {
         let island = DynamicIslandStateStore.shared
-        let shouldShow = island.guideCount == nil && island.isPomodoroActive && !FileStagingViewModel.shared.isShelfVisible
+        let shouldShow = island.isActive && island.guideCount == nil && island.isPomodoroActive && !FileStagingViewModel.shared.isShelfVisible
         if shouldShow {
             show()
         } else {
@@ -50,7 +50,7 @@ final class NotchPomodoroPillWindowManager {
             backing: .buffered,
             defer: false
         )
-        panel.level = .statusBar
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false

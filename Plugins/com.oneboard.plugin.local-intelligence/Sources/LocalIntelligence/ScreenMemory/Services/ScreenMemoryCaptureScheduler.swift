@@ -22,7 +22,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
     nonisolated static let dailyBudgetMBKey = "screenMemory.dailyBudgetMB"              // 日预算，默认 120MB
     nonisolated static let hardCapGBKey = "screenMemory.hardCapGB"                      // 硬上限，默认 2GB
     nonisolated static let captureQualityKey = "screenMemory.captureQuality"            // HEIC 质量，默认 0.55
-    nonisolated static let inputIntentEnabledKey = "screenMemory.inputIntentEnabled"    // 输入意图采集，默认开
+    nonisolated static let inputIntentEnabledKey = "screenMemory.inputIntentEnabled"    // 输入意图采集，需明确开启
     nonisolated static let inputBurstGapKey = "screenMemory.inputBurstGap"              // 连续操作判定间隔，默认 3s
     nonisolated static let fastScrollThresholdKey = "screenMemory.fastScrollThreshold"  // 快滑位移阈值，默认 12
 
@@ -130,7 +130,7 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
 
     func startIfPermitted() {
         stop()
-        guard isEnabled else { return }
+        guard IntelligenceServices.memory, isEnabled else { return }
         guard PermissionManager.shared.hasScreenRecordingPermission else { return }
         let generation = captureGeneration
         Self.refreshDirectoryBytes()
@@ -151,12 +151,10 @@ final class ScreenMemoryCaptureScheduler: ObservableObject {
         scheduleNextProbe(interval: Self.probeIdleInterval(), generation: generation)
 
         // 输入意图：监听键盘/鼠标突发段，静默后抓当前画面并记录输入文字。
-        if UserDefaults.standard.object(forKey: Self.inputIntentEnabledKey) as? Bool ?? true {
+        if UserDefaults.standard.object(forKey: Self.inputIntentEnabledKey) as? Bool ?? false {
             installInputMonitor()
         }
 
-        // 启动热点目录（桌面/文稿/下载）FSEvents 实时监听，新保存的文档秒级增量入库。
-        ScreenMemoryFileIndexer.shared.startHotspotWatcher()
 
         let pTimer = Timer(timeInterval: 3600, repeats: true) { _ in
             Task.detached(priority: .background) {

@@ -13,16 +13,19 @@
 - [FinderMenuController.swift](FinderMenuController.swift) — 在访达弹出原菜单前按命中目标构建菜单，处理原命令转发、服务与扩展命令识别。
 - [FinderMenuAccessibility.swift](FinderMenuAccessibility.swift) — 限定访达进程的辅助功能菜单与选区读取。
 - [FinderMenuEditor.swift](FinderMenuEditor.swift) — 合并按场景编辑的访达命令与跨场景 OneBoard 操作，共用右键菜单预览。
-- [FinderServices.swift](FinderServices.swift) — 访达服务与已有待办服务的分发，文件操作沿用右键菜单偏好。
+- [FinderServices.swift](FinderServices.swift) — 系统服务分发与访达菜单的单一接管入口，协调独立插件、兼容实现和偏好。
 - [PluginsSettingsView.swift](PluginsSettingsView.swift) — 已安装插件、插件市场和开发者工具的管理界面
 - [InstalledPluginSearch.swift](InstalledPluginSearch.swift) — 插件搜索匹配、已安装来源筛选与空状态判断
 - [OneBoardApp.swift](OneBoardApp.swift)
+- [OneBoardToolAccess.swift](OneBoardToolAccess.swift) 连接登录会话、锁屏与本机待办选择器，按当前匿名主体和安装域查询授权候选。
 - [SingleInstanceLock.swift](SingleInstanceLock.swift) — 主进程 `flock` 单实例独占锁
-- [HistorySettingsView.swift](HistorySettingsView.swift) — 剪贴板与截图/录屏历史的统一保留策略设置页
+- [HistorySettingsView.swift](HistorySettingsView.swift) — 剪贴板和截图与录屏各自的历史设置及插件入口
+- [FileSettingsView.swift](FileSettingsView.swift) — 访达右键菜单与文件工具设置
 - [ScheduleSettingsView.swift](ScheduleSettingsView.swift) — 日历与待办合并后的统一设置页
 - [AppPreferencesView.swift](AppPreferencesView.swift) — 外观、语言与开机自启偏好页，切换语言后提示重启
 - [LiveThemeCanvasDockView.swift](LiveThemeCanvasDockView.swift) — 真实窗口 Figma 实时画布选中外框与右侧停靠属性/CSS 覆写面板
 - [PluginSchemaSettingsView.swift](PluginSchemaSettingsView.swift) — JS 插件声明式 `settingsPages.fields` 自动渲染设置表单
+- [SettingsSearch.swift](SettingsSearch.swift) — 设置搜索关键词、插件页面标识和 AI 中心分段路由
 - [SettingsNavigationItem.swift](SettingsNavigationItem.swift) — 设置侧边栏导航项封装
 - [OneBoardDatabaseBootstrap.swift](OneBoardDatabaseBootstrap.swift) — 集中注册各业务模块的数据库迁移步骤
 - [OneBoardModuleHooksBootstrap.swift](OneBoardModuleHooksBootstrap.swift) — 启动时向独立业务 Target 注入 AI 模型选择器与推理能力

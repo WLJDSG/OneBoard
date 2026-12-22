@@ -2,8 +2,33 @@ import AppKit
 import OneBoardCore
 import SwiftUI
 
-/// 「文件与访达」设置页：整合访达右键菜单、新建文件类型（含桌面新建）、文件暂存区与应用卸载残留清理。
+enum FileSettingsDestination {
+    case menu, trash, tools
+
+    static func match(_ query: String, finder: Bool, staging: Bool) -> Self? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nil }
+        func matches(_ title: String) -> Bool { title.localizedCaseInsensitiveContains(term) }
+        if finder {
+            if matches(L10n.tr("废纸篓")) { return .trash }
+            if matches(L10n.tr("自定义访达右键菜单")) { return .menu }
+            if matches(L10n.tr("新建文件类型")) { return .tools }
+        }
+        if (finder || staging) && matches(L10n.tr("文件工具")) { return .tools }
+        if staging && [L10n.tr("设备互传"), L10n.tr("启用局域网扫码互传"),
+                       L10n.tr("扫码互传"), L10n.tr("接收位置"), L10n.tr("接收前询问")].contains(where: matches) {
+            return .tools
+        }
+        return nil
+    }
+}
+
+/// 「文件与访达」设置页：整合访达右键菜单、新建文件类型（含桌面新建）、文件暂存区与设备互传。
 struct FileSettingsView: View {
+    var search = ""
+    @ObservedObject private var menuRuntime = FinderMenuRuntime.shared
+    @State private var tools = false
+    @State private var trash = false
     private static let builtinFileTypes: [(ext: String, label: String, color: Color)] = [
         ("txt", "文本", .blue),
         ("md", "Markdown", .indigo),
@@ -22,20 +47,6 @@ struct FileSettingsView: View {
         ("swift", "Swift", .orange),
     ]
 
-    private enum KnowledgeBaseIndexMode: String, CaseIterable, Identifiable {
-        case autoIndex
-        case addOnly
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .autoIndex: return L10n.tr("立即索引")
-            case .addOnly: return L10n.tr("仅加入")
-            }
-        }
-    }
-
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @ObservedObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @State private var settings = FinderContextMenuSettings.load()
@@ -53,30 +64,33 @@ struct FileSettingsView: View {
         settings.enabledFileTypes.compactMap(FinderFileKind.init(rawValue:))
     }
 
-    private var knowledgeBaseIndexModeBinding: Binding<KnowledgeBaseIndexMode> {
-        Binding(
-            get: { settings.knowledgeBaseAutoIndex ? .autoIndex : .addOnly },
-            set: { settings.knowledgeBaseAutoIndex = ($0 == .autoIndex) }
-        )
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if finderEnabled {
-                    if !systemCapabilities.finderExtensionEnabled && !FinderMenuPolicy.load().enabled {
+                    SettingsSegmentedPicker(selection: $tools, options: [
+                        SettingsPickerOption(false, L10n.tr("右键菜单")),
+                        SettingsPickerOption(true, L10n.tr("文件工具"))
+                    ])
+                    if !tools && !systemCapabilities.finderExtensionEnabled && !FinderMenuPolicy.load().enabled {
                         extensionNoticeBanner
                     }
-
-                    FinderMenuEditor(settings: settings, actions: actionsCard)
-
-                    fileTypesCard
-                        .opacity(settings.masterEnabled ? 1 : 0.48)
-                        .disabled(!settings.masterEnabled)
+                    Group {
+                        if menuRuntime.external {
+                            PluginSlotHostView(pluginID: OneBoardPluginID.finderEnhancements,
+                                               slot: trash ? "finder.menu.trash" : "finder.menu")
+                        } else {
+                            FinderMenuSettings(settings: $settings, trash: $trash)
+                        }
+                    }
+                        .frame(height: tools ? 0 : nil).clipped().opacity(tools ? 0 : 1)
+                        .allowsHitTesting(!tools).accessibilityHidden(tools)
                 }
-
-                if fileStagingEnabled {
-                    bottomStagingAndCleanupRow
+                if tools || !finderEnabled {
+                    if finderEnabled {
+                        fileTypesCard.opacity(settings.masterEnabled ? 1 : 0.48).disabled(!settings.masterEnabled)
+                    }
+                    if fileStagingEnabled { bottomStagingAndCleanupRow }
                 }
             }
             .padding(.horizontal, InterfaceMetrics.pageInset)
@@ -85,12 +99,24 @@ struct FileSettingsView: View {
         }
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()
+        .onChange(of: search, initial: true) { _, value in
+            guard !value.isEmpty else { return }
+            let destination = FileSettingsDestination.match(value, finder: finderEnabled, staging: fileStagingEnabled)
+            tools = destination == .tools
+            trash = destination == .trash
+        }
         .onAppear {
             settings = FinderContextMenuSettings.load()
             systemCapabilities.refresh()
         }
         .onChange(of: settings) { _, updated in
-            updated.save()
+            if updated != FinderContextMenuSettings.load() {
+                updated.save()
+                NotificationCenter.default.post(name: FinderMenuSettings.changed, object: nil)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: FinderMenuSettings.changed)) { _ in
+            settings = .load()
         }
     }
 
@@ -117,195 +143,6 @@ struct FileSettingsView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
         )
-    }
-
-    // MARK: - 第 1 卡：右键菜单项（标题栏内置总开关）
-
-    private func actionsCard(_ items: [FinderActionKind]) -> some View {
-        let count = settings.masterEnabled ? items.filter { settings[keyPath: $0.enabledKey] }.count : 0
-        return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(L10n.format("已开启 %@ / %@ 项", String(count), String(items.count)))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.055), in: Capsule())
-                Spacer(minLength: 8)
-                Text(L10n.tr("启用"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Toggle(L10n.tr("启用右键菜单"), isOn: $settings.masterEnabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 9)
-
-            Divider().opacity(0.6)
-
-            SettingsReorderList(items: items, title: actionTitle, onCommit: { ordered in
-                settings.reorder(ordered, visible: items)
-            }, rowSpacing: 0) { kind, handle in
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        handle
-                        actionContent(kind)
-                    }
-                    if kind != items.last { rowDivider }
-                }
-            }
-            .opacity(settings.masterEnabled ? 1 : 0.48)
-            .disabled(!settings.masterEnabled)
-        }
-    }
-
-    private func actionTitle(_ kind: FinderActionKind) -> String {
-        switch kind {
-        case .newFile: L10n.tr("新建文件")
-        case .terminal: L10n.tr("打开当前目录终端")
-        case .copyPath: L10n.tr("复制路径")
-        case .ocr: L10n.tr("OCR 识别 / 翻译图片")
-        case .knowledgeBase: L10n.tr("加入本地知识库")
-        case .pack: L10n.tr("压缩")
-        case .extract: L10n.tr("解压")
-        case .archivePreview: L10n.tr("查看压缩包内容")
-        }
-    }
-
-    @ViewBuilder private func actionContent(_ kind: FinderActionKind) -> some View {
-        switch kind {
-        case .newFile:
-            actionRow(kind,
-                symbol: "doc.badge.plus",
-                color: .orange,
-                title: actionTitle(kind),
-                isOn: $settings.newFileEnabled
-            ) {
-                Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        case .terminal:
-            actionRow(kind,
-                symbol: "terminal.fill",
-                color: .indigo,
-                title: actionTitle(kind),
-                isOn: $settings.terminalEnabled
-            ) {
-                compactEnumPicker(
-                    selection: $settings.preferredTerminal,
-                    allCases: FinderTerminalApp.allCases,
-                    title: \.displayName
-                )
-            }
-        case .copyPath:
-            actionRow(kind,
-                symbol: "doc.on.clipboard.fill",
-                color: .blue,
-                title: actionTitle(kind),
-                isOn: $settings.copyPathEnabled
-            ) {
-                compactEnumPicker(
-                    selection: $settings.copyPathFormat,
-                    allCases: FinderCopyPathFormat.allCases,
-                    title: { L10n.tr($0.displayName) }
-                )
-            }
-        case .ocr:
-            actionRow(kind,
-                symbol: "text.viewfinder",
-                color: .teal,
-                title: actionTitle(kind),
-                isOn: $settings.ocrEnabled
-            ) {
-                compactEnumPicker(
-                    selection: $settings.ocrMode,
-                    allCases: FinderOCRMode.allCases,
-                    title: { L10n.tr($0.displayName) }
-                )
-            }
-        case .knowledgeBase:
-            actionRow(kind,
-                symbol: "books.vertical.fill",
-                color: .purple,
-                title: actionTitle(kind),
-                isOn: $settings.knowledgeBaseEnabled
-            ) {
-                compactEnumPicker(
-                    selection: knowledgeBaseIndexModeBinding,
-                    allCases: KnowledgeBaseIndexMode.allCases,
-                    title: \.title
-                )
-            }
-        case .pack:
-            archiveMenuRow(kind, "doc.zipper", $settings.packEnabled)
-        case .extract:
-            archiveMenuRow(kind, "folder.badge.plus", $settings.extractEnabled)
-        case .archivePreview:
-            archiveMenuRow(kind, "doc.text.magnifyingglass", $settings.archivePreviewEnabled)
-        }
-    }
-
-    private func archiveMenuRow(_ kind: FinderActionKind, _ symbol: String, _ enabled: Binding<Bool>) -> some View {
-        actionRow(kind, symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue,
-                  title: actionTitle(kind), isOn: enabled) { EmptyView() }
-    }
-
-    private func actionRow<Accessory: View>(
-        _ kind: FinderActionKind,
-        symbol: String,
-        color: Color,
-        title: String,
-        isOn: Binding<Bool>,
-        @ViewBuilder accessory: () -> Accessory
-    ) -> some View {
-        HStack(spacing: 5) {
-            SettingsBadgeIcon(symbol: symbol, color: color, size: 26)
-                .opacity(isOn.wrappedValue ? 1 : 0.45)
-
-            Text(title).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-
-            if isOn.wrappedValue {
-                accessory()
-            }
-
-            FinderPlacementButton(title: title, nested: settings.nestedActions.contains(kind)) {
-                if !settings.nestedActions.insert(kind).inserted { settings.nestedActions.remove(kind) }
-            }
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 6)
-    }
-
-    private var rowDivider: some View {
-        Divider()
-            .opacity(0.5)
-            .padding(.leading, 52)
-    }
-
-    private func compactEnumPicker<Value: Hashable>(
-        selection: Binding<Value>,
-        allCases: [Value],
-        title: (Value) -> String
-    ) -> some View {
-        SettingsDropdownPicker(
-            selection: selection,
-            options: allCases.map { SettingsPickerOption($0, title($0)) },
-            width: 90,
-            compact: true
-        )
-        .accessibilityIdentifier("finder.action.option.\(String(describing: Value.self))")
     }
 
     // MARK: - 第 2 卡：新建文件类型（右上角集成桌面新建）

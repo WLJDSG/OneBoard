@@ -201,6 +201,7 @@ extension ScreenMemoryExplorerView {
 
     /// 打开回想窗口时，对最近积压跳过（ocrStatus == 3）的热帧优先补识别（最多 3 帧）。
     func prioritizeRecentHotFramesOCR() {
+        guard IntelligenceServices.memory else { return }
         Task.detached(priority: .utility) {
             let backlog = (try? ScreenMemoryStore.shared.fetchFramesForOCRRetry(limit: 3)) ?? []
             let cutoff = Date().timeIntervalSince1970 - 15 * 60
@@ -250,13 +251,15 @@ extension ScreenMemoryExplorerView {
         showEvidence = false
         deepStage = 1
 
-        Task {
+        answerTask?.cancel()
+        answerTask = Task {
             async let entityMatchTask = Task.detached(priority: .userInitiated) {
-                (try? ScreenMemoryStore.shared.matchingEntityFrameIDs(query: effectiveSearchQuery)) ?? (entities: [], frameIDs: Set<String>())
+                activeSourceTypes == nil ? (try? ScreenMemoryStore.shared.matchingEntityFrameIDs(query: effectiveSearchQuery)) ?? (entities: [], frameIDs: Set<String>()) : (entities: [], frameIDs: Set<String>())
             }.value
-            async let relevantFactsTask = ScreenMemoryStore.shared.searchRelevantFactsAsync(query: effectiveSearchQuery, limit: 6)
+            async let relevantFactsTask = activeSourceTypes == nil ? ScreenMemoryStore.shared.searchRelevantFactsAsync(query: effectiveSearchQuery, limit: 6) : []
 
             let (allEntities, allFacts) = await (entityMatchTask, relevantFactsTask)
+            guard !Task.isCancelled else { return }
             // 全局事实和实体没有来源标记，不能作为限定来源问答的证据。
             let entityMatch = activeSourceTypes == nil ? allEntities : (entities: [], frameIDs: Set<String>())
             let relevantFacts = activeSourceTypes == nil ? allFacts : []
@@ -373,14 +376,19 @@ extension ScreenMemoryExplorerView {
             )
             hits = refreshed
 
-            // 4. 拼 L3 长期知识 + L2/L1 证据上下文 → Agentic RAG 问答生成（支持自主换词重搜、看目录与精读章节）
+            // 4. 拼 L3 长期知识 + L2/L1 证据上下文（含高分文档相邻分块自动衔接） → Agentic RAG 问答生成
             deepStage = 3
             let contextTerms = Array(Set(queryTokens + subjectEquivalents))
+            let hitsSnapshot = refreshed
+            let neighborContext = await Task.detached(priority: .userInitiated) {
+                (try? ScreenMemoryStore.shared.fetchNeighborContext(for: hitsSnapshot)) ?? [:]
+            }.value
             let initialContext = ScreenMemoryQAComposer.composeEvidenceContext(
                 hits: refreshed,
                 entities: entityMatch.entities,
                 facts: relevantFacts,
-                queryTerms: contextTerms
+                queryTerms: contextTerms,
+                neighborContextByFrameID: neighborContext
             )
 
             if !initialContext.isEmpty {

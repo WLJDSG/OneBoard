@@ -67,6 +67,25 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         XCTAssertEqual(promptCount, 2)
     }
 
+    func testRejectedUpdateDiscardsLateProgress() async throws {
+        let installer = StubUpdateInstaller()
+        installer.failure = .checksumMismatch
+        let coordinator = AppUpdateCoordinator(
+            client: StubReleaseClient(releases: [makeRelease("1.1.0")]),
+            installer: installer, defaults: makeDefaults(),
+            currentVersion: AppVersion(major: 1, minor: 0, patch: 1))
+        await coordinator.checkForUpdates(manual: true)
+        coordinator.startUpdate()
+        for _ in 0..<100 where coordinator.state.isBusy { try await Task.sleep(for: .milliseconds(5)) }
+        guard case .failed = coordinator.state else { return XCTFail("Expected checksum failure") }
+        let state = coordinator.state
+        let delayed = try XCTUnwrap(installer.progress)
+        delayed(.verifying)
+        delayed(.installing)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(coordinator.state, state)
+    }
+
     func testSixHourAutoCheckIntervalAndWakeScheduling() {
         let defaults = makeDefaults()
         let start = Date(timeIntervalSince1970: 1_764_662_400)
@@ -102,10 +121,16 @@ private final class StubReleaseClient: GitHubReleaseClientProtocol, @unchecked S
 }
 
 private final class StubUpdateInstaller: AppUpdateInstalling {
+    var progress: (@Sendable (UpdateInstallStage) -> Void)?
+    var failure: AppUpdateInstallError?
+
     func install(
         release: UpdateRelease,
         onStage: @escaping @Sendable (UpdateInstallStage) -> Void
-    ) async throws {}
+    ) async throws {
+        progress = onStage
+        if let failure { throw failure }
+    }
 
     func cancelCurrentDownload() {}
 }

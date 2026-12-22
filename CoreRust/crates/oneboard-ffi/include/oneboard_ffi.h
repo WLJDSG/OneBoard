@@ -21,6 +21,9 @@ uint32_t oneboard_ffi_plugin_api_version(void);
  */
 int32_t oneboard_ffi_validate_manifest_json(const uint8_t *json_ptr, size_t json_len);
 
+/** 纯函数自动化契约和 JSON 格式化。返回缓冲用 oneboard_ffi_free_bytes 释放。 */
+int32_t oneboard_ffi_automation(const uint8_t *input, size_t len, uint8_t **out_ptr, size_t *out_len);
+
 /** 计算字节切片的 64 位 FNV-1a 哈希。 */
 uint64_t oneboard_ffi_hash_bytes(const uint8_t *data_ptr, size_t data_len);
 

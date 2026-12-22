@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var workspaceWakeObserver: NSObjectProtocol?
     private var servicesObserver: NSObjectProtocol?
     private let finderServices = FinderServices()
+    private let toolAccess = OneBoardToolAccess()
     private let creationQueue = ResourceManager.BoundedTaskScheduler(capacity: 2)
     private var appActiveObserver: NSObjectProtocol?
     private var backgroundActivity: NSObjectProtocol?
@@ -48,15 +49,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let plugins = FeaturePluginRegistry.shared
         plugins.startEnabledPlugins()
+        toolAccess.start()
         // Earlier todo bundles register their own provider on activation. AppKit has a single slot.
         finderServices.install()
-        FinderMenuController.shared.configure(finderServices)
+        FinderMenuRuntime.shared.refresh(finderServices)
         servicesObserver = NotificationCenter.default.addObserver(
             forName: .oneBoardPluginsDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.updateBackgroundActivityAssertion(enabled: FeaturePluginRegistry.shared.isActive(OneBoardPluginID.systemStatus))
                 self?.finderServices.install()
-                FinderMenuController.shared.configure()
+                FinderMenuRuntime.shared.refresh()
             }
         }
 
@@ -73,12 +76,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         configurationSyncObserver = NotificationCenter.default.addObserver(forName: .oneBoardConfigurationDidSync, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 InstalledPluginStore.shared.broadcastEvent(topic: "config.synced")
+                FinderMenuRuntime.shared.refresh()
                 QuickLaunchBindings.register(forceScreenshotSync: true)
             }
         }
         notificationCapabilityObserver = NotificationCenter.default.addObserver(forName: .systemCapabilityStatusDidChange, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
+                FinderMenuRuntime.shared.refresh()
             }
         }
         Task { @MainActor in CloudSyncViewModel.shared.startIfEnabled() }
@@ -131,7 +136,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { _ in
             Task { @MainActor in
                 WidgetSnapshotPublisher.shared.reloadWidgetsIfNeeded()
-                FinderMenuController.shared.configure()
+                FinderMenuRuntime.shared.refresh()
             }
         }
     }
@@ -265,11 +270,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [creationQueue] in
             defer { _ = creationQueue.dequeue() }
             do {
-                let fileURL = try await Task.detached(priority: .userInitiated) {
+                let revealTarget = try await Task.detached(priority: .userInitiated) {
                     try Task.checkCancellation()
-                    return try FinderFileCreator.create(kind: request.kind, in: request.creationDirectory())
+                    return try request.createFileForReveal()
                 }.value
-                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                if let revealTarget {
+                    NSWorkspace.shared.activateFileViewerSelecting([revealTarget])
+                } else {
+                    AppLogger.app.debug("[FinderFile] desktop creation completed without reveal")
+                }
             } catch {
                 let alert = NSAlert()
                 alert.messageText = L10n.tr("OneBoard 新建文件失败")
@@ -282,7 +291,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        FinderMenuController.shared.stop()
+        FinderMenuRuntime.shared.stop()
         if let servicesObserver { NotificationCenter.default.removeObserver(servicesObserver) }
         stopInputAndMenuBarHooks()
         if let configurationSyncObserver { NotificationCenter.default.removeObserver(configurationSyncObserver) }
@@ -337,6 +346,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating else { return .terminateLater }
         isTerminating = true
+        let flushingAccess = toolAccess.stop()
         stopInputAndMenuBarHooks()
 
         let relaunch = shouldRelaunchAfterTermination
@@ -347,7 +357,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                   let active = obj["active"] as? Bool else { return false }
             return active
         }()
-        if !captureActive {
+        if !captureActive && !flushingAccess {
             SingleInstanceLock.releaseProcessLock()
             if relaunch { scheduleRelaunch() }
             return .terminateNow
@@ -369,7 +379,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 代理的请求排空和尾部计数不能阻塞主线程；完成后交还系统退出流程。
         Task { @MainActor in
-            _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "shutdown")
+            if captureActive {
+                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "shutdown")
+            }
+            if flushingAccess { await ToolAccessController.shared.flush() }
             coordinator.finishOnce()
         }
         return .terminateLater
@@ -394,6 +407,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let settingsItem = NSMenuItem(title: L10n.tr("设置…"), action: #selector(handleSettingsFromMainMenu), keyEquivalent: ",")
         settingsItem.target = self
         appMenu.addItem(settingsItem)
+        let closeItem = NSMenuItem(title: L10n.tr("关闭"), action: #selector(closeKeyWindow), keyEquivalent: "w")
+        closeItem.target = self
+        appMenu.addItem(closeItem)
         appMenu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -415,6 +431,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(editItem)
         NSApp.mainMenu = mainMenu
         AppLogger.app.info("[AppDelegate] 隐藏主菜单已设置（Cmd+Q 修复）")
+    }
+
+    @objc private func closeKeyWindow() {
+        guard NSApp.isActive, let window = NSApp.keyWindow, window.isVisible,
+              window.styleMask.contains(.closable), window.attachedSheet == nil,
+              window.sheetParent == nil, NSApp.modalWindow == nil else { return }
+        window.performClose(nil)
     }
 
     @objc private func handleSettingsFromMainMenu() {

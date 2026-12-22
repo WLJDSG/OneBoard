@@ -54,12 +54,29 @@ final class DynamicIslandStateStore: ObservableObject {
 
     private var clockTimer: Timer?
     private var mediaPollTask: Task<Void, Never>?
-    private var cancellables: Set<AnyCancellable> = []
+    private var generation = 0
+    var isActive: Bool { clockTimer?.isValid == true }
 
     private init() {
         updateClockText()
-        bindRecordingEngine()
+    }
+
+    func activate() {
+        guard !isActive else { return }
+        updateClockText()
         startTimers()
+    }
+
+    func deactivate() {
+        generation &+= 1
+        clockTimer?.invalidate()
+        clockTimer = nil
+        mediaPollTask?.cancel()
+        mediaPollTask = nil
+        media = IslandMediaSnapshot()
+        isPomodoroRunning = false
+        updateRecordingState(isRecording: false, elapsed: "00:00")
+        updateGuideCount(nil)
     }
 
     var contextMode: IslandContextMode {
@@ -151,7 +168,7 @@ final class DynamicIslandStateStore: ObservableObject {
     }
 
     func refreshMediaNow() {
-        guard mediaPollTask == nil else { return }
+        guard isActive, mediaPollTask == nil else { return }
         let hasRunningMediaApp = NSWorkspace.shared.runningApplications.contains {
             $0.bundleIdentifier == "com.apple.Music" || $0.bundleIdentifier == "com.spotify.client"
         }
@@ -162,23 +179,23 @@ final class DynamicIslandStateStore: ObservableObject {
             return
         }
         mediaPollTask = Task { @MainActor [weak self] in
-            let snapshot = await Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            let poll = Task.detached(priority: .utility) {
                 Self.fetchRunningMediaSnapshot()
-            }.value
+            }
+            let snapshot = await withTaskCancellationHandler(operation: { await poll.value }, onCancel: { poll.cancel() })
+            guard !Task.isCancelled else { return }
             self?.media = snapshot
             self?.mediaPollTask = nil
         }
     }
 
-    private func bindRecordingEngine() {
-        // 录屏状态由 Screenshot 插件通过宿主事件总线 `screenRecording.stateChanged` 广播。
-    }
-
     private func startTimers() {
+        let session = generation
         var pollCounter = 0
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.generation == session, self.isActive else { return }
                 self.tickOneSecond()
                 pollCounter += 1
                 if pollCounter % 3 == 0 {
@@ -194,13 +211,17 @@ final class DynamicIslandStateStore: ObservableObject {
     }
 
     private func runMediaCommand(_ verb: String) {
+        guard isActive else { return }
+        let session = generation
         let appName = media.appName.isEmpty ? "Music" : media.appName
         Task { @MainActor [weak self] in
+            guard self?.generation == session else { return }
             let script = "tell application \"\(appName)\" to \(verb)"
             await Task.detached(priority: .userInitiated) {
                 _ = Self.runOsaScript(script)
             }.value
             try? await Task.sleep(nanoseconds: 180_000_000)
+            guard self?.generation == session else { return }
             self?.refreshMediaNow()
         }
     }
@@ -213,6 +234,7 @@ final class DynamicIslandStateStore: ObservableObject {
         ]
 
         for candidate in candidates where runningApps.contains(candidate.bundleId) {
+            guard !Task.isCancelled else { break }
             let script = """
             tell application "\(candidate.appName)"
                 if player state is playing or player state is paused then
@@ -233,6 +255,7 @@ final class DynamicIslandStateStore: ObservableObject {
                     let normalizedDuration = candidate.appName == "Spotify" && durationRaw > 1000 ? durationRaw / 1000.0 : durationRaw
                     let position = Double(parts[3].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
                     let playing = parts[2].trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+                    guard !Task.isCancelled else { break }
                     let artworkData = fetchArtworkData(for: candidate.appName)
                     return IslandMediaSnapshot(
                         appName: candidate.appName,

@@ -4,6 +4,152 @@ import OneBoardCore
 @testable import OneBoardKit
 
 final class FinderCustomMenuTests: XCTestCase {
+    @MainActor func testDesktopOmitsViewSwitcherButKeepsViewOptionsAndSorting() {
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        for focused in [true, false] {
+            let entries = FinderNativeEntry.templates(.background, owner: owner, surface: .desktop(focused: focused))
+            let menu = NSMenu()
+            let controller = FinderMenuController()
+            _ = controller.populate(menu, entries: entries, tools: nil, scene: .background, policy: .init())
+            XCTAssertNil(menu.item(withTitle: L10n.tr("显示")))
+            XCTAssertNotNil(menu.item(withTitle: L10n.tr("查看显示选项")))
+            XCTAssertNotNil(menu.item(withTitle: L10n.tr("排序方式"))?.submenu)
+        }
+        let window = FinderNativeEntry.templates(.background, owner: owner)
+        XCTAssertEqual(window.first { $0.descriptor.title == "显示" }?.children.count, 4)
+    }
+
+    @MainActor func testViewModeCheckmarkTracksFinderIndependentlyOfSort() throws {
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        let controller = FinderMenuController()
+        func marked(_ title: String) -> FinderAX.Descriptor {
+            .init(title: title, identifier: "", enabled: true, checked: true, submenu: nil, role: "AXMenuItem")
+        }
+        XCTAssertNil(FinderViewMode.current(in: []))
+        XCTAssertNil(FinderViewMode.current(in: [marked("列表视图"), marked("as Icons")]))
+        for mode in FinderViewMode.allCases {
+            for title in [mode.rawValue, try XCTUnwrap(L10n.english[mode.rawValue])] {
+                let current = FinderViewMode.current(in: [marked(title), marked("使用群组")])
+                XCTAssertEqual(current, mode)
+                let entries = FinderNativeEntry.templates(.background, owner: owner, sort: .size, viewMode: current)
+                let menu = NSMenu()
+                _ = controller.populate(menu, entries: entries, tools: nil, scene: .background, policy: .init())
+                let items = try XCTUnwrap(menu.item(withTitle: L10n.tr("显示"))?.submenu?.items)
+                XCTAssertEqual(items.filter { $0.state == .on }.map(\.title), [L10n.tr(mode.rawValue)])
+            }
+        }
+    }
+
+    @MainActor func testViewCommandsRequireUniqueEnabledFinderItems() throws {
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        func option(_ title: String, enabled: Bool = true) -> FinderNativeEntry {
+            .init(descriptor: .init(title: title, identifier: "", enabled: enabled, checked: false,
+                                    submenu: nil, role: "AXMenuItem"), element: owner)
+        }
+        let choices = FinderViewMode.allCases.map { option($0.rawValue) }
+        for mode in FinderViewMode.allCases {
+            let english = option(try XCTUnwrap(L10n.english[mode.rawValue]))
+            XCTAssertEqual(mode.command(in: choices)?.descriptor.title, mode.rawValue)
+            XCTAssertNotNil(mode.command(in: [english]))
+            XCTAssertNil(mode.command(in: choices + [english]))
+            XCTAssertNil(mode.command(in: [option(mode.rawValue, enabled: false)]))
+            XCTAssertNil(mode.command(in: [option("排序方式")]))
+        }
+    }
+
+    @MainActor func testSortMarksFollowFinderAndAreScopedToSortMenu() throws {
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        func option(_ title: String, checked: Bool) -> FinderNativeEntry {
+            .init(descriptor: .init(title: title, identifier: "", enabled: true, checked: checked,
+                                    submenu: nil, role: "AXMenuItem"), element: owner)
+        }
+        let choices = [option("Name", checked: true), option("大小", checked: false)]
+        XCTAssertEqual(FinderSort.current(in: choices, desktopArrangement: "grid"), .name)
+        XCTAssertEqual(FinderSort.current(in: [], desktopArrangement: "grid"), .grid)
+        XCTAssertEqual(FinderSort.current(in: [], desktopArrangement: "none"), FinderSort.none)
+        XCTAssertNil(FinderSort.current(in: [], desktopArrangement: nil))
+        XCTAssertEqual(FinderSort.size.command(in: choices)?.descriptor.title, "大小")
+        XCTAssertNil(FinderSort.name.command(in: choices + [option("名称", checked: false)]))
+        let controller = FinderMenuController()
+        let desktop = FinderNativeEntry.templates(.background, owner: owner, surface: .desktop(focused: false))
+        let sorting = try XCTUnwrap(desktop.first { $0.descriptor.title == "排序方式" })
+        XCTAssertEqual(sorting.children.filter { !$0.descriptor.enabled }.map(\.descriptor.title), ["上次打开日期", "添加日期"])
+        for sort in FinderSort.allCases {
+            let menu = NSMenu()
+            let entries = FinderNativeEntry.templates(.background, owner: owner, sort: sort)
+            _ = controller.populate(menu, entries: entries, tools: nil, scene: .background, policy: .init())
+            let items = try XCTUnwrap(menu.item(withTitle: L10n.tr("排序方式"))?.submenu?.items)
+            XCTAssertEqual(items.indices.filter { items[$0].isSeparatorItem }, [1, 3])
+            XCTAssertEqual(items.filter { !$0.isSeparatorItem }.map(\.title), FinderSort.allCases.map { L10n.tr($0.rawValue) })
+            XCTAssertFalse(menu.item(withTitle: L10n.tr("整理方式"))?.submenu?.items.contains(where: \.isSeparatorItem) == true)
+            XCTAssertEqual(items.filter { $0.state == .on }.map(\.title), [L10n.tr(sort.rawValue)])
+            let cleanUp = try XCTUnwrap(entries.first { $0.descriptor.title == "整理方式" })
+            XCTAssertFalse(cleanUp.children.contains { $0.descriptor.checked })
+        }
+    }
+
+    @MainActor func testFinderSortBranchReadOnly() throws {
+        guard AXIsProcessTrusted(),
+              let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+            throw XCTSkip("Requires an existing Finder accessibility session")
+        }
+        let options = FinderAX(AXUIElementCreateApplication(finder.processIdentifier)).sortOptions()
+        guard !options.isEmpty else { throw XCTSkip("Finder does not expose Sort By in this view") }
+        XCTAssertNotNil(FinderSort.name.command(in: options))
+        XCTAssertNotNil(FinderSort.size.command(in: options))
+    }
+
+    @MainActor func testDesktopBackgroundWithoutFocusedFinderWindow() async throws {
+        guard AXIsProcessTrusted(),
+              let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+            throw XCTSkip("Requires an existing Finder accessibility session")
+        }
+        let root = FinderAX(AXUIElementCreateApplication(finder.processIdentifier))
+        guard let area = root.list().first(where: { $0.isDesktopArea }),
+              let group = area.list().first(where: { $0.string("AXSubrole") == "AXDesktop" }) else {
+            throw XCTSkip("Finder desktop unavailable")
+        }
+        let hit = try XCTUnwrap(root.contentHit(group))
+        XCTAssertNil(hit.row)
+        XCTAssertTrue(hit.window.matches(area))
+        guard hit.row == nil else { return }
+        let background = await root.contentTarget(hit)
+        let target = try XCTUnwrap(background)
+        XCTAssertEqual(target.context.directoryURL, OneBoardFolderAccess.desktop.expectedURL.standardizedFileURL)
+        XCTAssertTrue(target.context.selectedItemURLs.isEmpty)
+        XCTAssertNil(FinderAX(AXUIElementCreateApplication(getpid())).contentHit(group))
+        // Only check hit classification. Resolving an icon target would change selection.
+        for icon in group.list(limit: 32) where icon.role == "AXImage" &&
+            (icon.file("AXURL") != nil || FinderAX.validFilename(icon.string("AXFilename"))) {
+            XCTAssertTrue(root.contentHit(icon)?.row?.matches(icon) == true)
+        }
+    }
+
+    func testVerifiedFinderFilenameRequiresAnExistingDirectChild() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let name = "项目 #1 (副本) 100%.docx"
+        let file = base.appendingPathComponent(name, isDirectory: false)
+        try Data().write(to: file)
+        XCTAssertEqual(FinderAX.verifiedChild(name, in: base), file)
+        try fm.createDirectory(at: base.appendingPathComponent("目录"), withIntermediateDirectories: true)
+        XCTAssertEqual(FinderAX.verifiedChild("目录", in: base)?.hasDirectoryPath, true)
+        for invalid in ["", ".", "..", "../file", "目录/文件", "截断…", "a\0b", "missing"] {
+            XCTAssertNil(FinderAX.verifiedChild(invalid, in: base))
+        }
+    }
+
+    func testTrashBackgroundHasNoDirectoryToolsInPreviewOrMenu() {
+        let folder = URL(fileURLWithPath: "/iCloud", isDirectory: true)
+        let sample = FinderMenuContext(targetedURL: folder, location: .background)
+        XCTAssertTrue(FinderMenuBuilder.availableActions(context: sample.forMenu(trash: true), enabledPluginIDs: nil).isEmpty)
+        XCTAssertTrue(FinderMenuBuilder.availableActions(context: sample.forMenu(trash: false), enabledPluginIDs: nil).contains(.newFile))
+        let item = folder.appendingPathComponent("sample.txt")
+        XCTAssertEqual(FinderMenuContext(targetedURL: nil, selectedItemURLs: [item]).forMenu(trash: true).selectedItemURLs, [item])
+    }
+
     @MainActor func testTrashCommandsStayInCustomMenuAndReplaceMoveToTrash() {
         let owner = FinderAX(AXUIElementCreateApplication(getpid()))
         let controller = FinderMenuController()
@@ -367,6 +513,24 @@ final class FinderCustomMenuTests: XCTestCase {
         }
     }
 
+    @MainActor func testNewFolderUsesFinderWindowWithoutGuessingCloudPath() {
+        let command = "cmdNewFolderAtMouseLocation:"
+        let shortcut = FinderMenuController.shortcut(command, background: true)
+        XCTAssertEqual(shortcut?.key, 45)
+        XCTAssertEqual(shortcut?.flags, [.maskCommand, .maskShift])
+        XCTAssertNil(FinderMenuController.shortcut(command))
+        XCTAssertNil(FinderMenuController.shortcut(command, background: true, desktop: true))
+        let matches = FinderMenuController.sameFolderTarget
+        let cloud = URL(fileURLWithPath: "/Users/sample/Library/Mobile Documents/com~apple~CloudDocs/", isDirectory: true)
+        XCTAssertTrue(matches(cloud, cloud, nil, "iCloud云盘"))
+        XCTAssertFalse(matches(cloud, cloud.appendingPathComponent("other"), nil, "iCloud云盘"))
+        XCTAssertFalse(matches(cloud, nil, nil, "iCloud云盘"))
+        XCTAssertTrue(matches(nil, nil, "iCloud云盘", "iCloud云盘"))
+        XCTAssertFalse(matches(nil, nil, "iCloud云盘", "下载"))
+        XCTAssertFalse(matches(nil, nil, "", ""))
+        XCTAssertFalse(matches(nil, cloud, "iCloud云盘", "iCloud云盘"))
+    }
+
     func testCloudContextUsesActualSelection() {
         let cloud = URL(fileURLWithPath: "/Users/sample/Library/Mobile Documents/com~apple~CloudDocs/", isDirectory: true)
         let folder = cloud.appendingPathComponent("目录.zip", isDirectory: true)
@@ -578,5 +742,153 @@ final class FinderCustomMenuTests: XCTestCase {
         XCTAssertEqual(model.samples[.archive]?.count, 1)
         model.clear()
         XCTAssertTrue(model.samples.isEmpty)
+    }
+}
+
+extension FinderCustomMenuTests {
+    func testTrashEditsAreIsolatedAndSurviveRelaunch() throws {
+        let name = "com.oneboard.tests.trash." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var regular = FinderMenuPolicy()
+        regular.set("打开", in: .file, shown: false)
+        var trash = regular.forTrash(.file)
+        XCTAssertFalse(trash.shows("打开", in: .file))
+        trash.set("打开", in: .file, shown: true)
+        trash.set("显示简介", in: .file, shown: false)
+        trash.setNested("拷贝", in: .file, nested: true)
+        regular.updateTrash(.file, from: trash)
+        regular.save(defaults)
+        let saved = FinderMenuPolicy.load(defaults)
+        XCTAssertFalse(saved.shows("打开", in: .file))
+        XCTAssertTrue(saved.shows("显示简介", in: .file))
+        XCTAssertFalse(saved.nested("拷贝", in: .file))
+        XCTAssertTrue(saved.forTrash(.background).shows("显示简介", in: .background))
+        XCTAssertTrue(saved.forTrash(.file).shows("打开", in: .file))
+        XCTAssertFalse(saved.forTrash(.folder).shows("显示简介", in: .folder))
+        XCTAssertTrue(saved.forTrash(.archive).nested("拷贝", in: .archive))
+    }
+}
+
+extension FinderCustomMenuTests {
+    @MainActor func testFinderRuntimeOnlyOneOwnerDuringUpgradeFailureAndDisable() {
+        var local = true
+        var external = false
+        var events = 0
+        func refresh(_ enabled: Bool, _ candidate: Bool, success: Bool = true) {
+            let selected = FinderMenuRuntime.route(enabled: enabled, candidate: candidate, wasExternal: external,
+                stopLocal: { local = false }, disconnect: { external = false },
+                connect: { XCTAssertFalse(local); external = true; return success },
+                startLocal: { XCTAssertFalse(external); local = true })
+            XCTAssertEqual(selected, external)
+            XCTAssertEqual((local ? 1 : 0) + (external ? 1 : 0), enabled ? 1 : 0)
+            if local { events += 1 }
+            if external { events += 1 }
+        }
+        refresh(true, false)
+        refresh(true, true)
+        refresh(true, true)
+        refresh(true, true, success: false)
+        refresh(false, true)
+        refresh(true, true)
+        refresh(true, false)
+        XCTAssertEqual(events, 6)
+    }
+
+    @MainActor func testFinderLifecyclePreservesBuiltinPreferencesAndSingleDescriptor() throws {
+        let suite = "finder.migration." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = OneBoardPluginID.finderEnhancements
+        let descriptor = OneBoardPluginDescriptor(id: id, displayName: "Finder", isCore: false)
+        let registry = FeaturePluginRegistry(userDefaults: defaults)
+        registry.registerDescriptor(descriptor)
+        var starts = 0, stops = 0
+        registry.registerDescriptor(descriptor, onEnable: { starts += 1 }, onDisable: { stops += 1 })
+        registry.startEnabledPlugins()
+        registry.startEnabledPlugins()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(registry.registeredPluginIDs.filter { $0 == id }.count, 1)
+        var menu = FinderMenuPolicy()
+        menu.enabled = true
+        menu.order["file"] = ["拷贝", "打开"]
+        menu.setNested("拷贝", in: .file, nested: true)
+        menu.set("显示简介", in: .file, shown: false)
+        menu.save(defaults)
+        var files = FinderContextMenuSettings()
+        files.enabledFileTypes = ["md", "swift"]
+        files.save(to: defaults)
+        XCTAssertTrue(registry.disable(id))
+        XCTAssertEqual(stops, 1)
+        XCTAssertFalse(FeaturePluginRegistry(userDefaults: defaults).isEnabled(id))
+        XCTAssertTrue(registry.enable(id))
+        XCTAssertEqual(starts, 2)
+        XCTAssertTrue(registry.uninstallBuiltin(id))
+        let restarted = FeaturePluginRegistry(userDefaults: defaults)
+        restarted.registerDescriptor(descriptor)
+        XCTAssertFalse(restarted.isActive(id))
+        XCTAssertEqual(FinderMenuPolicy.load(defaults).order, menu.order)
+        XCTAssertTrue(FinderMenuPolicy.load(defaults).nested("拷贝", in: .file))
+        XCTAssertFalse(FinderMenuPolicy.load(defaults).shows("显示简介", in: .file))
+        XCTAssertEqual(FinderContextMenuSettings.load(from: defaults).enabledFileTypes, ["md", "swift"])
+    }
+}
+
+extension FinderCustomMenuTests {
+    @MainActor func testSignedFinderBundleEditorAndRestart() throws {
+        guard let path = ProcessInfo.processInfo.environment["ONEBOARD_TEST_FINDER_PACKAGE"] else {
+            throw XCTSkip("Provide a signed Finder package for integration testing")
+        }
+        let dir = URL(fileURLWithPath: path, isDirectory: true)
+        XCTAssertThrowsError(try OneBoardPluginManifestValidator.loadAndValidate(from: dir, currentHostVersion: "1.0.32"))
+        let manifest = try OneBoardPluginManifestValidator.loadAndValidate(from: dir, currentHostVersion: "1.0.33")
+        XCTAssertEqual(manifest.id, OneBoardPluginID.finderEnhancements)
+        let runtime = NativeBundlePluginRuntime(manifest: manifest, bundleURL: dir.appendingPathComponent(manifest.entry))
+        try runtime.activate()
+        defer { runtime.deactivate() }
+        XCTAssertEqual(runtime.performAction("finder.protocol"), "1")
+        XCTAssertNil(runtime.performAction("finder.connect.v1", payloadJSON: "[]"))
+        for slot in ["finder.menu", "finder.menu.trash"] {
+            let editor = try XCTUnwrap(runtime.makeSettingsViewController(forSlot: slot))
+            editor.view.frame = NSRect(x: 0, y: 0, width: 760, height: 600)
+            editor.view.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(editor.view.fittingSize.height, 0)
+        }
+        XCTAssertNil(runtime.makeSettingsViewController(forSlot: "unknown"))
+        runtime.deactivate()
+        XCTAssertNil(runtime.performAction("finder.protocol"))
+        XCTAssertNil(runtime.makeSettingsViewController(forSlot: "finder.menu"))
+        try runtime.activate()
+        XCTAssertEqual(runtime.performAction("finder.protocol"), "1")
+    }
+}
+
+extension FinderCustomMenuTests {
+    @MainActor func testMissingOrInvalidFinderPackageLeavesCompatibilityProviderAvailable() throws {
+        let name = "finder.fallback." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let id = OneBoardPluginID.finderEnhancements
+        let registry = FeaturePluginRegistry(userDefaults: defaults)
+        registry.registerDescriptor(.init(id: id, displayName: "Finder", isCore: false))
+        let store = InstalledPluginStore(pluginsRootURL: root, registry: registry, userDefaults: defaults)
+        store.bootstrap()
+        XCTAssertTrue(registry.isActive(id))
+        XCTAssertNil(store.performAction(forPluginID: id, action: "finder.protocol"))
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        let manifest = OneBoardPluginManifest(id: id, name: "Finder", version: "1.0.0",
+                                              kind: .nativeBundle, entry: "Invalid.bundle")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent(manifest.entry),
+                                                withIntermediateDirectories: true)
+        try JSONEncoder().encode(manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        store.bootstrap()
+        XCTAssertNotNil(store.installedPlugins.first?.lastError)
+        XCTAssertNil(store.performAction(forPluginID: id, action: "finder.protocol"))
+        XCTAssertTrue(registry.isActive(id))
+        XCTAssertEqual(registry.registeredPluginIDs, [id])
     }
 }

@@ -21,4 +21,12 @@ final class WidgetExtensionRecoveryTests: XCTestCase {
         XCTAssertEqual(file.st_ino, live.inode)
         XCTAssertEqual(UInt64(truncatingIfNeeded: file.st_dev), live.device)
     }
+
+    func testCurrentUserProcessLookupRequiresAnExactName() throws {
+        var name = [CChar](repeating: 0, count: 256)
+        XCTAssertGreaterThan(proc_name(getpid(), &name, UInt32(name.count)), 0)
+        let process = String(cString: name)
+        XCTAssertTrue(WidgetExtensionRecovery.processIDs(named: process).contains(getpid()))
+        XCTAssertFalse(WidgetExtensionRecovery.processIDs(named: process + "-other").contains(getpid()))
+    }
 }

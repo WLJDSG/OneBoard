@@ -151,7 +151,7 @@ private enum CoreAIHooksPlugin: OneBoardFeaturePlugin {
     }
 }
 
-private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContext, @unchecked Sendable {
+final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContext, @unchecked Sendable {
     static let shared = OneBoardNativeHostContextAdapter()
 
     func localize(_ key: String) -> String {
@@ -204,6 +204,14 @@ private final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHo
 
     @MainActor
     func openSettings(tab: String) {
+        let pageID = tab == "remoteDesktop" ? SettingsView.remoteSettingsID : tab
+        if pageID.hasPrefix("plugin:"), pageID != SettingsView.themePageID {
+            guard InstalledPluginStore.shared.activePluginSettingsPages().contains(where: {
+                SettingsPageDescriptor.pluginPageID(pluginID: $0.pluginID, pageID: $0.page.id) == pageID
+            }) else { return }
+            SettingsWindowManager.shared.show(pageID: pageID)
+            return
+        }
         SettingsWindowManager.shared.show(selectedTab: SettingsTab.resolve(tab))
     }
 

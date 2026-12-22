@@ -4,6 +4,38 @@ import AppKit
 import XCTest
 
 final class FinderFileCreationTests: XCTestCase {
+    @MainActor
+    func testTodoServicePayload() throws {
+        let text = "检查 \"任务\"\n第二行"
+        for id in ["org.example.editor", nil] {
+            let json = try FinderServices.todoServicePayload(text: text, sourceAppBundleId: id)
+            let fields = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+            XCTAssertEqual(fields["text"], text)
+            XCTAssertEqual(fields["sourceAppBundleId"], id)
+            XCTAssertEqual(fields["sourceApp"], id)
+        }
+    }
+
+    func testArchiveMenuContexts() {
+        let base = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        let ids = ["finder-enhancements", "file-processing", "ocr", "local-intelligence"].map { "com.oneboard.plugin." + $0 }
+        func actions(_ files: String...) -> Set<FinderActionKind> {
+            let urls = files.map { base.appendingPathComponent($0, isDirectory: $0.hasSuffix("/")) }
+            return FinderMenuBuilder.availableActions(context: FinderMenuContext(targetedURL: base, selectedItemURLs: urls), enabledPluginIDs: ids)
+        }
+        let special: Set<FinderActionKind> = [.pack, .extract, .archivePreview, .ocr, .knowledgeBase, .newFile]
+        XCTAssertEqual(actions().intersection(special), [.newFile])
+        XCTAssertEqual(actions("a.ZIP").intersection(special), [.extract, .archivePreview])
+        XCTAssertEqual(actions("a.7z", "b.rar").intersection(special), [.extract])
+        XCTAssertEqual(actions("a.zip", "b.jpg").intersection(special), [.pack])
+        XCTAssertEqual(actions("a.zip/").intersection(special), [.pack, .newFile, .knowledgeBase])
+        XCTAssertEqual(actions("a.xlsx").intersection(special), [.pack, .knowledgeBase])
+        XCTAssertEqual(actions("a.PNG").intersection(special), [.pack, .ocr])
+        XCTAssertEqual(actions("a.mp4").intersection(special), [.pack])
+        XCTAssertFalse(FinderScene.archive.defaults.contains("压缩"))
+        XCTAssertFalse(FinderMenuPolicy().shows("压缩", in: .archive))
+    }
+
     func testProcessingMenuUsesSelectionAndSingleUseTicket() throws {
         let video = URL(fileURLWithPath: "/tmp/演示.mp4", isDirectory: false)
         let folder = URL(fileURLWithPath: "/tmp/files.Zip", isDirectory: true)
@@ -11,7 +43,7 @@ final class FinderFileCreationTests: XCTestCase {
         XCTAssertEqual(ArchiveSelection.actions(for: []), [])
         XCTAssertEqual(ArchiveSelection.actions(for: [video, folder]), [.zip, .pack])
         XCTAssertEqual(ArchiveSelection.actions(for: [archive]), [.extract, .preview])
-        XCTAssertEqual(ArchiveSelection.actions(for: [folder, archive]), [.zip, .pack, .extract, .preview])
+        XCTAssertEqual(ArchiveSelection.actions(for: [folder, archive]), [.zip, .pack])
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let request = FinderProcessingRequest(operation: .extract, urls: [archive])
         let ticket = try XCTUnwrap(request.issue(in: defaults))
@@ -45,7 +77,7 @@ final class FinderFileCreationTests: XCTestCase {
             if settings.archivePreviewEnabled { unpack.append(.preview) }
             XCTAssertEqual(ArchiveSelection.actions(for: [file]).filter(saved.allowsArchiveAction), pack)
             XCTAssertEqual(ArchiveSelection.actions(for: [archive]).filter(saved.allowsArchiveAction), unpack)
-            XCTAssertEqual(ArchiveSelection.actions(for: [file, archive]).filter(saved.allowsArchiveAction), pack + unpack)
+            XCTAssertEqual(ArchiveSelection.actions(for: [file, archive]).filter(saved.allowsArchiveAction), pack)
             let counts = saved.actionCounts(ocr: true, knowledgeBase: true, fileProcessing: true)
             XCTAssertEqual(counts.total, 8)
             XCTAssertEqual(counts.enabled, 4 + mask.nonzeroBitCount)
@@ -134,6 +166,30 @@ final class FinderFileCreationTests: XCTestCase {
         }
         XCTAssertNotNil(FinderFileKind(rawValue: "md"))
     }
+    func testNewFileRevealsOnlyOutsideDesktopRoots() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let desktop = home.appendingPathComponent("Desktop", isDirectory: true)
+        let cloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Desktop", isDirectory: true)
+        let child = desktop.appendingPathComponent("Desktop", isDirectory: true)
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        try fm.createDirectory(at: cloud, withIntermediateDirectories: true)
+        let link = home.appendingPathComponent("alias", isDirectory: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: desktop)
+        let kind = try XCTUnwrap(FinderFileKind(rawValue: "txt"))
+        for folder in [desktop, cloud, link] {
+            let request = FinderFileCreationRequest(directoryURL: folder, kind: kind)
+            XCTAssertNil(try request.createFileForReveal(home: home, desktop: desktop))
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: desktop.path).filter { $0.hasSuffix(".txt") }.count, 2)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: cloud.path).count, 1)
+        let request = FinderFileCreationRequest(directoryURL: desktop, kind: kind, selectedChild: "Desktop")
+        let file = try XCTUnwrap(request.createFileForReveal(home: home, desktop: desktop))
+        XCTAssertEqual(file.deletingLastPathComponent().path, child.path)
+        XCTAssertTrue(fm.fileExists(atPath: file.path))
+    }
+
     func testCreatingThroughDesktopSymlinkWritesToCloudDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let cloudDesktop = root.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Desktop")

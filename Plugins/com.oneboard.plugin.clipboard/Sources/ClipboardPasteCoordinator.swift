@@ -29,7 +29,7 @@ final class ClipboardPasteCoordinator {
         self.localPasteActionProvider = localPasteActionProvider
     }
 
-    func paste(_ entry: ClipboardEntry, resolve: @escaping @MainActor (ClipboardEntry) async -> ClipboardEntry? = { $0 }) {
+    func paste(_ entry: ClipboardEntry, copyOnly: Bool = false, resolve: @escaping @MainActor (ClipboardEntry) async -> ClipboardEntry? = { $0 }) {
         // 顶部面板可能在回调返回时立即关闭，必须同步固定目标。
         let previousApp = targetAppProvider()
         let localPaste = localPasteActionProvider()
@@ -41,6 +41,7 @@ final class ClipboardPasteCoordinator {
             await monitor.performIgnoringChanges {
                 pasteboardWriter(resolved)
                 closeClipboardWindow()
+                if copyOnly { return }
                 if let localPaste {
                     localPaste()
                     return

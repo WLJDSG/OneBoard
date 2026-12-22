@@ -4,6 +4,7 @@
 
 ## 阅读入口
 
+- [Automation/README.md](Automation/README.md) — 授权会话、签名插件动作、提交前撤销与请求调度。
 - [Database/DatabaseManager.swift](Database/DatabaseManager.swift)
 - [Theme/SettingsDesign.swift](Theme/SettingsDesign.swift)
 - [Plugins/README.md](Plugins/README.md) — 微内核插件契约、注册表、验签与双轨运行时

@@ -2,7 +2,204 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
-## 未发布
+## [1.0.22] - 2026-12-22
+
+### 主题工坊（`com.oneboard.plugin.theme-studio` v1.0.2）
+
+- 移除底部拖拽导入提示文案。
+
+### 文件暂存与互传（`com.oneboard.plugin.file-staging` v1.0.7）
+
+- 提高刘海暂存架与番茄钟窗口层级至 `.statusBar + 3`，避免漏出菜单栏图标；移除菜单栏/快捷键/设置页多余入口。
+
+### 应用卸载残留清理（`com.oneboard.plugin.app-uninstaller` v1.0.7）
+
+- 卸载时汇总关联残留数量与大小，支持选择「卸载并清理残留（与权限）」或「仅移入废纸篓」；卸载后立即刷新「已移除」列表。
+
+### 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `screen-memory` v1.2.1）
+
+- 支持离线 NAS 目录从已挂载同源网络卷推断重连地址并在后台静默重挂；进入设置页探测到离线目录时自动触发重连；文档文本提取改为并发执行。
+
+### AI 中心（`com.oneboard.plugin.ai-hub` v1.0.10）
+
+- 增强 Antigravity 账号切换：`SIGTERM` 超时后补发 `SIGKILL`、同步更新 `antigravity-unified` 钥匙串条目，切换成功后清除陈旧错误状态。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.9）
+
+- 修复访达窗口右键菜单中「显示」无法切换图标、列表、分栏和画廊视图的问题。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.8）
+
+- 修复在 iCloud 云盘根目录空白处右键选择「新建文件夹」无响应的问题。
+
+### 外观与主题工坊（`com.oneboard.plugin.theme-studio` v1.0.2）
+
+- 修正插件包版本与安装清单不一致的问题，保留已有主题和画布配置。
+
+### 鼠标滚动（`com.oneboard.plugin.mouse-scrolling` v1.0.4）
+
+- 修正插件包版本与安装清单不一致的问题，更新时沿用现有滚动设置。
+
+### Mac 状态（`com.oneboard.plugin.system-status` v1.0.4）
+
+- 恢复菜单栏图标悬停展开和移出收起，关闭后移走鼠标再悬停可重新打开。
+
+### 日历（`com.oneboard.plugin.calendar` v1.0.10）
+
+- 恢复菜单栏日程悬停展开和移出收起，保留置顶和编辑状态，打开时刷新待办。
+
+### 屏幕记忆（`com.oneboard.plugin.screen-memory` v1.2.1）
+
+- 修复剪贴板内容短时间重复入库与停用后迟到写入的问题，遵守应用黑名单，普通搜索排除复制的问句，直接查询剪贴板时仍能找回。
+
+### 本地知识库（`com.oneboard.plugin.local-intelligence` v1.2.1）
+
+- 修复知识库导入失败仍显示成功的问题，限制单次检索返回数量，保留已有事实和来源。
+- 检索精排支持可选的本地 MLX Cross-Encoder（`bge-reranker-base`）优先打分与回退 LLM 精排，并新增 MMR 去冗余减少连续重复画面或重叠片段占用上下文。
+- 升级文档解析与分块：Markdown/DOCX 保留标题层级与表格分隔，XLSX 按工作表与表头行序列化，扫描版/无字页 PDF 兜底 Vision OCR，长文档切片自动注入章节面包屑并在问答时补充相邻分块衔接上下文。
+
+### AI 模型与账号中心（`com.oneboard.plugin.ai-hub` v1.0.10）
+
+- 修复翻译和润色时高级参数可能让 Gemini 请求携带不兼容的流式选项，保留其余模型配置。
+
+### 网络抓包（`com.oneboard.plugin.network-capture` v1.0.6）
+
+- 修复停止记录或停用插件后迟到的请求和消息仍写入会话的问题，关闭时保留已接收的记录并归还代理设置。
+
+### 文件暂存（`com.oneboard.plugin.file-staging` v1.0.10）
+
+- 暂存列表在访问受限时保留文件引用，按加入顺序区分同一时刻的记录并兼容旧路径去重。修复停用后灵动岛仍轮询、互传启动失败时未释放会话的问题。
+
+### 文件处理（`com.oneboard.plugin.file-processing` v1.0.6）
+
+- 修复从访达创建 TAR.ZST 依赖外部命令、批量复制中断留下部分副本的问题，重命名和另存时校验目标文件名。
+
+### 截图、OCR、翻译与录屏（`com.oneboard.plugin.screenshot` v1.0.19）
+
+- 修复录屏暂停后继续可能写入失败、历史保存失败时误删临时视频的问题，保存失败时可在访达中找到原片。
+
+### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.10）
+
+- 修复按条数保留历史时多留一条或误删新内容的问题，导入记录和同一时刻的记录都按列表顺序保留，沿用收藏保护设置。
+
+### 网关（`com.oneboard.plugin.gateway` v1.0.4）
+
+- 修复网关和 DNS 地址校验遗漏空段的问题，带有连续、开头或结尾分隔点的 IPv4 地址会提示修正。
+
+### 待办（`com.oneboard.plugin.todo` v1.0.4）
+
+- 新增宿主内部的待办创建、回读和完成状态接口。重复提交返回原结果，编辑冲突时保留当前内容，写入后刷新列表和日程快照。
+
+### 文本与密码工具（`com.oneboard.plugin.text-tools` v1.0.7）
+
+- 新增宿主内部的 JSON 格式化接口，直接处理传入文本，格式错误时返回行列位置。
+
+### 日历（`com.oneboard.plugin.calendar` v1.0.9）
+
+- 内置 2027 年放假与补班安排。打开日历时按年检查更新，断网沿用已有安排，日期角标和倒数日随数据纠错一起刷新。
+
+### 本地知识库（`com.oneboard.plugin.local-intelligence` v1.2.0）
+
+- 文件索引、网页归档和本地问答可单独使用。新装默认关闭全盘索引，旧用户沿用原有开关和目录。
+
+### 屏幕记忆（`com.oneboard.plugin.screen-memory` v1.2.0）
+
+- 独立管理画面记录、回想与保留期限。停用后停止采集，单装不启动文件索引。输入意图与剪贴板记忆需要各自明确开启。
+
+### 全局搜索与启动台（`com.oneboard.plugin.launcher` v1.0.22）
+
+- 回想、知识库与网页归档根据各自插件的启用状态显示和跳转。
+
+### 截图、OCR、翻译与录屏（`com.oneboard.plugin.screenshot` v1.0.18）
+
+- 截图历史的设置按钮直达「截图与录屏」。
+
+### 日历（`com.oneboard.plugin.calendar` v1.0.8）
+
+- 与待办共用下载包。关闭系统日历同步或停用日历时停止监听，关闭天气后丢弃未完成的预报结果，保留已保存的城市。
+
+### 待办（`com.oneboard.plugin.todo` v1.0.3）
+
+- 停用待办时停止系统提醒事项同步并取消待办通知，正常退出应用时保留已安排的提醒。到期通知和系统提醒事项同步可分别开关。
+
+### 全局搜索与启动台（`com.oneboard.plugin.launcher` v1.0.21）
+
+- 在应用窗口四指张开显示桌面，聚合恢复窗口。启动台内张开仍关闭启动台。
+
+- 从快捷搜索打开个人知识库时，直接进入知识库页面。
+
+### 文件插件分发（访达增强 v1.0.7、文件暂存 v1.0.9）
+
+- 同时打包时提供一个共用下载包，保留两个插件原有 ID 和旧宿主的单包下载地址。默认首装范围不变。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.7）
+
+- 压缩包右键提供解压和单包预览，多个压缩包可分别解压，混选普通文件时可一起打包。
+
+- 选中文件或文件夹时，右键菜单可显示已启用插件提供的「插件操作」，点击后将当前选区交给对应插件。
+
+### 应用卸载残留清理（`com.oneboard.plugin.app-uninstaller` v1.0.14）
+
+- 「应用管理」的菜单栏和快捷键共用同一个打开动作，保留原有菜单位置和快捷键。
+
+### 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` v1.1.14）
+
+- 「屏幕记忆」独立展示回想开关、保留时长和隐私黑名单，「本地知识库」保留模型与文件索引设置，沿用已有授权和配置。
+
+### 截图、OCR、翻译与录屏（`com.oneboard.plugin.screenshot` v1.0.17）
+
+- 停用时取消尚未开始的截图与录屏，结束正在进行的录屏并保存到历史，关闭相关面板。
+
+### 文件处理（`com.oneboard.plugin.file-processing` v1.0.5）
+
+- 快速压缩和解压直接在原目录完成，成功后不弹出工作区或访达窗口。压缩包预览支持按目录浏览、搜索和直接拖出文件或目录到访达，拖动时显示文件图标和名称。
+
+- 打开文件处理窗口时，保留设置窗口在 Dock 中的图标。
+
+### 文件暂存（`com.oneboard.plugin.file-staging` v1.0.9）
+
+- 打开扫码互传窗口时，保留设置窗口在 Dock 中的图标。
+
+- 停用时关闭扫码互传并清除录屏和步骤提示，防止旧传输在停用或重新连接后写入剪贴板、添加暂存文件或干扰新会话倒计时。
+
+### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.9）
+
+- 剪贴板显示来源应用图标和各应用复制的图片、视频、文档预览，保留原文件粘贴，修复粘贴文件时可能出现两份的问题。
+
+- 停用时关闭剪贴板浮窗和快速预览，移除窗口事件监听。
+
+### 工具箱（`com.oneboard.plugin.text-tools` v1.0.6）
+
+- 停用时关闭工具箱，防止未完成的选区读取再次弹出窗口。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.4）
+
+- 桌面空白处右键菜单移除无法使用的「显示」子菜单，保留「查看显示选项」和排序功能。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.3）
+
+- 修复部分桌面及访达文件缺少有效地址时漏掉自定义右键菜单的问题，使用完整文件名核验实际项目。
+- 右键菜单的「显示」会勾选访达窗口当前使用的视图，桌面勾选「图标视图」。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.2）
+
+- 「排序方式」按访达原生菜单在「吸附到网格」上下加入分隔线，保留单选勾选。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.1）
+
+- 「排序方式」读取访达的当前勾选项，直接向目标视图发送排序命令，避免回放原生右键菜单。
+
+### 访达增强（`com.oneboard.plugin.finder-enhancements` v1.0.0）
+
+- 桌面、访达和废纸篓的自定义右键菜单及编辑预览支持独立安装和更新，需 OneBoard 1.0.33 或更高版本。
+
+### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.6）
+
+- 可选择记录图片、文件和富文本，设置收藏保护、敏感内容过滤与选中后直接粘贴。
+
+### 文件暂存（`com.oneboard.plugin.file-staging` v1.0.6）
+
+- 扫码互传支持设置启用状态、接收位置和接收前询问，接收位置采用统一的设置下拉框。
 
 ## [1.0.21] - 2026-12-21
 

@@ -15,9 +15,15 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.5</string>
+	<string>1.0.7</string>
+	<key>OneBoardAutomationVersion</key>
+	<integer>1</integer>
+	<key>OneBoardAutomationActions</key>
+	<array>
+		<string>text.format_json</string>
+	</array>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>

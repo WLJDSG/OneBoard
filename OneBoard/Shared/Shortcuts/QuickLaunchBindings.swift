@@ -151,23 +151,62 @@ enum QuickLaunchBindings {
         .z, .x, .c, .v, .b, .n, .m,
         .space,
     ]
-    static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
+    static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
     // 无需选区或额外参数的插件入口在此登记，列表、分组、可用性和触发共用一份定义。
     struct PluginTool {
-        enum Destination { case action(String), settings(String) }
+        enum Destination: Equatable { case action(String), command(String), settings(String) }
         let id: String
         let title: String
         let symbol: String
         let color: Color
         let plugin: String
         let destination: Destination
+        var panelID: String?
+        var detail = ""
+        var shortcut = true
+        var finderSelection = false
+
+        @MainActor func available(in store: InstalledPluginStore) -> Bool {
+            if case .command(let id) = destination { return store.canRunFeature(plugin, command: id) }
+            return store.canRunFeature(plugin)
+        }
+
+        @MainActor @discardableResult
+        func enqueueCommand(in store: InstalledPluginStore) -> Task<Void, Never>? {
+            guard !finderSelection, case .command(let command) = destination,
+                  let session = store.featureRuntimeID(plugin) else { return nil }
+            return Task { @MainActor in
+                guard !Task.isCancelled, store.featureRuntimeID(plugin) == session else {
+                    AppLogger.shared.debug("[PluginFeatures] Discarded stale command before dispatch")
+                    return
+                }
+                do {
+                    _ = try await store.invokeCommandAsync(pluginID: plugin, commandID: command)
+                } catch {
+                    AppLogger.shared.error("[PluginFeatures] Command failed for \(plugin)")
+                }
+            }
+        }
+
+        @MainActor func invoke() {
+            guard !finderSelection, FeaturePluginRegistry.shared.isActive(plugin) else { return }
+            if id.hasPrefix(featurePrefix), !available(in: .shared) { return }
+            switch destination {
+            case .command:
+                enqueueCommand(in: .shared)
+            case .action(let action):
+                _ = InstalledPluginStore.shared.performAction(forPluginID: plugin, action: action)
+            case .settings(let page):
+                SettingsWindowManager.shared.show(pageID: SettingsPageDescriptor.pluginPageID(pluginID: plugin, pageID: page))
+            }
+        }
     }
 
-    static let pluginTools: [PluginTool] = [
+    private static let legacyTools: [PluginTool] = [
         .init(id: "appManager", title: L10n.tr("应用管理"), symbol: "square.grid.2x2.fill",
-              color: .teal, plugin: OneBoardPluginID.appUninstaller, destination: .action("openApplicationManager")),
+              color: .teal, plugin: OneBoardPluginID.appUninstaller, destination: .action("openApplicationManager"), panelID: "apps"),
         .init(id: "lanDrop", title: L10n.tr("扫码互传"), symbol: "qrcode.viewfinder",
-              color: .green, plugin: OneBoardPluginID.fileStaging, destination: .action("openLanDrop")),
+              color: .green, plugin: OneBoardPluginID.fileStaging, destination: .action("openLanDrop"), panelID: "transfer"),
         .init(id: "translationPanel", title: L10n.tr("翻译面板"), symbol: "character.bubble.fill",
               color: .blue, plugin: OneBoardPluginID.screenshot, destination: .action("openTranslationPanel")),
         .init(id: "aiModels", title: L10n.tr("Agent 客户端"), symbol: "sparkles.rectangle.stack.fill",
@@ -175,12 +214,99 @@ enum QuickLaunchBindings {
         .init(id: "aiAccounts", title: L10n.tr("供应商"), symbol: "square.stack.3d.up.fill",
               color: .blue, plugin: OneBoardPluginID.aiHub, destination: .action("openAccounts")),
         .init(id: "remoteDesktopSettings", title: L10n.tr("远程桌面设置"), symbol: "display.2",
-              color: .blue, plugin: "com.oneboard.plugin.remote-desktop", destination: .settings("remoteDesktop")),
+              color: .blue, plugin: "com.oneboard.plugin.remote-desktop", destination: .settings("remoteDesktop"), panelID: "remote"),
     ]
 
-    private static let pluginToolsByID = Dictionary(uniqueKeysWithValues: pluginTools.map { ($0.id, $0) })
+    nonisolated static let featurePrefix = "oneboard.feature:"
 
-    static let tools: [(String, String, String)] = [
+    nonisolated static func validKey(_ key: String) -> Bool {
+        !key.isEmpty && key.utf8.count <= 128 && key.utf8.allSatisfy {
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95].contains($0)
+        }
+    }
+
+    nonisolated static func featureOwner(_ id: String) -> String? {
+        guard id.hasPrefix(featurePrefix) else { return nil }
+        let parts = id.dropFirst(featurePrefix.count).split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, parts.allSatisfy(validKey) else { return nil }
+        return parts[0]
+    }
+
+    static func resolveFeatures(_ manifests: [OneBoardPluginManifest]) -> [PluginTool] {
+        var result = legacyTools
+        var owners = Set<String>()
+        for manifest in manifests where manifest.kind == .nativeBundle || manifest.kind == .js {
+            guard let features = manifest.features, features.count <= 64,
+                  validKey(manifest.id), owners.insert(manifest.id).inserted else { continue }
+            let counts = Dictionary(grouping: features, by: \.id)
+            for feature in features {
+                let title = feature.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard validKey(feature.id), counts[feature.id]?.count == 1, !title.isEmpty, title.count <= 80,
+                      !title.contains(where: { $0.isNewline || $0 == "\t" }) else { continue }
+                let selection = feature.finderSelection == true
+                if selection {
+                    guard manifest.permissions.contains(.filesystemSelected), feature.settingsPage == nil,
+                          feature.menu != true, feature.shortcut != true else { continue }
+                } else if feature.menu != true && feature.shortcut != true { continue }
+                let target: PluginTool.Destination
+                switch (feature.action, feature.command, feature.settingsPage) {
+                case (let action?, nil, nil) where manifest.kind == .nativeBundle && validKey(action): target = .action(action)
+                case (nil, let command?, nil) where manifest.kind == .js && validKey(command) &&
+                    manifest.permissions.contains(.launcherCommands) && manifest.commands?.contains(where: { $0.id == command }) == true:
+                    target = .command(command)
+                case (nil, nil, let page?) where validKey(page) && manifest.settingsPages?.contains(where: { $0.id == page }) == true:
+                    target = .settings(page)
+                default: continue
+                }
+                // An older plugin can be reinstalled without migrating either set of user preferences.
+                let old = legacyTools.firstIndex { manifest.kind == .nativeBundle && $0.plugin == manifest.id && $0.id == feature.id }
+                let key = featurePrefix + manifest.id + ":" + feature.id
+                var tool = PluginTool(id: key, title: title, symbol: feature.icon ?? manifest.icon ?? "puzzlepiece.extension",
+                                      color: .accentColor, plugin: manifest.id, destination: target,
+                                      panelID: feature.menu == true ? key : nil,
+                                      detail: String(manifest.name.prefix(60)), shortcut: feature.shortcut == true,
+                                      finderSelection: selection)
+                if let old {
+                    let original = legacyTools[old]
+                    guard !selection, original.destination == target else { continue }
+                    tool = PluginTool(id: original.id, title: L10n.tr(title), symbol: feature.icon ?? original.symbol,
+                                      color: original.color, plugin: manifest.id, destination: target,
+                                      panelID: original.panelID, detail: L10n.tr(feature.detail ?? ""))
+                    result[old] = tool
+                } else {
+                    result.append(tool)
+                }
+            }
+        }
+        return result
+    }
+
+    struct Catalog {
+        let shortcuts: [PluginTool]
+        let byID: [String: PluginTool]
+        let panels: [String: PluginTool]
+        let extraPanels: [String]
+        let finder: [PluginTool]
+
+        init(_ entries: [PluginTool]) {
+            finder = entries.filter(\.finderSelection)
+            shortcuts = entries.filter(\.shortcut)
+            byID = Dictionary(uniqueKeysWithValues: shortcuts.map { ($0.id, $0) })
+            panels = Dictionary(uniqueKeysWithValues: entries.compactMap { tool in tool.panelID.map { ($0, tool) } })
+            extraPanels = entries.compactMap(\.panelID).filter { $0.hasPrefix(featurePrefix) }
+        }
+    }
+
+    static let featuresChanged = Notification.Name("OneBoardFeatureCatalogUpdated")
+    @Observable @MainActor fileprivate final class FeatureState {
+        var current = Catalog(legacyTools)
+    }
+    private static let state = FeatureState()
+    static var catalog: Catalog { state.current }
+    static var pluginTools: [PluginTool] { catalog.shortcuts }
+    private static var pluginToolsByID: [String: PluginTool] { catalog.byID }
+
+    private static let builtInTools: [(String, String, String)] = [
         ("clipboard", L10n.tr("剪贴板"), "doc.on.clipboard.fill"),
         ("screenshot", L10n.tr("截图"), "viewfinder"),
         ("screenshotHistory", L10n.tr("截图历史"), "clock.arrow.circlepath"),
@@ -218,18 +344,19 @@ enum QuickLaunchBindings {
         ("privacyClean", L10n.tr("脱敏与洗表"), "checkmark.shield.fill"),
         ("commandPalette", L10n.tr("快捷搜索"), "magnifyingglass"),
         ("launchpad", L10n.tr("启动台"), "square.grid.3x3.fill"),
-    ] + pluginTools.map { ($0.id, $0.title, $0.symbol) }
+    ]
+    static var tools: [(String, String, String)] { builtInTools + pluginTools.map { ($0.id, $0.title, $0.symbol) } }
 
     static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex", "webArchive"]
-    static let efficiencyAndSystemIDs: [String] = ["commandPalette", "launchpad"] + pluginTools.map(\.id) + ["translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"]
+    static var efficiencyAndSystemIDs: [String] { ["commandPalette", "launchpad"] + pluginTools.map(\.id) + ["translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"] }
     static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError", "calendar"]
 
-    static let toolCategories: [(title: String, ids: [String])] = [
+    static var toolCategories: [(title: String, ids: [String])] { [
         ("采集与历史", captureAndHistoryIDs),
         ("效率与系统", efficiencyAndSystemIDs),
         ("AI 文本与开发", aiAndDevIDs),
-    ]
+    ] }
 
     /// 内置工具 ID 到微内核插件 ID 的统一映射：用于快捷键、启动器与菜单栏一致过滤已停用模块。
     static func pluginID(forTool target: String) -> String? {
@@ -238,7 +365,8 @@ enum QuickLaunchBindings {
         case "clipboard": return OneBoardPluginID.clipboard
         case "screenshot", "screenshotHistory": return OneBoardPluginID.screenshot
         case "screenRecording": return OneBoardPluginID.screenRecording
-        case "screenMemory", "knowledgeBase", "fileIndex", "webArchive": return OneBoardPluginID.localIntelligence
+        case "screenMemory": return OneBoardPluginID.screenMemory
+        case "knowledgeBase", "fileIndex", "webArchive": return OneBoardPluginID.localIntelligence
         case "translate": return OneBoardPluginID.translation
         case "textTools", "polish", "summarize", "explainError",
              "openPolish", "openSummarize", "openExplainError",
@@ -257,6 +385,7 @@ enum QuickLaunchBindings {
     }
 
     static func isToolEnabled(_ target: String) -> Bool {
+        if target.hasPrefix(featurePrefix) { return catalog.byID[target]?.available(in: .shared) == true }
         guard let pluginID = pluginID(forTool: target) else { return true }
         return FeaturePluginRegistry.shared.isActive(pluginID)
     }
@@ -488,6 +617,7 @@ enum QuickLaunchBindings {
             return nil
         }
         let preset = QuickLaunchModifierPreset.current(defaults: defaults)
+        if defaults === UserDefaults.standard, registration.inactive.contains(match.key) { return nil }
         return "\(preset.symbol)\(match.key)"
     }
 
@@ -501,7 +631,9 @@ enum QuickLaunchBindings {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == preset.modifierFlags,
               let index = keys.firstIndex(where: { $0.rawValue == Int(event.keyCode) }) else { return nil }
-        return bindings()[allKeyIDs[index]]
+        let key = allKeyIDs[index]
+        guard !registration.inactive.contains(key) else { return nil }
+        return bindings()[key]
     }
 
     static func handleSecureInputEvent(_ event: NSEvent, in targetWindow: NSWindow? = nil, bindings: @autoclosure () -> [String: QuickLaunchBinding],
@@ -569,28 +701,53 @@ enum QuickLaunchBindings {
         defaults.set(true, forKey: "quickLaunch.launcherDefaultsV1")
     }
 
-    static func register(forceScreenshotSync: Bool = false) {
-        let preset = QuickLaunchModifierPreset.current()
-        defer {
-            let screenshotEnabled = isToolEnabled("screenshot")
-            let rawScreenshotKeys = load().filter { $0.value.kind == "tool" && $0.value.target == "screenshot" }.map(\.key)
-            if screenshotEnabled {
-                if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(rawScreenshotKeys.map(name)) }
-                else { KeyboardShortcuts.enable(rawScreenshotKeys.map(name)) }
-                BasicInteractionHost.shared.configureScreenshotKeys(
-                    rawScreenshotKeys,
-                    modifiers: preset.carbonModifiers,
-                    force: forceScreenshotSync
-                )
-            } else {
-                KeyboardShortcuts.disable(rawScreenshotKeys.map(name))
-                BasicInteractionHost.shared.configureScreenshotKeys(
-                    [],
-                    modifiers: preset.carbonModifiers,
-                    force: true
-                )
-            }
+    static func refreshFeatureCatalog() {
+        let store = InstalledPluginStore.shared
+        state.current = Catalog(resolveFeatures(store.activeFeatureManifests()).filter {
+            !$0.id.hasPrefix(featurePrefix) || $0.available(in: store)
+        })
+        NotificationCenter.default.post(name: featuresChanged, object: nil)
+    }
+
+    final class RegistrationState: ObservableObject {
+        @Published fileprivate(set) var inactive: [String] = []
+    }
+
+    static let registration = RegistrationState()
+
+    // KeyboardShortcuts tracks requested shortcuts even if Carbon rejected them.
+    // Check before replacing the old binding, including aliases on other keys.
+    static func registrationIssue(for key: String, preset: QuickLaunchModifierPreset) -> String? {
+        guard let index = allKeyIDs.firstIndex(of: key) else {
+            return L10n.format("无法注册 %@，请重试或更换快捷键。", key)
         }
+        let shortcut = KeyboardShortcuts.Shortcut(keys[index], modifiers: preset.modifierFlags)
+        if KeyboardShortcuts.isEnabled(for: name(key)), KeyboardShortcuts.getShortcut(for: name(key)) == shortcut {
+            return nil
+        }
+        if BasicInteractionHost.shared.handlesScreenshotKey(key, modifiers: preset.carbonModifiers) {
+            return nil
+        }
+        let status = probeRegistration(code: UInt32(keys[index].rawValue), modifiers: preset.carbonModifiers)
+        guard status != noErr else { return nil }
+        let label = preset.symbol + key
+        return status == OSStatus(eventHotKeyExistsErr)
+            ? L10n.format("%@ 已被占用，请选择其他快捷键。", label)
+            : L10n.format("无法注册 %@，请重试或更换快捷键。", label)
+    }
+
+    static func probeRegistration(code: UInt32, modifiers: UInt32) -> OSStatus {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(code, modifiers, EventHotKeyID(signature: 0x4F425052, id: 1),
+                                         GetEventDispatcherTarget(), UInt32(kEventHotKeyExclusive), &ref)
+        guard status == noErr, let ref else { return status == noErr ? OSStatus(eventHotKeyInvalidErr) : status }
+        return UnregisterEventHotKey(ref)
+    }
+
+    static func register(forceScreenshotSync: Bool = false) {
+        refreshFeatureCatalog()
+        let preset = QuickLaunchModifierPreset.current()
+        var inactive: [String] = []
         OptionHoldBindingsPanel.shared.start()
         migrate()
         migrateUnbindBNDefaults()
@@ -609,9 +766,34 @@ enum QuickLaunchBindings {
             let binding = bindings[key]
             let isDisabledTool = binding?.kind == "tool" && !isToolEnabled(binding?.target ?? "")
             let shouldSkipSpace = (key == "Space" && replaceSpotlight && binding?.target == "commandPalette")
-            KeyboardShortcuts.setShortcut(
-                (binding == nil || isDisabledTool || shouldSkipSpace) ? nil : .init(keys[index], modifiers: preset.modifierFlags),
-                for: name(key)
+            guard binding != nil, !isDisabledTool, !shouldSkipSpace else {
+                KeyboardShortcuts.setShortcut(nil, for: name(key))
+                continue
+            }
+            guard registrationIssue(for: key, preset: preset) == nil else {
+                inactive.append(key)
+                KeyboardShortcuts.setShortcut(nil, for: name(key))
+                continue
+            }
+            KeyboardShortcuts.setShortcut(.init(keys[index], modifiers: preset.modifierFlags), for: name(key))
+        }
+        if registration.inactive != inactive { registration.inactive = inactive }
+        let screenshotEnabled = isToolEnabled("screenshot")
+        let rawScreenshotKeys = bindings.filter { $0.value.kind == "tool" && $0.value.target == "screenshot" && !inactive.contains($0.key) }.map(\.key)
+        if screenshotEnabled {
+            if BasicInteractionHost.shared.screenshotReady { KeyboardShortcuts.disable(rawScreenshotKeys.map(name)) }
+            else { KeyboardShortcuts.enable(rawScreenshotKeys.map(name)) }
+            BasicInteractionHost.shared.configureScreenshotKeys(
+                rawScreenshotKeys,
+                modifiers: preset.carbonModifiers,
+                force: forceScreenshotSync
+            )
+        } else {
+            KeyboardShortcuts.disable(rawScreenshotKeys.map(name))
+            BasicInteractionHost.shared.configureScreenshotKeys(
+                [],
+                modifiers: preset.carbonModifiers,
+                force: true
             )
         }
         guard !handlersRegistered else { return }
@@ -654,12 +836,7 @@ enum QuickLaunchBindings {
                 NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             }
             if let tool = pluginToolsByID[binding.target] {
-                switch tool.destination {
-                case .action(let action):
-                    InstalledPluginStore.shared.performAction(forPluginID: tool.plugin, action: action)
-                case .settings(let page):
-                    SettingsWindowManager.shared.show(pageID: SettingsPageDescriptor.pluginPageID(pluginID: tool.plugin, pageID: page))
-                }
+                tool.invoke()
                 return
             }
             if let tool = textToolTarget(binding.target) {
@@ -684,7 +861,7 @@ enum QuickLaunchBindings {
             case "summarize": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"summarize\"}")
             case "explainError": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"explainError\"}")
             case "translate": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "translateSelectedText")
-            case "screenMemory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"qa\"}")
+            case "screenMemory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenMemory, action: "openWindow", payloadJSON: "{\"initialTab\":\"qa\"}")
             case "knowledgeBase": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"knowledge\"}")
             case "fileIndex": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"files\"}")
             case "webArchive": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")

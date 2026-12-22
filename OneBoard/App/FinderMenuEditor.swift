@@ -1,6 +1,8 @@
 import SwiftUI
 import AppKit
+#if !FINDER_PLUGIN
 import OneBoardCore
+#endif
 
 @MainActor
 struct FinderMenuEditor<Actions: View>: View {
@@ -9,7 +11,16 @@ struct FinderMenuEditor<Actions: View>: View {
     private enum Section { case finder, tools, extensions }
     @State private var section = Section.finder
     private var editingTools: Bool { section == .tools }
-    @State private var policy = FinderMenuPolicy.load()
+    @Binding var trash: Bool
+    @State private var trashBackground = false
+    @State private var saved = FinderMenuPolicy.load()
+    private var policy: FinderMenuPolicy {
+        get { trash ? saved.forTrash(scene) : saved }
+        nonmutating set {
+            if trash { saved.updateTrash(scene, from: newValue) }
+            else { saved = newValue }
+        }
+    }
     @State private var scene = FinderScene.background
     @State private var previewProvider = FinderServices()
     @State private var trusted = AXIsProcessTrusted()
@@ -29,6 +40,8 @@ struct FinderMenuEditor<Actions: View>: View {
         for key in (policy.hidden[scene.rawValue] ?? []).sorted() where !list.contains(where: { $0.id == key }) {
             list.append(.init(id: key, label: (key.hasPrefix("item.") || key.hasPrefix("extension.")) ? L10n.tr("其他已隐藏操作") : key))
         }
+        if scene == .archive { list.removeAll { $0.id == "压缩" } }
+        if trash { list.removeAll { FinderMenuPolicy.excludedInTrash.contains($0.id) } }
         return policy.sorted(list, scene: scene, id: { $0.id })
     }
 
@@ -40,12 +53,18 @@ struct FinderMenuEditor<Actions: View>: View {
         let base = URL(fileURLWithPath: "/iCloud", isDirectory: true)
         let name = scene == .archive ? "资料.zip" : scene == .folder ? "资料" : image ? "照片.png" : "资料.pdf"
         let file = base.appendingPathComponent(name, isDirectory: scene == .folder)
-        return FinderMenuContext(targetedURL: base, selectedItemURLs: scene == .background ? [] : [file])
+        return FinderMenuContext(targetedURL: base, selectedItemURLs: scene == .background ? [] : [file]).forMenu(trash: trash)
+    }
+
+    private var sectionOptions: [SettingsPickerOption<Section>] {
+        var result = [SettingsPickerOption(Section.finder, L10n.tr("访达操作"))]
+        if !trash || !trashBackground { result.append(.init(.tools, L10n.tr("OneBoard 操作"))) }
+        result.append(.init(.extensions, L10n.tr("第三方应用")))
+        return result
     }
 
     private var toolKinds: [FinderActionKind] {
-        let registry = FeaturePluginRegistry.shared
-        let ids = registry.registeredPluginIDs.filter { registry.isActive($0) }
+        let ids = FinderServices.activeIDs
         var available = FinderMenuBuilder.availableActions(context: sample(image: false), enabledPluginIDs: ids)
         if scene == .file {
             available.formUnion(FinderMenuBuilder.availableActions(context: sample(image: true), enabledPluginIDs: ids))
@@ -71,28 +90,24 @@ struct FinderMenuEditor<Actions: View>: View {
                     }
                     Spacer()
                     if policy.enabled && !trusted {
-                        Button(L10n.tr("前往开启")) { PermissionManager.shared.requestAccessibilityAccess() }
+                        Button(L10n.tr("前往开启")) { FinderServices.requestAccessibility() }
                     }
-                    Toggle(L10n.tr("自定义访达右键菜单"), isOn: $policy.enabled).toggleStyle(.switch).labelsHidden()
+                    Toggle(L10n.tr("自定义访达右键菜单"), isOn: $saved.enabled).toggleStyle(.switch).labelsHidden()
                 }.padding(.horizontal, 16).padding(.vertical, 13)
                 Divider()
                 HStack(alignment: .top, spacing: 18) {
                     VStack(spacing: 10) {
                         if policy.enabled {
-                            SettingsSegmentedPicker(selection: $section, options: [
-                                SettingsPickerOption(Section.finder, L10n.tr("访达操作")),
-                                SettingsPickerOption(Section.tools, L10n.tr("OneBoard 操作")),
-                                SettingsPickerOption(Section.extensions, L10n.tr("第三方应用"))
-                            ], compact: true)
+                            SettingsSegmentedPicker(selection: $section, options: sectionOptions, compact: true)
                             if section == .extensions {
-                                Toggle(L10n.tr("收进子菜单"), isOn: $policy.groupExtensions)
+                                Toggle(L10n.tr("收进子菜单"), isOn: $saved.groupExtensions)
                                     .toggleStyle(.switch).controlSize(.small)
                                 Text(L10n.tr("服务自动更新。缺少扩展操作时，按住 ⌘ 右键。"))
                                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        if editingTools || !policy.enabled {
+                        if (editingTools || !policy.enabled) && !(trash && trashBackground) {
                             actions(toolKinds)
                         } else {
                             commandList
@@ -100,7 +115,13 @@ struct FinderMenuEditor<Actions: View>: View {
                         }
                     }.frame(maxWidth: .infinity)
                     VStack(spacing: 12) {
-                        SettingsSegmentedPicker(selection: $scene, options: FinderScene.allCases.map { SettingsPickerOption($0, $0.title) }, compact: true)
+                        SettingsSegmentedPicker(selection: Binding(
+                            get: { trash ? "trash" : scene.rawValue },
+                            set: { key in
+                                trash = key == "trash"
+                                scene = FinderScene(rawValue: key) ?? (trashBackground ? .background : .file)
+                            }), options: FinderScene.allCases.map { SettingsPickerOption($0.rawValue, $0.title) }
+                                + [SettingsPickerOption("trash", L10n.tr("废纸篓"))], compact: true)
                             .accessibilityElement(children: .contain)
                             .accessibilityLabel(editingTools || !policy.enabled ? L10n.tr("预览场景") : L10n.tr("编辑场景"))
                             .accessibilityIdentifier("finder.menu.scenePicker")
@@ -109,13 +130,23 @@ struct FinderMenuEditor<Actions: View>: View {
                     }.frame(maxWidth: .infinity)
                 }.padding(16)
                 .onChange(of: section) { _, _ in viewingHidden = false; hovered = nil; query = "" }
+                .onChange(of: trash, initial: true) { _, active in
+                    if active { scene = trashBackground ? .background : .file }
+                    if active && trashBackground && editingTools { section = .finder }
+                    viewingHidden = false
+                    query = ""
+                }
                 .onChange(of: scene) { _, _ in viewingHidden = false; hovered = nil; query = "" }
             }
         }
-        .onChange(of: policy) { _, value in
+        .onChange(of: saved) { _, value in
             value.save()
             trusted = AXIsProcessTrusted()
+            #if FINDER_PLUGIN
             FinderMenuController.shared.configure()
+            #else
+            FinderMenuRuntime.shared.refresh()
+            #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             previewHidden = FinderMenuController.showsHidden
@@ -169,27 +200,6 @@ struct FinderMenuEditor<Actions: View>: View {
         }
     }
 
-    private func filterButton(_ hidden: Bool, count: Int) -> some View {
-        let selected = viewingHidden == hidden
-        return Button {
-            viewingHidden = hidden
-            query = ""
-            hovered = nil
-        } label: {
-            HStack(spacing: 5) {
-                Text(hidden ? L10n.tr("已隐藏") : L10n.tr("已显示"))
-                Text(String(count)).monospacedDigit().font(.system(size: 11))
-            }
-            .foregroundStyle(selected ? SettingsPalette.accent : Color.secondary)
-            .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-            .frame(height: 34)
-            .overlay(alignment: .bottom) {
-                if selected { Capsule().fill(SettingsPalette.accent).frame(height: 2) }
-            }
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-
     private func toggleItem(_ item: FinderMenuChoice) {
         let restoring = !policy.shows(item.id, in: scene)
         policy.set(item.id, in: scene, shown: restoring)
@@ -203,11 +213,11 @@ struct FinderMenuEditor<Actions: View>: View {
     }
 
     private var commandList: some View {
-        let entries = viewingHidden ? removed : visible
+        let entries = visible
+        let fixed = trash && section == .finder ? FinderMenuController.TrashCommand.commands(for: scene) : []
         return VStack(spacing: 0) {
             HStack(spacing: 17) {
-                filterButton(false, count: visible.count)
-                filterButton(true, count: removed.count)
+                Text(L10n.tr("已显示") + "  " + String(entries.count + fixed.count)).font(.system(size: 12)).foregroundStyle(.secondary).frame(height: 34)
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -223,51 +233,79 @@ struct FinderMenuEditor<Actions: View>: View {
                 query.isEmpty || item.displayTitle.localizedCaseInsensitiveContains(query)
                     || variant(item.id)?.localizedCaseInsensitiveContains(query) == true
             }
-            if matches.isEmpty {
-                Text(query.isEmpty ? (viewingHidden ? L10n.tr("暂无隐藏操作") : (section == .extensions ? L10n.tr("暂无操作") : L10n.tr("访达操作已全部隐藏"))) : L10n.tr("没有匹配的操作"))
-                    .foregroundStyle(.secondary).padding(.top, 24)
+            let filteredHidden = removed.filter { query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query) }
+            let pinned = fixed.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            ForEach(pinned, id: \.symbol) { command in
+                HStack(spacing: 10) {
+                    Image(systemName: command.symbol).frame(width: 18).foregroundStyle(.secondary)
+                    Text(command.title)
+                    Spacer()
+                    Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 28)
+                }.font(.system(size: 12.5)).frame(height: 31)
+                    .overlay(alignment: .bottom) { Divider() }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("finder.menu.trash.fixed." + command.symbol)
             }
-            SettingsReorderList(items: matches, title: { $0.displayTitle }, canMove: canMove, onMove: { id, target in
-                policy.move(id, to: target, scene: scene, keys: choices.map(\.id))
-            }) { item, handle in
-                let hot = hovered == item.id
-                let action = viewingHidden ? L10n.tr("恢复") : L10n.tr("隐藏")
-                VStack(spacing: 0) {
-                    HStack(spacing: 2) {
-                        if canMove(item) {
-                            handle
-                        }
-                        Button { toggleItem(item) } label: {
-                            HStack(spacing: 6) {
-                                Text(item.displayTitle).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                if let hint = variant(item.id), !hot && !viewingHidden {
-                                    Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.middle).help(hint)
-                                }
-                                if item.id == FinderMenuPolicy.visibilityID && !hot && !viewingHidden {
-                                    Text("⇧⌘.").foregroundStyle(.secondary)
-                                }
-                                if hot || viewingHidden {
-                                    Label(action, systemImage: viewingHidden ? "arrow.uturn.backward" : "eye.slash")
-                                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
-                                }
-                            }.padding(.horizontal, 8).frame(height: 30)
-                                .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).font(.system(size: 12.5))
-                            .accessibilityLabel(Text(action + " " + item.displayTitle))
-                            .onHover { inside in if inside { hovered = item.id } else if hot { hovered = nil } }
-                        if section == .finder && !viewingHidden && canMove(item) {
-                            placementButton(item)
-                        }
-                    }
-                    Divider().opacity(0.38).padding(.horizontal, 8)
-                }
+            if pinned.isEmpty && matches.isEmpty && filteredHidden.isEmpty {
+                Text(query.isEmpty ? L10n.tr("暂无操作") : L10n.tr("没有匹配的操作"))
+                    .foregroundStyle(.secondary).padding(.top, 20)
             }
+            rows(matches, isHidden: false)
+            Button { viewingHidden.toggle() } label: {
+                HStack {
+                    Image(systemName: viewingHidden || !query.isEmpty ? "chevron.down" : "chevron.right")
+                    Text(L10n.tr("已隐藏") + "  " + String(filteredHidden.count))
+                    Spacer()
+                }.font(.system(size: 12)).frame(height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(filteredHidden.isEmpty || !query.isEmpty)
+            if viewingHidden || !query.isEmpty { rows(filteredHidden, isHidden: true) }
         }.frame(maxWidth: .infinity)
     }
 
+    private func rows(_ matches: [FinderMenuChoice], isHidden: Bool) -> some View {
+        SettingsReorderList(items: matches, title: { $0.displayTitle }, canMove: canMove, onMove: { id, target in
+            policy.move(id, to: target, scene: scene, keys: choices.map(\.id))
+        }) { item, handle in
+            let hot = hovered == item.id
+            let action = isHidden ? L10n.tr("恢复") : L10n.tr("隐藏")
+            VStack(spacing: 0) {
+                HStack(spacing: 2) {
+                    if canMove(item) {
+                        handle
+                    }
+                    Button { toggleItem(item) } label: {
+                        HStack(spacing: 6) {
+                            Text(item.displayTitle).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            if let hint = variant(item.id), !hot && !isHidden {
+                                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle).help(hint)
+                            }
+                            if item.id == FinderMenuPolicy.visibilityID && !hot && !isHidden {
+                                Text("⇧⌘.").foregroundStyle(.secondary)
+                            }
+                            if hot || isHidden {
+                                Label(action, systemImage: isHidden ? "arrow.uturn.backward" : "eye.slash")
+                                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsPalette.accent)
+                            }
+                        }.padding(.horizontal, 8).frame(height: 30)
+                            .background(hot ? SettingsPalette.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).font(.system(size: 12.5))
+                        .accessibilityLabel(Text(action + " " + item.displayTitle))
+                        .onHover { inside in if inside { hovered = item.id } else if hot { hovered = nil } }
+                    if !hot && !isHidden {
+                        Button { toggleItem(item) } label: { Image(systemName: "eye").frame(width: 22) }
+                            .buttonStyle(.plain).help(L10n.tr("隐藏"))
+                    }
+                    if section == .finder && !isHidden && canMove(item) {
+                        placementButton(item)
+                    }
+                }
+                Divider().opacity(0.38).padding(.horizontal, 8)
+            }
+        }
+    }
 
     private func placementButton(_ item: FinderMenuChoice) -> some View {
         let nested = policy.nested(item.id, in: scene)
@@ -283,11 +321,28 @@ struct FinderMenuEditor<Actions: View>: View {
     private var preview: some View {
         VStack(spacing: 12) {
             HStack(spacing: 5) {
-                Image(systemName: policy.enabled ? "icloud.fill" : "folder.fill").foregroundStyle(.blue)
-                Text((policy.enabled ? "iCloud  /  " : L10n.tr("访达扩展") + "  /  ") + (scene == .archive ? "资料.zip" : scene.title)).fontWeight(.medium)
-                Spacer()
+                if trash {
+                    Label(L10n.tr("废纸篓"), systemImage: "trash")
+                    Spacer()
+                    SettingsSegmentedPicker(selection: Binding(get: { trashBackground }, set: {
+                        trashBackground = $0
+                        if $0 && editingTools { section = .finder }
+                        scene = $0 ? .background : .file
+                    }), options: [SettingsPickerOption(true, L10n.tr("空白处")), SettingsPickerOption(false, L10n.tr("项目"))], compact: true)
+                } else {
+                    Image(systemName: policy.enabled ? "icloud.fill" : "folder.fill").foregroundStyle(.blue)
+                    Text((policy.enabled ? "iCloud  /  " : L10n.tr("访达扩展") + "  /  ") + (scene == .archive ? "资料.zip" : scene.title)).fontWeight(.medium)
+                    Spacer()
+                }
             }.font(.system(size: 11.5))
             VStack(spacing: 1) {
+                if trash && policy.enabled {
+                    let commands = FinderMenuController.TrashCommand.commands(for: scene)
+                    ForEach(commands, id: \.symbol) { command in
+                        menuLine(command.title, submenu: false, image: NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil))
+                    }
+                    Divider().padding(.vertical, 4)
+                }
                 let extra = FinderMenuPolicy.visibilityIDs(in: scene)
                 let shown = choices.filter { policy.shows($0.id, in: scene) }
                 let native = shown.filter { !$0.isExtension && canMove($0) && !policy.nested($0.id, in: scene) }
@@ -327,10 +382,7 @@ struct FinderMenuEditor<Actions: View>: View {
                 ForEach(actions, id: \.self) { item in
                     menuLine(item.title, submenu: item.submenu != nil, image: item.image)
                 }
-                if policy.enabled {
-                    Divider().padding(.vertical, 4)
-                    menuLine(L10n.tr("访达原菜单…"), submenu: false, image: FinderMenuSymbols.image("访达原菜单…"))
-                } else if actions.isEmpty { Text(L10n.tr("暂无操作")).foregroundStyle(.secondary) }
+                if !policy.enabled && actions.isEmpty { Text(L10n.tr("暂无操作")).foregroundStyle(.secondary) }
             }.padding(7)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.1)))
@@ -366,5 +418,227 @@ struct FinderPlacementButton: View {
         }.buttonStyle(.plain).help(placement)
             .accessibilityHint(nested ? L10n.tr("直接显示") : L10n.tr("收进子菜单"))
             .accessibilityLabel(Text(title + "，" + placement))
+    }
+}
+
+/// Both the standalone editor and the compatibility implementation use these bindings.
+@MainActor
+struct FinderMenuSettings: View {
+    static let changed = Notification.Name("OneBoardFinderMenuSettingsChanged")
+    @Binding var settings: FinderContextMenuSettings
+    @Binding var trash: Bool
+
+    var body: some View {
+        FinderMenuEditor(settings: settings, actions: actionsCard, trash: $trash)
+    }
+
+    private enum KnowledgeBaseIndexMode: String, CaseIterable, Identifiable {
+        case autoIndex
+        case addOnly
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .autoIndex: return L10n.tr("立即索引")
+            case .addOnly: return L10n.tr("仅加入")
+            }
+        }
+    }
+
+    private var knowledgeBaseIndexModeBinding: Binding<KnowledgeBaseIndexMode> {
+        Binding(
+            get: { settings.knowledgeBaseAutoIndex ? .autoIndex : .addOnly },
+            set: { settings.knowledgeBaseAutoIndex = ($0 == .autoIndex) }
+        )
+    }
+
+    // MARK: - 第 1 卡：右键菜单项（标题栏内置总开关）
+
+    private func actionsCard(_ items: [FinderActionKind]) -> some View {
+        let count = settings.masterEnabled ? items.filter { settings[keyPath: $0.enabledKey] }.count : 0
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L10n.format("已开启 %@ / %@ 项", String(count), String(items.count)))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.055), in: Capsule())
+                Spacer(minLength: 8)
+                Text(L10n.tr("启用"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Toggle(L10n.tr("启用右键菜单"), isOn: $settings.masterEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 9)
+
+            Divider().opacity(0.6)
+
+            SettingsReorderList(items: items, title: actionTitle, onCommit: { ordered in
+                settings.reorder(ordered, visible: items)
+            }, rowSpacing: 0) { kind, handle in
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        handle
+                        actionContent(kind)
+                    }
+                    if kind != items.last { rowDivider }
+                }
+            }
+            .opacity(settings.masterEnabled ? 1 : 0.48)
+            .disabled(!settings.masterEnabled)
+        }
+    }
+
+    private func actionTitle(_ kind: FinderActionKind) -> String {
+        switch kind {
+        case .newFile: L10n.tr("新建文件")
+        case .terminal: L10n.tr("打开当前目录终端")
+        case .copyPath: L10n.tr("复制路径")
+        case .ocr: L10n.tr("OCR 识别 / 翻译图片")
+        case .knowledgeBase: L10n.tr("加入本地知识库")
+        case .pack: L10n.tr("压缩")
+        case .extract: L10n.tr("解压")
+        case .archivePreview: L10n.tr("查看压缩包内容")
+        }
+    }
+
+    @ViewBuilder private func actionContent(_ kind: FinderActionKind) -> some View {
+        switch kind {
+        case .newFile:
+            actionRow(kind,
+                symbol: "doc.badge.plus",
+                color: .orange,
+                title: actionTitle(kind),
+                isOn: $settings.newFileEnabled
+            ) {
+                Text(L10n.format("已选 %@ 种", String(settings.enabledFileTypes.count)))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        case .terminal:
+            actionRow(kind,
+                symbol: "terminal.fill",
+                color: .indigo,
+                title: actionTitle(kind),
+                isOn: $settings.terminalEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.preferredTerminal,
+                    allCases: FinderTerminalApp.allCases,
+                    title: \.displayName
+                )
+            }
+        case .copyPath:
+            actionRow(kind,
+                symbol: "doc.on.clipboard.fill",
+                color: .blue,
+                title: actionTitle(kind),
+                isOn: $settings.copyPathEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.copyPathFormat,
+                    allCases: FinderCopyPathFormat.allCases,
+                    title: { L10n.tr($0.displayName) }
+                )
+            }
+        case .ocr:
+            actionRow(kind,
+                symbol: "text.viewfinder",
+                color: .teal,
+                title: actionTitle(kind),
+                isOn: $settings.ocrEnabled
+            ) {
+                compactEnumPicker(
+                    selection: $settings.ocrMode,
+                    allCases: FinderOCRMode.allCases,
+                    title: { L10n.tr($0.displayName) }
+                )
+            }
+        case .knowledgeBase:
+            actionRow(kind,
+                symbol: "books.vertical.fill",
+                color: .purple,
+                title: actionTitle(kind),
+                isOn: $settings.knowledgeBaseEnabled
+            ) {
+                compactEnumPicker(
+                    selection: knowledgeBaseIndexModeBinding,
+                    allCases: KnowledgeBaseIndexMode.allCases,
+                    title: \.title
+                )
+            }
+        case .pack:
+            archiveMenuRow(kind, "doc.zipper", $settings.packEnabled)
+        case .extract:
+            archiveMenuRow(kind, "folder.badge.plus", $settings.extractEnabled)
+        case .archivePreview:
+            archiveMenuRow(kind, "doc.text.magnifyingglass", $settings.archivePreviewEnabled)
+        }
+    }
+
+    private func archiveMenuRow(_ kind: FinderActionKind, _ symbol: String, _ enabled: Binding<Bool>) -> some View {
+        actionRow(kind, symbol: symbol, color: symbol == "doc.zipper" ? .orange : symbol == "folder.badge.plus" ? .teal : .blue,
+                  title: actionTitle(kind), isOn: enabled) { EmptyView() }
+    }
+
+    private func actionRow<Accessory: View>(
+        _ kind: FinderActionKind,
+        symbol: String,
+        color: Color,
+        title: String,
+        isOn: Binding<Bool>,
+        @ViewBuilder accessory: () -> Accessory
+    ) -> some View {
+        HStack(spacing: 5) {
+            SettingsBadgeIcon(symbol: symbol, color: color, size: 26)
+                .opacity(isOn.wrappedValue ? 1 : 0.45)
+
+            Text(title).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isOn.wrappedValue ? SettingsPalette.ink : .secondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+
+            if isOn.wrappedValue {
+                accessory()
+            }
+
+            FinderPlacementButton(title: title, nested: settings.nestedActions.contains(kind)) {
+                if !settings.nestedActions.insert(kind).inserted { settings.nestedActions.remove(kind) }
+            }
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .opacity(0.5)
+            .padding(.leading, 52)
+    }
+
+    private func compactEnumPicker<Value: Hashable>(
+        selection: Binding<Value>,
+        allCases: [Value],
+        title: (Value) -> String
+    ) -> some View {
+        SettingsDropdownPicker(
+            selection: selection,
+            options: allCases.map { SettingsPickerOption($0, title($0)) },
+            width: 90,
+            compact: true
+        )
+        .accessibilityIdentifier("finder.action.option.\(String(describing: Value.self))")
     }
 }

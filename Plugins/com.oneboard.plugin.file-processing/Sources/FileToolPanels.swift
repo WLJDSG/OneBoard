@@ -80,6 +80,7 @@ private extension View {
 @MainActor
 struct FileToolPanel: View {
     let kind: ProcessingSheet
+    var archiveURL: URL? = nil
     let names: [String]
     @Binding var draft: FileToolDraft
     let rows: [String]
@@ -250,24 +251,12 @@ struct FileToolPanel: View {
                 Text(busy ? L10n.tr("正在读取目录…") : (query.isEmpty ? L10n.tr("暂无可提取的内容") : L10n.tr("未找到匹配项")))
                     .foregroundStyle(.secondary).frame(height: 52)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(items, id: \.self) { path in
-                            let selected = draft.member == path
-                            Button { draft.member = selected ? "" : path } label: {
-                                HStack(spacing: 9) {
-                                    fileIcon(path)
-                                    Text(path).lineLimit(1).truncationMode(.middle).help(path)
-                                    Spacer(minLength: 6)
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? SettingsPalette.accent : Color.secondary.opacity(0.38))
-                                }.padding(.horizontal, 12).frame(height: 38)
-                                    .background(selected ? SettingsPalette.accent.opacity(0.08) : Color.clear)
-                                    .contentShape(Rectangle())
-                            }
-                        }
-                    }
-                }.scrollIndicators(.hidden).hideAppKitScrollIndicators().frame(height: CGFloat(min(items.count, 6)) * 38)
+                let source = archiveURL
+                let password = draft.password
+                ArchiveBrowser(paths: rows, query: query, selection: $draft.member) { path, root, progress in
+                    guard let source, !progress.isCancelled else { throw CancellationError() }
+                    try FileEngine.exportMember(path, from: source, password: password, into: root)
+                }.id(source).frame(height: 246)
             }
         }.fileSurface(radius: 11).clipShape(RoundedRectangle(cornerRadius: 11))
     }

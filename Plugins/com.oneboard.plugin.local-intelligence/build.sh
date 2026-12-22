@@ -74,6 +74,7 @@ ditto "$MLX_BUNDLE" "$RESOURCES_DIR/mlx-swift_Cmlx.bundle"
 cp "$METALLIB" "$RESOURCES_DIR/default.metallib"
 cp "$METALLIB" "$RESOURCES_DIR/mlx.metallib"
 
+cp "$PLUGIN_DIR/../com.oneboard.plugin.screen-memory/manifest.json" "$RESOURCES_DIR/ScreenMemoryManifest.json"
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 
 /usr/bin/codesign --force --sign "$SIGN_IDENTITY" \

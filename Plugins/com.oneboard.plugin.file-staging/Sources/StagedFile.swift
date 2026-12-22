@@ -10,6 +10,13 @@ struct StagedFile: Codable, Identifiable, Sendable {
     var thumbnailData: Data?     // 缩略图 PNG
     var stagedAt: Date
 
+    /// Older versions wrote absolute file URLs. Use the same local path for
+    /// duplicate detection, availability checks and cross-plugin transfers.
+    var resolvedPath: String {
+        guard fileURL.hasPrefix("file://"), let url = URL(string: fileURL) else { return fileURL }
+        return url.standardizedFileURL.path
+    }
+
     init(
         id: Int64? = nil,
         fileName: String,

@@ -48,7 +48,7 @@ struct ClipboardListView: View {
     private func rowView(_ entry: ClipboardEntry) -> some View {
         ClipboardRowView(
             entry: entry,
-            onTap: { viewModel.selectAndPaste(entry) },
+            onTap: { viewModel.selectFromPanel(entry) },
             onPin: { Task { await viewModel.togglePin(entry) } },
             onDelete: { Task { await viewModel.delete(entry) } }
         )

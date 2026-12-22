@@ -13,6 +13,16 @@ struct SettingsTab {
 struct OneBoardPrototypeApp {
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--check-access") {
+            do {
+                try ToolAccessPreview.checkExamples()
+                print("AI 工具访问交互检查通过")
+                return
+            } catch {
+                fputs("\(error)\n", stderr)
+                exit(1)
+            }
+        }
         if args.contains("--list") {
             print("Surfaces:")
             for s in PrototypeSurface.allCases {
@@ -26,7 +36,7 @@ struct OneBoardPrototypeApp {
         }
 
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(args.contains("--render") && args.contains("--workspace") ? .accessory : .regular)
         let state = PrototypeState()
 
         state.darkMode = args.contains("--dark")
@@ -116,11 +126,43 @@ struct OneBoardPrototypeApp {
         }
 
         let isRendering = args.contains("--render")
+        let workspace = args.contains("--workspace")
+        let standalone = workspace && isRendering && args.contains("--panel")
+        if workspace {
+            state.workspace = true
+            // Show all official tools in the initial layout. Installation is simulated in memory.
+            for i in state.pluginItems.indices where state.pluginItems[i].isOfficial {
+                state.pluginItems[i].isInstalled = true
+                state.pluginItems[i].isEnabled = true
+            }
+            state.sidebarGroups = PrototypeState.workspaceGroups
+            if !args.contains("--tab") { state.selectedSettingsTab = .history }
+            if let index = args.firstIndex(of: "--access") {
+                let name = args.indices.contains(index + 1) ? args[index + 1] : "off"
+                do {
+                    state.toolAccess = try ToolAccessPreview.example(name)
+                } catch {
+                    fputs("\(error)\n", stderr)
+                    exit(1)
+                }
+                state.selectedSettingsTab = .authorization
+                state.accessSection = .tools
+            }
+            if args.contains("--file-tools") { state.filePane = "文件工具" }
+            if args.contains("--trash") { state.finderScene = "废纸篓项目" }
+        }
         let desk = isRendering && state.surface == .remoteDesktop && state.showcaseOverlay.hasPrefix("desk-")
-        var width: CGFloat = 1280
-        var height: CGFloat = 820
+        var width: CGFloat = workspace ? 1100 : 1280
+        var height: CGFloat = workspace ? 860 : 820
         let rootView = Group {
-            if desk {
+            if standalone {
+                WorkspacePanel(state: state) { state.selectedSettingsTab = .menuLayout }
+                    .fixedSize().padding(16).background(SettingsPalette.surface)
+                    .environment(\.colorScheme, state.darkMode ? .dark : .light)
+            } else if workspace {
+                SettingsWindowPrototypeView(state: state)
+                    .tint(SettingsPalette.accent).buttonStyle(SettingsActionStyle())
+            } else if desk {
                 RemoteDeviceCenter(overlay: state.showcaseOverlay)
                     .fixedSize().padding(18).background(SettingsPalette.surface)
                     .environment(\.colorScheme, state.darkMode ? .dark : .light)
@@ -132,9 +174,9 @@ struct OneBoardPrototypeApp {
                 PrototypeShellView(state: state)
             }
         }
-        .frame(width: isRendering && !desk ? width : nil, height: isRendering && !desk ? height : nil)
+        .frame(width: isRendering && !desk && !standalone ? width : nil, height: isRendering && !desk && !standalone ? height : nil)
         let hosting = NSHostingView(rootView: rootView)
-        if desk {
+        if desk || standalone {
             let fit = hosting.fittingSize
             width = ceil(fit.width)
             height = ceil(fit.height)
@@ -149,7 +191,7 @@ struct OneBoardPrototypeApp {
         window.contentView = hosting
         window.setContentSize(NSSize(width: width, height: height))
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        window.minSize = desk ? .zero : NSSize(width: 1040, height: 700)
+        window.minSize = desk || standalone ? .zero : NSSize(width: 1040, height: 700)
         window.center()
         window.appearance = NSAppearance(named: state.darkMode ? .darkAqua : .aqua)
 
@@ -169,7 +211,14 @@ struct OneBoardPrototypeApp {
         mainMenu.addItem(editItem)
         app.mainMenu = mainMenu
 
-        window.makeKeyAndOrderFront(nil)
+        if workspace && isRendering {
+            window.setFrameOrigin(NSPoint(x: -12000, y: -12000))
+            window.orderBack(nil)
+        } else if args.contains("--background") {
+            window.orderBack(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+        }
         if let index = args.firstIndex(of: "--render"), args.count > index + 1 {
             let output = args[index + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -186,7 +235,7 @@ struct OneBoardPrototypeApp {
                 }
             }
         } else {
-            app.activate(ignoringOtherApps: true)
+            if !args.contains("--background") { app.activate(ignoringOtherApps: true) }
         }
         app.run()
         _ = window

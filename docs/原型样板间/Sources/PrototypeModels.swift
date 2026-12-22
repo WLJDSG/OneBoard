@@ -82,7 +82,7 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
     case launcher, contextMenu, mouseScrolling, macStatus, gateway
     case aiModels, aiAccounts, intelligence
     case plugins, appSettings, appearance, hotkeys, authorization, storage, iCloud, about
-    case samplePlugin
+    case samplePlugin, menuLayout, recordings, memory
 
     var id: String { rawValue }
 
@@ -104,6 +104,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .appSettings: return "通用"
         case .appearance: return "外观与主题"
         case .hotkeys: return "快捷键"
+        case .menuLayout: return "菜单栏"
+        case .recordings: return "截图与录屏"
+        case .memory: return "屏幕记忆"
         case .samplePlugin: return "文本格式化助手"
         case .authorization: return "授权"
         case .storage: return "数据与备份"
@@ -130,6 +133,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .appSettings: return "slider.horizontal.3"
         case .appearance: return "paintbrush.fill"
         case .hotkeys: return "keyboard.fill"
+        case .menuLayout: return "menubar.rectangle"
+        case .recordings: return "viewfinder"
+        case .memory: return "clock.arrow.circlepath"
         case .samplePlugin: return "wand.and.stars"
         case .authorization: return "lock.shield.fill"
         case .storage: return "externaldrive.badge.icloud"
@@ -156,6 +162,9 @@ enum ProtoSettingsTab: String, CaseIterable, Identifiable {
         case .appSettings: return .gray
         case .appearance: return .pink
         case .hotkeys: return .purple
+        case .menuLayout: return .blue
+        case .recordings: return .cyan
+        case .memory: return .pink
         case .samplePlugin: return .teal
         case .authorization: return .blue
         case .storage: return .blue
@@ -410,6 +419,19 @@ final class PrototypeState: ObservableObject {
     let appVersion: String
 
     // 外观与主题 & 动态侧边栏原型状态
+    @Published var workspace = false
+    @Published var accessSection = ToolAccessPreview.Section.system
+    @Published var toolAccess = ToolAccessPreview()
+    @Published var panel = PanelLayout()
+    @Published var workspaceFocus = ""
+    @Published var filePane = "右键菜单"
+    @Published var finderScene = "文件"
+    @Published var deviceTransfer = false
+    @Published var transferFolder = "下载"
+    @Published var confirmTransfer = true
+    @Published var quickPreview = true
+    @Published var quickPreviewStyle = "列表"
+    @Published var previewDocuments = true
     @Published var sidebarEditing = false
     @Published var selectedThemeID = "oneboard.default"
     @Published var styleDensity = "standard"
@@ -807,6 +829,7 @@ final class PrototypeState: ObservableObject {
 
     func installPlugin(_ id: String) {
         guard let idx = pluginItems.firstIndex(where: { $0.id == id }) else { return }
+        if workspace { panel.updatePlugin(id, installed: true) }
         pluginItems[idx].isInstalled = true
         pluginItems[idx].isEnabled = true
         let p = pluginItems[idx]
@@ -826,6 +849,7 @@ final class PrototypeState: ObservableObject {
     func uninstallPlugin(_ id: String, deleteData: Bool) {
         guard let idx = pluginItems.firstIndex(where: { $0.id == id }) else { return }
         let name = pluginItems[idx].name
+        if workspace { panel.updatePlugin(id, installed: false) }
         pluginItems[idx].isInstalled = false
         pluginItems[idx].isEnabled = false
         pluginToastMessage = deleteData ? "已卸载「\(name)」并清理本地数据" : "已卸载「\(name)」"

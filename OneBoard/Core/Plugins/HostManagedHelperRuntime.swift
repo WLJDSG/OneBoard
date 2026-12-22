@@ -176,6 +176,14 @@ public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
     @MainActor @objc optional func makeSettingsViewController(forSlot slot: String) -> NSViewController?
     @MainActor @objc optional func performAction(_ action: String, payloadJSON: String?) -> String?
     @MainActor @objc optional func receiveEvent(topic: String, payloadJSON: String?)
+    /// Optional v1 provider. The host creates the opaque request ID and owns the commit decision.
+    @MainActor @objc(performAutomation:requestJSON:beginCommit:completion:)
+    optional func performAutomation(
+        _ requestID: String, requestJSON: String,
+        beginCommit: @escaping @Sendable () -> Bool,
+        completion: @escaping @Sendable (String) -> Void
+    )
+    @MainActor @objc(cancelAutomation:) optional func cancelAutomation(_ requestID: String)
     @MainActor @objc optional func completeAIAsync(
         selection: String,
         prompt: String,
@@ -194,40 +202,85 @@ public final class NativeBundlePluginRuntime {
     public private(set) var isActive = false
 
     private let hostContext: OneBoardPluginHostContext?
+    private let stagingDirectory: URL
     private let onLog: @MainActor @Sendable (OneBoardPluginLogEntry) -> Void
     private var loadedBundle: Bundle?
     private var entryInstance: OneBoardNativePluginEntryPoint?
+    private(set) var hasSignedAutomationEntry = false
 
     public init(
         manifest: OneBoardPluginManifest,
         bundleURL: URL,
         hostContext: OneBoardPluginHostContext? = nil,
+        stagingDirectory: URL = FileManager.default.temporaryDirectory,
         onLog: @escaping @MainActor @Sendable (OneBoardPluginLogEntry) -> Void = { _ in }
     ) {
         self.manifest = manifest
         self.bundleURL = bundleURL
         self.hostContext = hostContext
+        self.stagingDirectory = stagingDirectory
         self.onLog = onLog
+    }
+
+    // Swift/ObjC 类型不能安全热卸载。每个进程只保留一份已验签的引擎映像。
+    // 独立的写时复制快照让任一安装目录被替换或卸载后，另一入口仍能访问 Metal 与 OCR 资源。
+    private static var intelligenceImage: Bundle?
+    private var sharedImage = false
+
+    private func image(for candidate: Bundle) throws -> Bundle {
+        guard manifest.id == OneBoardPluginID.screenMemory || manifest.id == OneBoardPluginID.localIntelligence else {
+            return candidate
+        }
+        let conflict = OneBoardPluginValidationError.sourceConflict(manifest.id)
+        guard candidate.object(forInfoDictionaryKey: "OneBoardIntelligenceABI") as? String == "1" else {
+            guard manifest.id == OneBoardPluginID.localIntelligence, Self.intelligenceImage == nil else { throw conflict }
+            return candidate
+        }
+        guard candidate.bundleIdentifier == OneBoardPluginID.localIntelligence,
+              NSClassFromString("OneBoardLocalIntelligencePluginEntry") == nil || Self.intelligenceImage != nil else {
+            throw conflict
+        }
+        sharedImage = true
+        if let loaded = Self.intelligenceImage { return loaded }
+        let root = stagingDirectory.appendingPathComponent("OneBoardIntelligence-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let copy = root.appendingPathComponent("LocalIntelligence.bundle")
+        do {
+            guard clonefile(bundleURL.path, copy.path, 0) == 0, let bundle = Bundle(url: copy) else { throw conflict }
+            try OneBoardNativeCodeSignatureVerifier.verifyCodeSignature(at: copy)
+            try bundle.loadAndReturnError()
+            Self.intelligenceImage = bundle
+            _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                try? FileManager.default.removeItem(at: root)
+            }
+            return bundle
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            throw error
+        }
     }
 
     public func activate(verifySignature: Bool = true) throws {
         guard !isActive else { return }
         if !isLoaded {
             if verifySignature {
-                try OneBoardNativeCodeSignatureVerifier.verifyCodeSignature(
+                try OneBoardNativeCodeSignatureVerifier.verifyInProcess(
                     at: bundleURL,
-                    expectedTeamID: manifest.expectedTeamID
+                    manifestTeam: manifest.expectedTeamID
                 )
             }
-            guard let bundle = Bundle(url: bundleURL) else {
+            guard let candidate = Bundle(url: bundleURL) else {
                 throw OneBoardPluginValidationError.nativeBundleLoadFailed("Cannot create Bundle at \(bundleURL.path)")
             }
+            let bundle = try image(for: candidate)
             do {
-                try bundle.loadAndReturnError()
+                if !sharedImage { try bundle.loadAndReturnError() }
             } catch {
                 throw OneBoardPluginValidationError.nativeBundleLoadFailed(error.localizedDescription)
             }
-            guard let principalType = bundle.principalClass as? NSObject.Type else {
+            let type: AnyClass? = manifest.id == OneBoardPluginID.screenMemory
+                ? bundle.classNamed("OneBoardScreenMemoryPluginEntry") : bundle.principalClass
+            guard let principalType = type as? NSObject.Type else {
                 throw OneBoardPluginValidationError.nativeBundleLoadFailed("Principal class is not an NSObject subclass")
             }
             let rawInstance = principalType.init()
@@ -242,6 +295,20 @@ public final class NativeBundlePluginRuntime {
             }
             if let hostContext {
                 instance.configure?(host: hostContext)
+            }
+            // 清单在 bundle 外。仅当已验签代码自身声明相同版本和动作，且两个可选方法
+            // 都存在时才允许候选注册。检查原对象，不能把转发代理本身当成能力证明。
+            if verifySignature, let declaration = manifest.automation,
+               let team = OneBoardNativeCodeSignatureVerifier.currentHostTeamID(),
+               manifest.expectedTeamID == nil || manifest.expectedTeamID == team,
+               bundle.bundleIdentifier == manifest.id,
+               Bundle(for: principalType).bundleURL.standardizedFileURL == bundle.bundleURL.standardizedFileURL,
+               bundle.infoDictionary?["CFBundleShortVersionString"] as? String == manifest.version,
+               bundle.infoDictionary?["OneBoardAutomationVersion"] as? Int == declaration.contractVersion,
+               bundle.infoDictionary?["OneBoardAutomationActions"] as? [String] == declaration.actions,
+               rawInstance.responds(to: #selector(OneBoardNativePluginEntryPoint.performAutomation)),
+               rawInstance.responds(to: #selector(OneBoardNativePluginEntryPoint.cancelAutomation)) {
+                hasSignedAutomationEntry = true
             }
             loadedBundle = bundle
             entryInstance = instance
@@ -280,17 +347,30 @@ public final class NativeBundlePluginRuntime {
         return true
     }
 
+    func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                           completion: @escaping @Sendable (String) -> Void) -> Bool {
+        guard isActive, hasSignedAutomationEntry, let call = entryInstance?.performAutomation else { return false }
+        call(id, requestJSON, beginCommit, completion)
+        return true
+    }
+
+    func cancelAutomation(_ id: String) {
+        guard hasSignedAutomationEntry else { return }
+        entryInstance?.cancelAutomation?(id)
+    }
+
     public func deactivate() {
         guard isActive else { return }
-        entryInstance?.deactivate()
         isActive = false
+        entryInstance?.deactivate()
         onLog(OneBoardPluginLogEntry(pluginID: manifest.id, level: "info", message: "Deactivated native bundle \(manifest.name)"))
     }
 
     public func unload() {
         deactivate()
+        hasSignedAutomationEntry = false
         entryInstance = nil
-        loadedBundle?.unload()
+        if !sharedImage { loadedBundle?.unload() }
         loadedBundle = nil
         isLoaded = false
     }
@@ -352,6 +432,24 @@ final class ObjCDynamicPluginEntryProxy: NSObject, OneBoardNativePluginEntryPoin
         typealias Fn = @convention(c) (AnyObject, Selector, NSString, NSString?) -> Void
         let imp = target.method(for: sel)
         unsafeBitCast(imp, to: Fn.self)(target, sel, topic as NSString, payloadJSON as NSString?)
+    }
+
+    func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                           completion: @escaping @Sendable (String) -> Void) {
+        let sel = #selector(OneBoardNativePluginEntryPoint.performAutomation)
+        guard target.responds(to: sel) else { completion(#"{"error":"DENIED"}"#); return }
+        typealias Commit = @convention(block) () -> Bool
+        typealias Finish = @convention(block) (NSString) -> Void
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString, NSString, Commit, Finish) -> Void
+        let call = unsafeBitCast(target.method(for: sel), to: Fn.self)
+        call(target, sel, id as NSString, requestJSON as NSString, { beginCommit() }, { completion($0 as String) })
+    }
+
+    func cancelAutomation(_ id: String) {
+        let sel = #selector(OneBoardNativePluginEntryPoint.cancelAutomation)
+        guard target.responds(to: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> Void
+        unsafeBitCast(target.method(for: sel), to: Fn.self)(target, sel, id as NSString)
     }
 
     func completeAIAsync(

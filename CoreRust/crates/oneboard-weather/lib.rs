@@ -1,4 +1,5 @@
 //! Open-Meteo local civil dates are intentionally kept as strings, including on DST changes.
+mod holidays;
 mod index;
 mod places;
 use serde_json::{json, Value};

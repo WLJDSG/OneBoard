@@ -22,6 +22,11 @@ struct ApplicationManagerView: View {
 
     private var confirmationAction: String {
         guard let uninstallReview else { return tr("清理") }
+        if !uninstallReview.leftovers.isEmpty {
+            return uninstallReview.permissions.isEmpty
+                ? tr("卸载并清理残留")
+                : tr("卸载并清理残留与权限")
+        }
         if uninstallReview.permissions.isEmpty { return tr("移入废纸篓") }
         return UninstallText.localized("重置权限并卸载", english: "Reset Permissions and Uninstall")
     }
@@ -38,6 +43,9 @@ struct ApplicationManagerView: View {
                 lines.append(permission.displayName + (permission.requiresAdmin ? " · " + tr("需管理员") : ""))
             }
             lines.append("2. " + tr("移入废纸篓"))
+        }
+        if !snapshot.leftovers.isEmpty {
+            lines.append(PluginHostBridge.format("包含 %@ 个关联残留文件（%@）", String(snapshot.leftovers.count), sizeLabel(snapshot.totalBytes)))
         }
         lines.append(snapshot.app.bundleURL.path)
         return lines.joined(separator: "\n")
@@ -71,8 +79,17 @@ struct ApplicationManagerView: View {
         .alert(uninstall ? PluginHostBridge.format("将 %@ 移入废纸篓？", model.selection?.title ?? "") : tr("清理所选项目？"),
                isPresented: $confirmation) {
             Button(tr("取消"), role: .cancel) {}
-            Button(confirmationAction, role: .destructive) {
-                model.perform(uninstall: uninstall, confirmed: uninstallReview)
+            if let uninstallReview, !uninstallReview.leftovers.isEmpty {
+                Button(confirmationAction, role: .destructive) {
+                    model.perform(uninstall: true, confirmed: uninstallReview, cleanLeftovers: true)
+                }
+                Button(tr("仅移入废纸篓")) {
+                    model.perform(uninstall: true, confirmed: uninstallReview, cleanLeftovers: false)
+                }
+            } else {
+                Button(confirmationAction, role: .destructive) {
+                    model.perform(uninstall: uninstall, confirmed: uninstallReview, cleanLeftovers: false)
+                }
             }
         } message: {
             if let uninstallReview { Text(uninstallMessage(uninstallReview)) }

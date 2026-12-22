@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.app-uninstaller",
   "name": "应用卸载残留清理",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -11,6 +11,17 @@
   "category": "systemEnhancement",
   "icon": "trash.circle.fill",
   "permissions": [],
+  "features": [
+    {
+      "id": "appManager",
+      "title": "应用管理",
+      "icon": "square.grid.2x2.fill",
+      "detail": "卸载与清理",
+      "action": "openApplicationManager",
+      "menu": true,
+      "shortcut": true
+    }
+  ],
   "systemPermissions": [
     {
       "kind": "appManagement",

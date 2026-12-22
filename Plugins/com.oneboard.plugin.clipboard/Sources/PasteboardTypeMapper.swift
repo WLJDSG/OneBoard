@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// NSPasteboard 类型映射工具
@@ -34,16 +35,53 @@ public enum PasteboardTypeMapper {
     }
 
     /// 从 NSPasteboardItem 推断内容类型
-    /// 优先级：fileURL > image > html > rtf > text
+    static let jpeg = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, jpeg]
+
+    static func isWeChat(_ id: String?) -> Bool {
+        id?.lowercased() == "com.tencent.xinwechat"
+    }
+
+    // 微信可能同时提供原图和临时文件引用。访达复制文件仍保留文件语义。
+    static func preferredImage(in items: [NSPasteboardItem], source: String?) -> Data? {
+        guard isWeChat(source) else { return nil }
+        let files = items.filter { $0.types.contains(.fileURL) }
+        // 视频、文档可能附带图片封面，不能把封面当作复制的内容。
+        if let file = files.first {
+            guard files.count == 1, let raw = file.string(forType: .fileURL),
+                  let url = URL(string: raw), UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+            else { return nil }
+        }
+        for item in items {
+            for type in imageTypes + [.fileContents] where item.types.contains(type) {
+                guard let data = item.data(forType: type),
+                      let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      CGImageSourceGetCount(source) > 0,
+                      let uti = CGImageSourceGetType(source) as String?,
+                      imageTypes.contains(where: { $0.rawValue == uti }) else { continue }
+                return data
+            }
+        }
+        return nil
+    }
+
+    static func imageType(for data: Data) -> NSPasteboard.PasteboardType {
+        if data.starts(with: [0xff, 0xd8]) { return jpeg }
+        return data.starts(with: [0x89, 0x50, 0x4e, 0x47]) ? .png : .tiff
+    }
+
+    static func fileItem(for url: URL) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString(url.path, forType: .string)
+        return item
+    }
+
     public static func inferContentType(from item: NSPasteboardItem) -> ContentType? {
         let types = item.types
-
-        if types.contains(.fileURL) || types.contains(.fileContents) {
-            return .fileURL
-        }
-        if types.contains(.png) || types.contains(.tiff) {
-            return .image
-        }
+        if types.contains(.fileURL) { return .fileURL }
+        if types.contains(where: imageTypes.contains) { return .image }
+        if types.contains(.fileContents) { return .fileURL }
         if types.contains(.html) {
             return .html
         }
@@ -89,12 +127,8 @@ public enum PasteboardTypeMapper {
         case .html:
             return item.data(forType: .html)
         case .image:
-            // 优先读取 PNG，其次 TIFF
-            if let pngData = item.data(forType: .png) {
-                return pngData
-            }
-            if let tiffData = item.data(forType: .tiff) {
-                return tiffData
+            for type in imageTypes where item.types.contains(type) {
+                if let data = item.data(forType: type), !data.isEmpty { return data }
             }
             return nil
         case .fileURL:

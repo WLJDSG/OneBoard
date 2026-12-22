@@ -441,6 +441,13 @@ public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
             open: { if generation == self.shortcutGeneration { self.show(tool: tool, text: $0, autoRun: $1) } })
     }
 
+    func close() {
+        shortcutGeneration += 1
+        window?.close()
+        window = nil
+        model = nil
+    }
+
     public func windowWillClose(_ notification: Notification) {
         model?.suspend()
     }

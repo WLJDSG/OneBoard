@@ -12,9 +12,9 @@ public enum SettingsGroupID: String, Codable, CaseIterable, Identifiable, Hashab
 
     public var localizedTitle: String {
         switch self {
-        case .dailyTools: return L10n.tr("日常工具")
+        case .dailyTools: return L10n.tr("日常效率")
         case .system: return L10n.tr("系统增强")
-        case .aiHub: return L10n.tr("AI 中心")
+        case .aiHub: return L10n.tr("AI 与知识")
         case .extensions: return L10n.tr("扩展")
         case .app: return L10n.tr("应用")
         }
@@ -69,7 +69,10 @@ public struct SettingsPageDescriptor: Identifiable, Hashable, Sendable {
     }
 
     public static func pluginPageID(pluginID: String, pageID: String) -> String {
-        "plugin:\(pluginID):\(pageID)"
+        // 保留旧布局中的位置和隐藏标记。插件实际提供方仍取自页面 source。
+        let owner = pluginID == OneBoardPluginID.screenMemory && pageID == "screenMemory"
+            ? OneBoardPluginID.localIntelligence : pluginID
+        return "plugin:\(owner):\(pageID)"
     }
 }
 
@@ -153,13 +156,14 @@ public final class SettingsLayoutStore: ObservableObject {
         guard allDescriptors.contains(where: { $0.id == pageID }) else { return }
         if pageID == targetPageID { return }
 
-        // 先按当前解析顺序展开全部可见与隐藏项，确保新安装的页面也有完整顺序快照。
-        let resolved = resolvedGroups(from: allDescriptors, includeHidden: true)
-        var orderMap: [String: [String]] = [:]
+        // 停用时页面描述符会暂时缺席。沿用已存位置，只追加尚未排过序的页面。
+        var orderMap = configuration.groupOrder
+        var placed = Set([pageID])
         for group in SettingsGroupID.allCases {
-            var ids = resolved.first(where: { $0.id == group })?.pages.map(\.id) ?? []
-            ids.removeAll { $0 == pageID }
-            orderMap[group.rawValue] = ids
+            orderMap[group.rawValue] = (orderMap[group.rawValue] ?? []).filter { placed.insert($0).inserted }
+        }
+        for page in allDescriptors where placed.insert(page.id).inserted {
+            orderMap[page.defaultGroup.rawValue, default: []].append(page.id)
         }
 
         var targetList = orderMap[targetGroup.rawValue] ?? []
@@ -172,6 +176,19 @@ public final class SettingsLayoutStore: ObservableObject {
 
         configuration.groupOrder = orderMap
         persist()
+    }
+
+    /// Move to the target row's position. Dropping one row down must also work at the end.
+    @discardableResult
+    public func movePage(_ id: String, onto target: String, in group: ResolvedSettingsGroup,
+                         allDescriptors: [SettingsPageDescriptor]) -> Bool {
+        guard id != target, let destination = group.pages.firstIndex(where: { $0.id == target }),
+              allDescriptors.contains(where: { $0.id == id }) else { return false }
+        let source = group.pages.firstIndex { $0.id == id }
+        let movingDown = source.map { $0 < destination } ?? false
+        let before = movingDown ? group.pages.dropFirst(destination + 1).first?.id : target
+        movePage(id, toGroup: group.id, before: before, allDescriptors: allDescriptors)
+        return true
     }
 
     public func resetToDefault() {

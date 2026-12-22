@@ -323,7 +323,9 @@ final class ScreenRecordingOverlayController {
         var excluded: Set<Int> = []
         if let num = controlBarPanel?.windowNumber, num > 0 { excluded.insert(num) }
 
+        let generation = ScreenRecordingEngine.shared.sessionGeneration
         await ScreenRecordingEngine.shared.startRecording(excludedWindowNumbers: excluded)
+        guard generation == ScreenRecordingEngine.shared.sessionGeneration else { return }
         if !ScreenRecordingEngine.shared.state.isRecording {
             cleanupWindows()
             return

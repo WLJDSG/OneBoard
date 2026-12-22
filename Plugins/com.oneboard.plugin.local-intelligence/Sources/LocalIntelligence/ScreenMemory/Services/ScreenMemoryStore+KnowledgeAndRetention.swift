@@ -615,7 +615,6 @@ extension ScreenMemoryStore {
     func exportActiveFacts() throws -> [ScreenMemoryFactRecord] {
         let writer = try dbProvider()
         return try writer.read { db in
-            guard try db.tableExists("memory_facts") else { return [] }
             return try ScreenMemoryFactRecord
                 .filter(Column("status") == "active")
                 .order(Column("pinned").desc, Column("lastConfirmedAt").desc)
@@ -628,7 +627,6 @@ extension ScreenMemoryStore {
         guard !facts.isEmpty else { return }
         let writer = try dbProvider()
         try writer.write { db in
-            guard try db.tableExists("memory_facts") else { return }
             for fact in facts {
                 if let existing = try ScreenMemoryFactRecord.fetchOne(db, key: fact.id) {
                     if fact.lastConfirmedAt >= existing.lastConfirmedAt {

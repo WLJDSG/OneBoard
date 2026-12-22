@@ -6,4 +6,7 @@
     <!-- QuickLookThumbnailing requires this exact system service on macOS 27. -->
     <key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
     <array><string>com.apple.quicklook.ThumbnailsAgent</string></array>
+    <!-- AppKit contacts the receiving Finder process only during an explicit drag. -->
+    <key>com.apple.security.temporary-exception.mach-lookup.local-name</key>
+    <array><string>com.apple.coredrag</string></array>
 </dict></plist>

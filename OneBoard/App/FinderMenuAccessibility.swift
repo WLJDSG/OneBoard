@@ -1,5 +1,7 @@
 import AppKit
+#if !FINDER_PLUGIN
 import OneBoardCore
+#endif
 import ApplicationServices
 
 /// Limit accessibility reads to the Finder menu, hit item and selection. Never traverse the file tree.
@@ -134,6 +136,32 @@ struct FinderAX {
         return entries
     }
 
+    private var viewMenu: FinderAX? {
+        element("AXMenuBar")?.list(limit: 16).first(where: {
+            ["显示", "View", "顯示方式", "顯示"].contains($0.string("AXTitle"))
+        })?.list(limit: 1).first
+    }
+
+    func viewOptions() -> [FinderNativeEntry] {
+        viewMenu?.list(limit: 8).compactMap { item in
+            guard let descriptor = item.describe() else { return nil }
+            return FinderNativeEntry(descriptor: descriptor, element: item)
+        } ?? []
+    }
+
+    func currentViewMode() -> FinderViewMode? {
+        FinderViewMode.current(in: viewOptions().map(\.descriptor))
+    }
+
+    // Read the View > Sort By branch without opening either menu. Clean Up By
+    // has several identically named items, but is a different, one-shot action.
+    func sortOptions() -> [FinderNativeEntry] {
+        guard let sort = viewMenu?.list(limit: 48).first(where: {
+            ["排序方式", "Sort By", "排序依據"].contains($0.string("AXTitle"))
+        })?.list(limit: 1).first else { return [] }
+        return FinderNativeEntry.entries(sort) ?? []
+    }
+
     func pressBarCommand(_ source: Descriptor, stillValid: () -> Bool) -> Bool {
         guard source.enabled, source.submenu == nil, let bar = element("AXMenuBar") else { return false }
         let edit = source.identifier == "copy:" || source.identifier == "cmdCopyAsPathname:"
@@ -159,6 +187,9 @@ struct FinderAX {
 
     /// Only explicit file URLs are valid. A display name can hide an extension or be localized.
     func selection(background: Bool, owner: FinderAX? = nil, inspectIcons: Bool = false) -> FinderMenuContext? {
+        if background, owner?.isDesktopGroup == true {
+            return FinderMenuContext(targetedURL: FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first, location: .background)
+        }
         let focused = element("AXFocusedUIElement")
         let window = owner?.element("AXWindow") ?? element("AXFocusedWindow")
         let root = window?.file("AXDocument") ?? window?.file("AXURL")
@@ -273,6 +304,7 @@ extension FinderAX {
         let window: FinderAX
         let owner: FinderAX
         let rows: [FinderAX]
+        var recovered: [Int: URL] = [:]
     }
 
     static func inTrash(_ url: URL) -> Bool {
@@ -304,9 +336,36 @@ extension FinderAX {
         let row: FinderAX?
     }
 
-    /// Only verified content lists in the focused document window. Never derive paths from labels.
+    var isDesktopArea: Bool { role == "AXScrollArea" && string("AXSubrole") == "AXDesktop" }
+    private var isDesktopGroup: Bool { role == "AXGroup" && string("AXSubrole") == "AXDesktop" }
+
+    // Finder owns the desktop even when another app has focus. A desktop group
+    // must belong directly to Finder's desktop area, never a regular scroll view.
+    func ownsDesktop(_ area: FinderAX) -> Bool {
+        area.isDesktopArea && area.parent?.matches(self) == true
+    }
+
+    func hasCommandFocus(_ window: FinderAX) -> Bool {
+        if !window.isDesktopArea { return element("AXFocusedWindow")?.matches(window) == true }
+        return element("AXFocusedUIElement")?.ancestors().contains(where: { $0.matches(window) }) == true
+    }
+
+    /// Only verified desktop hits or content lists in the focused document window.
     func contentHit(_ hit: FinderAX) -> ContentHit? {
         let chain = hit.ancestors()
+        if hit.isDesktopArea, ownsDesktop(hit), let group = hit.list(limit: 4).first(where: { $0.isDesktopGroup }) {
+            return .init(window: hit, owner: group, row: nil)
+        }
+        if let group = chain.first(where: { $0.isDesktopGroup }),
+           let area = group.parent, ownsDesktop(area) {
+            if hit.matches(group) { return .init(window: area, owner: group, row: nil) }
+            // Some iCloud icons expose a malformed AXURL or only AXFilename.
+            // Keep the actual icon as selection owner even when its label was hit.
+            guard !chain.contains(where: { ["AXTextField", "AXButton", "AXMenu"].contains($0.role) }),
+                  let icon = chain.first(where: { $0.role == "AXImage" && $0.parent?.matches(group) == true }),
+                  icon.file("AXURL") != nil || Self.validFilename(icon.string("AXFilename")) else { return nil }
+            return .init(window: area, owner: group, row: icon)
+        }
         guard let window = chain.last, window.role == "AXWindow",
               element("AXFocusedWindow")?.matches(window) == true,
               let owner = chain.first(where: { $0.string("AXSubrole") == "AXCollectionList" ||
@@ -351,15 +410,18 @@ extension FinderAX {
     }
 
     // Resolve files and change selection only after a completed click.
-    func contentTarget(_ hit: ContentHit) -> ContentTarget? {
+    @MainActor func contentTarget(_ hit: ContentHit) async -> ContentTarget? {
         let window = hit.window, owner = hit.owner
-        guard element("AXFocusedWindow")?.matches(window) == true else { return nil }
+        let desktop = owner.isDesktopGroup
+        if desktop {
+            guard ownsDesktop(window), owner.parent?.matches(window) == true else { return nil }
+        } else if element("AXFocusedWindow")?.matches(window) != true { return nil }
         let directory = selection(background: true, owner: owner, inspectIcons: hit.row == nil)
-        let key = owner.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows"
+        let key = desktop || owner.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows"
         guard let row = hit.row else {
             return ContentTarget(context: directory ?? FinderMenuContext(targetedURL: nil, location: .background), window: window, owner: owner, rows: [])
         }
-        guard row.fileURL != nil else { return nil }
+        guard row.fileURL != nil || row.filename != nil else { return nil }
         var rows = owner.selected
         if !rows.contains(where: { $0.matches(row) }) {
             guard AXUIElementSetAttributeValue(owner.ref, key as CFString, [row.ref] as CFArray) == .success else { return nil }
@@ -367,10 +429,61 @@ extension FinderAX {
             guard rows.count == 1, rows[0].matches(row) else { return nil }
         }
         guard rows.count <= 512 else { return nil }
-        let urls = rows.compactMap(\.fileURL)
-        guard urls.count == rows.count, Set(urls).count == urls.count else { return nil }
-        let context = FinderMenuContext(targetedURL: directory?.directoryURL, selectedItemURLs: urls)
-        return ContentTarget(context: context, window: window, owner: owner, rows: rows)
+        var urls = rows.map(\.fileURL)
+        var recovered: [Int: URL] = [:]
+        if urls.contains(nil) {
+            // Never construct paths from display titles, search results or nested outline rows.
+            guard let base = directory?.directoryURL, desktop || (!window.isTrashWindow &&
+                window.file("AXDocument")?.standardizedFileURL.path == base.path) else { return nil }
+            var names: [Int: String] = [:]
+            for index in urls.indices where urls[index] == nil {
+                let item = rows[index]
+                if !desktop, owner.role == "AXOutline",
+                   (item.value("AXDisclosureLevel") as? Int) != 0 { return nil }
+                guard let name = item.filename else { return nil }
+                names[index] = name
+            }
+            let resolved = await Task.detached(priority: .userInitiated) { [names] in
+                names.compactMapValues { FinderAX.verifiedChild($0, in: base) }
+            }.value
+            guard resolved.count == names.count, owner.stillSelects(rows),
+                  desktop ? ownsDesktop(window) : element("AXFocusedWindow")?.matches(window) == true,
+                  selection(background: true, owner: owner)?.directoryURL == base else { return nil }
+            for (index, url) in resolved {
+                guard rows[index].filename == names[index] else { return nil }
+                urls[index] = url
+            }
+            recovered = resolved
+        }
+        let files = urls.compactMap { $0 }
+        guard files.count == rows.count, Set(files.map(\.path)).count == files.count else { return nil }
+        let context = FinderMenuContext(targetedURL: directory?.directoryURL, selectedItemURLs: files)
+        return ContentTarget(context: context, window: window, owner: owner, rows: rows, recovered: recovered)
+    }
+
+    static func validFilename(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    static func verifiedChild(_ name: String, in directory: URL) -> URL? {
+        guard directory.isFileURL, validFilename(name), !inTrash(directory) else { return nil }
+        let url = directory.appendingPathComponent(name, isDirectory: false)
+        guard let info = try? url.resourceValues(forKeys: [.nameKey, .isDirectoryKey, .isSymbolicLinkKey]),
+              info.name == name, let folder = info.isDirectory else { return nil }
+        return directory.appendingPathComponent(name, isDirectory: folder && info.isSymbolicLink != true)
+    }
+
+    var filename: String? {
+        let name = string("AXFilename")
+        if Self.validFilename(name) { return name }
+        for child in list(limit: 8) {
+            let nodes = child.role == "AXCell" ? [child] + child.list(limit: 6) : [child]
+            for node in nodes {
+                let value = node.string("AXFilename")
+                if Self.validFilename(value) { return value }
+            }
+        }
+        return nil
     }
 
     var fileURL: URL? {
@@ -383,9 +496,87 @@ extension FinderAX {
     }
 }
 
+enum FinderViewMode: String, CaseIterable {
+    case icons = "图标视图", list = "列表视图", columns = "分栏视图", gallery = "画廊视图"
+
+    private static func mode(for item: FinderAX.Descriptor) -> Self? {
+        guard item.role == "AXMenuItem", item.submenu == nil else { return nil }
+        return allCases.first { item.title == $0.rawValue || item.title == L10n.english[$0.rawValue] }
+    }
+
+    func command(in options: [FinderNativeEntry]) -> FinderNativeEntry? {
+        let matches = options.filter { Self.mode(for: $0.descriptor) == self }
+        guard matches.count == 1, matches[0].descriptor.enabled else { return nil }
+        return matches[0]
+    }
+
+    static func current(in entries: [FinderAX.Descriptor]) -> Self? {
+        let modes = entries.filter(\.checked).compactMap { mode(for: $0) }
+        return modes.count == 1 ? modes.first : nil
+    }
+}
+
+enum FinderSort: String, CaseIterable {
+    case none = "无", grid = "吸附到网格", name = "名称", kind = "种类"
+    case opened = "上次打开日期", added = "添加日期", modified = "修改日期"
+    case created = "创建日期", size = "大小", tags = "标签"
+
+    init?(title: String) {
+        guard let match = Self.allCases.first(where: {
+            title == $0.rawValue || title == L10n.english[$0.rawValue]
+        }) else { return nil }
+        self = match
+    }
+
+    func command(in options: [FinderNativeEntry]) -> FinderNativeEntry? {
+        let matches = options.filter {
+            $0.descriptor.role == "AXMenuItem" && $0.descriptor.submenu == nil &&
+                FinderSort(title: $0.descriptor.title) == self
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func current(in options: [FinderNativeEntry], desktopArrangement: String?) -> Self? {
+        let marked = options.filter { $0.descriptor.checked }.compactMap { Self(title: $0.descriptor.title) }
+        if marked.count == 1 { return marked[0] }
+        guard let desktopArrangement else { return nil }
+        switch desktopArrangement.lowercased() {
+        case "none": return Self.none
+        case "grid": return .grid
+        case "name": return .name
+        case "kind": return .kind
+        case "datelastopened", "lastopened": return .opened
+        case "dateadded": return .added
+        case "datemodified": return .modified
+        case "datecreated": return .created
+        case "size": return .size
+        case "label", "tags": return .tags
+        default: return nil
+        }
+    }
+
+    // Finder's scripting dictionary exposes only these desktop arrangements.
+    var desktopArrangement: String? {
+        switch self {
+        case .none: "not arranged"
+        case .grid: "snap to grid"
+        case .name: "arranged by name"
+        case .kind: "arranged by kind"
+        case .modified: "arranged by modification date"
+        case .created: "arranged by creation date"
+        case .size: "arranged by size"
+        case .tags: "arranged by label"
+        case .opened, .added: nil
+        }
+    }
+}
+
 extension FinderNativeEntry {
+    enum Surface { case window, desktop(focused: Bool) }
+
     // Only static selectors are synthesized. Lazy Finder services are opened in Finder on demand.
-    static func templates(_ scene: FinderScene, owner: FinderAX) -> [Self] {
+    static func templates(_ scene: FinderScene, owner: FinderAX, sort: FinderSort? = nil,
+                          surface: Surface = .window, viewMode: FinderViewMode? = nil) -> [Self] {
         let selectors = [
             "新建文件夹": "cmdNewFolderAtMouseLocation:", "粘贴项目": "paste:", "精确粘贴项目": "cmdPasteExactly:",
             "显示简介": "cmdShowStaticInfo:", "使用群组": "cmdUseGroupsOrStacks:", "查看显示选项": "cmdToggleViewOptions:",
@@ -396,13 +587,23 @@ extension FinderNativeEntry {
             "拷贝": "copy:", "共享": "cmdShare:", "标签": "cmdSetLabel:",
             "从 iPhone 或 iPad 导入": "NSMenuItemImportFromDeviceIdentifier"
         ]
-        let sortKeys = ["名称", "种类", "上次打开日期", "添加日期", "修改日期", "创建日期", "大小", "标签"]
-        let children = ["显示": ["图标视图", "列表视图", "分栏视图", "画廊视图"],
-                        "排序方式": ["无", "吸附到网格"] + sortKeys, "整理方式": sortKeys]
-        return scene.defaults.map { key in
+        let sortKeys = FinderSort.allCases.dropFirst(2).map(\.rawValue)
+        let children = ["显示": FinderViewMode.allCases.map(\.rawValue),
+                        "排序方式": FinderSort.allCases.map(\.rawValue), "整理方式": sortKeys]
+        var keys = scene.defaults
+        var desktopWithoutFocus = false
+        if case let .desktop(focused) = surface {
+            // The desktop itself has no view switcher. A window showing ~/Desktop still does.
+            keys.removeAll { $0 == "显示" }
+            desktopWithoutFocus = !focused
+        }
+        return keys.map { key in
             let options = (children[key] ?? []).map { title in
-                Self(descriptor: .init(title: title, identifier: "", enabled: true, checked: false,
-                                       submenu: nil, role: "FinderTemplateOption"), element: owner)
+                let available = key != "排序方式" || !desktopWithoutFocus || FinderSort(rawValue: title)?.desktopArrangement != nil
+                return Self(descriptor: .init(title: title, identifier: "", enabled: available,
+                                              checked: (key == "排序方式" && sort?.rawValue == title) ||
+                                                  (key == "显示" && viewMode?.rawValue == title),
+                                              submenu: nil, role: "FinderTemplateOption"), element: owner)
             }
             return Self(descriptor: .init(title: key, identifier: selectors[key] ?? "", enabled: true,
                                           checked: false, submenu: nil, role: "FinderTemplate"), element: owner, children: options)

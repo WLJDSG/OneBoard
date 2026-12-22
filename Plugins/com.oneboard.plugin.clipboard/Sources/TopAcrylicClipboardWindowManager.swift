@@ -41,7 +41,7 @@ final class TopAcrylicClipboardState: ObservableObject {
 
 @MainActor
 enum TopClipboardMetadataCache {
-    static var appNameCache: [String: String] = [:]
+    private static var apps: [String: (name: String, icon: NSImage?, expiry: Date)] = [:]
     static let relativeDateFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
@@ -51,17 +51,25 @@ enum TopClipboardMetadataCache {
 
     static func appDisplayName(for bundleId: String?) -> String {
         guard let bundleId, !bundleId.isEmpty else { return "系统" }
-        if let cached = appNameCache[bundleId] {
-            return cached
+        if let cached = apps[bundleId], cached.expiry > Date() { return cached.name }
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+        let name = url?.deletingPathExtension().lastPathComponent ?? bundleId.components(separatedBy: ".").last ?? bundleId
+        if apps.count >= 96, let oldest = apps.min(by: { $0.value.expiry < $1.value.expiry }) {
+            apps.removeValue(forKey: oldest.key)
         }
-        let resolved: String
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
-            resolved = url.deletingPathExtension().lastPathComponent
-        } else {
-            resolved = bundleId.components(separatedBy: ".").last ?? bundleId
-        }
-        appNameCache[bundleId] = resolved
-        return resolved
+        apps[bundleId] = (name, nil, Date().addingTimeInterval(600))
+        return name
+    }
+
+    static func icon(for id: String?) async -> NSImage? {
+        guard let id, !id.isEmpty else { return nil }
+        _ = appDisplayName(for: id)
+        if let icon = apps[id]?.icon { return icon }
+        let icon = await Task.detached(priority: .utility) {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { NSWorkspace.shared.icon(forFile: $0.path) }
+        }.value
+        apps[id]?.icon = icon
+        return icon
     }
 
     static func relativeTime(for date: Date, relativeTo now: Date = Date()) -> String {
@@ -69,6 +77,7 @@ enum TopClipboardMetadataCache {
     }
 
     static func cardPreviewText(for entry: ClipboardEntry, maxCharacters: Int = 240) -> String {
+        if entry.contentTypeEnum == .fileURL { return entry.previewText }
         let source = entry.plainText ?? entry.previewText
         guard source.count > maxCharacters else { return source }
         return String(source.prefix(maxCharacters))
@@ -180,7 +189,7 @@ final class TopAcrylicClipboardWindowManager {
             viewModel: viewModel,
             state: state,
             onPaste: { [weak self] entry in
-                self?.viewModel.selectAndPaste(entry)
+                self?.viewModel.selectFromPanel(entry)
                 self?.close(notify: true)
             },
             onQuickLook: { [weak self] entry in
@@ -325,7 +334,7 @@ final class TopAcrylicClipboardWindowManager {
             case 36: // Enter
                 if !filtered.isEmpty {
                     let idx = min(max(0, self.state.selectedIndex), filtered.count - 1)
-                    viewModel.selectAndPaste(filtered[idx])
+                    viewModel.selectFromPanel(filtered[idx])
                     self.close(notify: true)
                     return nil
                 }
@@ -432,7 +441,7 @@ final class TopAcrylicClipboardWindowManager {
                 entry: entry,
                 pixelSize: pixelSize,
                 onPaste: { [weak self] in
-                    self?.viewModel.selectAndPaste(entry)
+                    self?.viewModel.selectFromPanel(entry)
                     self?.close(notify: true)
                 },
                 onClose: { [weak self] in

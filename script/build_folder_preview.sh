@@ -16,7 +16,7 @@ needs_rebuild=0
 if [ ! -f "$PRODUCT" ]; then
     needs_rebuild=1
 else
-    for INPUT in "$SOURCE_DIR"/*.swift "$SOURCE_DIR/Info.plist"; do
+    for INPUT in "$SOURCE_DIR"/*.swift "$SOURCE_DIR/ArchiveReader.h" "$0" "$SOURCE_DIR/Info.plist"; do
         if [ "$INPUT" -nt "$PRODUCT" ]; then
             needs_rebuild=1
             break
@@ -25,7 +25,10 @@ else
 fi
 
 if [ "$needs_rebuild" -eq 1 ]; then
-    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc -O -parse-as-library -application-extension \
+    if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
+        export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+    fi
+    CLANG_MODULE_CACHE_PATH="$ONEBOARD_MODULE_CACHE" xcrun swiftc -j 4 -O -import-objc-header "$SOURCE_DIR/ArchiveReader.h" -larchive -parse-as-library -application-extension \
         -target "$(uname -m)-apple-macosx15.0" \
         "$SOURCE_DIR"/*.swift \
         -framework Cocoa -framework QuickLookUI -framework QuickLookThumbnailing -framework WebKit \

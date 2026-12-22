@@ -14,6 +14,7 @@ com.oneboard.plugin.launcher/Sources 目录源码与资源。
 - `CommandPaletteView.swift`
 - `CommandPaletteViewModel.swift`
 - `CommandPaletteWindowController.swift`
+- `DesktopPinch.swift` 区分启动台与显示桌面手势，调用系统恢复窗口。
 - `FuzzyPinyinMatcher.swift`
 - `InlineToolEvaluator.swift`
 - `InstalledAppIndex.swift`

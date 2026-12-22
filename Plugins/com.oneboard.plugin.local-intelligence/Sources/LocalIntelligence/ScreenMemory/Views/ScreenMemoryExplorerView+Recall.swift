@@ -29,7 +29,9 @@ extension ScreenMemoryExplorerView {
                 HStack(spacing: 10) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(ScreenMemorySourceFilter.allCases) { filter in
+                            ForEach(ScreenMemorySourceFilter.allCases.filter {
+                                $0 == .all || ($0 == .file ? IntelligenceServices.knowledge : IntelligenceServices.memory)
+                            }) { filter in
                                 let selected = sourceFilter == filter
                                 Button {
                                     sourceFilter = filter

@@ -4,6 +4,7 @@ struct NotchShelfView: View {
     @ObservedObject var viewModel: FileStagingViewModel
     @ObservedObject private var island = DynamicIslandStateStore.shared
     var animatesPresentation = false
+    @AppStorage("lanDrop.enabled") private var lanEnabled = true
     @State private var sharingTarget = false
     @State private var stagingTarget = false
 
@@ -291,6 +292,7 @@ struct NotchShelfView: View {
                             .background(.white.opacity(0.10), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .disabled(!lanEnabled).opacity(lanEnabled ? 1 : 0.4)
                     .help(L10n.tr("开启局域网扫码互传，从手机传文件或文本到 Mac"))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -370,6 +372,7 @@ struct NotchShelfView: View {
                                 .background(Color.teal.opacity(0.85), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .disabled(!lanEnabled).opacity(lanEnabled ? 1 : 0.4)
                         .help(L10n.tr("生成局域网二维码传给手机或接收手机文件"))
 
                         Spacer(minLength: 4)

@@ -4,6 +4,8 @@
 
 ## 1. 系统架构与插件体系
 
+- [插件拆分合并与界面迁移清单](插件拆分合并与界面迁移清单.md) — 设置与菜单栏验收基线、访达增强独立更新、插件分组建议及逐步验收记录。
+
 - **模块化目标拆分**：主工程采用 `App_minimal` 极简入口 + `OneBoardCore` / `OneBoardPersistence` / `OneBoardDesignSystem` 底层基础库 + 独立业务库 + `OneBoardKit` 宿主的解耦结构，详见 [OneBoard 工程结构](../../OneBoard/README.md)。
 - **微内核与双轨插件运行时**：内置能力与外部插件经由 `OneBoardCore` 中的插件协议、事件总线与权限控制统一接入，详见 [Core/Plugins 模块说明](../../OneBoard/Core/Plugins/README.md)。
 - **统一仓库开发、分仓库发版**：
@@ -35,6 +37,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [MCP 与自动化测试实施方案](MCP与自动化测试实施方案.md) | 布局与自动化分工、工具契约、客户端授权、插件覆盖清单和分阶段验收 |
+| [MCP 全功能自动化覆盖清单](MCP全功能自动化覆盖清单.md) | 逐模块动作、状态断言、拒绝和回退、证据、实机与额外设备缺口 |
 | [文本与开发工具](文本与开发工具.md) | 剪贴板收藏、AI 文本处理、JSON/时间戳/IP 及静态链接 OpenSSL/CryptoKit 密码算法规格 |
 | [插件与主题开发指南](插件与主题开发指南.md) | 声明式 `theme.json` 主题包、JS 插件 `settingsPages` 表单与原生 `.bundle` 主题桥接开发指南 |
 | [Codex 登录账号接入方案](Codex登录账号接入方案.md) | Codex 官方 App Server 协议边界、账号/工作区隔离与额度归属说明 |

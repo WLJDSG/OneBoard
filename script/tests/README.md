@@ -4,6 +4,35 @@
 
 ## 应用与构建回归
 
+- [mcp_suite.py](mcp_suite.py) 按协议、隔离、集成、桌面分组串行验收，输出脱敏摘要。运行方式见[实施方案](../../docs/架构与技术/MCP与自动化测试实施方案.md#分组执行与证据)。
+- [test_mcp_suite.py](test_mcp_suite.py) 拒绝空分组、缺少客户端实测、相同构建回退、异常结果与非预期输出。
+- [mcp_artifacts.py](mcp_artifacts.py) 只读核对应用、MCP 桥接、共享库与每个官方插件的签名、版本及文件摘要，拒绝开发测试模块和已知测试入口标记。
+- [test_mcp_coverage.py](test_mcp_coverage.py) 用一次性控制管道和 stdio 驱动[分模块隔离回归](mcp_coverage/README.md)，记录动态分派、业务结果和拒绝断言。
+- [test_mcp_evidence.py](test_mcp_evidence.py) 验证漏测与计数错误会阻止通过，强制中断后保留其他会话与目录。
+- [test_mcp_interaction.py](test_mcp_interaction.py) 用签名副本和临时配置验证 T11 设置滚动与搜索、图标悬停、日程输入、工具箱焦点、工作窗口及文件拖放。仅在可用桌面执行 `--live`。
+- [test_mcp_recording.py](test_mcp_recording.py) 须单独传 `--live`，在有屏幕录制权限的空闲单屏 Mac 上检查实际录制、暂停、恢复时停用、历史记录与视频解码。依赖已有开发签名、ffprobe 和 ffmpeg。
+- [mcp_recording_host.swift](mcp_recording_host.swift) 在独立签名测试宿主内绘制合成色块，经正式插件注册表启动录制、停用与重新启用。
+
+- [test_action_catalog.py](test_action_catalog.py) 检查 MCP 覆盖清单，验证新增或遗漏模块、无证据的通过标记、空断言和过期行都会触发失败。
+
+- [swift_test_host.py](swift_test_host.py) 用当前 SwiftPM 产物链接独立的 macOS 测试应用，供冷启动和菜单回归复用。
+- [test_plugin_shortcuts.py](test_plugin_shortcuts.py) 在[独立宿主](plugin_shortcuts.swift)中安装、覆盖升级并重启原生插件，检查待重启期间的快捷键、工具菜单和用户绑定。复用上面的 SwiftPM 测试产物，不注册系统热键。
+- [test_finder_plugin_menu.py](test_finder_plugin_menu.py) 运行 [AppKit 右键菜单](finder_plugin_menu.swift)，加载临时签名的[原生接收器](finder_selection_receiver.m)与 JS 夹具，检查多选、长菜单导航及旧请求失效。先构建 debug 测试，在登录的桌面会话运行，会短暂显示测试菜单。使用私有粘贴板。
+
+- [test_mcp_local_access.py](test_mcp_local_access.py) 编译[独立签名客户端](mcp_signed_client.swift)和[本机驱动](mcp_clients/README.md)，在隔离应用与真实客户端中验证授权、配置、调用、撤权、重连和旧版回退。
+- [test_mcp_sdk.py](test_mcp_sdk.py) 编译[第三方测试适配示例](mcp_sdk_sample.swift)，使用实际模板命令验证隔离依赖和中断事务。
+- [test_mcp_isolated.py](test_mcp_isolated.py) 编译 [独立宿主](mcp_fixture.swift) 和 [测试桥接](mcp_fixture_core.rs)，通过 stdio 验证五个工具、撤权、取消、重启和幂等。临时库和授权管道由测试进程创建。运行前需具备 Rust 工具链及 OneBoard SwiftPM 依赖。
+- [mcp_stdio.swift](mcp_stdio.swift) 是两套测试宿主共用的 stdio 协议适配，包含帧上限、初始化、分页、调用与错误处理。
+- [test_mcp_plugins.py](test_mcp_plugins.py) 将[签名插件测试宿主](mcp_plugin_host.swift)与真实 OneBoardCore 链接，在临时 HOME 验证授权、升级与卸载中断、并发、写锁、回执容量、主动取消，以及提交后丢失响应、旧版读库和重新升级后的请求重放。设置已有的 `ONEBOARD_CODESIGN_IDENTITY`，执行 `python3 script/tests/test_mcp_plugins.py --plugins <本轮签名目录> --previous-plugins <旧签名目录>`。两目录均应包含待办与文本工具的独立签名包。省略旧目录会跳过新宿主加载旧包的检查。测试用升级包以临时密钥签署。加入 `--application /Applications/OneBoard.app` 时校验主程序与签名库来源，原样复制包内库进行复测。
+- [test_todo_widget.py](test_todo_widget.py) 编译 [待办小组件回归](todo_widget.swift)，将容器重定向到临时目录，检查最后一项删除后的存储、发布、刷新请求和小组件读取。
+
+- [test_signed_calendar_update.py](test_signed_calendar_update.py) 编译 [calendar_signed_update.swift](calendar_signed_update.swift)，在 macOS 沙箱中加载本机已安装的官方 Calendar.bundle 副本，用离屏窗口和模拟 HTTPS 检查签名包刷新、重启、304 与纠错撤标。
+- [test_calendar_holidays.py](test_calendar_holidays.py) 编译日历插件源码及 LunarSwift，在临时目录用可变的模拟 HTTPS 响应验证同一面板更新，不显示测试窗口。
+- [test_plugin_release.py](test_plugin_release.py) 接收全部官方插件签名包的父目录，用临时密钥在隔离副本运行发布脚本的 dry-run，检查全量和增量目录、签名、分组、历史链接、吊销及异常退出。
+
+- [test_schedule_services.py](test_schedule_services.py) 编译 [schedule_services.swift](schedule_services.swift)，隔离测试系统日历同步、系统提醒事项同步、到期通知和天气的 16 种开关组合，以及旧回调、正常退出和重启。
+- [test_file_package.py](test_file_package.py) 接收当前两组件的父目录、上一版访达增强父目录、上一版文件暂存父目录。传入 `--schedule` 时三个目录分别为当前日程组、旧日历、旧待办的父目录。`--intelligence` 接收拆分版两包的父目录和旧合体包父目录，验证两种加载顺序、运行中合体包升级与拆分包回退、共享映像、独立权限、停启及旧版迁移。使用已签名的打包目录、临时市场密钥和隔离安装目录，验证首装范围、增量发布、单项降级、联合更新、吊销和停用。
+- [test_file_transfer.py](test_file_transfer.py) 接收已签名的 FinderEnhancements.bundle 路径，编译 [file_transfer.swift](file_transfer.swift)，用回环连接检查传输中双向停用、残片清理与会话隔离。
 - [file_staging_drag.swift](file_staging_drag.swift) 与文件暂存插件、SDK 和 SQLite 封装共同编译，检查刘海步数与状态恢复、横向滚动列表中拖出区域、移除按钮的独立命中和文件 URL。
 - [step_guide_export.swift](step_guide_export.swift) 与截图插件和 SDK 共同编译，检查有无刘海的状态条布局、空闲状态、重复停止及合成步骤的 Markdown 图片和 PDF 页数。
 - [screenshot_overlay_focus.swift](screenshot_overlay_focus.swift) 是截图交互检查入口。与插件 SDK、截图插件源码及以下三份检查一同编译，在图形会话中测试双屏焦点、边角指针、受保护窗口跳过、选区快捷键、长截图入口、PNG 保存重名、重绘和取消。
@@ -68,3 +97,5 @@
 
 - [file_archive_roundtrip.py](file_archive_roundtrip.py) 以构建后的 FileProcessing.bundle 为参数，验证常见归档往返、分卷加密、目录预览、选择提取、路径限制与命名冲突。
 - [file_processing_regression.swift](file_processing_regression.swift) 与文件处理插件源码、共享 SDK、视频导出和资源调度共同编译，传入含音轨的短视频，验证图片转换、隐私清理、PDF、视频和副本保存。
+
+- [test_space_archive.py](test_space_archive.py) 和 [space_archive.swift](space_archive.swift) 用临时归档验证 Space 目录、搜索、路径校验与拖出。

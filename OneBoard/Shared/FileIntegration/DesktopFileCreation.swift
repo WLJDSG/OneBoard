@@ -18,3 +18,21 @@ enum DesktopFileCreation {
         }
     }
 }
+
+extension FinderFileCreationRequest {
+    /// The desktop already displays the new file. Only reveal files created in other folders.
+    func createFileForReveal(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        desktop: URL? = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+    ) throws -> URL? {
+        let directory = try creationDirectory()
+        let file = try FinderFileCreator.create(kind: kind, in: directory)
+        let local = home.appendingPathComponent("Desktop", isDirectory: true)
+        let cloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Desktop", isDirectory: true)
+        let target = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let onDesktop = [desktop ?? local, local, cloud].contains {
+            $0.resolvingSymlinksInPath().standardizedFileURL.path == target
+        }
+        return onDesktop ? nil : file
+    }
+}

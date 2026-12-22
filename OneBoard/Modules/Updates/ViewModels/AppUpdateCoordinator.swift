@@ -34,6 +34,7 @@ public final class AppUpdateCoordinator: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var isSchedulerActive = false
     private var activeInstallTask: Task<Void, Never>?
+    private var installID: UUID?
 
     public convenience init() {
         self.init(
@@ -245,16 +246,23 @@ public final class AppUpdateCoordinator: ObservableObject {
         guard activeInstallTask == nil else { return }
 
         let targetVersion = release.version
+        let attempt = UUID()
+        installID = attempt
         state = .downloading(version: targetVersion, progress: 0, downloadedBytes: 0, totalBytes: max(release.dmgAsset?.size ?? 0, 0))
 
         activeInstallTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.activeInstallTask = nil }
+            defer {
+                self.installID = nil
+                self.activeInstallTask = nil
+            }
             do {
-                try await self.installer.install(release: release) { stage in
-                    Task { @MainActor in
+                try await self.installer.install(release: release) { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.installID == attempt else { return }
                         switch stage {
                         case .downloading(let progress, let downloaded, let total):
+                            guard case .downloading(_, _, let previous, _) = self.state, downloaded >= previous else { return }
                             self.state = .downloading(
                                 version: targetVersion,
                                 progress: progress,
@@ -262,12 +270,14 @@ public final class AppUpdateCoordinator: ObservableObject {
                                 totalBytes: total
                             )
                         case .verifying:
+                            guard case .downloading = self.state else { return }
                             self.state = .verifying(targetVersion)
                         case .installing:
                             self.state = .installing(targetVersion)
                         }
                     }
                 }
+                self.state = .installing(targetVersion)
             } catch AppUpdateInstallError.downloadCancelled {
                 let incremental = GitHubReleaseClient.evaluate(currentVersion: self.currentVersion, releases: self.releases).incremental
                 self.state = .updateAvailable(latest: release, incremental: incremental.isEmpty ? [release] : incremental)

@@ -34,6 +34,11 @@ PROTO_FILES=(
   "$page_dir/Sources/PrototypeModels.swift"
   "$page_dir/Sources/PrototypeShellView.swift"
   "$page_dir/Sources/Pages/SettingsWindowPages.swift"
+  "$page_dir/Sources/Pages/SettingsWorkspace.swift"
+  "$page_dir/Sources/Pages/ToolAccessPreview.swift"
+  "$page_dir/Sources/Pages/ToolAccessPage.swift"
+  "$page_dir/Sources/Pages/ToolAccessExamples.swift"
+  "$page_dir/Sources/Pages/MenuWorkspace.swift"
   "$page_dir/Sources/Pages/AppearanceThemePrototypePage.swift"
   "$page_dir/Sources/Pages/ContextMenuSettingsPage.swift"
   "$page_dir/Sources/Pages/LocalKnowledgeBasePage.swift"
@@ -41,6 +46,7 @@ PROTO_FILES=(
   "$page_dir/Sources/Pages/LauncherAndMenuBarPage.swift"
   "$page_dir/Sources/Pages/ClipboardAndShelfPage.swift"
   "$repo_dir/Plugins/com.oneboard.plugin.launcher/Sources/LaunchpadLight.swift"
+  "$repo_dir/OneBoard/FolderPreviewExtension/ArchiveBrowser.swift"
   "$repo_dir/Plugins/com.oneboard.plugin.file-processing/Sources/FileToolPanels.swift"
   "$repo_dir/OneBoard/Core/Utilities/Constants.swift"
   "$repo_dir/OneBoard/Shared/UI/AIVendorBrandIcon.swift"
@@ -89,7 +95,7 @@ needs_rebuild() {
 
 if needs_rebuild; then
   # 1. 编译轻量 OneBoardCore 模块，使仓库真实 OneBoard/Core/Theme/*.swift 原样编译
-  CLANG_MODULE_CACHE_PATH="$output_dir/module-cache" xcrun swiftc \
+  CLANG_MODULE_CACHE_PATH="$output_dir/module-cache" xcrun swiftc -j 4 \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -100,7 +106,7 @@ if needs_rebuild; then
     "$CORE_SHIM"
 
   # 2. 编译真实主题组件 + 原型样板间可执行文件
-  CLANG_MODULE_CACHE_PATH="$output_dir/module-cache" xcrun swiftc \
+  CLANG_MODULE_CACHE_PATH="$output_dir/module-cache" xcrun swiftc -j 4 \
     -sdk "$SDK_PATH" \
     -parse-as-library \
     -swift-version 5 \
@@ -116,6 +122,36 @@ fi
 
 if [ "${PASS_ARGS[0]:-}" = "--check" ]; then
   echo "Prototype check OK (OneBoard v${PROTO_VERSION}): $BIN"
+  exit 0
+fi
+
+render_workspace() {
+  "$BIN" --workspace --render "$page_dir/预览/46-设置中心.png"
+  "$BIN" --workspace --panel --render "$page_dir/预览/47-快捷面板.png"
+  "$BIN" --workspace --tab menuLayout --render "$page_dir/预览/48-菜单栏自定义.png"
+  "$BIN" --workspace --tab files --render "$page_dir/预览/49-文件与访达.png"
+  "$BIN" --workspace --tab files --file-tools --render "$page_dir/预览/51-文件工具.png"
+  "$BIN" --workspace --tab files --trash --dark --render "$page_dir/预览/50-废纸篓项目-深色.png"
+}
+
+if [ "${PASS_ARGS[0]:-}" = "--render-workspace" ]; then
+  render_workspace
+  exit 0
+fi
+
+render_access() {
+  "$BIN" --workspace --access off --render "$page_dir/预览/52-AI工具访问.png"
+  "$BIN" --workspace --access pair --render "$page_dir/预览/53-本机配对.png"
+  "$BIN" --workspace --access grant --render "$page_dir/预览/54-选择工具与期限.png"
+  "$BIN" --workspace --access connected --render "$page_dir/预览/55-管理客户端.png"
+  "$BIN" --workspace --access confirm --dark --render "$page_dir/预览/56-确认写入-深色.png"
+  "$BIN" --workspace --access revoked --render "$page_dir/预览/57-已撤销.png"
+  "$BIN" --workspace --access denied --render "$page_dir/预览/58-客户端未获授权.png"
+  "$BIN" --workspace --access system --dark --render "$page_dir/预览/59-系统权限未授予-深色.png"
+}
+
+if [ "${PASS_ARGS[0]:-}" = "--render-access" ]; then
+  render_access
   exit 0
 fi
 
@@ -188,6 +224,8 @@ if [ "${PASS_ARGS[0]:-}" = "--render-all" ]; then
   "$BIN" --surface networkAndCapture --render "$page_dir/预览/12-抓包工作台.png"
   render_remote
   render_menus
+  render_workspace
+  render_access
   echo "Rendered Hi-Fi prototype previews (v${PROTO_VERSION}) into $page_dir/预览/"
   exit 0
 fi

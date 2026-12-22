@@ -5,8 +5,7 @@ import SwiftUI
 
 @objc(OneBoardLocalIntelligencePluginEntry)
 public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativePluginEntryPoint {
-    private var bridgeCancellables = Set<AnyCancellable>()
-    private var hostBridgeWired = false
+    @MainActor private var active = false
     @MainActor private var paletteWorker: Task<Void, Never>?
     @MainActor private var activePaletteID: UUID?
     @MainActor private var pendingPaletteRequest: PaletteRequest?
@@ -23,16 +22,16 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
     @MainActor
     public func configure(host: OneBoardPluginHostContext) {
         PluginHostBridge.context = host
-        wireHostBridge()
     }
 
     @MainActor
     public func activate() {
-        wireHostBridge()
-        ScreenMemoryCaptureScheduler.shared.startIfPermitted()
-        ScreenMemoryFileIndexer.shared.startHotspotWatcher()
-        ScreenMemoryFileIndexer.shared.startPeriodicBackgroundScan()
-        IdleIntelligenceScheduler.shared.start()
+        guard !active else { return }
+        active = true
+        IntelligenceServices.setKnowledge(true)
+        IntelligenceHostBindings.connect()
+        IntelligenceServices.updateIndexing()
+        IntelligenceServices.refreshIdle()
         Task { @MainActor in
             await IntelligenceBackendRouter.shared.refreshLocalServiceStatus()
         }
@@ -40,40 +39,20 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
 
     @MainActor
     public func deactivate() {
+        guard active else { return }
+        active = false
+        IntelligenceServices.setKnowledge(false)
         pendingPaletteRequest = nil
         paletteWorker?.cancel()
-        ScreenMemoryCaptureScheduler.shared.stop()
-        ScreenMemoryFileIndexer.shared.stopHotspotWatcher()
-        ScreenMemoryFileIndexer.shared.stopPeriodicBackgroundScan()
-        IdleIntelligenceScheduler.shared.stop()
-        bridgeCancellables.removeAll()
+        IntelligenceServices.updateIndexing()
+        WebArchiveHUDController.shared.dismiss()
+        IntelligenceServices.didStop()
     }
 
     @MainActor
     public func receiveEvent(topic: String, payloadJSON: String?) {
+        guard active else { return }
         switch topic {
-        case "clipboard.captured":
-            guard let payloadJSON,
-                  let data = payloadJSON.data(using: .utf8),
-                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let text = dict["text"] as? String else { return }
-            let bundleID = dict["sourceAppBundleID"] as? String
-            let createdAt = (dict["createdAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date()
-            ScreenMemoryClipboardBridge.record(
-                text: text,
-                sourceAppBundleID: bundleID,
-                createdAt: createdAt
-            )
-        case "clipboard.imageOCR":
-            guard let payloadJSON,
-                  let data = payloadJSON.data(using: .utf8),
-                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ocrText = dict["ocrText"] as? String else { return }
-            let bundleID = dict["sourceAppBundleID"] as? String
-            ScreenMemoryClipboardBridge.recordImageOCR(
-                ocrText: ocrText,
-                sourceAppBundleID: bundleID
-            )
         case "config.synced":
             Task { @MainActor in
                 await IntelligenceBackendRouter.shared.refreshLocalServiceStatus()
@@ -95,20 +74,32 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
 
     @MainActor
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
+        guard active else { return nil }
         switch action {
         case "openWindow":
+            var query = ""
+            var autoAsk = false
+            var focusFrameID: String?
             var initialTab: ScreenMemoryWindowTab = .qa
             if let payloadJSON,
                let data = payloadJSON.data(using: .utf8),
-               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let rawTab = dict["initialTab"] as? String {
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                query = (dict["query"] as? String) ?? (dict["initialQuery"] as? String) ?? ""
+                autoAsk = dict["autoAsk"] as? Bool ?? false
+                focusFrameID = dict["focusFrameID"] as? String
+                let rawTab = (dict["initialTab"] as? String) ?? (dict["tab"] as? String)
                 switch rawTab {
                 case "knowledge": initialTab = .knowledge
                 case "files": initialTab = .files
                 default: initialTab = .qa
                 }
             }
-            ScreenMemoryWindowManager.shared.show(initialTab: initialTab)
+            ScreenMemoryWindowManager.shared.show(
+                initialQuery: query,
+                focusFrameID: focusFrameID,
+                autoAsk: autoAsk,
+                initialTab: initialTab
+            )
             return "{\"ok\":true}"
         case "triggerArchive":
             WebArchiveHUDController.shared.triggerArchive()
@@ -127,31 +118,12 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
             if pendingPaletteRequest?.id == id { pendingPaletteRequest = nil }
             if activePaletteID == id { paletteWorker?.cancel() }
             return nil
-        case "searchMemory":
-            guard let payloadJSON,
-                  let data = payloadJSON.data(using: .utf8),
-                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let query = dict["query"] as? String else { return nil }
-            let limit = dict["limit"] as? Int ?? 12
-            let results = (try? ScreenMemoryStore.shared.search(query: query, limit: limit)) ?? []
-            let items: [[String: Any]] = results.map { hit in
-                [
-                    "id": hit.frame.id,
-                    "appName": hit.frame.appName,
-                    "windowTitle": hit.frame.windowTitle,
-                    "snippet": hit.matchedSnippet ?? String((hit.frame.ocrText ?? "").prefix(160)),
-                    "capturedAt": hit.frame.capturedAt,
-                ]
-            }
-            guard let out = try? JSONSerialization.data(withJSONObject: items),
-                  let json = String(data: out, encoding: .utf8) else { return nil }
-            return json
         case "searchFacts":
             guard let payloadJSON,
                   let data = payloadJSON.data(using: .utf8),
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = dict["query"] as? String else { return nil }
-            let limit = dict["limit"] as? Int ?? 10
+            let limit = max(1, min(100, dict["limit"] as? Int ?? 10))
             let facts = (try? ScreenMemoryStore.shared.searchRelevantFacts(query: query, limit: limit)) ?? []
             let items: [[String: Any]] = facts.map { fact in
                 [
@@ -186,8 +158,13 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
             guard let payloadJSON,
                   let data = payloadJSON.data(using: .utf8),
                   let facts = try? JSONDecoder().decode([ScreenMemoryFactRecord].self, from: data) else { return nil }
-            try? ScreenMemoryStore.shared.importBackupFacts(facts)
-            return "{\"ok\":true}"
+            do {
+                try ScreenMemoryStore.shared.importBackupFacts(facts)
+                return #"{"ok":true}"#
+            } catch {
+                AppLogger.shared.error("[Knowledge] Fact import rolled back")
+                return #"{"ok":false}"#
+            }
         default:
             return nil
         }
@@ -243,13 +220,17 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
         return String(data: data, encoding: .utf8)
     }
 
-    @MainActor
-    private func wireHostBridge() {
-        guard !hostBridgeWired else { return }
-        hostBridgeWired = true
+}
+
+@MainActor
+enum IntelligenceHostBindings {
+    static var bridgeCancellables = Set<AnyCancellable>()
+
+    static func connect() {
+        guard bridgeCancellables.isEmpty else { return }
         let bridge = LocalIntelligenceHostBridge.shared
         bridge.isMemoryCaptureEnabled = { ScreenMemoryCaptureScheduler.shared.isEnabled }
-        bridge.setMemoryCaptureEnabled = { ScreenMemoryCaptureScheduler.shared.isEnabled = $0 }
+        bridge.setMemoryCaptureEnabled = { if IntelligenceServices.memory { ScreenMemoryCaptureScheduler.shared.isEnabled = $0 } }
         bridge.isIdleOrganizeEnabled = { IdleIntelligenceScheduler.shared.isEnabled }
         bridge.setIdleOrganizeEnabled = { IdleIntelligenceScheduler.shared.isEnabled = $0 }
 

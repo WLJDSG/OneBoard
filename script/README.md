@@ -17,7 +17,7 @@
 | `release_plugins.sh` | 增量或全量打包 `Plugins/` 下的官方外部插件、进行 Ed25519 签名并发布到 `WLJDSG/OneBoard-Plugins` |
 | `extract_changelog.py` | 从 `CHANGELOG.md` 提取指定版本的更新日志段落 |
 | `build_releases_manifest.py` | 从 `CHANGELOG.md` 与历史 Release 生成静态 `releases.json` 清单 |
-| `build_plugin_catalog.py` | 打包插件目录为 `.obplugin.zip`、支持单插件增量合并与 Ed25519 签名并生成 v2 `catalog.json` |
+| `build_plugin_catalog.py` | 打包插件目录为 `.obplugin.zip`、支持文件与日程插件分组合包、单插件增量合并与 Ed25519 签名并生成 v2 `catalog.json` |
 | `build_dmg.py` | 生成 DMG 窗口布局与可移植的 Finder 背景书签 |
 | `verify_dmg.sh` | 挂载并校验镜像内容、签名与结构 |
 | `bundle_resources.py` | 复制并校验 SwiftPM 依赖所需的资源 bundle |
@@ -52,3 +52,10 @@
 诊断与修复脚本的参数以各脚本入口为准；验证脚本只使用回环或临时目录，不修改用户真实配置。新增脚本需同步本页或 `tests/README.md`。
 
 `package_app.sh` 在镜像校验成功后清理发布临时产物，保留编译缓存，最终只保留 `build/OneBoard.dmg`。独立 `build_app_bundle.sh` 的 App 暂存 `.build-work/OneBoard.app`，扩展构建产物同样留在 `.build-work/`。
+
+## 插件兼容与动作盘点
+
+- `check_clipboard.swift` 用独立剪贴板检查微信混合图片格式、访达文件与单项写回。运行 `nice -n 10 xcrun swiftc -j 4 Plugins/com.oneboard.plugin.clipboard/Sources/PasteboardTypeMapper.swift script/check_clipboard.swift -o .build-work/check-clipboard && .build-work/check-clipboard`。
+- `check_plugin_rollback.py` 在 macOS 上用 Git 提交 `f83e627` 和工作区的清单校验器分别加载签名包。运行 `python3 script/check_plugin_rollback.py --pair finder-enhancements 旧包父目录 新包父目录`。目录下应有完整插件 ID 子目录，可追加同格式的 `--pair` 验证 screenshot、file-staging、app-uninstaller、launcher 和 local-intelligence。同时指定访达增强与文件暂存或 calendar 与 todo 时，额外覆盖对应组新旧包的四种同进程组合。仅用于可信官方夹具，会在独立进程执行插件入口。临时副本位于 .build-work，不安装应用。
+- `check_action_catalog.py` 用 Python 3.9 及以上扫描官方 manifest、Swift 入口、宿主布局和调用。运行 `python3 script/check_action_catalog.py` 检查差异。新增动作须先在 GROUPS 分类，再用 `--candidate` 输出到临时文件，人工核对差异后更新基线。变更 Swift 分派写法时同步检查匹配规则。
+- `action_catalog.json` 是静态对照基线。插件 ID 省略 `com.oneboard.plugin.` 前缀，`actions` 按策略分组，`policies` 给出分类、理由和用例。`requiresConsent` 列明身份、记录范围、逐次确认要求及相关用例，`exportedTools` 默认空，`dynamic` 保留待核实的调用。基线不能直接授权或执行工具。检查脚本同时核对[全功能回归清单](../docs/架构与技术/MCP全功能自动化覆盖清单.md)，反向测试见 [test_action_catalog.py](tests/test_action_catalog.py)。

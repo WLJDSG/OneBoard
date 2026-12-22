@@ -22,6 +22,43 @@ struct SettingsLayoutStoreTests {
         ]
     }
 
+    @Test("停用期间调整其他页面，再启用后保留原分组、顺序和隐藏状态")
+    func inactivePageSurvivesEditingAndReload() {
+        let (store, defaults, suiteName) = makeStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let pages = sampleDescriptors()
+        store.movePage("translation", toGroup: .app, before: "appearance", allDescriptors: pages)
+        store.setHidden(true, for: "translation", isCoreLocked: false)
+        store.movePage("history", toGroup: .app, before: "plugins",
+                       allDescriptors: pages.filter { $0.id != "translation" })
+        let restored = SettingsLayoutStore(userDefaults: defaults, storageKey: "test.layout")
+        #expect(restored.isHidden("translation"))
+        let groups = restored.resolvedGroups(from: pages, includeHidden: true)
+        #expect(groups.first(where: { $0.id == .app })?.pages.map(\.id) ==
+                ["appSettings", "translation", "appearance", "history", "plugins"])
+    }
+
+    @Test("拖到相邻下一行、上一行、组尾及其他分组")
+    func moveOntoRow() throws {
+        let (store, defaults, suite) = makeStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pages = sampleDescriptors()
+        func group(_ id: SettingsGroupID) throws -> ResolvedSettingsGroup {
+            try #require(store.resolvedGroups(from: pages, includeHidden: true).first { $0.id == id })
+        }
+        let tools = try group(.dailyTools)
+        #expect(!store.movePage("missing", onto: "translation", in: tools, allDescriptors: pages))
+        #expect(!store.movePage("history", onto: "history", in: tools, allDescriptors: pages))
+        #expect(store.movePage("history", onto: "translation", in: tools, allDescriptors: pages))
+        let reordered = try group(.dailyTools)
+        #expect(reordered.pages.map(\.id) == ["translation", "history"])
+        #expect(store.movePage("history", onto: "translation", in: reordered, allDescriptors: pages))
+        #expect(try group(.dailyTools).pages == tools.pages)
+        let app = try group(.app)
+        #expect(store.movePage("history", onto: "appearance", in: app, allDescriptors: pages))
+        #expect(try group(.app).pages.map(\.id) == ["appSettings", "history", "appearance", "plugins"])
+    }
+
     @Test("默认分组与新插件自动追加至对应分组末尾")
     func defaultGroupingAndNewPluginAppending() {
         let (store, defaults, suiteName) = makeStore()

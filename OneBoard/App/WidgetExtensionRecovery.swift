@@ -4,6 +4,25 @@ import OneBoardCore
 
 /// WidgetKit 的扩展不一定出现在 NSRunningApplication 列表中。覆盖安装后只处理仍映射旧文件的进程。
 enum WidgetExtensionRecovery {
+    /// 覆盖安装时旧映射的 inode 已失效，不能直接按磁盘文件查找使用者。
+    /// 在当前用户内按进程名筛选，退出前另行核对完整路径和两次文件标识。
+    static func processIDs(named name: String) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 8192)
+        let bytes = pids.withUnsafeMutableBytes {
+            proc_listpids(UInt32(PROC_UID_ONLY), getuid(), $0.baseAddress, Int32($0.count))
+        }
+        guard bytes > 0 else {
+            AppLogger.app.warning("[Widgets] 无法查询当前用户的小组件扩展进程")
+            return []
+        }
+        var buffer = [UInt8](repeating: 0, count: 256)
+        return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).filter { pid in
+            guard pid > 1 else { return false }
+            let length = buffer.withUnsafeMutableBytes { proc_name(pid, $0.baseAddress, UInt32($0.count)) }
+            return length > 0 && buffer.prefix(Int(length)).elementsEqual(name.utf8)
+        }
+    }
+
     struct FileIdentity: Equatable {
         let path: String
         let device: UInt64
@@ -39,14 +58,16 @@ enum WidgetExtensionRecovery {
         var file = stat()
         guard lstat(path, &file) == 0, file.st_mode & S_IFMT == S_IFREG else { return }
         let installed = FileIdentity(path: path, device: UInt64(truncatingIfNeeded: file.st_dev), inode: file.st_ino)
-        let result = ProcessRunner.run(executablePath: "/usr/bin/pgrep",
-                                       arguments: ["-x", "-U", String(getuid()), "OneBoardWidgets"], timeout: 2)
-        guard !result.timedOut, result.exitCode == 0 else { return }
-        for candidate in result.stdoutString.split(whereSeparator: \.isNewline) {
-            guard !Task.isCancelled, let pid = pid_t(candidate), let running = executableMapping(pid: pid),
-                  installed.supersedes(running) else { continue }
+        for pid in processIDs(named: "OneBoardWidgets") {
+            guard !Task.isCancelled else { return }
+            guard let running = executableMapping(pid: pid) else {
+                AppLogger.app.warning("[Widgets] 无法核对小组件扩展的可执行文件映射")
+                continue
+            }
+            guard installed.supersedes(running) else { continue }
             // 再核对磁盘和进程，避免更新期间路径再次被替换，或 PID 已被新实例复用。
-            guard lstat(path, &file) == 0, file.st_ino == installed.inode,
+            guard lstat(path, &file) == 0, file.st_mode & S_IFMT == S_IFREG,
+                  UInt64(truncatingIfNeeded: file.st_dev) == installed.device, file.st_ino == installed.inode,
                   executableMapping(pid: pid) == running else { continue }
             guard kill(pid, SIGTERM) == 0 else {
                 AppLogger.app.warning("[Widgets] 过期小组件扩展退出请求失败")

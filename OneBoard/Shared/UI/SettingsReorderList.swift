@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
+#if !FINDER_PLUGIN
 import OneBoardCore
+#endif
 
 enum SettingsReorder {
     static func moving<ID: Equatable>(_ source: ID, relativeTo target: ID, after: Bool, in ids: [ID]) -> [ID] {

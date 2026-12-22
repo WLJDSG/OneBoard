@@ -25,6 +25,7 @@ final class PluginsToolbarBridge: ObservableObject {
     @Published var showSourcesSheet = false
     @Published var showAddThirdPartySheet = false
     @Published var showDeveloperSheet = false
+    @Published var marketQuery: String?
     @Published var refreshTick = 0
     @Published var dismissSheetsTick = 0
 
@@ -87,7 +88,7 @@ enum PluginIconTheme: String, CaseIterable {
             return .rose
         case OneBoardPluginID.mouseScrolling, OneBoardPluginID.aiHub:
             return .azure
-        case OneBoardPluginID.systemStatus, OneBoardPluginID.localIntelligence:
+        case OneBoardPluginID.systemStatus, OneBoardPluginID.localIntelligence, OneBoardPluginID.screenMemory:
             return .violet
         case OneBoardPluginID.textTools:
             return .slate
@@ -210,6 +211,13 @@ struct BuiltinPluginsSettingsView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: statusBanner?.id)
+        .onChange(of: toolbarBridge.marketQuery, initial: true) { _, query in
+            guard let query else { return }
+            selectedSourceID = OneBoardMarketplaceSource.officialID
+            selectedCategoryKey = nil
+            searchText = query
+            toolbarBridge.marketQuery = nil
+        }
         .onChange(of: toolbarBridge.refreshTick) { _, _ in
             Task { await refreshActiveSource() }
         }
@@ -432,6 +440,8 @@ struct BuiltinPluginsSettingsView: View {
         var result: [UnifiedMarketPlugin] = []
         if source.isOfficial {
             for desc in officialBuiltinDescriptors {
+                if desc.id == OneBoardPluginID.finderEnhancements,
+                   store.items(forSourceID: source.id).contains(where: { $0.id == desc.id }) { continue }
                 let cat = categoryDisplayLabel(for: desc.id, category: desc.category, customName: nil)
                 result.append(UnifiedMarketPlugin(
                     id: desc.id,
@@ -641,8 +651,8 @@ struct BuiltinPluginsSettingsView: View {
 
         let installedItems: [UnifiedMarketPlugin] =
             records.map { record in
-                let marketItem = catalogByID[record.id]
-                let isOfficial = !record.isDeveloperLink && marketItem != nil
+                let isOfficial = store.isOfficialInstallation(record)
+                let marketItem = isOfficial ? catalogByID[record.id] : nil
                 let cat = categoryDisplayLabel(
                     for: record.id,
                     category: record.manifest.category ?? .developer,
@@ -1724,6 +1734,7 @@ struct BuiltinPluginsSettingsView: View {
         switch target {
         case .builtin(let descriptor):
             let removed = registry.uninstallBuiltinWithDependents(descriptor.id)
+            MenuPanelLayout.recordUninstall(Set(removed))
             if removed.count > 1 {
                 showBanner(L10n.format("已卸载 %@ 及关联依赖插件", descriptor.displayName), isError: false)
             } else {
@@ -1732,6 +1743,7 @@ struct BuiltinPluginsSettingsView: View {
         case .external(let record):
             do {
                 try store.uninstallPlugin(id: record.id, removeLocalData: removeLocalData)
+                MenuPanelLayout.recordUninstall([record.id], keepData: !removeLocalData)
                 showBanner(L10n.format("已卸载 %@", record.manifest.name), isError: false)
             } catch {
                 showBanner(error.localizedDescription, isError: true)
@@ -2833,6 +2845,7 @@ private struct AddThirdPartyPluginSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var urlInput = ""
     @State private var isLoading = false
+    @State private var folderImport: Task<Void, Never>?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -2851,7 +2864,7 @@ private struct AddThirdPartyPluginSheet: View {
                         fetchRemote()
                     }
                     .buttonStyle(SettingsActionStyle(prominent: true))
-                    .disabled(isLoading || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isLoading || folderImport != nil || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
 
@@ -2866,10 +2879,11 @@ private struct AddThirdPartyPluginSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(L10n.tr("选择文件夹…")) {
+                Button(folderImport == nil ? L10n.tr("选择文件夹…") : L10n.tr("安装中…")) {
                     pickLocalFolder()
                 }
                 .buttonStyle(SettingsActionStyle())
+                .disabled(isLoading || folderImport != nil)
             }
 
             if let errorMessage {
@@ -2886,6 +2900,7 @@ private struct AddThirdPartyPluginSheet: View {
         }
         .padding(18)
         .frame(width: 440)
+        .onDisappear { folderImport?.cancel() }
     }
 
     private func fetchRemote() {
@@ -2912,11 +2927,17 @@ private struct AddThirdPartyPluginSheet: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let record = try store.installLocalPlugin(from: url)
-            onLocalInstalled(record)
-        } catch {
-            errorMessage = error.localizedDescription
+        errorMessage = nil
+        folderImport = Task { @MainActor in
+            defer { folderImport = nil }
+            do {
+                let record = try await store.installLocalPluginAsync(from: url)
+                onLocalInstalled(record)
+            } catch is CancellationError {
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

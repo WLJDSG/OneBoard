@@ -34,36 +34,60 @@ final class AppleCalendarSyncService: ObservableObject {
     private let defaults: UserDefaults
     private var loadedMonth: Date = Date()
     private var loadedCalendar: Calendar = .current
+    private let hasAccess: () -> Bool
+    private var running = false
+    private var observationID = UUID()
     private var observer: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var loadGeneration: UInt64 = 0
     private var lastLocalMutationAt: Date = .distantPast
 
-    init(store: EKEventStore = AppleEventKitStore.shared.eventStore, defaults: UserDefaults = .standard) {
+    init(store: EKEventStore = AppleEventKitStore.shared.eventStore, defaults: UserDefaults = .standard,
+         hasAccess: @escaping () -> Bool = { EKEventStore.authorizationStatus(for: .event) == .fullAccess }) {
+        self.hasAccess = hasAccess
         self.store = store
         self.defaults = defaults
     }
 
     var isEnabled: Bool {
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return false }
-        if defaults.object(forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar) == nil {
-            return true
-        }
-        return defaults.bool(forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
+        running && defaults.bool(forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
+            && hasAccess()
     }
 
     func startObserving() {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
+        running = true
+        updateObservation()
+    }
+
+    func stopObserving() {
+        running = false
+        updateObservation()
+    }
+
+    private func updateObservation() {
+        guard isEnabled else {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            observationID = UUID()
+            debounceTask?.cancel()
+            debounceTask = nil
+            loadTask?.cancel()
+            loadTask = nil
+            loadGeneration &+= 1
+            if !eventsByDay.isEmpty { eventsByDay = [:] }
+            if !upcomingBirthdays.isEmpty { upcomingBirthdays = [] }
+            return
         }
+        guard observer == nil else { return }
+        let id = observationID
         observer = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.observationID == id, self.isEnabled else { return }
                 if Date().timeIntervalSince(self.lastLocalMutationAt) < 1.0 {
                     return
                 }
@@ -85,19 +109,8 @@ final class AppleCalendarSyncService: ObservableObject {
         loadedMonth = date
         loadedCalendar = calendar
 
-        guard isEnabled else {
-            loadTask?.cancel()
-            loadTask = nil
-            loadGeneration &+= 1
-            if !eventsByDay.isEmpty {
-                eventsByDay = [:]
-            }
-            if !upcomingBirthdays.isEmpty {
-                upcomingBirthdays = []
-            }
-            return
-        }
-
+        updateObservation()
+        guard isEnabled else { return }
         guard let monthInterval = calendar.dateInterval(of: .month, for: date),
               let rangeStart = calendar.date(byAdding: .day, value: -7, to: monthInterval.start),
               let rangeEnd = calendar.date(byAdding: .day, value: 14, to: monthInterval.end) else {
@@ -110,12 +123,15 @@ final class AppleCalendarSyncService: ObservableObject {
         let store = self.store
 
         loadTask = Task { @MainActor [weak self] in
-            let (grouped, birthdays) = await Task.detached(priority: .userInitiated) {
+            let fetch = Task.detached(priority: .userInitiated) {
                 store.refreshSourcesIfNecessary()
                 let grouped = Self.fetchGroupedEvents(store: store, rangeStart: rangeStart, rangeEnd: rangeEnd, calendar: calendar)
                 let birthdays = Self.fetchUpcomingBirthdays(store: store, calendar: calendar)
                 return (grouped, birthdays)
-            }.value
+            }
+            let (grouped, birthdays) = await withTaskCancellationHandler {
+                await fetch.value
+            } onCancel: { fetch.cancel() }
             guard !Task.isCancelled,
                   let self,
                   self.loadGeneration == currentGeneration,

@@ -15,7 +15,7 @@ final class TrackpadPinchMonitor: ObservableObject {
 
     private var onPinchIn: (() -> Void)?
     private var onPinchOut: (() -> Void)?
-    private var onPinchChanged: ((CGFloat, CGFloat) -> Void)?
+    private var onPinchChanged: ((Int, CGFloat, CGFloat) -> Void)?
     private var onPinchEnded: ((CGFloat, CGFloat) -> Void)?
     private var wakeObserver: NSObjectProtocol?
     private var gestureSuppressTap: CFMachPort?
@@ -27,7 +27,7 @@ final class TrackpadPinchMonitor: ObservableObject {
     func start(
         onPinchIn: @escaping @MainActor () -> Void,
         onPinchOut: @escaping @MainActor () -> Void,
-        onPinchChanged: (@MainActor (_ ratio: CGFloat, _ velocity: CGFloat) -> Void)? = nil,
+        onPinchChanged: (@MainActor (_ fingers: Int, _ ratio: CGFloat, _ velocity: CGFloat) -> Void)? = nil,
         onPinchEnded: (@MainActor (_ ratio: CGFloat, _ velocity: CGFloat) -> Void)? = nil
     ) {
         self.onPinchIn = onPinchIn
@@ -50,15 +50,15 @@ final class TrackpadPinchMonitor: ObservableObject {
             Task { @MainActor in onPinchOut() }
         }
         if let onPinchChanged {
-            bridge.onPinchChanged = { ratio, velocity in
-                Task { @MainActor in onPinchChanged(CGFloat(ratio), CGFloat(velocity)) }
+            bridge.onPinchChanged = { fingers, ratio, velocity in
+                DispatchQueue.main.async { onPinchChanged(fingers, CGFloat(ratio), CGFloat(velocity)) }
             }
         } else {
             bridge.onPinchChanged = nil
         }
         if let onPinchEnded {
             bridge.onPinchEnded = { ratio, velocity in
-                Task { @MainActor in onPinchEnded(CGFloat(ratio), CGFloat(velocity)) }
+                DispatchQueue.main.async { onPinchEnded(CGFloat(ratio), CGFloat(velocity)) }
             }
         } else {
             bridge.onPinchEnded = nil
@@ -329,6 +329,7 @@ private final class MultitouchBridge: @unchecked Sendable {
 
     private var activeDevices: [UnsafeMutableRawPointer] = []
     private let lock = NSLock()
+    private var baselineCount = 0
     private var baselineRadius: Float?
     private var baselineCentroidX: Float = 0
     private var baselineCentroidY: Float = 0
@@ -341,7 +342,7 @@ private final class MultitouchBridge: @unchecked Sendable {
 
     var onPinchIn: (@Sendable () -> Void)?
     var onPinchOut: (@Sendable () -> Void)?
-    var onPinchChanged: (@Sendable (Float, Float) -> Void)?
+    var onPinchChanged: (@Sendable (Int, Float, Float) -> Void)?
     var onPinchEnded: (@Sendable (Float, Float) -> Void)?
 
     private init() {}
@@ -413,6 +414,8 @@ private final class MultitouchBridge: @unchecked Sendable {
         let devices = activeDevices
         activeDevices = []
         baselineRadius = nil
+        isPinchSessionActive = false
+        lastMultiFingerTime = 0
         lock.unlock()
 
         for dev in devices {
@@ -480,6 +483,15 @@ private final class MultitouchBridge: @unchecked Sendable {
         let now = CFAbsoluteTimeGetCurrent()
         lastMultiFingerTime = now
 
+        // Adding or lifting a contact changes the average radius even with stationary fingers.
+        if baselineCount != activePoints.count {
+            if isPinchSessionActive {
+                lock.unlock()
+                return
+            }
+            baselineCount = activePoints.count
+            baselineRadius = nil
+        }
         if baselineRadius == nil {
             if avgRadius > 0.04 {
                 baselineRadius = avgRadius
@@ -520,7 +532,7 @@ private final class MultitouchBridge: @unchecked Sendable {
             let vel = smoothedVelocity
             lock.unlock()
             if active {
-                changedHandler(ratio, vel)
+                changedHandler(activePoints.count, ratio, vel)
             }
             return
         }

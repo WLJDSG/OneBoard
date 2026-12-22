@@ -13,7 +13,6 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
     private var sessionStarted = false
     private var isStopping = false
     private var isPaused = false
-    private var lastRawPTS: CMTime?
     private var pauseStartedPTS: CMTime?
     private var totalPausedOffset: CMTime = .zero
     private let onError: @Sendable (String) -> Void
@@ -40,9 +39,8 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
         ]
         let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         vInput.expectsMediaDataInRealTime = true
-        if writer.canAdd(vInput) {
-            writer.add(vInput)
-        }
+        guard writer.canAdd(vInput) else { throw AVError(.encoderNotFound) }
+        writer.add(vInput)
         self.videoInput = vInput
 
         if hasAudio {
@@ -77,7 +75,7 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
 
         self.assetWriter = writer
         super.init()
-        writer.startWriting()
+        guard writer.startWriting() else { throw writer.error ?? AVError(.unknown) }
     }
 
     var callbackQueue: DispatchQueue { queue }
@@ -97,9 +95,7 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
         queue.async { [weak self] in
             guard let self, self.isPaused != paused else { return }
             self.isPaused = paused
-            if paused {
-                self.pauseStartedPTS = self.lastRawPTS
-            }
+            if paused { self.pauseStartedPTS = nil }
         }
     }
 
@@ -108,8 +104,9 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
         let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
         if type == .screen {
-            lastRawPTS = rawPTS
             if isPaused {
+                // The first skipped frame is the start of the gap. Reusing the last
+                // written timestamp gives the first resumed frame a duplicate PTS.
                 if pauseStartedPTS == nil { pauseStartedPTS = rawPTS }
                 return
             }
@@ -181,22 +178,25 @@ private final class ScreenRecordingWriterCoordinator: NSObject, SCStreamOutput, 
         return copy
     }
 
-    func finish() async {
+    @discardableResult
+    func finish() async -> Bool {
         await withCheckedContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else { continuation.resume(); return }
+            queue.async {
                 self.isStopping = true
-                guard let writer = self.assetWriter else { continuation.resume(); return }
+                guard let writer = self.assetWriter, writer.status == .writing else {
+                    continuation.resume(returning: false)
+                    return
+                }
                 if !self.sessionStarted {
                     writer.cancelWriting()
-                    continuation.resume()
+                    continuation.resume(returning: false)
                     return
                 }
                 self.videoInput?.markAsFinished()
                 self.audioInput?.markAsFinished()
                 self.micInput?.markAsFinished()
                 writer.finishWriting {
-                    continuation.resume()
+                    continuation.resume(returning: writer.status == .completed)
                 }
             }
         }
@@ -229,12 +229,27 @@ final class ScreenRecordingEngine: ObservableObject {
         return String(format: "%02d:%02d", m, s)
     }
 
+    private(set) var sessionGeneration = 0
+    private var suppressPreview = false
+
+    func deactivate() {
+        suppressPreview = true
+        switch state {
+        case .recording: Task { await stopRecording() }
+        case .selecting, .preparing: cancel()
+        case .finishing, .idle: break
+        }
+    }
+
     func startRecording(excludedWindowNumbers: Set<Int> = []) async {
         guard case .preparing(let region) = state, region.width >= 12, region.height >= 12 else { return }
+        let generation = sessionGeneration
+        suppressPreview = false
         lastError = nil
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard generation == sessionGeneration else { return }
             let screen = NSScreen.screens.first(where: {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == config.screenDisplayID
             }) ?? NSScreen.main ?? NSScreen.screens.first
@@ -297,6 +312,12 @@ final class ScreenRecordingEngine: ObservableObject {
             }
 
             try await stream.startCapture()
+            guard generation == sessionGeneration else {
+                try? await stream.stopCapture()
+                await coordinator.finish()
+                try? FileManager.default.removeItem(at: fileURL)
+                return
+            }
 
             self.stream = stream
             self.writer = coordinator
@@ -315,7 +336,9 @@ final class ScreenRecordingEngine: ObservableObject {
                     self.elapsedSeconds = max(0, Int(self.accumulatedElapsed + Date().timeIntervalSince(start)))
                 }
             }
+            elapsedTimer?.tolerance = 0.05
         } catch {
+            guard generation == sessionGeneration else { return }
             lastError = error.localizedDescription
             state = .idle
             presentErrorAlert(error.localizedDescription)
@@ -349,7 +372,7 @@ final class ScreenRecordingEngine: ObservableObject {
         }
         stream = nil
 
-        await writer?.finish()
+        let completed = await writer?.finish() == true
         writer = nil
 
         let tail = (!isPaused ? recordingStartDate.map { Date().timeIntervalSince($0) } : nil) ?? 0
@@ -358,26 +381,50 @@ final class ScreenRecordingEngine: ObservableObject {
         accumulatedElapsed = 0
         isPaused = false
 
-        if let fileURL = outputURL, FileManager.default.fileExists(atPath: fileURL.path) {
+        if completed, let fileURL = outputURL {
             let thumb = await generateThumbnail(for: fileURL)
                 ?? NSImage(size: NSSize(width: 320, height: 180))
-            if let record = ScreenshotHistoryStore.shared.appendRecording(
+            if let record = await ScreenshotHistoryStore.shared.appendRecording(
                 videoURL: fileURL,
                 thumbnailImage: thumb,
                 durationSeconds: duration,
                 pixelWidth: recordingPixelSize.width,
                 pixelHeight: recordingPixelSize.height
             ) {
-                try? FileManager.default.removeItem(at: fileURL)
-                RecordingPreviewWindowManager.shared.show(record: record)
+                await Self.removeTemporaryRecording(fileURL)
+                if !suppressPreview { RecordingPreviewWindowManager.shared.show(record: record) }
+            } else {
+                reportSaveFailure(temporaryVideo: fileURL)
             }
+        } else {
+            reportSaveFailure(temporaryVideo: nil)
         }
         outputURL = nil
         elapsedSeconds = 0
         state = .idle
     }
 
+    private nonisolated static func removeTemporaryRecording(_ url: URL) async {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func reportSaveFailure(temporaryVideo: URL?) {
+        let message = temporaryVideo == nil
+            ? L10n.tr("录屏未能完成，请检查磁盘可用空间后重试。")
+            : L10n.tr("录屏未能写入历史，请将临时视频另存到其他位置。")
+        lastError = message
+        guard !suppressPreview else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        if temporaryVideo != nil { alert.addButton(withTitle: L10n.tr("在访达中显示")) }
+        alert.addButton(withTitle: L10n.tr("好"))
+        if alert.runModal() == .alertFirstButtonReturn, let temporaryVideo {
+            NSWorkspace.shared.activateFileViewerSelecting([temporaryVideo])
+        }
+    }
+
     func cancel() {
+        sessionGeneration &+= 1
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         state = .idle

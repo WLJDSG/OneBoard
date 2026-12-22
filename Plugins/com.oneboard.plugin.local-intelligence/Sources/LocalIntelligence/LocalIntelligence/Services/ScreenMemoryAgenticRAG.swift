@@ -48,11 +48,15 @@ enum ScreenMemoryAgenticRAG {
         maxToolRounds: Int = 2
     ) async throws -> AgentResult {
         var allHits = initialHits
+        let neighborContext = await Task.detached(priority: .userInitiated) {
+            (try? ScreenMemoryStore.shared.fetchNeighborContext(for: allHits)) ?? [:]
+        }.value
         var context = ScreenMemoryQAComposer.composeEvidenceContext(
             hits: allHits,
             entities: entities,
             facts: facts,
-            queryTerms: queryTerms
+            queryTerms: queryTerms,
+            neighborContextByFrameID: neighborContext
         )
 
         // 把命中的高相关文档路径清单附给模型，方便模型直接调用 get_doc_outline / read_doc_section。

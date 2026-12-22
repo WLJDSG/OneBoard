@@ -93,9 +93,17 @@ enum ConfigurationSnapshotCodec {
     }
 
     static func applyDefaults(_ data: Data, to defaults: UserDefaults, keys: [String]) throws {
+        applyDecoded(try decodeDefaults(data), to: defaults, keys: keys)
+    }
+
+    static func decodeDefaults(_ data: Data) throws -> [String: Any] {
         guard let values = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
             throw ConfigurationSyncError.invalidSnapshot
         }
+        return values
+    }
+
+    static func applyDecoded(_ values: [String: Any], to defaults: UserDefaults, keys: [String]) {
         let restoredKeys = Set(keys)
             .union(values.keys.filter(isSyncedShortcutKey))
             .union(defaults.dictionaryRepresentation().keys.filter(isSyncedShortcutKey))
@@ -128,11 +136,15 @@ struct PendingCloudSyncConflict: Identifiable, Equatable, Sendable {
 enum ConfigurationSyncError: LocalizedError, Equatable {
     case invalidSnapshot
     case iCloudUnavailable
+    case missingBackup
+    case knowledgeUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidSnapshot: return "iCloud 中的 OneBoard 配置格式无效"
         case .iCloudUnavailable: return "iCloud 当前不可用，请检查系统账号与网络"
+        case .missingBackup: return L10n.tr("所选目录中没有 OneBoard 备份，请选择包含备份的目录。")
+        case .knowledgeUnavailable: return L10n.tr("无法读写个人知识库。请确认「本地知识库」已启用，检查磁盘空间后重试。")
         }
     }
 }

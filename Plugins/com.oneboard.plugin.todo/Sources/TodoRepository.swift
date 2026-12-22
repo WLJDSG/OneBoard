@@ -83,47 +83,78 @@ final class TodoRepository: @unchecked Sendable {
     // MARK: - 插入
 
     func insert(_ item: TodoItem) async throws -> Int64 {
-        try await db.perform(setup: Self.setupSchema) { handle in
-            if item.sortOrder == 0 {
-                try self.db.execute(handle, sql: "UPDATE todos SET sortOrder = sortOrder + 1 WHERE isCompleted = 0")
-            }
-            let sql = """
-                INSERT INTO todos (
-                    text, isCompleted, priority, sortOrder, sourceAppBundleId,
-                    dueDate, completedAt, createdAt, reminderIdentifier,
-                    listIdentifier, listName, listColorHex
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                throw NSError(domain: "TodoRepository", code: -1, userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(handle))])
-            }
-            defer { sqlite3_finalize(stmt) }
-            PluginSQLiteDatabase.bindText(stmt, index: 1, value: item.text)
-            sqlite3_bind_int(stmt, 2, item.isCompleted ? 1 : 0)
-            PluginSQLiteDatabase.bindText(stmt, index: 3, value: item.priority.rawValue)
-            sqlite3_bind_int(stmt, 4, Int32(item.sortOrder))
-            PluginSQLiteDatabase.bindText(stmt, index: 5, value: item.sourceAppBundleId)
-            PluginSQLiteDatabase.bindDate(stmt, index: 6, value: item.dueDate)
-            PluginSQLiteDatabase.bindDate(stmt, index: 7, value: item.completedAt)
-            PluginSQLiteDatabase.bindDate(stmt, index: 8, value: item.createdAt)
-            PluginSQLiteDatabase.bindText(stmt, index: 9, value: item.reminderIdentifier)
-            PluginSQLiteDatabase.bindText(stmt, index: 10, value: item.listIdentifier)
-            PluginSQLiteDatabase.bindText(stmt, index: 11, value: item.listName)
-            PluginSQLiteDatabase.bindText(stmt, index: 12, value: item.listColorHex)
-            guard sqlite3_step(stmt) == SQLITE_DONE else {
-                throw NSError(domain: "TodoRepository", code: -1, userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(handle))])
-            }
-            let id = sqlite3_last_insert_rowid(handle)
+        try await transaction { handle in try self.insert(item, in: handle) }
+    }
 
-            var ftsStmt: OpaquePointer?
-            if sqlite3_prepare_v2(handle, "INSERT INTO todos_fts(rowid, text) VALUES (?, ?)", -1, &ftsStmt, nil) == SQLITE_OK, let ftsStmt {
-                defer { sqlite3_finalize(ftsStmt) }
-                sqlite3_bind_int64(ftsStmt, 1, id)
-                PluginSQLiteDatabase.bindText(ftsStmt, index: 2, value: item.text)
-                _ = sqlite3_step(ftsStmt)
+    // 共享排序、落库和全文索引。自动化入口还会在同一事务中绑定记录归属和回执。
+    func insert(_ item: TodoItem, in handle: OpaquePointer) throws -> Int64 {
+        if item.sortOrder == 0 {
+            try self.db.execute(handle, sql: "UPDATE todos SET sortOrder = sortOrder + 1 WHERE isCompleted = 0")
+        }
+        let sql = """
+            INSERT INTO todos (
+                text, isCompleted, priority, sortOrder, sourceAppBundleId,
+                dueDate, completedAt, createdAt, reminderIdentifier,
+                listIdentifier, listName, listColorHex
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw Self.databaseError(handle)
+        }
+        defer { sqlite3_finalize(stmt) }
+        PluginSQLiteDatabase.bindText(stmt, index: 1, value: item.text)
+        sqlite3_bind_int(stmt, 2, item.isCompleted ? 1 : 0)
+        PluginSQLiteDatabase.bindText(stmt, index: 3, value: item.priority.rawValue)
+        sqlite3_bind_int(stmt, 4, Int32(item.sortOrder))
+        PluginSQLiteDatabase.bindText(stmt, index: 5, value: item.sourceAppBundleId)
+        PluginSQLiteDatabase.bindDate(stmt, index: 6, value: item.dueDate)
+        PluginSQLiteDatabase.bindDate(stmt, index: 7, value: item.completedAt)
+        PluginSQLiteDatabase.bindDate(stmt, index: 8, value: item.createdAt)
+        PluginSQLiteDatabase.bindText(stmt, index: 9, value: item.reminderIdentifier)
+        PluginSQLiteDatabase.bindText(stmt, index: 10, value: item.listIdentifier)
+        PluginSQLiteDatabase.bindText(stmt, index: 11, value: item.listName)
+        PluginSQLiteDatabase.bindText(stmt, index: 12, value: item.listColorHex)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw Self.databaseError(handle)
+        }
+        let id = sqlite3_last_insert_rowid(handle)
+
+        var ftsStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "INSERT INTO todos_fts(rowid, text) VALUES (?, ?)", -1, &ftsStmt, nil) == SQLITE_OK,
+              let ftsStmt else { throw Self.databaseError(handle) }
+        defer { sqlite3_finalize(ftsStmt) }
+        sqlite3_bind_int64(ftsStmt, 1, id)
+        PluginSQLiteDatabase.bindText(ftsStmt, index: 2, value: item.text)
+        guard sqlite3_step(ftsStmt) == SQLITE_DONE else { throw Self.databaseError(handle) }
+        return id
+    }
+
+    static func databaseError(_ handle: OpaquePointer) -> NSError {
+        NSError(domain: "TodoRepository", code: Int(sqlite3_errcode(handle)))
+    }
+
+    func transaction<T: Sendable>(
+        write: Bool = true,
+        beginCommit: @escaping @Sendable () -> Bool = { true },
+        _ body: @escaping @Sendable (OpaquePointer) throws -> T
+    ) async throws -> T {
+        try await db.perform(setup: Self.setupSchema) { handle in
+            guard sqlite3_exec(handle, write ? "BEGIN IMMEDIATE" : "BEGIN", nil, nil, nil) == SQLITE_OK else {
+                throw Self.databaseError(handle)
             }
-            return id
+            do {
+                let result = try body(handle)
+                // 除了入队和执行前，写入必须在实际提交点同步竞争一次授权。
+                guard !write || beginCommit() else { throw CancellationError() }
+                guard sqlite3_exec(handle, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+                    throw Self.databaseError(handle)
+                }
+                return result
+            } catch {
+                sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
+                throw error
+            }
         }
     }
 
@@ -209,23 +240,28 @@ final class TodoRepository: @unchecked Sendable {
 
     func markCompleted(id: Int64) async throws {
         try await db.perform(setup: Self.setupSchema) { handle in
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, "UPDATE todos SET isCompleted = 1, completedAt = ? WHERE id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
-            defer { sqlite3_finalize(stmt) }
-            PluginSQLiteDatabase.bindDate(stmt, index: 1, value: Date())
-            sqlite3_bind_int64(stmt, 2, id)
-            _ = sqlite3_step(stmt)
+            try Self.setCompleted(true, id: id, in: handle)
         }
     }
 
     func markUncompleted(id: Int64) async throws {
         try await db.perform(setup: Self.setupSchema) { handle in
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, "UPDATE todos SET isCompleted = 0, completedAt = NULL WHERE id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int64(stmt, 1, id)
-            _ = sqlite3_step(stmt)
+            try Self.setCompleted(false, id: id, in: handle)
         }
+    }
+
+    static func setCompleted(_ completed: Bool, id: Int64, in handle: OpaquePointer) throws {
+        let sql = "UPDATE todos SET isCompleted = ?, completedAt = ? WHERE id = ? AND isCompleted <> ?"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw databaseError(handle)
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, completed ? 1 : 0)
+        PluginSQLiteDatabase.bindDate(stmt, index: 2, value: completed ? Date() : nil)
+        sqlite3_bind_int64(stmt, 3, id)
+        sqlite3_bind_int(stmt, 4, completed ? 1 : 0)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw databaseError(handle) }
     }
 
     func updatePriority(id: Int64, priority: Priority) async throws {

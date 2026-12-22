@@ -15,6 +15,7 @@ def main():
     entitlements = plistlib.loads((SOURCE / "OneBoardFolderPreview.entitlements").read_bytes())
     assert entitlements == {
         "com.apple.security.app-sandbox": True,
+        "com.apple.security.temporary-exception.mach-lookup.local-name": ["com.apple.coredrag"],
         "com.apple.security.files.user-selected.read-only": True,
         "com.apple.security.temporary-exception.mach-lookup.global-name": ["com.apple.quicklook.ThumbnailsAgent"],
     }

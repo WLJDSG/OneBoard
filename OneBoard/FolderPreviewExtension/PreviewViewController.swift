@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookUI
+import SwiftUI
 
 private final class FolderPreviewSurface: NSView {
     var onNavigationKey: ((NSEvent) -> Bool)?
@@ -41,6 +42,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     private let status = NSTextField(labelWithString: "")
     private let continueSizeButton = NSButton()
     private let folderContainer = NSView()
+    private let archiveHost = NSHostingView(rootView: AnyView(EmptyView()))
     private let singleDocumentPreview = FormattedDocumentPreviewView()
     private var singleDocumentScopedURL: URL?
     private let emptyLabel = NSTextField(labelWithString: "")
@@ -62,6 +64,11 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         backButton.action = #selector(goBack)
         backButton.setAccessibilityLabel(FPText.tr("返回"))
         toolbar.addArrangedSubview(backButton)
+        let folderIcon = NSImageView(image: NSWorkspace.shared.icon(for: .folder))
+        folderIcon.imageScaling = .scaleProportionallyUpOrDown
+        folderIcon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        folderIcon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        toolbar.addArrangedSubview(folderIcon)
         breadcrumbs.spacing = 3
         breadcrumbs.setContentHuggingPriority(.defaultLow, for: .horizontal)
         toolbar.addArrangedSubview(breadcrumbs)
@@ -99,7 +106,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
             table.addTableColumn(column)
         }
         table.style = .plain
-        table.rowHeight = 32
+        table.rowHeight = 39
         table.intercellSpacing = NSSize(width: 8, height: 0)
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.allowsMultipleSelection = false
@@ -161,19 +168,29 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         continueSizeButton.action = #selector(continueSizeCalculation)
         continueSizeButton.isHidden = true
 
-        for child in [toolbar, split, status, continueSizeButton] {
+        let headerRule = NSBox(), footerRule = NSBox()
+        headerRule.boxType = .separator
+        footerRule.boxType = .separator
+        for child in [toolbar, split, status, continueSizeButton, headerRule, footerRule] {
             folderContainer.addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor, constant: 12), toolbar.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor, constant: -12), toolbar.topAnchor.constraint(equalTo: folderContainer.topAnchor, constant: 10), toolbar.heightAnchor.constraint(equalToConstant: 30),
-            split.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 10), split.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor), split.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor), split.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -8),
+            headerRule.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor),
+            headerRule.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor),
+            headerRule.bottomAnchor.constraint(equalTo: split.topAnchor),
+            footerRule.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor),
+            footerRule.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor),
+            footerRule.topAnchor.constraint(equalTo: split.bottomAnchor),
+            toolbar.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor, constant: 20), toolbar.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor, constant: -20), toolbar.topAnchor.constraint(equalTo: folderContainer.topAnchor, constant: 12), toolbar.heightAnchor.constraint(equalToConstant: 30),
+            split.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12), split.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor), split.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor), split.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -8),
             status.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor, constant: 14), status.trailingAnchor.constraint(lessThanOrEqualTo: continueSizeButton.leadingAnchor, constant: -8), status.bottomAnchor.constraint(equalTo: folderContainer.bottomAnchor, constant: -8), status.heightAnchor.constraint(equalToConstant: 16),
             continueSizeButton.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor, constant: -14), continueSizeButton.centerYAnchor.constraint(equalTo: status.centerYAnchor)
         ])
 
         singleDocumentPreview.isHidden = true
-        for sub in [folderContainer, singleDocumentPreview] {
+        archiveHost.isHidden = true
+        for sub in [folderContainer, singleDocumentPreview, archiveHost] {
             container.addSubview(sub)
             sub.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
@@ -195,6 +212,8 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         _ = view
         thumbnails.cancelAll()
         filePreview.show(nil)
+        archiveHost.isHidden = true
+        archiveHost.rootView = AnyView(EmptyView())
         singleDocumentScopedURL?.stopAccessingSecurityScopedResource()
         singleDocumentScopedURL = nil
 
@@ -210,6 +229,13 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
             folderContainer.isHidden = true
             singleDocumentPreview.isHidden = false
             singleDocumentScopedURL = url.startAccessingSecurityScopedResource() ? url : nil
+            if SpaceArchiveReader.extensions.contains(url.pathExtension.lowercased()) {
+                singleDocumentPreview.clear()
+                singleDocumentPreview.isHidden = true
+                archiveHost.rootView = AnyView(SpaceArchivePreview(url: url).id(url))
+                archiveHost.isHidden = false
+                return
+            }
             let kind = FormattedDocumentKind.detect(url: url) ?? .code
             singleDocumentPreview.load(url: url, kind: kind)
         }
@@ -231,6 +257,8 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         thumbnails.cancelAll()
         filePreview.show(nil)
         singleDocumentPreview.clear()
+        archiveHost.isHidden = true
+        archiveHost.rootView = AnyView(EmptyView())
         singleDocumentScopedURL?.stopAccessingSecurityScopedResource()
         singleDocumentScopedURL = nil
         session.close()
@@ -243,6 +271,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard archiveHost.isHidden else { return false }
         if (event.type == .leftMouseDown || event.type == .leftMouseUp), event.clickCount >= 2 {
             if event.type == .leftMouseDown { doubleClick(event) }
             return true
@@ -252,7 +281,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
 
     private func installLocalEvents() {
         localEvents = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown]) { [weak self] event in
-            guard let self, event.window === self.view.window else { return event }
+            guard let self, self.archiveHost.isHidden, event.window === self.view.window else { return event }
             if event.type == .keyDown { return self.handleNavigationKey(event) ? nil : event }
             if event.clickCount >= 2 {
                 if event.type == .leftMouseDown { self.doubleClick(event) }
@@ -263,7 +292,7 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
     }
 
     private func handleNavigationKey(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown else { return false }
+        guard archiveHost.isHidden, event.type == .keyDown else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers.isEmpty, [123, 124, 125, 126].contains(event.keyCode), !session.entries.isEmpty {
             let current = session.entries.firstIndex { $0.url == session.current?.selected }
@@ -339,12 +368,13 @@ final class FolderPreviewViewController: NSViewController, QLPreviewingControlle
         mode.selectedSegment = session.preferences.mode == .list ? 0 : 1
         hiddenButton.state = session.preferences.showHidden ? .on : .off
         backButton.isEnabled = session.history.count > 1
+        backButton.isHidden = !backButton.isEnabled
         breadcrumbs.arrangedSubviews.forEach { breadcrumbs.removeArrangedSubview($0); $0.removeFromSuperview() }
         for (index, location) in session.history.enumerated() {
             if index > 0 { let separator = NSTextField(labelWithString: "›"); separator.textColor = .tertiaryLabelColor; breadcrumbs.addArrangedSubview(separator) }
             if index == session.history.count - 1 {
                 let label = NSTextField(labelWithString: location.url.lastPathComponent)
-                label.font = .systemFont(ofSize: 12, weight: .medium)
+                label.font = .systemFont(ofSize: 13, weight: .semibold)
                 label.lineBreakMode = .byTruncatingMiddle
                 label.toolTip = location.url.path
                 label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

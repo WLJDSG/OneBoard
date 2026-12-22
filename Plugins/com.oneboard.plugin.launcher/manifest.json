@@ -1,9 +1,9 @@
 {
   "id": "com.oneboard.plugin.launcher",
   "name": "全局搜索与启动台",
-  "version": "1.0.19",
+  "version": "1.0.22",
   "pluginApiVersion": 2,
-  "minHostVersion": "1.0.20",
+  "minHostVersion": "1.0.34",
   "kind": "nativeBundle",
   "entry": "Launcher.bundle",
   "author": "OneBoard",
@@ -26,7 +26,7 @@
   "usageSteps": [
     "按 ⌥Space 或开启「替代系统聚焦搜索 (⌘Space)」呼出命令面板",
     "输入应用名、本机文件、sh 终端指令或表达式直达结果",
-    "在触控板四指/五指捏合展开全屏启动台",
+    "四指张开显示桌面，聚合恢复窗口。普通窗口下四指或五指聚合打开启动台",
     "右键启动台空白处调整排序、显示方式和壁纸，或打开应用管理"
   ],
   "previewImages": [

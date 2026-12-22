@@ -199,11 +199,9 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
         }
         if let raw = profile.requestBodyOverridesJSON?.data(using: .utf8),
            let overrides = try JSONSerialization.jsonObject(with: raw) as? [String: Any] {
-            // 内容由本次输入负责，防止高级参数把附件或正文覆盖掉。
-            body.merge(overrides.filter { !["messages", "input", "contents"].contains($0.key) }) { _, value in value }
+            // 正文和响应模式由本次请求决定。Gemini 的 generateContent 不接收 stream 字段。
+            body.merge(overrides.filter { !["messages", "input", "contents", "stream"].contains($0.key) }) { _, value in value }
         }
-        // 翻译解析为非流式，避免供应商配置中的 stream 覆盖导致无法解析。
-        if format != .geminiNative { body["stream"] = false }
         if url.host == "api.deepseek.com", format == .openAIChat { body["thinking"] = ["type": "disabled"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request

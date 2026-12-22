@@ -61,7 +61,7 @@ struct ClipboardRowView: View {
 
     @ViewBuilder
     private var typeIcon: some View {
-        if entry.isImage, let nsImage = thumbnail {
+        if let nsImage = thumbnail {
             Image(nsImage: nsImage)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
@@ -72,7 +72,7 @@ struct ClipboardRowView: View {
                 RoundedRectangle(cornerRadius: OneBoardRadius.sm)
                     .fill(FeaturePalette.accent.opacity(0.15))
 
-                Image(systemName: entry.contentTypeEnum?.iconName ?? "doc")
+                Image(systemName: entry.contentTypeEnum == .fileURL ? entry.fileSymbol : entry.contentTypeEnum?.iconName ?? "doc")
                     .oneBoardFont(.callout)
                     .foregroundColor(FeaturePalette.accent)
             }

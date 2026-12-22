@@ -15,11 +15,13 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.13</string>
+	<string>1.2.1</string>
 	<key>CFBundleVersion</key>
-	<string>16</string>
+	<string>19</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>OneBoardIntelligenceABI</key>
+	<string>1</string>
 	<key>NSPrincipalClass</key>
 	<string>OneBoardLocalIntelligencePluginEntry</string>
 </dict>

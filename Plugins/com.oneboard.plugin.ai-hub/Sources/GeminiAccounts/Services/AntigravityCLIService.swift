@@ -447,6 +447,9 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
         do {
             try keychainTokens.applyToken(token)
+            if (try? keychainTokens.unifiedToken()) != nil {
+                try? keychainTokens.applyUnifiedToken(token)
+            }
             lock.withLock { activationEpoch &+= 1 }
             return true
         } catch {
@@ -463,6 +466,9 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         do {
             return try await executionGate.withLock { [self] in
                 try keychainTokens.applyToken(token)
+                if (try? keychainTokens.unifiedToken()) != nil {
+                    try? keychainTokens.applyUnifiedToken(token)
+                }
                 lock.withLock { activationEpoch &+= 1 }
                 if holdSeconds > 0 {
                     await executionGate.protectKeychain(for: holdSeconds, now: now())

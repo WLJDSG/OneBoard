@@ -83,6 +83,38 @@ private actor ExperienceBackupStore: CloudConfigurationStoring {
 }
 
 extension CloudSyncAndCalendarTests {
+    func testRestoreRejectsMissingBackupAndMalformedSharedPreferencesBeforeWriting() async throws {
+        let suite = "dev.fixture.backup.\(UUID())"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let cloud = ExperienceBackupStore()
+        let queue = try DatabaseQueue()
+        let service = ConfigurationSyncService(cloud: cloud, repository: PrivateDataRepository(queue: queue),
+            defaults: prefs, sharedDefaults: prefs)
+        do {
+            _ = try await service.backup(restore: true)
+            XCTFail("A restore cannot create a backup")
+        } catch let error as ConfigurationSyncError {
+            XCTAssertEqual(error, .missingBackup)
+        }
+        let attempted = await cloud.writes
+        XCTAssertEqual(attempted, 0)
+        let key = Constants.UserDefaultsKeys.maxClipboardItems
+        prefs.set(111, forKey: key)
+        let valid = try ConfigurationSnapshotCodec.encodeDefaults(prefs, keys: [key])
+        prefs.set(222, forKey: key)
+        for group in [Data([0]), valid] {
+            let snapshot = ConfigurationSnapshot(schema: 1, modifiedAt: Date(), standardDefaults: valid,
+                sharedDefaults: group, privateRecords: [], applicationState: [])
+            do {
+                try await service.apply(snapshot)
+                XCTFail("Expected invalid plist or a failed transaction on the empty database")
+            } catch {
+                XCTAssertEqual(prefs.integer(forKey: key), 222)
+            }
+        }
+    }
+
     func testUnchangedBackupDoesNotWriteAgainOrChangeDisplayedDate() async throws {
         let queue = try DatabaseQueue()
         try await queue.write { db in
@@ -201,11 +233,26 @@ extension CloudSyncAndCalendarTests {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase)
+        let fact = ScreenMemoryFactRecord(
+            id: "background-export", category: "project", subject: "Sample", fact: "临时样本",
+            confidence: 1, evidenceCount: 1, sourceType: "manual", sourceRefs: "[]",
+            pinned: 0, status: "active", createdAt: 1, lastConfirmedAt: 2
+        )
+        let reply = String(decoding: try JSONEncoder().encode([fact]), as: UTF8.self)
+        let store = ExperienceBackupStore()
         let service = ConfigurationSyncService(
-            cloud: ExperienceBackupStore(),
+            cloud: store,
             repository: PrivateDataRepository(queue: queue),
             defaults: defaults,
-            sharedDefaults: defaults
+            sharedDefaults: defaults,
+            knowledgeAction: { action in
+                MainActor.preconditionIsolated()
+                guard case .exportFacts = action else {
+                    XCTFail("A background snapshot may only read facts")
+                    return nil
+                }
+                return reply
+            }
         )
 
         let snapshot = try await Task.detached(priority: .utility) {
@@ -213,5 +260,23 @@ extension CloudSyncAndCalendarTests {
         }.value
 
         XCTAssertEqual(snapshot.schema, ConfigurationSnapshot.schemaVersion)
+        XCTAssertEqual(snapshot.knowledgeFacts, [fact])
+        XCTAssertEqual(snapshot.modifiedAt, Date(timeIntervalSince1970: fact.lastConfirmedAt))
+
+        try await store.save(snapshot)
+        let unavailable = ConfigurationSyncService(
+            cloud: store, repository: PrivateDataRepository(queue: queue),
+            defaults: defaults, sharedDefaults: defaults, knowledgeAction: { _ in nil }
+        )
+        do {
+            _ = try await unavailable.backup()
+            XCTFail("Unavailable knowledge must not overwrite a complete backup")
+        } catch let error as ConfigurationSyncError {
+            XCTAssertEqual(error, .knowledgeUnavailable)
+        }
+        let original = await store.snapshot
+        let writes = await store.writes
+        XCTAssertEqual(original, snapshot)
+        XCTAssertEqual(writes, 1)
     }
 }

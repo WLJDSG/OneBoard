@@ -1,6 +1,10 @@
 //! OneBoard 跨平台共享契约：DTO、错误码、插件三级加载枚举、权限风险分级、
 //! v2 清单向后兼容模型与基础去重原语。
 
+pub mod automation;
+pub mod mcp;
+pub mod mcp_config;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use std::cmp::Ordering;
 use std::fmt;

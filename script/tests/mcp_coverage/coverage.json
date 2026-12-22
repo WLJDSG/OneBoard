@@ -1,0 +1,546 @@
+{
+  "schema": 1,
+  "modules": {
+    "host.destinations": ["surfaces"],
+    "host.settings": ["surfaces", "access"],
+    "host.finder": ["surfaces", "routes", "finder"],
+    "host.widgets": ["widgets", "todo"],
+    "host.menu": ["surfaces", "routes", "status"],
+    "host.shortcut": ["surfaces", "routes"],
+    "host.legacyAliases": ["routes"],
+    "host.selection": ["routes", "finder"],
+    "host.plugins": ["surfaces", "routes", "lifecycle", "sdk_native", "sdk_trust", "sdk_package", "sdk_rollback"],
+    "host.access": ["access", "lifecycle"],
+    "host.storage": ["storage"],
+    "host.services": ["services"],
+    "host.sync": ["sync"],
+    "host.updates": ["updates", "sdk_package", "sdk_rollback"],
+    "ai-hub": ["models", "accounts"],
+    "app-uninstaller": ["uninstaller", "routes"],
+    "calendar": ["calendar", "schedule"],
+    "clipboard": ["clipboard"],
+    "file-processing": ["files", "archives"],
+    "file-staging": ["staging", "island", "transfer"],
+    "finder-enhancements": ["finder", "routes"],
+    "gateway": ["gateway", "routes"],
+    "launcher": ["launcher", "routes"],
+    "local-intelligence": ["knowledge", "facts", "archive", "leases"],
+    "mouse-scrolling": ["mouse"],
+    "network-capture": ["capture", "lease"],
+    "remote-desktop": ["remote"],
+    "screen-memory": ["memory", "leases"],
+    "screenshot": ["screenshot", "recording", "recording_full", "recording_meta", "workflow"],
+    "system-status": ["status"],
+    "text-tools": ["text", "text_fallback"],
+    "theme-studio": ["theme"],
+    "todo": ["todo", "schedule", "workflow"]
+  },
+  "checks": {
+    "sdk_native": {
+      "1": [
+        "native_cancel", "native_legacy", "native_once", "native_optional", "native_queue", "native_restart",
+        "native_slot_released", "native_stop", "native_submit", "signed_entry", "signed_host"
+      ],
+      "5": [
+        "native_invalid", "native_reached"
+      ]
+    },
+    "sdk_trust": {
+      "1": [
+        "adhoc_rejected", "bad_signature", "legacy_compatible", "legacy_no_opt_in", "signed_host", "team_mismatch"
+      ],
+      "6": [
+        "declaration_mismatch"
+      ]
+    },
+    "lifecycle": {
+      "1": [
+        "authorized_list", "catalog_restricted", "disabled", "fresh_install", "js_config", "js_installed",
+        "js_permission", "js_runtime", "local_cancel", "neighbour_untouched", "real_catalog", "reloaded", "resumed",
+        "safe_mode", "signed_host", "source_conflict", "unapproved_hidden", "uninstalled", "unlinked"
+      ],
+      "2": [
+        "reload_preserved"
+      ],
+      "5": [
+        "unknown_rejected"
+      ]
+    },
+    "sdk_package": {
+      "1": [
+        "archive_install", "archive_revoked", "no_automatic_grant", "pending_restart", "preserve_hash",
+        "preserve_id", "preserve_kind", "preserve_signature", "preserve_team", "preserve_version", "remove_pending",
+        "signed_host"
+      ]
+    },
+    "sdk_rollback": {
+      "1": [
+        "disabled_install", "local_signature", "rollback_disabled", "rollback_ui", "rollback_version",
+        "signed_host"
+      ]
+    },
+    "knowledge": {
+      "1": [
+        "index_cancelled", "index_file", "index_outside", "index_progress", "index_scope", "index_search",
+        "knowledge_home", "knowledge_start", "knowledge_stop", "missing_model", "offline_preserved",
+        "palette_begin", "palette_latest", "palette_replace", "remove_index", "stale_chunks", "update_chunks"
+      ]
+    },
+    "memory": {
+      "1": [
+        "clip_dedup", "frame_digest", "frame_private", "frame_recall", "frame_scope", "frame_session",
+        "knowledge_home", "memory_denied", "memory_erased", "memory_paused", "memory_resumed", "memory_revoked",
+        "memory_running", "memory_stop"
+      ],
+      "5": [
+        "memory_filter"
+      ]
+    },
+    "facts": {
+      "1": [
+        "bounded_facts", "export_facts", "fact_delete", "import_failure", "import_latest", "import_rollback",
+        "knowledge_home", "malformed_facts", "search_fact"
+      ],
+      "2": [
+        "import_idempotent"
+      ]
+    },
+    "archive": {
+      "1": [
+        "archive_indexed", "archive_invalid", "archive_saved", "archive_undo", "archive_updated", "knowledge_home"
+      ]
+    },
+    "leases": {
+      "1": [
+        "bridge_once", "engine_released", "engine_retained", "explicit_clip", "knowledge_alone", "knowledge_home",
+        "knowledge_only", "memory_alone", "obsolete_memory_lease", "query_echo", "search_both"
+      ]
+    },
+    "models": {
+      "1": [
+        "catalog_dedup", "catalog_denied", "catalog_invalid_header", "model_config", "model_fallback", "model_home",
+        "model_polish", "model_restore", "model_translate", "provider_cleanup", "provider_removed", "quota_balance",
+        "quota_throttled", "translation_error", "translation_offline", "usage_count"
+      ],
+      "4": [
+        "bad_model_reply", "model_body", "model_route"
+      ]
+    },
+    "accounts": {
+      "1": [
+        "account_original", "agy_quota", "balance_fixture", "buddy_denied", "buddy_quota", "buddy_switch",
+        "credential_reopen", "deactivate", "deepseek_model", "empty_vault", "expired_credential", "google_denied",
+        "google_expired", "google_switch", "model_home", "profile_order", "profile_removed", "switch_failed",
+        "switch_idempotent", "switch_ok", "wrong_account"
+      ]
+    },
+    "remote": {
+      "1": [
+        "expired_control", "first_consent", "frame_detach", "frame_limit", "frame_order", "ice_generation",
+        "invite_once", "paired_once", "proof_bound", "receipt_confirmed", "receipt_rollback", "remote_disconnected",
+        "remote_handshake", "remote_input", "remote_lease", "remote_resume", "remote_revoke", "remote_stopped",
+        "transfer_pressure"
+      ]
+    },
+    "capture": {
+      "1": [
+        "bounded_save", "capture_bound", "capture_package", "capture_paused", "capture_reopen", "capture_resume",
+        "certificate_cancel", "certificate_denied", "certificate_required", "event_bound", "event_frame",
+        "event_partial", "failed_filter", "flow_dedupe", "har", "invalid_port", "json_filter", "material_redacted",
+        "occupied", "package_corrupt", "ready_once", "replay_isolated", "replay_stop", "reset_filter",
+        "session_clear", "slow_filter", "start_cancel", "stopped_events", "stream"
+      ]
+    },
+    "lease": {
+      "1": [
+        "lease_conflict", "lease_owned", "lease_permissions", "lease_recover", "lease_restore", "lease_root",
+        "lease_still_active", "lease_retry_does_not_overwrite"
+      ]
+    },
+    "finder": {
+      "1": [
+        "finder_ax_refused", "finder_disconnect", "finder_handoff", "finder_inactive", "finder_legacy",
+        "finder_menu", "finder_new_folder", "finder_order", "finder_policy", "finder_reconnect", "finder_revoked", "finder_settings",
+        "finder_stopped", "forget_folder", "invalid_target", "no_link", "one_shot", "portable_bookmark",
+        "preview_back", "preview_boundary", "preview_cancel", "preview_count", "preview_enter", "preview_limit",
+        "template_collision", "template_denied", "template_dir", "template_target"
+      ],
+      "15": [
+        "template_file"
+      ]
+    },
+    "staging": {
+      "1": [
+        "app_rejected", "bookmark_retained", "drop_collapse", "drop_filter", "hover_threshold", "legacy_dedupe",
+        "no_processor", "old_thumbnail", "shelf_root", "stable_order", "staging_dedupe", "staging_order",
+        "staging_remove", "stale_reference"
+      ]
+    },
+    "island": {
+      "1": [
+        "island_off", "island_resume", "media", "monitors", "monitors_off", "pomodoro", "recording_event"
+      ]
+    },
+    "transfer": {
+      "1": [
+        "file_range", "in_progress", "listener_failure", "receive_collision", "receive_denied", "session_denied",
+        "text_receive", "transfer_disabled", "transfer_manifest", "transfer_reconnect", "transfer_stop",
+        "upload_limit"
+      ],
+      "3": [
+        "receive_location"
+      ]
+    },
+    "files": {
+      "1": [
+        "audio_track", "busy", "clean_image", "clean_media", "clean_pdf", "clear_jobs", "gif_frames",
+        "jobs_private", "media_cancel", "mixed_compress", "pdf_merge", "sample_image", "source_unchanged",
+        "trim_duration", "video_started"
+      ],
+      "2": [
+        "pdf_pages"
+      ],
+      "4": [
+        "image_formats", "image_result", "processing", "video_track"
+      ],
+      "6": [
+        "media_export"
+      ]
+    },
+    "archives": {
+      "1": [
+        "archive_formats", "archive_limit", "archive_root", "broken_archive", "invalid_name", "link_denied",
+        "no_outside", "no_partial_save", "rename", "split_set", "unsafe_member"
+      ]
+    },
+    "screenshot": {
+      "1": [
+        "annotation", "capture_denied", "color_pick", "empty_video", "guide_markdown", "guide_pdf", "history_clear",
+        "history_reload", "history_trim", "key_repeat", "long_height", "missing_video", "protected_click",
+        "protected_key", "protected_surface", "render_pixels", "selection", "selection_cancel", "selection_limit",
+        "selection_permission", "thumb_evict", "unchanged", "undo"
+      ],
+      "3": [
+        "history_metadata"
+      ],
+      "7": [
+        "selection_done"
+      ]
+    },
+    "recording": {
+      "1": [
+        "drawing_hide", "drawing_reset", "frames_in_order", "no_frames", "no_preview", "record_drawing",
+        "recorder_cancel", "recorder_pause", "recording_initial", "recording_root", "recording_saved",
+        "recording_stopped", "resume", "video_cleanup", "video_decode", "video_reopens"
+      ]
+    },
+    "recording_full": {
+      "1": [
+        "drawing_hide", "drawing_reset", "no_partial_video", "no_preview", "record_drawing", "recorder_cancel",
+        "recorder_pause", "recording_initial", "recording_root", "recording_stopped", "resume", "save_failed",
+        "temporary_kept", "temporary_usable"
+      ]
+    },
+    "recording_meta": {
+      "1": [
+        "drawing_hide", "drawing_reset", "no_partial_video", "no_preview", "record_drawing", "recorder_cancel",
+        "recorder_pause", "recording_initial", "recording_root", "recording_stopped", "resume", "save_failed",
+        "temporary_kept", "temporary_usable"
+      ]
+    },
+    "workflow": {
+      "1": [
+        "commit_revoked", "disconnect", "handle_busy", "handle_capacity", "handle_expiry", "missing_ai",
+        "no_plaintext", "todo_result", "workflow_once"
+      ],
+      "2": [
+        "cross_client"
+      ],
+      "4": [
+        "step_denied", "stop_no_write", "translator"
+      ],
+      "5": [
+        "ocr_result"
+      ],
+      "16": [
+        "exclusive"
+      ]
+    },
+    "calendar": {
+      "1": [
+        "annual_correction", "badge", "holiday_ttl", "invalid_year", "new_revision", "next_year", "offline_bundle",
+        "verified_year"
+      ],
+      "3": [
+        "offline_lunar", "time_zone"
+      ],
+      "6": [
+        "etag", "holiday_cache", "month_grid"
+      ]
+    },
+    "schedule": {
+      "1": [
+        "all_day", "calendar_denied", "event_recurrence", "event_series", "event_stopped", "keep_notifications",
+        "no_notifications", "no_startup_cleanup", "notification_denied", "reminder_stopped", "remove_city",
+        "restart_reminders", "stale_callback", "weather_cancel", "weather_off"
+      ],
+      "2": [
+        "weather_cache"
+      ],
+      "16": [
+        "independent"
+      ]
+    },
+    "todo": {
+      "1": [
+        "complete", "disabled_sync", "reminder_denied", "reminder_link", "retention", "sync_dedup", "sync_update",
+        "todo_edit", "todo_order", "todo_overdue", "todo_search", "undo_complete", "widget_empty", "widget_update"
+      ]
+    },
+    "clipboard": {
+      "1": [
+        "clipboard_cleanup", "clipboard_db", "copy_only", "favorite", "file_type", "files_off", "history_search",
+        "load_blob", "monitor_active", "monitor_dedupe", "monitor_stopped", "ocr_search", "password_denied",
+        "paste_cancel", "paste_denied", "paste_stale", "protected_clear", "retention_bounds", "retention_count",
+        "retention_days", "retention_repeated", "retention_tie", "source_denied"
+      ]
+    },
+    "launcher": {
+      "1": [
+        "arithmetic", "command_search", "default_layout", "empty", "frequency", "group_validation", "inline",
+        "layout_broken", "layout_empty", "layout_fallback", "layout_reconcile", "layout_restore", "no_provider",
+        "page_edge", "pinyin", "prefix", "recall_latest", "search_scope", "sort_names", "sort_restore"
+      ],
+      "6": [
+        "directory"
+      ]
+    },
+    "uninstaller": {
+      "1": [
+        "app_dedupe", "installed_protected", "no_admin", "permission_change", "preview", "preview_selection",
+        "protected_app", "selected_only", "shared_protected", "undo_trash", "uninstall_helper"
+      ]
+    },
+    "gateway": {
+      "1": [
+        "active_profile", "dns_only", "gateway_release", "gateway_version", "helper_upgrade", "missing_helper",
+        "profile_first", "profile_revision", "route_conflict", "route_invalid", "route_parsed", "route_restore",
+        "route_switch", "switch_denied"
+      ],
+      "4": [
+        "ipv4_invalid"
+      ]
+    },
+    "theme": {
+      "1": [
+        "asset_escape", "bad_package", "css_rejected", "css_roundtrip", "draft_cancel", "draft_file",
+        "draft_invalid", "draft_preview", "draft_save", "failure_keeps_draft", "json_roundtrip", "plugin_owned",
+        "replace_theme", "theme_cleanup", "theme_default", "theme_legacy", "theme_restart", "theme_restore",
+        "theme_stopped", "zip_roundtrip"
+      ],
+      "3": [
+        "path_refused"
+      ],
+      "4": [
+        "builtin_readonly", "theme_select"
+      ]
+    },
+    "mouse": {
+      "1": [
+        "cancel_frame", "denied_tap", "moved_target", "pixels", "retry", "scroll_invalid", "scroll_limit",
+        "scroll_reload", "stopped_tap", "wheel", "wheel_reverse", "wheel_speed", "window_changed"
+      ],
+      "3": [
+        "cadence", "cancel_momentum", "max_impulse"
+      ],
+      "4": [
+        "device_filter"
+      ]
+    },
+    "status": {
+      "1": [
+        "battery_local", "counter_reset", "device_type", "disk_clamped", "hidden_detached",
+        "hover_once", "hover_reopened", "menu_hidden", "menu_release",
+        "menu_visible", "port_command", "port_protected", "port_sort", "process_exit", "signal_denied",
+        "timer_release", "traffic_baseline", "traffic_window", "uptime"
+      ],
+      "4": [
+        "battery_clamped", "battery_stale"
+      ]
+    },
+    "text": {
+      "1": [
+        "ai_inputs", "bad_encoding", "bad_timestamp", "bad_token", "cron", "cron_invalid", "input_bytes",
+        "input_limit", "json_invalid", "json_precision", "line_diff", "markdown", "qr_empty", "qr_roundtrip",
+        "redacted", "regex", "regex_invalid", "signed_token", "text_engine", "timestamp", "uuid"
+      ],
+      "2": [
+        "id_time"
+      ],
+      "3": [
+        "unique_ids"
+      ],
+      "4": [
+        "encoding"
+      ]
+    },
+    "text_fallback": {
+      "1": [
+        "ai_inputs", "bad_encoding", "bad_timestamp", "bad_token", "cron", "cron_invalid", "input_bytes",
+        "input_limit", "json_invalid", "json_precision", "line_diff", "markdown", "qr_empty", "qr_roundtrip",
+        "redacted", "regex", "regex_invalid", "signed_token", "text_engine", "timestamp", "uuid"
+      ],
+      "2": [
+        "id_time"
+      ],
+      "3": [
+        "unique_ids"
+      ],
+      "4": [
+        "encoding"
+      ]
+    },
+    "access": {
+      "1": [
+        "access_off", "access_persisted", "audit_trim", "no_audit_content", "no_auto_grant", "paused",
+        "revision_bound", "shutdown", "unverified_format", "unverified_no_private", "unverified_no_reuse"
+      ],
+      "4": [
+        "client_configure", "client_conflict", "client_protect", "client_readonly", "client_remove_restore",
+        "client_repair", "resume_cancelled", "resuming"
+      ]
+    },
+    "services": {
+      "1": [
+        "access_denied", "cache_limit", "cache_small", "engine_busy", "helper_protected", "idle_exit",
+        "login_readback", "login_rejected", "low_power", "memory_pressure", "permission_initial",
+        "permission_revoked", "queue_drained", "queue_limit", "single_instance"
+      ],
+      "3": [
+        "event_once", "unsubscribe"
+      ]
+    },
+    "updates": {
+      "1": [
+        "cancel_update", "digest", "late_verification", "no_downgrade", "reject_mount", "skip_version",
+        "update_budget", "update_manual", "update_offline", "update_order", "update_retry"
+      ]
+    },
+    "storage": {
+      "1": [
+        "backup_generation", "backup_scope", "bad_group_rollback", "bad_key", "bookmark_invalid",
+        "bookmark_missing", "bookmark_remove", "bookmark_unscoped", "compaction", "database_permissions",
+        "db_restart", "db_rollback", "encrypted_recovery", "failed_transaction", "migrations", "no_grant_backup",
+        "restore"
+      ]
+    },
+    "sync": {
+      "1": [
+        "backup_facts", "empty_restore", "first_backup", "knowledge_restore", "newer_wins", "restore_not_opt_in",
+        "sync_dedupe", "sync_default_off", "sync_restore", "sync_retry"
+      ],
+      "3": [
+        "invalid_fact_backup", "not_uploaded", "offline"
+      ],
+      "4": [
+        "fact_receipt"
+      ]
+    },
+    "surfaces": {
+      "1": [
+        "all_providers", "bad_order", "finder_count", "finder_external", "finder_fallback", "finder_inventory",
+        "finder_legacy", "finder_off", "finder_stop", "finder_trash", "finder_without_archive",
+        "independent_transfer", "invalid_feature", "language", "layout_hidden", "layout_read", "layout_reset",
+        "layout_restore", "menu_inventory", "menu_provider_apps", "menu_provider_capture",
+        "menu_provider_clipboard", "menu_provider_files", "menu_provider_gateway", "menu_provider_history",
+        "menu_provider_knowledge", "menu_provider_launchpad", "menu_provider_memory", "menu_provider_newFile",
+        "menu_provider_remote", "menu_provider_search", "menu_provider_todo",
+        "menu_provider_tools", "menu_provider_transfer", "missing_provider", "ninth_card", "remote_page",
+        "repair_order", "reset_order", "settings_fallback", "settings_inventory", "shortcut_addTodo",
+        "shortcut_aiAccounts", "shortcut_aiModels", "shortcut_appManager", "shortcut_calendar",
+        "shortcut_clipboard", "shortcut_commandPalette", "shortcut_cron", "shortcut_crypto", "shortcut_diff",
+        "shortcut_explainError", "shortcut_fileIndex", "shortcut_fileProcessing", "shortcut_gateway",
+        "shortcut_inventory", "shortcut_json", "shortcut_jwt", "shortcut_knowledgeBase", "shortcut_lanDrop",
+        "shortcut_launchpad", "shortcut_localIP", "shortcut_networkCapture", "shortcut_openExplainError",
+        "shortcut_openPolish", "shortcut_openSummarize", "shortcut_polish", "shortcut_privacyClean",
+        "shortcut_qrGen", "shortcut_qrScan", "shortcut_regex", "shortcut_screenMemory", "shortcut_screenRecording",
+        "shortcut_screenshotHistory", "shortcut_status", "shortcut_summarize", "shortcut_textTools",
+        "shortcut_timestamp", "shortcut_todo", "shortcut_translate", "shortcut_translationPanel",
+        "shortcut_uuidUlid", "shortcut_webArchive", "surface_home", "unique_page"
+      ],
+      "2": [
+        "add_card", "locked_page"
+      ],
+      "3": [
+        "settings_search"
+      ],
+      "6": [
+        "alias_identity", "destination"
+      ],
+      "8": [
+        "finder_kind"
+      ],
+      "15": [
+        "menu_hide", "menu_placement", "menu_reopened", "menu_stopped"
+      ],
+      "31": [
+        "page_label", "page_route"
+      ],
+      "42": [
+        "link_enabled", "link_source", "link_stopped", "link_target"
+      ],
+      "43": [
+        "shortcut_no_delivery", "shortcut_owner", "shortcut_stopped"
+      ],
+      "118": [
+        "link_dispatch"
+      ]
+    },
+    "widgets": {
+      "1": [
+        "battery_min", "midnight", "quota_sort"
+      ],
+      "3": [
+        "reload", "reload_throttled", "snapshot_fields", "snapshot_invalid", "snapshot_read", "unchanged",
+        "unconfigured", "widget_missing", "widget_query_failed"
+      ]
+    },
+    "routes": {
+      "1": [
+        "active_ai-hub", "active_app-uninstaller", "active_calendar", "active_file-staging", "active_gateway",
+        "active_launcher", "active_local-intelligence", "active_receiver", "active_screen-memory",
+        "active_screenshot", "active_text-tools", "active_todo", "calendar", "calendar_fallback", "calendar_once",
+        "finder", "finder_once", "finder_restored", "isolated_store", "knowledge_remains", "launcher_body",
+        "launcher_cancel", "launcher_correlation", "launcher_destination", "launcher_disabled", "launcher_forward",
+        "launcher_id", "launcher_revoked", "launcher_search", "launcher_stopped", "launcher_token",
+        "legacy_inventory", "legacy_memory", "loaded", "memory_owner", "memory_separate", "memory_stopped",
+        "menu_gone", "no_calendar_runtime", "schedule_stopped", "search_stopped", "selection_bounds",
+        "selection_paths", "selection_reloaded", "selection_revoked", "selection_source", "shortcut",
+        "shortcut_once", "shortcut_restored", "shortcut_unavailable", "todo_only"
+      ],
+      "2": [
+        "panel_hidden", "panel_owner", "panel_payload", "panel_stopped", "panel_visible"
+      ],
+      "4": [
+        "deduplicated", "helper_disabled", "legacy_disabled", "legacy_dispatch", "legacy_load", "legacy_roundtrip",
+        "legacy_target", "uninstaller_async"
+      ],
+      "6": [
+        "alias_denied", "alias_owner", "alias_payload", "bad_receipt", "bridge", "bridge_stopped", "gateway_legacy",
+        "helper_success", "owner_denied", "owner_disabled"
+      ],
+      "8": [
+        "helper_denied"
+      ],
+      "16": [
+        "gateway_async"
+      ],
+      "24": [
+        "helper_once"
+      ],
+      "42": [
+        "switch"
+      ]
+    }
+  }
+}

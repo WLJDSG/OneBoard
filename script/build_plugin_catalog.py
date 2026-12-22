@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,42 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+
+
+def check_bundle_metadata(manifest: dict[str, Any], info: dict[str, Any]) -> None:
+    """Compare new official packages to the metadata included in their signed image."""
+    if manifest.get("kind") != "nativeBundle":
+        return
+    identifier = manifest["id"]
+    shared = identifier == "com.oneboard.plugin.screen-memory"
+    image = "com.oneboard.plugin.local-intelligence" if shared else identifier
+    if (info.get("CFBundleIdentifier") != image
+            or info.get("CFBundleShortVersionString") != manifest["version"]
+            or info.get("CFBundleExecutable") != Path(manifest["entry"]).stem
+            or (shared and (manifest["entry"] != "LocalIntelligence.bundle"
+                            or info.get("OneBoardIntelligenceABI") != "1"))):
+        raise ValueError(f"Plugin bundle metadata mismatch: {identifier}")
+    if ("automation" in manifest or "OneBoardAutomationVersion" in info or "OneBoardAutomationActions" in info):
+        expected = {"contractVersion": info.get("OneBoardAutomationVersion"),
+                    "actions": info.get("OneBoardAutomationActions")}
+        if (manifest.get("automation") != expected or type(expected["contractVersion"]) is not int
+                or type(manifest["automation"]["contractVersion"]) is not int
+                or expected["contractVersion"] != 1 or not isinstance(expected["actions"], list)
+                or not expected["actions"] or not all(isinstance(a, str) and a for a in expected["actions"])
+                or len(set(expected["actions"])) != len(expected["actions"])):
+            raise ValueError(f"Plugin automation metadata mismatch: {identifier}")
+
+
+def check_packaged_entry(root: Path, manifest: dict[str, Any]) -> None:
+    if manifest.get("kind") != "nativeBundle":
+        return
+    entry = root / manifest["entry"]
+    if entry.is_symlink() or entry.resolve().parent != root.resolve():
+        raise ValueError("Invalid plugin bundle location")
+    info = entry / "Contents/Info.plist"
+    if info.is_symlink() or info.resolve().parent != entry.resolve() / "Contents":
+        raise ValueError("Invalid plugin metadata location")
+    check_bundle_metadata(manifest, plistlib.loads(info.read_bytes()))
 
 
 def sha256_file(path: Path) -> str:
@@ -96,6 +133,37 @@ def zip_plugin_directory(plugin_dir: Path, output_zip: Path) -> None:
             zf.write(file_path, arcname=str(Path(root_name) / rel))
 
 
+FILE_IDS = ("com.oneboard.plugin.finder-enhancements", "com.oneboard.plugin.file-staging")
+
+
+PACKAGE_GROUPS = {
+    "fileComponents": ("OneBoardFiles", FILE_IDS),
+    "scheduleComponents": ("OneBoardSchedule", ("com.oneboard.plugin.calendar", "com.oneboard.plugin.todo")),
+}
+
+
+def package_components(items, output_dir, base_url, signing_key, folder, ids):
+    """The legacy v2 links stay independently usable by older clients."""
+    members = [items[plugin_id] for plugin_id in ids]
+    if any(item["kind"] != "nativeBundle" for item in members):
+        raise ValueError("Expected native components")
+    name = folder + "-" + "-".join(item["version"] for item in members) + ".obplugin.zip"
+    archive = output_dir / name
+    with tempfile.TemporaryDirectory(prefix="oneboard-components-") as tmp:
+        root = Path(tmp) / folder
+        root.mkdir()
+        for item in members:
+            source = output_dir / f"{item['id']}-{item['version']}.obplugin.zip"
+            subprocess.run(["/usr/bin/ditto", "-xk", source, root], check=True)
+            if not (root / item["id"] / "manifest.json").is_file():
+                raise ValueError("Missing component manifest")
+        zip_plugin_directory(root, archive)
+    shared = dict(downloadURL=f"{base_url.rstrip('/')}/{name}" if base_url else archive.resolve().as_uri(),
+                  sha256=sha256_file(archive), signature=sign_file_ed25519(archive, signing_key),
+                  sizeLabel=format_size(archive.stat().st_size))
+    return [dict(item, **shared) for item in members]
+
+
 def build_catalog(
     plugins_dir: Path,
     output_dir: Path,
@@ -107,17 +175,27 @@ def build_catalog(
     existing_catalog_path: Path | None = None,
     remove_plugin_ids: list[str] | None = None,
     unrevoke_ids: list[str] | None = None,
+    check_bundles: bool = False,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     existing_items: dict[str, dict[str, Any]] = {}
     merged_revoked: list[str] = []
-    if existing_catalog_path and existing_catalog_path.is_file():
+    existing = {}
+    if existing_catalog_path is not None:
         existing = json.loads(existing_catalog_path.read_text(encoding="utf-8"))
-        for entry in existing.get("plugins", []):
-            if isinstance(entry, dict) and "id" in entry:
-                existing_items[entry["id"]] = entry
-        for rev_id in existing.get("revoked", []):
+        if (not isinstance(existing, dict) or not isinstance(existing.get("plugins"), list)
+                or not existing["plugins"] or existing.get("schemaVersion", 2) != 2):
+            raise ValueError("Invalid previous plugin catalog")
+        for entry in existing["plugins"]:
+            plugin_id = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(plugin_id, str) or not plugin_id.strip() or plugin_id in existing_items:
+                raise ValueError("Missing or duplicate previous plugin ID")
+            existing_items[plugin_id] = entry
+        revoked_ids = existing.get("revoked", [])
+        if not isinstance(revoked_ids, list) or not all(isinstance(i, str) and i.strip() for i in revoked_ids):
+            raise ValueError("Invalid previous revocations")
+        for rev_id in revoked_ids:
             if rev_id not in merged_revoked:
                 merged_revoked.append(rev_id)
 
@@ -163,8 +241,12 @@ def build_catalog(
                 entry_path = stage_dir / manifest["entry"]
                 if not entry_path.exists():
                     raise FileNotFoundError(f"build.sh did not produce manifest entry: {entry_path}")
+                if check_bundles or verified:
+                    check_packaged_entry(stage_dir, manifest)
                 zip_plugin_directory(stage_dir, archive_path)
         else:
+            if check_bundles:
+                check_packaged_entry(child, manifest)
             zip_plugin_directory(child, archive_path)
 
         digest = sha256_file(archive_path)
@@ -190,6 +272,7 @@ def build_catalog(
         if private_key_b64:
             item["signature"] = sign_file_ed25519(archive_path, private_key_b64)
         for optional_key in (
+            "minHostVersion",
             "requiredPluginIDs",
             "systemPermissions",
             "providedCapabilities",
@@ -234,6 +317,15 @@ def build_catalog(
         "revoked": merged_revoked,
         "plugins": items,
     }
+    # A single-component release switches just that ID to its standalone archive.
+    # Never pick up an unselected sibling from a developer's working tree.
+    for field, (folder, ids) in PACKAGE_GROUPS.items():
+        components = [item for item in existing.get(field, []) if item["id"] in ids
+                      and item["id"] in existing_items and item["id"] not in built_items]
+        if verified and private_key_b64 and all(key in built_items for key in ids):
+            components = package_components(built_items, output_dir, base_url, private_key_b64, folder, ids)
+        if components:
+            catalog[field] = components
     catalog_path = output_dir / "catalog.json"
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return catalog
@@ -245,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", required=True, type=Path, help="Output directory for .obplugin.zip archives and catalog.json")
     parser.add_argument("--base-url", default="", help="Base URL prefix for downloadURL (defaults to local file:// URI)")
     parser.add_argument("--verified", action="store_true", help="Mark emitted catalog items as official verified plugins")
+    parser.add_argument("--check-bundles", action="store_true", help="Check new official bundle metadata, including prebuilt inputs")
     parser.add_argument("--plugin", action="append", default=[], help="Specific plugin subdirectory name to package (repeatable; defaults to all)")
     parser.add_argument("--existing-catalog", type=Path, default=None, help="Existing catalog.json to merge untouched plugin entries from")
     parser.add_argument("--remove-plugin", action="append", default=[], help="Plugin ID to remove from the merged catalog (repeatable)")
@@ -269,6 +362,7 @@ def main(argv: list[str] | None = None) -> int:
         output_dir=args.output_dir,
         base_url=args.base_url,
         verified=args.verified,
+        check_bundles=args.check_bundles,
         revoked=args.revoked,
         private_key_b64=private_key_b64,
         selected_plugins=args.plugin or None,

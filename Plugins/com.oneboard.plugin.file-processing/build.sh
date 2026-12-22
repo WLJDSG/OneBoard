@@ -57,6 +57,7 @@ if [ ! -f "$webp/lib/libwebp.a" ] || [ ! -f "$webp/lib/libsharpyuv.a" ]; then
      cp COPYING "$webp/")
 fi
 cp "$webp/COPYING" "$res/libwebp-LICENSE.txt"
+cp "$plugin/Zstd-LICENSE.txt" "$res/"
 (cd "$repo/CoreRust" && nice -n 10 cargo build --release -j 4 --locked -p oneboard-files)
 cp "$repo/CoreRust/target/release/oneboard-files" "$bin/"
 cp "$plugin/Info.plist" "$bundle/Contents/"
@@ -64,7 +65,7 @@ CLANG_MODULE_CACHE_PATH="$repo/.build-work/swift-module-cache" xcrun swiftc \
     -O -j 4 -sdk "$sdk" -parse-as-library -swift-version 5 -target "$arch-apple-macosx15.0" \
     -Xlinker -bundle -module-name FileProcessing \
     "$plugin/../_SDK/OneBoardPluginSDK.swift" "$plugin/../_SDK/VideoExport.swift" \
-    "$repo/OneBoard/Shared/FileIntegration/ArchiveSelection.swift" \
+    "$repo/OneBoard/FolderPreviewExtension/ArchiveBrowser.swift" "$repo/OneBoard/Shared/FileIntegration/ArchiveSelection.swift" \
     "$repo/OneBoard/Core/Resources/ResourceManager.swift" "$plugin"/Sources/*.swift \
     -import-objc-header "$webp/include/webp/encode.h" -Xcc "-I$webp/include" \
     "$webp/lib/libwebp.a" "$webp/lib/libsharpyuv.a" -o "$bin/FileProcessing"

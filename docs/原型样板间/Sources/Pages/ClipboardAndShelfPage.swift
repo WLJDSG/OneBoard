@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// 剪贴板面板（顶部独立浮窗）：搜索与 OCR 图片卡。
@@ -920,7 +921,63 @@ private struct NotchShelfPrototypeShape: Shape {
 }
 
 /// 独立文件处理插件。只操作样例，访达与面板共用同一组选中项。
+private struct SpaceArchiveSample: View {
+    @State var scene = 0
+    private let files = ["项目资料", "项目进度表 (2).xlsx", "会议纪要.md", "效果图.png", "交付清单.pdf"]
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: ["doc.zipper", "folder.fill", "doc.richtext"][scene])
+                    .foregroundStyle(scene == 0 ? Color.orange : .blue).font(.system(size: 17))
+                Text(["压缩包内容", "项目资料", "Markdown"][scene]).font(.headline)
+                Text(scene == 2 ? "2 KB" : "5 项").foregroundStyle(.secondary)
+                Spacer()
+                if scene == 0 {
+                    HStack { Image(systemName: "magnifyingglass"); Text("搜索压缩包内容"); Spacer() }
+                        .foregroundStyle(.secondary).padding(.horizontal, 9).frame(width: 195, height: 28)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                } else if scene == 1 {
+                    ForEach(["eye.slash", "arrow.clockwise", "list.bullet", "square.grid.2x2"], id: \.self) { Image(systemName: $0).frame(width: 25) }
+                } else { Picker("", selection: .constant(0)) { Text("预览").tag(0); Text("源码").tag(1) }.pickerStyle(.segmented).frame(width: 132) }
+            }.padding(.horizontal, 20).frame(height: 54)
+            Divider()
+            HStack(spacing: 0) {
+                if scene != 2 {
+                    VStack(spacing: 0) {
+                        HStack { Text("名称"); Spacer(); Text("大小") }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).frame(height: 32)
+                        Divider()
+                        ForEach(files.indices, id: \.self) { i in
+                            HStack(spacing: 10) {
+                                Image(nsImage: NSWorkspace.shared.icon(for: i == 0 ? .folder : UTType(filenameExtension: (files[i] as NSString).pathExtension) ?? .data))
+                                    .resizable().scaledToFit().frame(width: 22, height: 22)
+                                Text(files[i]); Spacer()
+                                Text(["—","128 KB","2 KB","3.4 MB","840 KB"][i]).foregroundStyle(.secondary).monospacedDigit()
+                            }.padding(.horizontal,12).frame(height: 39).background(i == 2 ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal,8)
+                        }
+                        Spacer()
+                    }.frame(maxWidth: .infinity)
+                }
+                if scene == 1 { Divider() }
+                if scene != 0 {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("会议纪要").font(.title.bold())
+                        Text("12 月 21 日   ·   项目组").foregroundStyle(.secondary)
+                        Divider()
+                        Text("本周工作").font(.title3.bold())
+                        Text("1.  核对项目进度表\n\n2.  确认交付清单和时间安排")
+                        Spacer()
+                    }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.background(Color(nsColor: .textBackgroundColor))
+            Divider()
+            Text(["拖到桌面或访达即可解压", "已选中 1 项", "2 KB · 15 行"][scene]).font(.callout).foregroundStyle(.secondary).frame(height: 32)
+        }.frame(width: 800, height: 440).background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
 struct FileProcessingPrototypeView: View {
+    @State private var spaceSample = false
+    @State private var spaceScene = 0
     @ObservedObject var state: PrototypeState
 
     private typealias Item = (name: String, size: String, icon: String)
@@ -957,14 +1014,18 @@ struct FileProcessingPrototypeView: View {
     var body: some View {
         VStack(spacing: 26) {
             HStack(spacing: 6) {
-                Button("工作区") { active = nil; demoPair = false }
+                Button("工作区") { spaceSample = false; active = nil; demoPair = false }
+                Button("Space 预览") { spaceSample.toggle() }
                 ForEach(ProcessingSheet.allCases) { kind in
                     Button(kind.title) { choose(kind) }
                 }
-                Button("并排查看") { active = .preview; demoPair = true; draft = .init(); pairedDraft = .init() }
+                Button("并排查看") { spaceSample = false; active = .preview; demoPair = true; draft = .init(); pairedDraft = .init() }
             }
             .buttonStyle(SettingsActionStyle())
-            if let active {
+            if spaceSample {
+                Picker("Space", selection: $spaceScene) { Text("压缩包").tag(0); Text("文件夹").tag(1); Text("文档").tag(2) }.pickerStyle(.segmented).frame(width: 260)
+                SpaceArchiveSample(scene: spaceScene).id(spaceScene).prototypeStatus(.launched, highlightIterating: state.highlightIteratingOnly)
+            } else if let active {
                 HStack(alignment: .center, spacing: 24) {
                     sample(active, $draft)
                     if demoPair { sample(active == .preview ? .rename : .extract, $pairedDraft) }
@@ -974,7 +1035,8 @@ struct FileProcessingPrototypeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             let demo = state.showcaseOverlay
-            if demo == "pair" || demo == "packing" {
+            if demo == "space" { spaceSample = true }
+            else if demo == "pair" || demo == "packing" {
                 choose(demo == "pair" ? .preview : .pack)
                 demoPair = true
                 pairedDraft = .init()
@@ -985,6 +1047,7 @@ struct FileProcessingPrototypeView: View {
     }
 
     private func choose(_ kind: ProcessingSheet) {
+        spaceSample = false
         demoPair = false
         draft = .init()
         draft.end = 23
@@ -1433,5 +1496,12 @@ struct FileProcessingPrototypeView: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 36)
+    }
+}
+
+// Prototype fixtures have no backing archive. Never run the production extractor from the showroom.
+enum FileEngine {
+    static func exportMember(_ path: String, from source: URL, password: String, into root: URL) throws {
+        throw CancellationError()
     }
 }

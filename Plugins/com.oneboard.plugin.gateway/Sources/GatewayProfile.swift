@@ -85,7 +85,7 @@ struct GatewayProfile: Codable, Identifiable, Equatable, Sendable {
     }
 
     static func isValidIPv4(_ value: String) -> Bool {
-        let parts = value.split(separator: ".")
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
         return parts.allSatisfy { part in
             guard let number = Int(part), String(number) == part else { return false }

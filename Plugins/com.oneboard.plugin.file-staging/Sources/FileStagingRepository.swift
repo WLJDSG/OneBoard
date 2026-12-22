@@ -56,7 +56,7 @@ final class FileStagingRepository: @unchecked Sendable {
 
     func fetchAll() async throws -> [StagedFile] {
         try await database.perform(setup: { try self.ensureSchema($0) }) { db in
-            let sql = "SELECT id, fileName, fileURL, fileSize, bookmarkData, thumbnailData, stagedAt FROM staged_files ORDER BY stagedAt DESC"
+            let sql = "SELECT id, fileName, fileURL, fileSize, bookmarkData, thumbnailData, stagedAt FROM staged_files ORDER BY stagedAt DESC, id DESC"
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
                 throw Self.sqliteError(db)

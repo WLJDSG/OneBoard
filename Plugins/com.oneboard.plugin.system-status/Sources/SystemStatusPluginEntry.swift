@@ -41,6 +41,7 @@ final class MacStatusMenuBarController {
             || defaults.bool(forKey: Constants.UserDefaultsKeys.macStatusShowInMenuBar)
         item.isVisible = visible
         if visible {
+            if let button = item.button { MacStatusWindowManager.shared.card.attach(to: button) }
             startTimerIfNeeded()
             updateLabel()
         } else {

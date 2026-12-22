@@ -5,17 +5,31 @@ struct ConfigurationSyncService {
     private let repository: PrivateDataRepository
     private let defaults: UserDefaults
     private let sharedDefaults: UserDefaults
+    enum KnowledgeAction: Sendable { case exportFacts, importFacts(String) }
+    typealias KnowledgeHandler = @MainActor @Sendable (KnowledgeAction) -> String?
+    private let knowledgeAction: KnowledgeHandler
 
     init(
         cloud: CloudConfigurationStoring = CloudKitConfigurationStore(),
         repository: PrivateDataRepository = .shared,
         defaults: UserDefaults = .standard,
-        sharedDefaults: UserDefaults = UserDefaults(suiteName: Constants.appGroupIdentifier) ?? .standard
+        sharedDefaults: UserDefaults = UserDefaults(suiteName: Constants.appGroupIdentifier) ?? .standard,
+        knowledgeAction: @escaping KnowledgeHandler = { action in
+            switch action {
+            case .exportFacts:
+                return InstalledPluginStore.shared.performAction(
+                    forPluginID: OneBoardPluginID.localIntelligence, action: "exportFacts")
+            case .importFacts(let json):
+                return InstalledPluginStore.shared.performAction(
+                    forPluginID: OneBoardPluginID.localIntelligence, action: "importFacts", payloadJSON: json)
+            }
+        }
     ) {
         self.cloud = cloud
         self.repository = repository
         self.defaults = defaults
         self.sharedDefaults = sharedDefaults
+        self.knowledgeAction = knowledgeAction
     }
 
     func synchronize(preferRemote: Bool = false) async throws -> Date {
@@ -34,18 +48,28 @@ struct ConfigurationSyncService {
     }
 
     func backup(restore: Bool = false) async throws -> Date {
-        if restore, let remote = try await cloud.load() {
-            try await apply(remote)
-            return Date()
-        }
+        try await backup(mode: restore ? .restore : .save).date
+    }
+
+    enum BackupMode { case save, initial, restore }
+
+    func backup(mode: BackupMode) async throws -> (date: Date, restored: Bool) {
         // 先检查备份是否完整/已下载，不能覆盖未下载或无法解析的现有备份。
         let existing = try await cloud.load()
-        let local = try await makeLocalSnapshot()
-        if existing == local {
-            return defaults.object(forKey: Constants.UserDefaultsKeys.iCloudLastSync) as? Date ?? existing!.modifiedAt
+        try Task.checkCancellation()
+        if mode != .save, let existing {
+            try await apply(existing)
+            return (Date(), true)
         }
+        // 首次连接空目录可以创建首份备份。用户明确选择恢复时绝不向空目录导出数据。
+        guard mode != .restore else { throw ConfigurationSyncError.missingBackup }
+        let local = try await makeLocalSnapshot()
+        if let existing, existing == local {
+            return (defaults.object(forKey: Constants.UserDefaultsKeys.iCloudLastSync) as? Date ?? existing.modifiedAt, false)
+        }
+        try Task.checkCancellation()
         try await cloud.save(local)
-        return Date()
+        return (Date(), false)
     }
 
     func inspectConflict(
@@ -236,16 +260,13 @@ struct ConfigurationSyncService {
         let change = defaults.object(forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange) as? Date ?? .distantPast
         let databaseChange = (records.privateRecords.map(\.updatedAt) + records.applicationState.map(\.updatedAt)).max() ?? .distantPast
         let includeKnowledge = defaults.bool(forKey: Constants.UserDefaultsKeys.iCloudIncludeKnowledgeBase)
-        let knowledgeFacts: [ScreenMemoryFactRecord]? = includeKnowledge
-            ? await MainActor.run {
-                guard let json = InstalledPluginStore.shared.performAction(
-                    forPluginID: OneBoardPluginID.localIntelligence,
-                    action: "exportFacts"
-                ),
-                      let data = json.data(using: .utf8) else { return nil }
-                return try? JSONDecoder().decode([ScreenMemoryFactRecord].self, from: data)
-            }
-            : nil
+        var knowledgeFacts: [ScreenMemoryFactRecord]?
+        if includeKnowledge {
+            guard let json = await knowledgeAction(.exportFacts),
+                  let facts = try? JSONDecoder().decode([ScreenMemoryFactRecord].self, from: Data(json.utf8))
+            else { throw ConfigurationSyncError.knowledgeUnavailable }
+            knowledgeFacts = facts
+        }
         let knowledgeChange = knowledgeFacts?
             .map { Date(timeIntervalSince1970: $0.lastConfirmedAt) }
             .max() ?? .distantPast
@@ -262,20 +283,21 @@ struct ConfigurationSyncService {
 
     func apply(_ snapshot: ConfigurationSnapshot) async throws {
         guard snapshot.schema == ConfigurationSnapshot.schemaVersion else { throw ConfigurationSyncError.invalidSnapshot }
-        try ConfigurationSnapshotCodec.applyDefaults(snapshot.standardDefaults, to: defaults, keys: ConfigurationSnapshotCodec.standardKeys)
-        try ConfigurationSnapshotCodec.applyDefaults(snapshot.sharedDefaults, to: sharedDefaults, keys: ConfigurationSnapshotCodec.sharedKeys)
-        try repository.importConfiguration(privateRecords: snapshot.privateRecords, applicationState: snapshot.applicationState)
-        if let facts = snapshot.knowledgeFacts, !facts.isEmpty,
-           let data = try? JSONEncoder().encode(facts),
-           let json = String(data: data, encoding: .utf8) {
-            await MainActor.run {
-                _ = InstalledPluginStore.shared.performAction(
-                    forPluginID: OneBoardPluginID.localIntelligence,
-                    action: "importFacts",
-                    payloadJSON: json
-                )
-            }
+        // 先校验两份偏好。数据库事务拒绝时保留当前用户的所有开关和排序。
+        let local = try ConfigurationSnapshotCodec.decodeDefaults(snapshot.standardDefaults)
+        let shared = try ConfigurationSnapshotCodec.decodeDefaults(snapshot.sharedDefaults)
+        try Task.checkCancellation()
+        // 知识库由插件单独事务合并，按版本幂等重试。导入失败时不替换本机配置或推进同步时间。
+        if let facts = snapshot.knowledgeFacts, !facts.isEmpty {
+            struct Receipt: Decodable { let ok: Bool }
+            let json = String(decoding: try JSONEncoder().encode(facts), as: UTF8.self)
+            guard let reply = await knowledgeAction(.importFacts(json)),
+                  let receipt = try? JSONDecoder().decode(Receipt.self, from: Data(reply.utf8)), receipt.ok
+            else { throw ConfigurationSyncError.knowledgeUnavailable }
         }
+        try repository.importConfiguration(privateRecords: snapshot.privateRecords, applicationState: snapshot.applicationState)
+        ConfigurationSnapshotCodec.applyDecoded(local, to: defaults, keys: ConfigurationSnapshotCodec.standardKeys)
+        ConfigurationSnapshotCodec.applyDecoded(shared, to: sharedDefaults, keys: ConfigurationSnapshotCodec.sharedKeys)
         defaults.set(snapshot.modifiedAt, forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange)
         NotificationCenter.default.post(name: .oneBoardConfigurationDidSync, object: nil)
     }

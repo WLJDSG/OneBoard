@@ -1,0 +1,15 @@
+{
+  "id": "dev.example.text-size",
+  "name": "文本长度示例",
+  "version": "1.0.0",
+  "pluginApiVersion": 2,
+  "kind": "nativeBundle",
+  "entry": "TextSize.bundle",
+  "author": "OneBoard",
+  "category": "developer",
+  "permissions": [],
+  "automation": {
+    "contractVersion": 1,
+    "actions": ["example.text_size"]
+  }
+}

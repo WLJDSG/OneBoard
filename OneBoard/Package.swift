@@ -38,14 +38,24 @@ let appExecutableTarget = Target.executableTarget(
     name: "OneBoard",
     dependencies: ["OneBoardKit"],
     path: ".",
-    exclude: ["README.md", "App_minimal/README.md", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources"],
+    exclude: ["README.md", "App_minimal/README.md", "MCP", "MCPTransport", "Tests", "App", "Core", "Modules", "Shared", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources"],
     sources: ["App_minimal"]
 )
 
 let strictConcurrencySettings: [SwiftSetting] = [.enableUpcomingFeature("StrictConcurrency")]
 
+let transportTarget = Target.target(
+    name: "OneBoardMCPTransport", path: "MCPTransport", exclude: ["README.md"],
+    swiftSettings: strictConcurrencySettings, linkerSettings: [.linkedFramework("Security")]
+)
+let mcpTarget = Target.executableTarget(
+    name: "OneBoardMCP", dependencies: ["OneBoardMCPTransport"], path: "MCP",
+    exclude: ["README.md"], swiftSettings: strictConcurrencySettings
+)
+
 let coreTarget = Target.target(
     name: "OneBoardCore",
+    dependencies: ["OneBoardMCPTransport"],
     path: "Core",
     exclude: [
         "README.md",
@@ -57,9 +67,10 @@ let coreTarget = Target.target(
         "Utilities/README.md",
         "Plugins/README.md",
         "NativeBridge/README.md",
+        "Automation/README.md",
         "Resources/README.md",
     ],
-    sources: ["Localization", "Extensions", "Utilities", "Plugins", "NativeBridge", "Resources"],
+    sources: ["Localization", "Extensions", "Utilities", "Plugins", "NativeBridge", "Automation", "Resources"],
     swiftSettings: strictConcurrencySettings,
     linkerSettings: [
         .linkedFramework("LocalAuthentication"),
@@ -114,19 +125,19 @@ let kitTarget = Target.target(
     name: "OneBoardKit",
     dependencies: kitDependencies,
     path: ".",
-    exclude: ["Tests", "App_minimal", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Plugins", "Core/NativeBridge", "Core/Resources", "Core/Database", "Core/Theme"] + hostDocumentation,
+    exclude: ["Tests", "App_minimal", "MCP", "MCPTransport", "FinderSync", "FolderPreviewExtension", "Widgets", "Resources", "Core/Localization", "Core/Extensions", "Core/Utilities", "Core/Plugins", "Core/Automation", "Core/NativeBridge", "Core/Resources", "Core/Database", "Core/Theme"] + hostDocumentation,
     sources: ["App", "Core", "Modules", "Shared"],
     linkerSettings: kitLinkerSettings
 )
 
 let testsTarget = Target.testTarget(
     name: "OneBoardTests",
-    dependencies: ["OneBoardKit", "OneBoardCore", "OneBoardPersistence", "OneBoardDesignSystem"],
+    dependencies: ["OneBoardKit", "OneBoardCore", "OneBoardPersistence", "OneBoardDesignSystem", "OneBoardMCPTransport"],
     path: "Tests",
     exclude: testDocumentation
 )
 
-let packageTargets: [Target] = [appExecutableTarget, coreTarget, persistenceTarget, designSystemTarget, kitTarget, testsTarget]
+let packageTargets: [Target] = [appExecutableTarget, transportTarget, mcpTarget, coreTarget, persistenceTarget, designSystemTarget, kitTarget, testsTarget]
 
 let package = Package(
     name: "OneBoard",

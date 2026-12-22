@@ -47,7 +47,9 @@ enum ScreenMemorySourceFilter: String, CaseIterable, Identifiable {
 
     var sourceTypes: Set<Int>? {
         switch self {
-        case .all: return nil
+        case .all:
+            if !IntelligenceServices.memory { return [1] }
+            return IntelligenceServices.knowledge ? nil : [0, 2]
         case .screen: return [0]
         case .file: return [1]
         case .clipboard: return [2]
@@ -71,6 +73,8 @@ final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
         autoAsk: Bool = false,
         initialTab: ScreenMemoryWindowTab = .qa
     ) {
+        guard IntelligenceServices.knowledge || IntelligenceServices.memory else { return }
+        guard initialTab == .qa || IntelligenceServices.knowledge else { return }
         close()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1020, height: 680),
@@ -137,6 +141,7 @@ struct ScreenMemoryExplorerView: View {
     @State var statusBanner: String?
     @State var focusedFrameID: String?
     @State var previewHit: ScreenMemorySearchHit?
+    @State var answerTask: Task<Void, Never>?
     @State var searchDebounceTask: Task<Void, Never>?
     @State var deepHintQuery: String?
     @State var followUpText: String = ""
@@ -294,17 +299,19 @@ struct ScreenMemoryExplorerView: View {
         .onAppear {
             runFastSearch()
             prioritizeRecentHotFramesOCR()
-            refreshNASOnlineStatus()
-            Task {
-                async let _ = refreshFacts()
-                async let _ = refreshFileIndexState()
+            if IntelligenceServices.knowledge {
+                refreshNASOnlineStatus()
+                Task {
+                    async let _ = refreshFacts()
+                    async let _ = refreshFileIndexState()
+                }
             }
             if autoAskOnAppear {
                 autoAskOnAppear = false
                 runDeepSemanticSearch()
             }
         }
-        .onDisappear { searchDebounceTask?.cancel() }
+        .onDisappear { searchDebounceTask?.cancel(); answerTask?.cancel(); fileSearchTask?.cancel() }
         .onReceive(ScreenMemoryFileIndexer.shared.scanning.receive(on: RunLoop.main)) { active in
             fileScanActive = active
         }
@@ -372,7 +379,7 @@ struct ScreenMemoryExplorerView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 0) {
-                ForEach(ScreenMemoryWindowTab.allCases) { tab in
+                ForEach(ScreenMemoryWindowTab.allCases.filter { $0 == .qa || IntelligenceServices.knowledge }) { tab in
                     let active = selectedTab == tab
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { selectedTab = tab }
@@ -415,66 +422,68 @@ struct ScreenMemoryExplorerView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
-                Toggle(L10n.tr("记录"), isOn: Binding(
-                    get: { scheduler.isEnabled },
-                    set: { next in
-                        scheduler.isEnabled = next
-                        if next && modelManager.shouldPromptDownloadOnEnable {
-                            showingModelDownloadConfirm = true
+            if IntelligenceServices.memory {
+                HStack(spacing: 8) {
+                    Toggle(L10n.tr("记录"), isOn: Binding(
+                        get: { scheduler.isEnabled },
+                        set: { next in
+                            scheduler.isEnabled = next
+                            if next && modelManager.shouldPromptDownloadOnEnable {
+                                showingModelDownloadConfirm = true
+                            }
                         }
-                    }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .fixedSize()
-
-                Divider().frame(height: 12)
-
-                Menu {
-                    Button {
-                        if scheduler.isPaused { scheduler.resume() } else { scheduler.pause(minutes: 15) }
-                    } label: {
-                        Label(
-                            scheduler.isPaused ? L10n.tr("恢复记录") : L10n.tr("暂停 15 分钟"),
-                            systemImage: scheduler.isPaused ? "play.circle" : "pause.circle"
-                        )
-                    }
-                    Button {
-                        statusBanner = L10n.tr("正在抹除最近 15 分钟…")
-                        Task {
-                            let count = (try? await ScreenMemoryStore.shared.eraseRecentAsync(minutes: 15)) ?? 0
-                            ScreenMemoryCaptureScheduler.refreshDirectoryBytes()
-                            statusBanner = L10n.format("已抹除最近 15 分钟的 %@ 条记录", String(count))
-                            runFastSearch()
-                        }
-                    } label: {
-                        Label(L10n.tr("抹除最近 15 分钟"), systemImage: "clock.arrow.circlepath")
-                    }
-                    Divider()
-                    Button {
-                        showingEraseByAppSheet = true
-                    } label: {
-                        Label(L10n.tr("按应用遗忘"), systemImage: "app.badge.minus")
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(L10n.tr("隐私清理"))
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .fixedSize()
+
+                    Divider().frame(height: 12)
+
+                    Menu {
+                        Button {
+                            if scheduler.isPaused { scheduler.resume() } else { scheduler.pause(minutes: 15) }
+                        } label: {
+                            Label(
+                                scheduler.isPaused ? L10n.tr("恢复记录") : L10n.tr("暂停 15 分钟"),
+                                systemImage: scheduler.isPaused ? "play.circle" : "pause.circle"
+                            )
+                        }
+                        Button {
+                            statusBanner = L10n.tr("正在抹除最近 15 分钟…")
+                            Task {
+                                let count = (try? await ScreenMemoryStore.shared.eraseRecentAsync(minutes: 15)) ?? 0
+                                ScreenMemoryCaptureScheduler.refreshDirectoryBytes()
+                                statusBanner = L10n.format("已抹除最近 15 分钟的 %@ 条记录", String(count))
+                                runFastSearch()
+                            }
+                        } label: {
+                            Label(L10n.tr("抹除最近 15 分钟"), systemImage: "clock.arrow.circlepath")
+                        }
+                        Divider()
+                        Button {
+                            showingEraseByAppSheet = true
+                        } label: {
+                            Label(L10n.tr("按应用遗忘"), systemImage: "app.badge.minus")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(L10n.tr("隐私清理"))
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SettingsPalette.hover.opacity(0.65), in: Capsule())
+                .overlay(Capsule().strokeBorder(SettingsPalette.border, lineWidth: 1))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(SettingsPalette.hover.opacity(0.65), in: Capsule())
-            .overlay(Capsule().strokeBorder(SettingsPalette.border, lineWidth: 1))
         }
         .padding(.leading, 78)
         .padding(.trailing, 18)

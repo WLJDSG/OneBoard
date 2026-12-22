@@ -6,6 +6,11 @@ import SwiftUI
 @MainActor
 @objc(OneBoardTodoPluginEntry)
 public final class OneBoardTodoPluginEntry: NSObject, OneBoardNativePluginEntryPoint {
+    private var startup: Task<Void, Never>?
+    private var active = false
+    private let automation = PluginAutomationTasks()
+    private lazy var automationRepository = TodoRepository()
+
     public override init() {
         super.init()
     }
@@ -15,15 +20,19 @@ public final class OneBoardTodoPluginEntry: NSObject, OneBoardNativePluginEntryP
     }
 
     public func activate() {
-        TodoServiceProvider.register()
-        _ = TodoListViewModel.shared
-        Task { @MainActor in
-            AppleRemindersSyncService.shared.startObserving {
-                await TodoListViewModel.shared.syncWithAppleReminders()
-            }
+        guard !active else { return }
+        active = true
+        if NSApp.servicesProvider == nil { TodoServiceProvider.register() }
+        TodoReminderService.shared.start()
+        AppleRemindersSyncService.shared.startObserving {
             await TodoListViewModel.shared.syncWithAppleReminders()
+        }
+        startup = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await TodoListViewModel.shared.syncWithAppleReminders()
+            guard !Task.isCancelled else { return }
             await TodoRepository().applyRetentionPolicy()
-            if let overdue = try? await TodoRepository().fetchOverdue(), !overdue.isEmpty {
+            if let overdue = try? await TodoRepository().fetchOverdue(), !Task.isCancelled, !overdue.isEmpty {
                 TodoReminderService.shared.notifyOverdue(items: overdue)
             }
         }
@@ -31,10 +40,37 @@ public final class OneBoardTodoPluginEntry: NSObject, OneBoardNativePluginEntryP
     }
 
     public func deactivate() {
+        active = false
+        automation.cancelAll()
+        startup?.cancel()
+        startup = nil
+        AppleRemindersSyncService.shared.stopObserving()
         TodoSlidePanelWindowManager.shared.hide()
-        TodoReminderService.shared.cancelDisabledTodoReminders()
+        if NSApp.servicesProvider is TodoServiceProvider { NSApp.servicesProvider = nil }
+        // Normal host shutdown keeps notifications scheduled for future due dates.
+        TodoReminderService.shared.stop(keepScheduled: PluginHostBridge.isPluginEnabled("com.oneboard.plugin.todo"))
         PluginHostBridge.log(level: "info", "Todo native plugin deactivated")
     }
+
+    public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                                  completion: @escaping @Sendable (String) -> Void) {
+        guard active else { completion(PluginAutomationError.denied.response); return }
+        let repository = automationRepository
+        automation.start(id, completion: completion) { [weak self] in
+            let result = try await TodoAutomation.perform(requestJSON, repository: repository, beginCommit: beginCommit)
+            if result.changed { await self?.reloadAfterCommit() }
+            return result.response
+        }
+    }
+
+    private func reloadAfterCommit() async {
+        guard active else { return }
+        await TodoListViewModel.shared.loadActive()
+        guard active else { return }
+        await TodoListViewModel.shared.loadRecentlyCompleted()
+    }
+
+    public func cancelAutomation(_ id: String) { automation.cancel(id) }
 
     public func makeSettingsViewController(forSlot slot: String) -> NSViewController? {
         guard slot == "settings.schedule.todo" else { return nil }
@@ -42,6 +78,7 @@ public final class OneBoardTodoPluginEntry: NSObject, OneBoardNativePluginEntryP
     }
 
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
+        guard active else { return nil }
         switch action {
         case "toggle":
             TodoSlidePanelWindowManager.shared.toggle()
@@ -133,8 +170,10 @@ public final class OneBoardTodoPluginEntry: NSObject, OneBoardNativePluginEntryP
     }
 
     public func receiveEvent(topic: String, payloadJSON: String?) {
+        guard active else { return }
         switch topic {
         case "config.synced", "capability.changed":
+            AppleRemindersSyncService.shared.refreshObservation()
             Task { @MainActor in
                 TodoReminderService.shared.cancelDisabledTodoReminders()
                 await TodoListViewModel.shared.rescheduleActiveReminders()

@@ -8,6 +8,8 @@
 
 ## 目录结构
 
+- `Tests/` 检查四指桌面与启动台手势。
+
 - `manifest.json`：插件清单（API v2、`oneboard.capability.launcher`）
 - `Info.plist`：`NSBundle` 主类 `OneBoardLauncherPluginEntry`
 - `build.sh`：独立编译与签名脚本

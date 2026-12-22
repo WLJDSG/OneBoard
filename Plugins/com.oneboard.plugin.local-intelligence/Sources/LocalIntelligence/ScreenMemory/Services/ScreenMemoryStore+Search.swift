@@ -220,6 +220,12 @@ extension ScreenMemoryStore {
         sourceTypes: Set<Int>? = nil
     ) throws -> [ScreenMemorySearchHit] {
         try Task.checkCancellation()
+        // 旧请求在插件停用后才进入数据库时仍需收窄检索范围。空集合不能落入全库查询。
+        let enabledSources: Set<Int> = (IntelligenceServices.knowledge ? Set([1]) : [])
+            .union(IntelligenceServices.memory ? [0, 2] : [])
+        let allowed = sourceTypes.map { $0.intersection(enabledSources) } ?? enabledSources
+        guard !allowed.isEmpty else { return [] }
+        let sourceTypes: Set<Int>? = allowed.count == 3 ? nil : allowed
         let parsed = ScreenMemoryQueryParser.parse(query)
         let queryTokens = Set(parsed.keywords)
         // 提取核心短语（剥离末尾疑问词，如「第一宇宙速度是多少」→「第一宇宙速度」），用于精确短语直击加权
@@ -390,6 +396,12 @@ extension ScreenMemoryStore {
             }
 
             candidates.removeAll { $0.sourceType == 1 && ScreenMemoryFileIndexer.isRuntimeLog($0.urlOrPath ?? "") }
+            // 在三个检索分支共用的候选集里过滤问句，避免语义降级或最近记录把它重新带回。
+            if !allTerms.isEmpty, !isDirectClipboardQuery {
+                candidates.removeAll {
+                    Self.isQueryEchoClipboard(frame: $0, rawQuery: parsed.rawQuery, queryTokens: queryTokens)
+                }
+            }
             let sessionIDs = Set(candidates.compactMap(\.sessionId))
             var sessionMap: [String: ScreenMemorySessionRecord] = [:]
             if !sessionIDs.isEmpty {
@@ -452,10 +464,6 @@ extension ScreenMemoryStore {
 
             for frame in candidates {
                 try Task.checkCancellation()
-                if !allTerms.isEmpty, !isDirectClipboardQuery,
-                   Self.isQueryEchoClipboard(frame: frame, rawQuery: parsed.rawQuery, queryTokens: queryTokens) {
-                    continue
-                }
                 let session = frame.sessionId.flatMap { sessionMap[$0] }
                 let ftsHit = ftsRank[frame.id]
                 let inputHit = inputHitFrames.contains(frame.id)

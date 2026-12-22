@@ -48,6 +48,20 @@ public enum OneBoardNativeCodeSignatureVerifier {
             }
         }
     }
+
+    /// In-process plugins must match the signed host. Manifest and catalog can narrow that
+    /// requirement but cannot substitute a different signing team. Ad-hoc development hosts
+    /// can still test ordinary UI, without qualifying for signed automation.
+    static func verifyInProcess(at url: URL, manifestTeam: String?, catalogTeam: String? = nil) throws {
+        let teams = Set([currentHostTeamID(), catalogTeam, manifestTeam].compactMap { value -> String? in
+            guard let team = value?.trimmingCharacters(in: .whitespacesAndNewlines), !team.isEmpty else { return nil }
+            return team
+        })
+        guard teams.count <= 1 else {
+            throw OneBoardPluginValidationError.codeSignatureInvalid("Conflicting in-process signing teams")
+        }
+        try verifyCodeSignature(at: url, expectedTeamID: teams.first)
+    }
 }
 
 /// 插件供应链验签与吊销校验器（SHA-256 + Ed25519 + revoked 黑名单）。
@@ -123,6 +137,9 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
     public let systemPermissions: [OneBoardPluginSystemPermissionRequirement]?
     public let providedCapabilities: [OneBoardPluginCapabilityID]?
     public let optionalCapabilities: [OneBoardPluginCapabilityID]?
+    public let commands: [OneBoardPluginCommandManifest]?
+    public let features: [OneBoardPluginFeatureManifest]?
+    public let settingsPages: [OneBoardPluginSettingsPageManifest]?
     public let bundledScript: String?
     public let downloadURL: String?
     public let arm64DownloadURL: String?
@@ -179,6 +196,9 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         systemPermissions: [OneBoardPluginSystemPermissionRequirement]? = nil,
         providedCapabilities: [OneBoardPluginCapabilityID]? = nil,
         optionalCapabilities: [OneBoardPluginCapabilityID]? = nil,
+        commands: [OneBoardPluginCommandManifest]? = nil,
+        features: [OneBoardPluginFeatureManifest]? = nil,
+        settingsPages: [OneBoardPluginSettingsPageManifest]? = nil,
         bundledScript: String? = nil,
         downloadURL: String? = nil,
         arm64DownloadURL: String? = nil,
@@ -212,6 +232,9 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         self.systemPermissions = systemPermissions
         self.providedCapabilities = providedCapabilities
         self.optionalCapabilities = optionalCapabilities
+        self.commands = commands
+        self.features = features
+        self.settingsPages = settingsPages
         self.bundledScript = bundledScript
         self.downloadURL = downloadURL
         self.arm64DownloadURL = arm64DownloadURL
@@ -228,7 +251,7 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
     private enum CodingKeys: String, CodingKey {
         case id, name, version, pluginApiVersion, author, summary, highlights, usageSteps, previewImages, previewVideoURL, category, categoryName
         case kind, icon, sizeLabel, verified, permissions, requiredPluginIDs
-        case systemPermissions, providedCapabilities, optionalCapabilities, bundledScript
+        case systemPermissions, providedCapabilities, optionalCapabilities, commands, features, settingsPages, bundledScript
         case downloadURL, arm64DownloadURL, x86_64DownloadURL
         case sha256, arm64Sha256, x86_64Sha256, signature, expectedTeamID, sourceID, sourceName
     }
@@ -267,6 +290,9 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
         self.systemPermissions = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginSystemPermissionRequirement>.self, forKey: .systemPermissions))?.elements
         self.providedCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .providedCapabilities))?.elements
         self.optionalCapabilities = (try c.decodeIfPresent(OneBoardLossyCodableArray<OneBoardPluginCapabilityID>.self, forKey: .optionalCapabilities))?.elements
+        self.commands = try? c.decode(OneBoardLossyCodableArray<OneBoardPluginCommandManifest>.self, forKey: .commands).elements
+        self.features = try? c.decode(OneBoardLossyCodableArray<OneBoardPluginFeatureManifest>.self, forKey: .features).elements
+        self.settingsPages = try? c.decode(OneBoardLossyCodableArray<OneBoardPluginSettingsPageManifest>.self, forKey: .settingsPages).elements
         self.bundledScript = try c.decodeIfPresent(String.self, forKey: .bundledScript)
         self.downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
         self.arm64DownloadURL = try c.decodeIfPresent(String.self, forKey: .arm64DownloadURL)
@@ -321,7 +347,14 @@ public struct OneBoardMarketplaceCatalog: Codable, Sendable {
     public let revoked: [String]
     public let plugins: [OneBoardMarketplaceItem]
 
-    public init(schemaVersion: Int = 2, revoked: [String] = [], plugins: [OneBoardMarketplaceItem] = []) {
+    /// Old clients continue to read the standalone URLs in plugins.
+    public let fileComponents: [OneBoardMarketplaceItem]?
+    public let scheduleComponents: [OneBoardMarketplaceItem]?
+
+    public init(schemaVersion: Int = 2, revoked: [String] = [], plugins: [OneBoardMarketplaceItem] = [],
+                fileComponents: [OneBoardMarketplaceItem]? = nil, scheduleComponents: [OneBoardMarketplaceItem]? = nil) {
+        self.scheduleComponents = scheduleComponents
+        self.fileComponents = fileComponents
         self.schemaVersion = schemaVersion
         self.revoked = revoked
         self.plugins = plugins

@@ -1,8 +1,10 @@
 import Foundation
 
-/// 本地检索精排器（借鉴 tobi/qmd 的 RRF + Position-Aware Blending + 本地 LLM/Reranker 精排策略）：
-/// - 对粗排 Top-K 候选做轻量相关性重排，并按原始 RRF 排名动态混合分数，防止精排破坏精确关键词直击；
-/// - 模型未就绪或超时时静默回退原始 RRF 排序，零阻塞。
+/// 本地检索精排器（三层架构）：
+/// 1. 优先使用专用 MLX Cross-Encoder（`bge-reranker-base`）直接计算相关性得分（精度高、延迟低）；
+/// 2. 未安装或不可用时回退本地 LLM JSON 批量打分；
+/// 3. 精排后按 Position-Aware Blending（借鉴 tobi/qmd）融合粗排 RRF 与精排分，
+///    再执行 MMR（最大边际相关性）去冗余，避免连续重复屏幕帧或高度重叠分块占满上下文。
 actor ScreenMemoryReranker {
     static let shared = ScreenMemoryReranker()
 
@@ -33,7 +35,7 @@ actor ScreenMemoryReranker {
         return retrievalWeight * normalizedRetrievalScore + rerankWeight * normalizedRerankScore
     }
 
-    /// 对粗排候选执行本地精排，返回按融合相关性降序排列的候选列表。
+    /// 对粗排候选执行本地精排 + MMR 去冗余，返回按融合相关性与多样性排列的候选列表。
     func rerank(
         query: String,
         candidates: [ScreenMemorySearchHit],
@@ -45,53 +47,90 @@ actor ScreenMemoryReranker {
         let validCandidates = candidates.filter { $0.matchReason != "暂无直接命中" }
         guard validCandidates.count >= 2 else { return candidates }
 
-        let head = Array(validCandidates.prefix(maxCandidatesToScore))
+        let crossEncoderAvailable = ScreenMemoryCrossEncoderReranker.shared.isAvailable
+        let headCount = crossEncoderAvailable ? min(validCandidates.count, max(maxCandidatesToScore, 16)) : min(validCandidates.count, maxCandidatesToScore)
+        let head = Array(validCandidates.prefix(headCount))
         let tail = Array(candidates.dropFirst(head.count))
 
-        // 构建极简批量打分提示词（单次推理给 Top-N 候选用 0~10 打分，延迟可控且适配 1.5B~7B 本地模型）。
-        var itemsText: [String] = []
-        for (idx, hit) in head.enumerated() {
-            let sourceLabel: String
-            switch hit.frame.sourceType {
-            case 1: sourceLabel = "文档"
-            case 2: sourceLabel = "剪贴板"
-            default: sourceLabel = hit.frame.appName
+        var rerankedHead = head
+        var didRerank = false
+
+        // Tier 1：专用 MLX Cross-Encoder 精排
+        if crossEncoderAvailable {
+            let docTexts = head.map { hit -> String in
+                let snippet = (hit.matchedSnippet ?? hit.frame.ocrText ?? hit.sessionSummary ?? hit.frame.windowTitle)
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return "\(hit.frame.windowTitle)\n\(String(snippet.prefix(480)))"
             }
-            let snippet = (hit.matchedSnippet ?? hit.frame.ocrText ?? hit.sessionSummary ?? hit.frame.windowTitle)
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            itemsText.append("[\(idx + 1)] (\(sourceLabel)) \(hit.frame.windowTitle): \(String(snippet.prefix(160)))")
+            if let scores = await ScreenMemoryCrossEncoderReranker.shared.score(query: trimmed, documents: docTexts),
+               scores.count == head.count {
+                let scoreMap = Dictionary(uniqueKeysWithValues: scores.enumerated().map { ($0.offset + 1, $0.element) })
+                rerankedHead = Self.applyBlendedScores(head: head, normalizedRerankScores: scoreMap)
+                didRerank = true
+            }
         }
 
-        let prompt = """
-        你是检索相关性精排器。根据用户问题，对下方每条候选记录的相关性打分（0=无关，10=直接回答问题）。
-        严格只输出一行 JSON 对象，键为序号字符串，值为 0 到 10 的数字，禁止输出任何解释。
-        示例：{"1":9,"2":3,"3":7}
-        问题：\(trimmed)
-        候选：
-        \(itemsText.joined(separator: "\n"))
-        """
+        // Tier 2：回退本地 LLM Prompt 打分
+        if !didRerank {
+            var itemsText: [String] = []
+            for (idx, hit) in head.enumerated() {
+                let sourceLabel: String
+                switch hit.frame.sourceType {
+                case 1: sourceLabel = "文档"
+                case 2: sourceLabel = "剪贴板"
+                default: sourceLabel = hit.frame.appName
+                }
+                let snippet = (hit.matchedSnippet ?? hit.frame.ocrText ?? hit.sessionSummary ?? hit.frame.windowTitle)
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                itemsText.append("[\(idx + 1)] (\(sourceLabel)) \(hit.frame.windowTitle): \(String(snippet.prefix(160)))")
+            }
 
-        guard let rawScores = try? await IntelligenceBackendRouter.shared.complete(
-            prompt: prompt,
-            systemInstructions: "只输出合法 JSON 数字评分对象，不要任何多余文字。"
-        ),
-              let parsedScores = Self.parseRerankScores(rawScores, count: head.count),
-              !parsedScores.isEmpty else {
-            return candidates
+            let prompt = """
+            你是检索相关性精排器。根据用户问题，对下方每条候选记录的相关性打分（0=无关，10=直接回答问题）。
+            严格只输出一行 JSON 对象，键为序号字符串，值为 0 到 10 的数字，禁止输出任何解释。
+            示例：{"1":9,"2":3,"3":7}
+            问题：\(trimmed)
+            候选：
+            \(itemsText.joined(separator: "\n"))
+            """
+
+            if let rawScores = try? await IntelligenceBackendRouter.shared.complete(
+                prompt: prompt,
+                systemInstructions: "只输出合法 JSON 数字评分对象，不要任何多余文字。"
+            ),
+               let parsedScores = Self.parseRerankScores(rawScores, count: head.count),
+               !parsedScores.isEmpty {
+                let normalizedMap = parsedScores.mapValues { max(0.0, min(1.0, $0 / 10.0)) }
+                rerankedHead = Self.applyBlendedScores(head: head, normalizedRerankScores: normalizedMap)
+            }
         }
 
+        // Tier 3：MMR 最大边际相关性去冗余（兼顾相关性与信息多样性）
+        let diversified = Self.applyMMR(
+            candidates: rerankedHead,
+            lambda: 0.72,
+            maxDiversified: min(12, rerankedHead.count)
+        )
+        return diversified + tail
+    }
+
+    private nonisolated static func applyBlendedScores(
+        head: [ScreenMemorySearchHit],
+        normalizedRerankScores: [Int: Double]
+    ) -> [ScreenMemorySearchHit] {
         let maxRetScore = max(head.map(\.score).max() ?? 1.0, 0.001)
         let minRetScore = head.map(\.score).min() ?? 0.0
         let retSpan = max(maxRetScore - minRetScore, 0.001)
 
         var rescored: [(hit: ScreenMemorySearchHit, blended: Double)] = []
+        rescored.reserveCapacity(head.count)
         for (idx, hit) in head.enumerated() {
             let rank = idx + 1
             let normRet = (hit.score - minRetScore) / retSpan
-            let rawRerank = parsedScores[rank] ?? 5.0
-            let normRerank = max(0.0, min(1.0, rawRerank / 10.0))
-            let blended = Self.blendScore(
+            let normRerank = normalizedRerankScores[rank] ?? 0.5
+            let blended = blendScore(
                 rrfRank: rank,
                 normalizedRetrievalScore: normRet,
                 normalizedRerankScore: normRerank
@@ -110,9 +149,88 @@ actor ScreenMemoryReranker {
             )
             rescored.append((updatedHit, finalScore))
         }
-
         rescored.sort { $0.blended > $1.blended }
-        return rescored.map(\.hit) + tail
+        return rescored.map(\.hit)
+    }
+
+    /// MMR（Maximal Marginal Relevance）去冗余重排：
+    /// 第 1 条固定保留相关性最高者，后续每轮最大化 `lambda * rel(d) - (1 - lambda) * max_s sim(d, s)`。
+    nonisolated static func applyMMR(
+        candidates: [ScreenMemorySearchHit],
+        lambda: Double = 0.72,
+        maxDiversified: Int = 12
+    ) -> [ScreenMemorySearchHit] {
+        guard candidates.count >= 2 else { return candidates }
+        let limit = max(1, min(maxDiversified, candidates.count))
+
+        let scores = candidates.map(\.score)
+        let maxScore = scores.max() ?? 1.0
+        let minScore = scores.min() ?? 0.0
+        let span = max(maxScore - minScore, 0.001)
+        let normRelevance = scores.map { (maxScore == minScore) ? 1.0 : ($0 - minScore) / span }
+
+        let tokenSets: [Set<String>] = candidates.map { hit in
+            let text = hit.matchedSnippet ?? hit.frame.ocrText ?? hit.frame.windowTitle
+            return Set(ScreenMemoryTextIndex.tokens(for: String(text.prefix(400))))
+        }
+
+        var selectedIndices: [Int] = []
+        selectedIndices.reserveCapacity(limit)
+        var remaining = Array(candidates.indices)
+
+        // 首条固定选归一化相关性最高者。
+        if let bestPos = remaining.indices.max(by: { normRelevance[remaining[$0]] < normRelevance[remaining[$1]] }) {
+            selectedIndices.append(remaining.remove(at: bestPos))
+        }
+
+        while selectedIndices.count < limit && !remaining.isEmpty {
+            var bestPos = 0
+            var bestMMR = -Double.infinity
+            for (pos, idx) in remaining.enumerated() {
+                var maxSim = 0.0
+                for selIdx in selectedIndices {
+                    let sim = candidateSimilarity(
+                        a: candidates[idx],
+                        tokensA: tokenSets[idx],
+                        b: candidates[selIdx],
+                        tokensB: tokenSets[selIdx]
+                    )
+                    if sim > maxSim { maxSim = sim }
+                }
+                let mmr = lambda * normRelevance[idx] - (1.0 - lambda) * maxSim
+                if mmr > bestMMR {
+                    bestMMR = mmr
+                    bestPos = pos
+                }
+            }
+            selectedIndices.append(remaining.remove(at: bestPos))
+        }
+
+        return selectedIndices.map { candidates[$0] } + remaining.map { candidates[$0] }
+    }
+
+    private nonisolated static func candidateSimilarity(
+        a: ScreenMemorySearchHit,
+        tokensA: Set<String>,
+        b: ScreenMemorySearchHit,
+        tokensB: Set<String>
+    ) -> Double {
+        var sim = ScreenMemoryTextIndex.jaccardSimilarity(tokensA, tokensB)
+        // 同一屏幕会话内的连续画面帧高度冗余，提高相似度惩罚让不同场景优先进入上下文。
+        if a.frame.sourceType == 0 && b.frame.sourceType == 0,
+           let sa = a.frame.sessionId, !sa.isEmpty, sa == b.frame.sessionId {
+            sim = max(sim, 0.45)
+        }
+        // 同一文档的相邻分块如果词面高度重合，适当加罚避免重叠片段挤占 Top-K。
+        if a.frame.sourceType == 1 && b.frame.sourceType == 1,
+           let pa = a.frame.urlOrPath, !pa.isEmpty, pa == b.frame.urlOrPath {
+            let chunkA = ScreenMemoryStore.chunkIndex(fromFrameID: a.frame.id)
+            let chunkB = ScreenMemoryStore.chunkIndex(fromFrameID: b.frame.id)
+            if abs(chunkA - chunkB) <= 1 && sim >= 0.35 {
+                sim = min(1.0, sim + 0.15)
+            }
+        }
+        return sim
     }
 
     nonisolated static func parseRerankScores(_ raw: String, count: Int) -> [Int: Double]? {

@@ -29,9 +29,14 @@ import sys
 import tarfile
 
 root = Path(sys.argv[1])
+bridge = root / 'OneBoard.app/Contents/Helpers/OneBoardMCP'
+assert bridge.is_file() and not bridge.is_symlink() and os.access(bridge, os.X_OK), bridge
 if os.environ.get('ONEBOARD_ALLOW_ADHOC_SIGN') != '1':
     dr_targets = [
         root / 'OneBoard.app',
+        bridge,
+        root / 'OneBoard.app/Contents/Frameworks/OneBoardAutomation.dylib',
+        root / 'OneBoard.app/Contents/PlugIns/OneBoardWidgets.appex',
         root / 'OneBoard.app/Contents/PlugIns/OneBoardFinderSync.appex',
         root / 'OneBoard.app/Contents/PlugIns/OneBoardFolderPreview.appex',
         root / 'OneBoard.app/Contents/Library/LoginItems/LaunchAtLoginHelper.app',
@@ -44,6 +49,10 @@ if os.environ.get('ONEBOARD_ALLOW_ADHOC_SIGN') != '1':
             text=True,
         )
         team_match = re.search(r'^TeamIdentifier=(.+)$', out, re.MULTILINE)
+        if target == bridge:
+            assert re.search(r'^Identifier=com\.oneboard\.mac\.mcp$', out, re.MULTILINE), 'MCP bridge identifier'
+            assert '(runtime)' in out, 'MCP bridge needs hardened runtime'
+            subprocess.run(['codesign', '--verify', '--strict', str(target)], check=True)
         assert team_match and team_match.group(1) != 'not set', f'Missing TeamIdentifier for {target}:\n{out}'
         team_id = team_match.group(1).strip()
         observed_teams.add(team_id)
@@ -70,6 +79,7 @@ assert entitlements == {
     'com.apple.security.app-sandbox': True,
     'com.apple.security.files.user-selected.read-only': True,
     'com.apple.security.temporary-exception.mach-lookup.global-name': ['com.apple.quicklook.ThumbnailsAgent'],
+    'com.apple.security.temporary-exception.mach-lookup.local-name': ['com.apple.coredrag'],
 }, entitlements
 with DSStore.open(str(root / '.DS_Store'), 'r') as store:
     assert store['OneBoard.app']['Iloc'] == (180, 218)

@@ -253,6 +253,7 @@ struct TodoSettingsView: View {
                     if newValue {
                         if PluginHostBridge.hasRemindersPermission() {
                             syncWithAppleReminders = true
+                            AppleRemindersSyncService.shared.refreshObservation()
                             refreshReminderLists()
                             Task { await TodoListViewModel.shared.syncWithAppleReminders() }
                         } else {
@@ -260,6 +261,7 @@ struct TodoSettingsView: View {
                                 let granted = await PluginHostBridge.requestRemindersAccess()
                                 if granted {
                                     syncWithAppleReminders = true
+                                    AppleRemindersSyncService.shared.refreshObservation()
                                     refreshReminderLists()
                                     await TodoListViewModel.shared.syncWithAppleReminders()
                                 } else {
@@ -269,6 +271,7 @@ struct TodoSettingsView: View {
                         }
                     } else {
                         syncWithAppleReminders = false
+                        AppleRemindersSyncService.shared.refreshObservation()
                     }
                 }
             ))

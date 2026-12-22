@@ -19,7 +19,7 @@ enum TextToolsCoreRustBridge {
         UnsafePointer<UInt8>?, Int, UInt32,
         UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<Int>?
     ) -> Int32
-    private typealias FnToMarkdownTable = @convention(c) (
+    private typealias FnBytesTransform = @convention(c) (
         UnsafePointer<UInt8>?, Int,
         UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<Int>?
     ) -> Int32
@@ -27,28 +27,36 @@ enum TextToolsCoreRustBridge {
 
     final class Loader: @unchecked Sendable {
         static let shared = Loader()
+        static let automation = Loader(automationOnly: true)
 
         private let handle: UnsafeMutableRawPointer?
         private let fnFormatJson: FnFormatJson?
         private let fnRedactText: FnRedactText?
-        private let fnToMarkdownTable: FnToMarkdownTable?
+        private let fnToMarkdownTable: FnBytesTransform?
+        private let fnAutomation: FnBytesTransform?
         private let fnFreeBytes: FnFreeBytes?
 
         var isAvailable: Bool {
             handle != nil && fnFreeBytes != nil
         }
 
-        private init() {
+        private init(automationOnly: Bool = false) {
             var candidates: [String] = []
-            if let envPath = ProcessInfo.processInfo.environment["ONEBOARD_CORE_RUST_DYLIB"], !envPath.isEmpty {
-                candidates.append(envPath)
+            if automationOnly {
+                if let frameworks = Bundle.main.privateFrameworksURL {
+                    candidates.append(frameworks.appendingPathComponent("OneBoardAutomation.dylib").path)
+                }
+            } else {
+                if let envPath = ProcessInfo.processInfo.environment["ONEBOARD_CORE_RUST_DYLIB"], !envPath.isEmpty {
+                    candidates.append(envPath)
+                }
+                if let frameworksPath = Bundle.main.privateFrameworksPath {
+                    candidates.append((frameworksPath as NSString).appendingPathComponent("liboneboard_ffi.dylib"))
+                }
+                let cwd = FileManager.default.currentDirectoryPath
+                candidates.append((cwd as NSString).appendingPathComponent("CoreRust/target/release/liboneboard_ffi.dylib"))
+                candidates.append((cwd as NSString).appendingPathComponent("CoreRust/target/debug/liboneboard_ffi.dylib"))
             }
-            if let frameworksPath = Bundle.main.privateFrameworksPath {
-                candidates.append((frameworksPath as NSString).appendingPathComponent("liboneboard_ffi.dylib"))
-            }
-            let cwd = FileManager.default.currentDirectoryPath
-            candidates.append((cwd as NSString).appendingPathComponent("CoreRust/target/release/liboneboard_ffi.dylib"))
-            candidates.append((cwd as NSString).appendingPathComponent("CoreRust/target/debug/liboneboard_ffi.dylib"))
 
             var opened: UnsafeMutableRawPointer?
             for path in candidates where FileManager.default.fileExists(atPath: path) {
@@ -66,7 +74,8 @@ enum TextToolsCoreRustBridge {
 
             self.fnFormatJson = load("oneboard_ffi_format_json", as: FnFormatJson.self)
             self.fnRedactText = load("oneboard_ffi_redact_text", as: FnRedactText.self)
-            self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnToMarkdownTable.self)
+            self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnBytesTransform.self)
+            self.fnAutomation = load("oneboard_ffi_automation", as: FnBytesTransform.self)
             self.fnFreeBytes = load("oneboard_ffi_free_bytes", as: FnFreeBytes.self)
         }
 
@@ -74,6 +83,23 @@ enum TextToolsCoreRustBridge {
             if let h = handle {
                 dlclose(h)
             }
+        }
+
+        /// 自动化与旧界面的回退策略分开。只使用宿主已核验的契约库，错误只含行列。
+        func formatForAutomation(text: String, compact: Bool) throws -> String {
+            guard let fn = fnAutomation, let free = fnFreeBytes else { throw PluginAutomationError.denied }
+            let command: [String: Any] = ["op": "format", "name": "oneboard_text_format_json",
+                                          "value": ["text": text, "compact": compact] as [String: Any]]
+            let data = try JSONSerialization.data(withJSONObject: command, options: .withoutEscapingSlashes)
+            var output: UnsafeMutablePointer<UInt8>?
+            var length = 0
+            let code = data.withUnsafeBytes { bytes in
+                fn(bytes.bindMemory(to: UInt8.self).baseAddress, data.count, &output, &length)
+            }
+            guard code == 0, let output else { throw PluginAutomationError.invalidInput }
+            defer { free(output, length) }
+            guard length <= 256 * 1024 else { throw PluginAutomationError.invalidInput }
+            return String(decoding: UnsafeBufferPointer(start: output, count: length), as: UTF8.self)
         }
 
         func formatJSON(_ input: String, compact: Bool) -> String? {

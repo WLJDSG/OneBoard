@@ -418,13 +418,14 @@ final class ScreenMemoryStore: @unchecked Sendable {
                 SELECT f.id, f.appName, f.windowTitle, f.ocrText, f.inputText, f.urlOrPath
                 FROM screen_memory_frames f
                 WHERE f.ocrStatus = 1
+                  AND ((? AND f.sourceType = 1) OR (? AND f.sourceType IN (0, 2)))
                   AND (f.sourceType != 1 OR (f.urlOrPath NOT LIKE '%/logs/%'
                        AND f.urlOrPath NOT LIKE '%/log/%' AND f.urlOrPath NOT LIKE '%.debug%.txt'
                        AND f.urlOrPath NOT LIKE '%.log.txt'))
                   AND f.id NOT IN (SELECT frameId FROM screen_memory_vectors WHERE modelTag = ?)
                 ORDER BY CASE WHEN f.sourceType = 1 THEN 0 ELSE 1 END ASC, f.capturedAt DESC
                 LIMIT ?
-                """, arguments: [ScreenMemorySemanticEmbedder.modelTag, limit])
+                """, arguments: [IntelligenceServices.knowledge, IntelligenceServices.memory, ScreenMemorySemanticEmbedder.modelTag, limit])
             return rows.compactMap { row -> (String, String)? in
                 guard let id: String = row["id"] else { return nil }
                 let appName: String = row["appName"] ?? ""
@@ -472,9 +473,19 @@ final class ScreenMemoryStore: @unchecked Sendable {
     }
 
     /// 写入剪贴板记忆条目（sourceType=2，无图片，ocrStatus 直接 1）。
-    func saveClipboardMemoryFrame(text: String, title: String, sourceAppBundleID: String?, capturedAt: TimeInterval) throws {
+    func saveClipboardMemoryFrame(text: String, title: String, sourceAppBundleID: String?, capturedAt: TimeInterval,
+                                  lease: UInt64, recentLimit: Int) throws {
         let writer = try dbProvider()
-        try writer.write { db in
+        let inserted = try writer.write { db -> Bool in
+            // 比对与写入共用事务，避免短时间内文本和图片识别同时通过去重检查。
+            guard IntelligenceServices.memoryLease == lease, ScreenMemoryClipboardBridge.isEnabled else { return false }
+            let duplicate = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM (
+                    SELECT ocrText FROM screen_memory_frames WHERE sourceType = 2
+                    ORDER BY capturedAt DESC, rowid DESC LIMIT ?
+                ) WHERE ocrText = ?)
+                """, arguments: [recentLimit, text])
+            guard duplicate == false else { return false }
             let id = "clip-" + UUID().uuidString
             let frame = ScreenMemoryFrameRecord(
                 id: id,
@@ -497,8 +508,12 @@ final class ScreenMemoryStore: @unchecked Sendable {
             )
             try frame.insert(db)
             try Self.upsertFTSStatic(db, frame: frame, summary: nil, expandedTags: nil)
+            guard IntelligenceServices.memoryLease == lease, ScreenMemoryClipboardBridge.isEnabled else {
+                throw CancellationError()
+            }
+            return true
         }
-        Self.notifyChange()
+        if inserted { Self.notifyChange() }
     }
 
     // MARK: - 索引进度

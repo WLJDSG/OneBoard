@@ -330,7 +330,7 @@ public final class CaptureViewModel: ObservableObject {
     }
     func stop() {
         guard active else { return }
-        wantsCapture = false; startGeneration = UUID(); showCertificate = false
+        wantsCapture = false; accepting = false; startGeneration = UUID(); showCertificate = false
         state = runtime.isRunning ? .stopping : .idle
         if state == .idle { notice = "已取消启动，尚未接管网络" }
         systemProxy.stop(); bandwidthRelay.stop(); runtime.stop()
@@ -343,13 +343,15 @@ public final class CaptureViewModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     func shutdown() async {
-        wantsCapture = false; startGeneration = UUID(); showCertificate = false
+        wantsCapture = false; accepting = false; startGeneration = UUID(); showCertificate = false
+        state = runtime.isRunning ? .stopping : .idle
         cancelAnalysis(); cancelBatch(); agent.cancel(); bandwidthRelay.stop(); runtime.stop()
         await systemProxy.waitForRestore()
         await flush()
     }
     private func receive(_ event: [String: Any]) {
-        switch event["event"] as? String {
+        guard let kind = event["event"] as? String, wantsCapture || kind == "stopped" else { return }
+        switch kind {
         case "ready":
             if preparingCertificate { return }
             guard wantsCapture, state == .preparing else { runtime.stop(); return }
@@ -373,6 +375,7 @@ public final class CaptureViewModel: ObservableObject {
             guard accepting, !storageFailed, let incoming = event["flows"] as? [CaptureFlow] else { return }
             receiveCapturedFlows(incoming)
         case "stopped":
+            accepting = false
             if preparingCertificate {
                 preparingCertificate = false
                 guard wantsCapture else { state = .idle; return }
@@ -395,6 +398,7 @@ public final class CaptureViewModel: ObservableObject {
         case "breakpoint": if let id = event["id"] as? String { breakpoints[id] = event["url"] as? String ?? id }
         case "resolved": if let id = event["id"] as? String { breakpoints.removeValue(forKey: id) }
         case "stream":
+            guard accepting, !storageFailed else { return }
             if let id = event["id"] as? String, let content = event["content"] as? String, let data = Data(base64Encoded: content) {
                 let text = "\(event["direction"] ?? "") · " + CaptureFlow.text(data)
                 guard streamBytes + text.utf8.count <= 16 * 1024 * 1024 else { notice = "消息预览达到 16 MB，本次后续消息未记录；流量继续转发"; return }

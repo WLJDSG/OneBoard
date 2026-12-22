@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import LaunchAtLogin
+import OneBoardCore
 
 
 extension MenuBarManager {
@@ -140,12 +141,24 @@ extension MenuBarManager {
     }
 
     @objc func openTodoPanel() {
-        Task { @MainActor in
-            if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.calendar) {
-                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.calendar, action: "show")
-            } else if FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.todo) {
-                _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.todo, action: "show")
-            }
+        Task { @MainActor in Self.routeSchedule("show", registry: .shared) }
+    }
+
+    @MainActor
+    static func routeSchedule(
+        _ action: String,
+        registry: FeaturePluginRegistry,
+        perform: @MainActor (String, String) -> String? = {
+            InstalledPluginStore.shared.performAction(forPluginID: $0, action: $1)
+        }
+    ) {
+        // Prefer the combined panel. A registered calendar can still have no loaded runtime.
+        if registry.isActive(OneBoardPluginID.calendar) {
+            if perform(OneBoardPluginID.calendar, action) != nil { return }
+            AppLogger.app.debug("[Schedule] calendar action unavailable")
+        }
+        if registry.isActive(OneBoardPluginID.todo) {
+            _ = perform(OneBoardPluginID.todo, action)
         }
     }
 

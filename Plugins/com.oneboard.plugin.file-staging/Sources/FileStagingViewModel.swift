@@ -85,6 +85,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     private var isSharing = false
     private var shakeObserver: NSObjectProtocol?
     private var pendingFilePaths: Set<String> = []  // 正在处理的文件路径，防止重复添加
+    private var reloadGeneration = 0
 
     static let shelfSize = CGSize(width: 348, height: 434)
     nonisolated static let notchShelfSize = NotchShelfAnimationLayout.expandedSize
@@ -174,7 +175,13 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     }
 
     nonisolated static func isStaleLocalStagedFile(path: String, fileManager: FileManager = .default) -> Bool {
-        if fileManager.fileExists(atPath: path) {
+        do {
+            _ = try fileManager.attributesOfItem(atPath: path)
+            return false
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // A missing volume is handled below. Access denied and I/O errors
+            // cannot establish that the staged file was removed.
+        } catch {
             return false
         }
         if path.hasPrefix("/Volumes/") {
@@ -189,25 +196,28 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         return true
     }
 
+    private nonisolated static func staleIDs(in files: [StagedFile]) async -> Set<Int64> {
+        var result = Set<Int64>()
+        for file in files {
+            if Task.isCancelled { break }
+            if let id = file.id, isStaleLocalStagedFile(path: file.resolvedPath) { result.insert(id) }
+        }
+        return result
+    }
+
     func reloadFiles() async {
+        reloadGeneration &+= 1
+        let generation = reloadGeneration
         do {
             let fetched = try await repository.fetchAll()
-            var valid: [StagedFile] = []
-            valid.reserveCapacity(fetched.count)
-            for file in fetched {
-                let resolvedPath: String = file.fileURL.hasPrefix("file://")
-                    ? (URL(string: file.fileURL)?.path ?? file.fileURL)
-                    : file.fileURL
-                if Self.isStaleLocalStagedFile(path: resolvedPath) {
-                    if let id = file.id {
-                        try? await repository.delete(id: id)
-                        thumbnailQueue.cancel(id: id)
-                    }
-                    continue
-                }
-                valid.append(file)
+            let stale = await Self.staleIDs(in: fetched)
+            guard generation == reloadGeneration, !Task.isCancelled else { return }
+            stagedFiles = fetched.filter { item in item.id.map { !stale.contains($0) } ?? true }
+            for id in stale {
+                guard generation == reloadGeneration, !Task.isCancelled else { return }
+                try? await repository.delete(id: id)
+                thumbnailQueue.cancel(id: id)
             }
-            stagedFiles = valid
         } catch {
             AppLogger.fileStaging.error("[FileStaging] 加载失败: \(error)")
         }
@@ -223,7 +233,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         }
 
         // 检查是否已在暂存列表中或正在处理中
-        guard !stagedFiles.contains(where: { $0.fileURL == path }),
+        guard !stagedFiles.contains(where: { $0.resolvedPath == path }),
               !pendingFilePaths.contains(path) else {
             AppLogger.fileStaging.info("[FileStaging] 文件已存在或正在处理，跳过: \(url.lastPathComponent)")
             return
@@ -274,9 +284,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     }
 
     func openProcessing() {
-        let paths = stagedFiles.map { file in
-            file.fileURL.hasPrefix("file://") ? (URL(string: file.fileURL)?.path ?? file.fileURL) : file.fileURL
-        }
+        let paths = stagedFiles.map(\.resolvedPath)
         guard PluginHostBridge.isPluginEnabled("com.oneboard.plugin.file-processing"),
               let data = try? JSONEncoder().encode(["paths": paths]),
               PluginHostBridge.performPluginAction(pluginID: "com.oneboard.plugin.file-processing",
@@ -368,7 +376,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
                 backing: .buffered,
                 defer: false
             )
-            panel.level = .statusBar
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isFloatingPanel = true

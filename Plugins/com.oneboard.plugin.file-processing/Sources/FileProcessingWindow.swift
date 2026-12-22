@@ -10,7 +10,6 @@ final class FileProcessingWindowManager {
     private init() {}
 
     func show() {
-        NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         if let window {
             window.makeKeyAndOrderFront(nil)

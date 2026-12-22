@@ -220,6 +220,9 @@ final class AppleRemindersSyncService {
     private let defaults: UserDefaults
     private var observer: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
+    private var running = true
+    private var generation = UUID()
+    private var onChange: (@MainActor () async -> Void)?
     private var isSyncing = false
     private var lastLocalMutationAt: Date = .distantPast
 
@@ -229,7 +232,7 @@ final class AppleRemindersSyncService {
     }
 
     var isEnabled: Bool {
-        defaults.bool(forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders) && bridge.isAuthorized
+        running && defaults.bool(forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders) && bridge.isAuthorized
     }
 
     var syncedListIDs: Set<String> {
@@ -262,23 +265,42 @@ final class AppleRemindersSyncService {
     }
 
     func startObserving(onExternalChange: @escaping @MainActor () async -> Void) {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
+        running = true
+        onChange = onExternalChange
+        refreshObservation()
+    }
+
+    func stopObserving() {
+        running = false
+        onChange = nil
+        refreshObservation()
+    }
+
+    func refreshObservation() {
+        guard isEnabled, let onExternalChange = onChange else {
+            generation = UUID()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            debounceTask?.cancel()
+            debounceTask = nil
+            return
         }
+        guard observer == nil else { return }
+        let session = generation
         observer = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isEnabled else { return }
+                guard let self, self.generation == session, self.isEnabled else { return }
                 if self.isSyncing || Date().timeIntervalSince(self.lastLocalMutationAt) < 1.0 {
                     return
                 }
                 self.debounceTask?.cancel()
                 self.debounceTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, self.generation == session, self.isEnabled else { return }
                     await onExternalChange()
                 }
             }
@@ -337,12 +359,15 @@ final class AppleRemindersSyncService {
         isSyncing = true
         defer { isSyncing = false }
 
+        let session = generation
+        func current() -> Bool { session == generation && isEnabled && !Task.isCancelled }
         var didChangeLocal = false
         let filterIDs = syncedListIDs
         do {
             // 1. 先推送本地尚未绑定提醒事项 ID 的未完成待办
             let localActive = try await repository.fetchActive(limit: nil)
             for item in localActive where item.reminderIdentifier == nil {
+                guard current() else { return didChangeLocal }
                 guard let id = item.id else { continue }
                 var pushItem = item
                 if pushItem.listIdentifier == nil, let defaultListID {
@@ -362,7 +387,9 @@ final class AppleRemindersSyncService {
             }
 
             // 2. 按所选分组拉取系统未完成提醒事项
+            guard current() else { return didChangeLocal }
             let remoteIncomplete = await bridge.fetchAllIncomplete(listIdentifiers: filterIDs.isEmpty ? nil : filterIDs)
+            guard current() else { return didChangeLocal }
             var remoteByID: [String: AppleReminderRecord] = [:]
             for remote in remoteIncomplete {
                 remoteByID[remote.identifier] = remote
@@ -378,6 +405,7 @@ final class AppleRemindersSyncService {
 
             // 3. 插入或更新远端未完成提醒事项（保留所属分组元数据）
             for remote in remoteIncomplete {
+                guard current() else { return didChangeLocal }
                 let normalizedTitle = remote.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !normalizedTitle.isEmpty else { continue }
 
@@ -422,10 +450,13 @@ final class AppleRemindersSyncService {
 
             // 4. 检查本地已关联但不在本次远端未完成列表里的条目
             for local in linkedItems where !local.isCompleted {
+                guard current() else { return didChangeLocal }
                 guard let id = local.id, let rid = local.reminderIdentifier else { continue }
                 if remoteByID[rid] != nil { continue }
 
-                if let remote = await bridge.fetchReminder(identifier: rid) {
+                let fetched = await bridge.fetchReminder(identifier: rid)
+                guard current() else { return didChangeLocal }
+                if let remote = fetched {
                     if remote.isCompleted {
                         try await repository.updateFromReminder(
                             id: id,

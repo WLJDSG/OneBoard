@@ -12,6 +12,7 @@ com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/LocalIntelligen
 - `LocalTextTransformService.swift`
 - `ScreenMemoryAgenticRAG.swift`
 - `ScreenMemoryBERTEncoder.swift`
+- `ScreenMemoryCrossEncoderReranker.swift`
 - `ScreenMemoryReranker.swift`
 - `ScreenMemorySemanticEmbedder.swift`
 - `ScreenMemoryWordPieceTokenizer.swift`

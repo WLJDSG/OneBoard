@@ -501,7 +501,9 @@ public struct WorkspaceNavigationItem: View {
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    public init(title: String, icon: String, iconColor: Color? = nil, targetID: String? = nil, selected: Bool, namespace: Namespace.ID? = nil, action: @escaping () -> Void) {
+    private let compact: Bool
+    public init(title: String, icon: String, iconColor: Color? = nil, targetID: String? = nil, selected: Bool, namespace: Namespace.ID? = nil, compact: Bool = false, action: @escaping () -> Void) {
+        self.compact = compact
         self.title = title
         self.icon = icon
         self.iconColor = iconColor
@@ -581,7 +583,7 @@ public struct WorkspaceNavigationItem: View {
             }
             .foregroundStyle(fgColor)
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, compact ? 4 : 8)
             .background {
                 if selected {
                     Group {

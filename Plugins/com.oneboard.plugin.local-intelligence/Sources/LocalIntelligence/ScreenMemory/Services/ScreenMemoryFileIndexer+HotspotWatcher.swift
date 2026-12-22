@@ -131,7 +131,7 @@ extension ScreenMemoryFileIndexer {
         let timer = DispatchSource.makeTimerSource(queue: Self.backgroundScanQueue)
         timer.schedule(deadline: .now() + 6, repeating: .seconds(1800), leeway: .seconds(30))
         timer.setEventHandler { [weak self] in
-            self?.triggerBackgroundScanNow(limit: 96)
+            self?.triggerBackgroundScanNow(limit: 256)
         }
         Self.periodicScanTimer = timer
         timer.resume()

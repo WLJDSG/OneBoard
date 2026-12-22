@@ -2,23 +2,25 @@ import Foundation
 import UserNotifications
 
 /// 待办事项提醒服务
+@MainActor
 final class TodoReminderService {
+    private var active = true
     static let shared = TodoReminderService()
     private let defaults: UserDefaults
-    private let addRequest: (UNNotificationRequest, @escaping (Error?) -> Void) -> Void
+    private let addRequest: (UNNotificationRequest, @escaping @Sendable (Error?) -> Void) -> Void
     private let removeRequests: ([String]) -> Void
-    private let pendingRequests: (@escaping ([UNNotificationRequest]) -> Void) -> Void
+    private let pendingRequests: (@escaping @Sendable ([UNNotificationRequest]) -> Void) -> Void
     private let permissionCheck: () async -> Bool
 
     init(
         defaults: UserDefaults = .standard,
-        addRequest: @escaping (UNNotificationRequest, @escaping (Error?) -> Void) -> Void = {
+        addRequest: @escaping (UNNotificationRequest, @escaping @Sendable (Error?) -> Void) -> Void = {
             UNUserNotificationCenter.current().add($0, withCompletionHandler: $1)
         },
         removeRequests: @escaping ([String]) -> Void = {
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: $0)
         },
-        pendingRequests: @escaping (@escaping ([UNNotificationRequest]) -> Void) -> Void = {
+        pendingRequests: @escaping (@escaping @Sendable ([UNNotificationRequest]) -> Void) -> Void = {
             UNUserNotificationCenter.current().getPendingNotificationRequests(completionHandler: $0)
         },
         permissionCheck: @escaping () async -> Bool = {
@@ -35,7 +37,17 @@ final class TodoReminderService {
     }
 
     private var notificationsEnabled: Bool {
-        defaults.object(forKey: Constants.UserDefaultsKeys.todoShowNotifications) as? Bool ?? true
+        active && (defaults.object(forKey: Constants.UserDefaultsKeys.todoShowNotifications) as? Bool ?? true)
+    }
+
+    func start() {
+        active = true
+        cancelDisabledTodoReminders()
+    }
+
+    func stop(keepScheduled: Bool) {
+        active = false
+        if !keepScheduled { cancelDisabledTodoReminders() }
     }
 
     // MARK: - 权限
@@ -53,7 +65,8 @@ final class TodoReminderService {
     /// 检查通知权限状态
     var hasPermission: Bool {
         get async {
-            await permissionCheck()
+            guard notificationsEnabled else { return false }
+            return await permissionCheck()
         }
     }
 
@@ -96,9 +109,12 @@ final class TodoReminderService {
     func cancelDisabledTodoReminders() {
         guard !notificationsEnabled else { return }
         pendingRequests { [weak self] requests in
-            guard let self, !self.notificationsEnabled else { return }
             let identifiers = requests.map(\.identifier).filter { $0.hasPrefix("todo-") }
-            if !identifiers.isEmpty { self.removeRequests(identifiers) }
+            guard !identifiers.isEmpty else { return }
+            Task { @MainActor in
+                guard let self, !self.notificationsEnabled else { return }
+                self.removeRequests(identifiers)
+            }
         }
     }
 

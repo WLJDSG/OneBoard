@@ -1,9 +1,24 @@
 """Real mitmdump tests on loopback fixtures only. No system proxy or trust changes."""
-import platform, gzip, socket, struct
-import base64, hashlib, http.server, json, os, pathlib, queue, socketserver, ssl, subprocess, tempfile, threading, time
+import base64
+import gzip
+import hashlib
+import http.server
+import json
+import os
+import pathlib
+import platform
+import queue
+import socket
+import socketserver
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 ENGINE=ROOT/('.build-work/capture-runtime/runtime-'+platform.machine()+'/mitmproxy.app/Contents/MacOS/mitmdump')
-ADDON=ROOT/'OneBoard/Modules/NetworkCapture/Runtime/oneboard_capture.py'
+ADDON=ROOT/'Plugins/com.oneboard.plugin.network-capture/Runtime/oneboard_capture.py'
 # Exercise the real command constructor in the bundled Python runtime without
 # resolving these fixture destinations or opening an upstream connection.
 with tempfile.TemporaryDirectory(prefix='capture-replay-headers-') as folder:
@@ -100,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix='oneboard-capture-test-') as directory:
     secure.expected_host=f'localhost:{secure.server_port}'
     proxy=port();events=queue.Queue();seen=[]
     config=directory/'mitm';config.mkdir(mode=0o700)
-    p=subprocess.Popen([str(ENGINE),'-q','--listen-port',str(proxy),'--set','confdir='+str(config),'--set','ssl_verify_upstream_trusted_ca='+str(cert),'-s',str(ADDON)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    p=subprocess.Popen([str(ENGINE),'-q','--listen-host','127.0.0.1','--listen-port',str(proxy),'--set','confdir='+str(config),'--set','ssl_verify_upstream_trusted_ca='+str(cert),'-s',str(ADDON)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     def read():
         for line in p.stdout:
             try: events.put(json.loads(line))

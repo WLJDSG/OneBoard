@@ -37,6 +37,7 @@ public enum OneBoardPluginID {
     public static let screenshot = "com.oneboard.plugin.screenshot"
     public static let screenRecording = "com.oneboard.plugin.screen-recording"
     public static let localIntelligence = "com.oneboard.plugin.local-intelligence"
+    public static let screenMemory = "com.oneboard.plugin.screen-memory"
     public static let screenMemoryClipboard = "com.oneboard.plugin.screen-memory-clipboard"
 }
 
@@ -242,7 +243,15 @@ public final class FeaturePluginRegistry: ObservableObject {
         self.uninstalledPluginIDs = Set(savedUninstalled)
     }
 
-    private func canonicalID(_ pluginID: String) -> String {
+    // 旧合体包声明录屏权限。拆分后即使屏幕记忆卸载，也不能回落到纯知识库。
+    func canonicalID(_ pluginID: String) -> String {
+        if pluginID == OneBoardPluginID.screenMemory || pluginID == OneBoardPluginID.screenMemoryClipboard {
+            if descriptorByID[OneBoardPluginID.screenMemory] == nil,
+               descriptorByID[OneBoardPluginID.localIntelligence]?.systemPermissions.contains(where: { $0.kind == .screenRecording }) == true {
+                return OneBoardPluginID.localIntelligence
+            }
+            return OneBoardPluginID.screenMemory
+        }
         if descriptorByID[pluginID] != nil {
             return pluginID
         }
@@ -251,10 +260,16 @@ public final class FeaturePluginRegistry: ObservableObject {
             return OneBoardPluginID.screenshot
         case OneBoardPluginID.aiModels, OneBoardPluginID.aiAccounts:
             return OneBoardPluginID.aiHub
-        case OneBoardPluginID.screenMemoryClipboard:
-            return OneBoardPluginID.localIntelligence
         default:
             return pluginID
+        }
+    }
+
+    func inheritMemoryDisablement() {
+        if disabledPluginIDs.contains(OneBoardPluginID.localIntelligence) ||
+            disabledPluginIDs.contains(OneBoardPluginID.screenMemoryClipboard) {
+            disabledPluginIDs.insert(OneBoardPluginID.screenMemory)
+            persistDisabledPluginIDs()
         }
     }
 
@@ -267,7 +282,11 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     public func isEnabled(_ pluginID: String) -> Bool {
-        let id = canonicalID(pluginID)
+        isPackageEnabled(canonicalID(pluginID))
+    }
+
+    // 读取实际安装包前还没有描述符，独立旧包不能继承合包的开关。
+    func isPackageEnabled(_ id: String) -> Bool {
         if descriptorByID[id]?.isCore == true {
             return true
         }
@@ -307,11 +326,24 @@ public final class FeaturePluginRegistry: ObservableObject {
 
     public func registerDescriptor(
         _ descriptor: OneBoardPluginDescriptor,
+        replacingExternal: Bool = false,
         onEnable: (@MainActor () -> Void)? = nil,
         onDisable: (@MainActor () -> Void)? = nil
     ) {
         let id = descriptor.id
-        guard !registeredPluginIDs.contains(id) else { return }
+        if registeredPluginIDs.contains(id) {
+            // The built-in Finder descriptor owns the stable identity and preferences.
+            // An installed bundle supplies lifecycle callbacks, never another descriptor.
+            if replacingExternal && id != OneBoardPluginID.finderEnhancements,
+               descriptorByID[id]?.isCore == false, let index = descriptors.firstIndex(where: { $0.id == id }) {
+                descriptorByID[id] = descriptor
+                descriptors[index] = descriptor
+                lifecycleHandlers[id] = LifecycleHandlers(onEnable: onEnable, onDisable: onDisable)
+            } else if id == OneBoardPluginID.finderEnhancements, onEnable != nil, onDisable != nil {
+                lifecycleHandlers[id] = LifecycleHandlers(onEnable: onEnable, onDisable: onDisable)
+            }
+            return
+        }
         registeredPluginIDs.append(id)
         descriptors.append(descriptor)
         descriptorByID[id] = descriptor
@@ -335,6 +367,7 @@ public final class FeaturePluginRegistry: ObservableObject {
 
     @discardableResult
     public func setEnabled(_ enabled: Bool, for pluginID: String) -> Bool {
+        let pluginID = canonicalID(pluginID)
         if !enabled, descriptorByID[pluginID]?.isCore == true {
             return false
         }
@@ -401,11 +434,34 @@ public final class FeaturePluginRegistry: ObservableObject {
         return true
     }
 
-    /// 重新安装官方内置插件并立即启用。
+    private var finderDisabledBeforeRemovalKey: String {
+        disabledStorageKey + ".finderDisabledBeforeRemoval"
+    }
+
+    func removeFinderBundle(keepData: Bool) {
+        let id = OneBoardPluginID.finderEnhancements
+        userDefaults.set(keepData && disabledPluginIDs.contains(id), forKey: finderDisabledBeforeRemovalKey)
+        _ = uninstallBuiltin(id)
+        lifecycleHandlers.removeValue(forKey: id)
+    }
+
+    /// 访达增强保留数据重装时沿用用户原来的停用选择，避免短暂开启监听。
     @discardableResult
     public func reinstallBuiltin(_ pluginID: String) -> Bool {
         guard registeredPluginIDs.contains(pluginID) else { return false }
-        let changed = uninstalledPluginIDs.remove(pluginID) != nil || disabledPluginIDs.remove(pluginID) != nil
+        let wasRemoved = uninstalledPluginIDs.remove(pluginID) != nil
+        if pluginID == OneBoardPluginID.finderEnhancements && wasRemoved {
+            let keepDisabled = userDefaults.bool(forKey: finderDisabledBeforeRemovalKey)
+            userDefaults.removeObject(forKey: finderDisabledBeforeRemovalKey)
+            if keepDisabled {
+                disabledPluginIDs.insert(pluginID)
+                persistDisabledPluginIDs()
+                persistUninstalledPluginIDs()
+                NotificationCenter.default.post(name: .oneBoardPluginsDidChange, object: pluginID)
+                return true
+            }
+        }
+        let changed = wasRemoved || disabledPluginIDs.contains(pluginID)
         disabledPluginIDs.remove(pluginID)
         persistUninstalledPluginIDs()
         persistDisabledPluginIDs()
@@ -424,7 +480,7 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     @discardableResult
-    public func unload(_ pluginID: String) -> Bool {
+    public func unload(_ pluginID: String, preserveDisabledState: Bool = false) -> Bool {
         guard registeredPluginIDs.contains(pluginID) else { return false }
         if descriptorByID[pluginID]?.isCore == true {
             return false
@@ -441,7 +497,7 @@ public final class FeaturePluginRegistry: ObservableObject {
         descriptorByID.removeValue(forKey: pluginID)
         pluginTypesByID.removeValue(forKey: pluginID)
         lifecycleHandlers.removeValue(forKey: pluginID)
-        disabledPluginIDs.remove(pluginID)
+        if !preserveDisabledState { disabledPluginIDs.remove(pluginID) }
         uninstalledPluginIDs.remove(pluginID)
         persistDisabledPluginIDs()
         persistUninstalledPluginIDs()
@@ -453,18 +509,21 @@ public final class FeaturePluginRegistry: ObservableObject {
 
     /// 返回指定插件尚未安装或尚未启用的前置强依赖（按拓扑序去重）。
     public func missingOrDisabledDependencies(for pluginID: String) -> [OneBoardPluginDescriptor] {
-        var visited = Set<String>()
+        let owner = canonicalID(pluginID)
+        var visited: Set<String> = [owner]
         var result: [OneBoardPluginDescriptor] = []
         func collect(_ id: String) {
             guard let desc = descriptorByID[id] else { return }
-            for depID in desc.requiredPluginIDs where visited.insert(depID).inserted {
+            for dependency in desc.requiredPluginIDs {
+                let depID = canonicalID(dependency)
+                guard visited.insert(depID).inserted else { continue }
                 collect(depID)
                 if !isEnabled(depID), let depDesc = descriptorByID[depID] {
                     result.append(depDesc)
                 }
             }
         }
-        collect(pluginID)
+        collect(owner)
         return result
     }
 
@@ -479,10 +538,11 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     private func collectDependents(of targetID: String, matching predicate: (String) -> Bool) -> [OneBoardPluginDescriptor] {
-        var visited = Set<String>()
+        let owner = canonicalID(targetID)
+        var visited: Set<String> = [owner]
         var result: [OneBoardPluginDescriptor] = []
         func dfs(_ id: String) {
-            for desc in descriptors where desc.requiredPluginIDs.contains(id) {
+            for desc in descriptors where desc.requiredPluginIDs.contains(where: { canonicalID($0) == id }) {
                 guard visited.insert(desc.id).inserted else { continue }
                 dfs(desc.id)
                 if predicate(desc.id) {
@@ -490,13 +550,14 @@ public final class FeaturePluginRegistry: ObservableObject {
                 }
             }
         }
-        dfs(targetID)
+        dfs(owner)
         return result
     }
 
     /// 启用指定插件及其全部前置强依赖（若前置已卸载则一并重装）。返回被启用的插件 ID 列表。
     @discardableResult
     public func enableWithDependencies(_ pluginID: String) -> [String] {
+        let pluginID = canonicalID(pluginID)
         var affected: [String] = []
         for dep in missingOrDisabledDependencies(for: pluginID) {
             if !isInstalled(dep.id) {
@@ -516,6 +577,7 @@ public final class FeaturePluginRegistry: ObservableObject {
     /// 禁用指定插件，并级联禁用全部强依赖它的已启用插件。返回被禁用的插件 ID 列表。
     @discardableResult
     public func disableWithDependents(_ pluginID: String) -> [String] {
+        let pluginID = canonicalID(pluginID)
         if descriptorByID[pluginID]?.isCore == true { return [] }
         var affected: [String] = []
         for dependent in enabledDependents(of: pluginID) {
@@ -532,7 +594,8 @@ public final class FeaturePluginRegistry: ObservableObject {
     /// 卸载官方内置插件，并级联卸载全部强依赖它的已安装插件。返回被卸载的插件 ID 列表。
     @discardableResult
     public func uninstallBuiltinWithDependents(_ pluginID: String) -> [String] {
-        if descriptorByID[pluginID]?.isCore == true { return [] }
+        // 卸载必须指定实际安装的 ID，不能通过历史别名级联移除其他模块。
+        guard descriptorByID[pluginID]?.isCore == false else { return [] }
         var affected: [String] = []
         for dependent in installedDependents(of: pluginID) {
             if uninstallBuiltin(dependent.id) {
@@ -632,6 +695,7 @@ public final class FeaturePluginRegistry: ObservableObject {
         uninstalledPluginIDs.removeAll()
         userDefaults.removeObject(forKey: disabledStorageKey)
         userDefaults.removeObject(forKey: uninstalledStorageKey)
+        userDefaults.removeObject(forKey: finderDisabledBeforeRemovalKey)
     }
 
     private func runEnable(for plugin: any OneBoardFeaturePlugin.Type) {
@@ -714,6 +778,7 @@ public final class FeaturePluginRegistry: ObservableObject {
                 OneBoardPluginID.aiAccounts,
                 OneBoardPluginID.aiModels,
                 OneBoardPluginID.localIntelligence,
+                OneBoardPluginID.screenMemory,
             ]
         ),
     ]
@@ -722,8 +787,11 @@ public final class FeaturePluginRegistry: ObservableObject {
     @discardableResult
     public func applyPresetPack(_ pack: PresetPack) -> [String] {
         var affected: [String] = []
-        for pluginID in pack.pluginIDs where registeredPluginIDs.contains(pluginID) {
-            affected.append(contentsOf: enableWithDependencies(pluginID))
+        var visited = Set<String>()
+        for pluginID in pack.pluginIDs {
+            let owner = canonicalID(pluginID)
+            guard registeredPluginIDs.contains(owner), visited.insert(owner).inserted else { continue }
+            affected.append(contentsOf: enableWithDependencies(owner))
         }
         return Array(Set(affected)).sorted()
     }
@@ -742,8 +810,24 @@ public final class FeaturePluginRegistry: ObservableObject {
 
     /// 从状态快照恢复插件安装与启停状态。
     public func applyStateSnapshot(_ snapshot: StateSnapshot) {
-        let installedSet = Set(snapshot.installedPluginIDs)
-        let disabledSet = Set(snapshot.disabledPluginIDs)
+        let original = Set(snapshot.installedPluginIDs)
+        var installedSet = Set(original.map { canonicalID($0) })
+        var disabledSet = Set(snapshot.disabledPluginIDs)
+        // 快照明确包含新 ID 时以其开关为准。纯旧快照按实际提供方合并，避免意外启用。
+        for old in snapshot.disabledPluginIDs {
+            let owner = canonicalID(old)
+            if !original.contains(owner), original.contains(old) || old == OneBoardPluginID.screenMemoryClipboard {
+                disabledSet.insert(owner)
+            }
+        }
+        // 旧快照无法区分未安装和未拆分，不据此重新开启采集。
+        if installedSet.contains(OneBoardPluginID.localIntelligence),
+           !installedSet.contains(OneBoardPluginID.screenMemory), isInstalled(OneBoardPluginID.screenMemory) {
+            installedSet.insert(OneBoardPluginID.screenMemory)
+            if !isEnabled(OneBoardPluginID.screenMemory) || disabledSet.contains(OneBoardPluginID.localIntelligence) {
+                disabledSet.insert(OneBoardPluginID.screenMemory)
+            }
+        }
         for desc in descriptors where !desc.isCore {
             if installedSet.contains(desc.id) {
                 if !isInstalled(desc.id) {
@@ -757,7 +841,9 @@ public final class FeaturePluginRegistry: ObservableObject {
     }
 
     /// 将当前已启用的插件 ID 同步到 App Group，供 FinderSync / FolderPreview / Widgets 扩展读取门控。
-    public func syncEnabledPluginIDsToAppGroup(suiteName: String = "group.com.oneboard.mac") {
+    public func syncEnabledPluginIDsToAppGroup(suiteName: String? = nil) {
+        // Only the application registry owns the Finder extension's live state.
+        guard let suiteName = suiteName ?? (self === Self.shared ? "group.com.oneboard.mac" : nil) else { return }
         guard let sharedDefaults = UserDefaults(suiteName: suiteName) else { return }
         let enabledIDs = registeredPluginIDs.filter { isInstalled($0) && isEnabled($0) }.sorted()
         sharedDefaults.set(enabledIDs, forKey: "oneboard.plugins.enabled_ids")

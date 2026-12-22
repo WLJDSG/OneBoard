@@ -1,0 +1,44 @@
+{
+  "id": "com.oneboard.plugin.finder-enhancements",
+  "name": "访达增强",
+  "version": "1.0.9",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.33",
+  "kind": "nativeBundle",
+  "entry": "FinderEnhancements.bundle",
+  "author": "OneBoard",
+  "summary": "自定义桌面、访达与废纸篓右键菜单，管理新建文件、终端与路径操作",
+  "category": "systemEnhancement",
+  "icon": "tray.full.fill",
+  "permissions": [
+    "accessibility",
+    "filesystem.selected",
+    "pasteboard",
+    "automation"
+  ],
+  "systemPermissions": [
+    {
+      "kind": "accessibility",
+      "isRequired": false,
+      "reason": "自定义访达右键菜单"
+    },
+    {
+      "kind": "finderExtension",
+      "isRequired": false,
+      "reason": "访达右键菜单扩展"
+    },
+    {
+      "kind": "folderPreview",
+      "isRequired": false,
+      "reason": "空格预览文件夹内容"
+    }
+  ],
+  "highlights": [
+    "自定义菜单顺序、显隐、子菜单与废纸篓操作",
+    "在访达或桌面新建文件、打开终端和复制路径"
+  ],
+  "usageSteps": [
+    "在「文件与访达」中设置右键菜单",
+    "按住 ⌘ 右键可查看访达原菜单"
+  ]
+}

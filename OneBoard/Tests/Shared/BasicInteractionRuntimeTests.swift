@@ -1,15 +1,48 @@
 import AppKit
 import XCTest
+import OneBoardCore
 @testable import OneBoardKit
 
 final class BasicInteractionRuntimeTests: XCTestCase {
+    func testScreenshotSettingsAcceptOnlyOwnedDestinations() throws {
+        for (id, expected) in [("history", SettingsTab.screenshotHistory), ("screenshotHistory", .screenshotHistory),
+                               ("recognition", .translation), ("translation", .translation)] {
+            let line = try XCTUnwrap(InteractionRuntimeMessage(command: "settings", settingsTab: id).line())
+            let decoded = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: line)
+            XCTAssertEqual(decoded.screenshotSettingsDestination, expected)
+        }
+        XCTAssertEqual(InteractionRuntimeMessage(command: "settings").screenshotSettingsDestination, .history)
+        for id in ["gateway", "aiAccounts", "plugin:other:settings", "unknown", ""] {
+            XCTAssertNil(InteractionRuntimeMessage(command: "settings", settingsTab: id).screenshotSettingsDestination)
+        }
+        XCTAssertNil(InteractionRuntimeMessage(command: "keys", settingsTab: "translation").screenshotSettingsDestination)
+    }
+
+    func testGuidePipeCarriesOnlyCountsAndReset() throws {
+        let id = OneBoardPluginID.fileStaging
+        let action = "updateStepGuideStatus"
+        for payload in [#"{"count":3,"extra":"private"}"#, "{}"] {
+            let guide = try XCTUnwrap(StepGuideStatus.parse(pluginID: id, action: action, payload: payload))
+            let data = try XCTUnwrap(InteractionRuntimeMessage(command: "stepGuideStatus", guide: guide).line())
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private"))
+            let decoded = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: data)
+            XCTAssertEqual(try XCTUnwrap(decoded.guide).count, payload == "{}" ? nil : 3)
+        }
+        XCTAssertNil(StepGuideStatus.parse(pluginID: id, action: action, payload: #"{"count":-1}"#))
+        XCTAssertNil(StepGuideStatus.parse(pluginID: id, action: "openShelf", payload: "{}"))
+        XCTAssertNil(StepGuideStatus.parse(pluginID: OneBoardPluginID.clipboard, action: action, payload: "{}"))
+    }
+
     func testConfigurationMessageIsAStandaloneLineAndPreservesSettings() throws {
-        let line = try XCTUnwrap(InteractionRuntimeMessage(command: "keys", screenshotKeys: ["A"], screenshotModifiers: 2048).line())
+        let line = try XCTUnwrap(InteractionRuntimeMessage(command: "keys", screenshotKeys: ["A"], screenshotModifiers: 2048, aiHubEnabled: true).line())
         XCTAssertEqual(line.last, 10)
         let message = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: line.dropLast())
         XCTAssertEqual(message.screenshotKeys, ["A"])
         XCTAssertEqual(message.screenshotModifiers, 2048)
         XCTAssertEqual(message.command, "keys")
+        XCTAssertEqual(message.aiHubEnabled, true)
+        let legacy = try JSONDecoder().decode(InteractionRuntimeMessage.self, from: Data(#"{"command":"keys"}"#.utf8))
+        XCTAssertNil(legacy.aiHubEnabled)
     }
 
     @MainActor func testRuntimeRespondsWhileHostMainThreadIsBlockedAndExitsOnEOF() throws {

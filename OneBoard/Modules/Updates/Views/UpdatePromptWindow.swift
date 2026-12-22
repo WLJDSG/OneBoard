@@ -14,9 +14,6 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
 
     public func show(coordinator: AppUpdateCoordinator) {
         guard NSApp != nil else { return }
-        if !SettingsWindowManager.shared.isWindowVisible, NSApp.activationPolicy() != .accessory {
-            NSApp.setActivationPolicy(.accessory)
-        }
         NSApp.activate(ignoringOtherApps: true)
 
         if let window {

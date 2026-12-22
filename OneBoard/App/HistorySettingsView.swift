@@ -3,6 +3,7 @@ import SwiftUI
 
 /// 剪贴板与截图/录屏历史的保留策略设置页（按已启用插件动态显隐各区块）。
 struct HistorySettingsView: View {
+    var recordings = false
     @ObservedObject private var pluginRegistry = FeaturePluginRegistry.shared
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
@@ -40,12 +41,12 @@ struct HistorySettingsView: View {
 
     @ViewBuilder
     private var historySections: some View {
-        if pluginRegistry.isActive(OneBoardPluginID.clipboard) {
+        if !recordings && pluginRegistry.isActive(OneBoardPluginID.clipboard) {
             PluginSlotHostView(pluginID: OneBoardPluginID.clipboard, slot: "settings.history.clipboard")
         }
 
-        if pluginRegistry.isActive(OneBoardPluginID.screenshot)
-            || pluginRegistry.isActive(OneBoardPluginID.screenRecording) {
+        if recordings && (pluginRegistry.isActive(OneBoardPluginID.screenshot)
+            || pluginRegistry.isActive(OneBoardPluginID.screenRecording)) {
             PluginSlotHostView(pluginID: OneBoardPluginID.screenshot, slot: "settings.history.screenshot")
         }
     }
@@ -170,7 +171,7 @@ struct StorageManagementSettingsView: View {
     @State private var statusMessage: String?
 
     private var showRecallStorage: Bool {
-        pluginRegistry.isActive(OneBoardPluginID.localIntelligence) || usage.screenMemoryFrameBytes > 0
+        pluginRegistry.isActive(OneBoardPluginID.screenMemory) || usage.screenMemoryFrameBytes > 0
     }
 
     private var showScreenshotStorage: Bool {
@@ -184,7 +185,7 @@ struct StorageManagementSettingsView: View {
     }
 
     private var showLocalModelStorage: Bool {
-        pluginRegistry.isActive(OneBoardPluginID.localIntelligence) || usage.localModelBytes > 0
+        pluginRegistry.isActive(OneBoardPluginID.localIntelligence) || pluginRegistry.isActive(OneBoardPluginID.screenMemory) || usage.localModelBytes > 0
     }
 
     private func formatBytes(_ value: Int64) -> String {
@@ -370,7 +371,7 @@ struct StorageManagementSettingsView: View {
         isClearingFrames = true
         Task {
             if let json = InstalledPluginStore.shared.performAction(
-                forPluginID: OneBoardPluginID.localIntelligence,
+                forPluginID: OneBoardPluginID.screenMemory,
                 action: "clearFrames"
             ),
                let data = json.data(using: .utf8),

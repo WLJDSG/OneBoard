@@ -66,7 +66,16 @@ final class SystemDesktopApplicationLifecycleController: DesktopApplicationLifec
             _ = Darwin.kill(pid, SIGTERM)
         }
 
-        let finalDeadline = DispatchTime.now().uptimeNanoseconds + totalWaitNanoseconds
+        let termDeadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        if await waitUntilExited(allPIDs, deadline: termDeadline) {
+            return
+        }
+
+        for pid in allPIDs where isProcessRunning(pid) {
+            _ = Darwin.kill(pid, SIGKILL)
+        }
+
+        let finalDeadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
         guard await waitUntilExited(allPIDs, deadline: finalDeadline) else {
             throw DesktopApplicationLifecycleError.closeFailed(displayName)
         }

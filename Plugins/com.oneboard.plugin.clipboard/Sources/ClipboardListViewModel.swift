@@ -133,7 +133,11 @@ final class ClipboardListViewModel: ObservableObject {
     }
 
     /// 点击条目 - 复制回剪贴板并粘贴
-    func selectAndPaste(_ entry: ClipboardEntry) {
+    func selectFromPanel(_ entry: ClipboardEntry) {
+        selectAndPaste(entry, copyOnly: UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool == false)
+    }
+
+    func selectAndPaste(_ entry: ClipboardEntry, copyOnly: Bool = false) {
         guard isSupportedEntry(entry) else { return }
 
         selectedEntry = entry
@@ -145,7 +149,7 @@ final class ClipboardListViewModel: ObservableObject {
                 await activateAndPasteAsync(into: app)
             }
         )
-        coordinator.paste(entry) { [repository] entry in
+        coordinator.paste(entry, copyOnly: copyOnly) { [repository] entry in
             var resolved = entry
             if entry.contentTypeEnum != .text || entry.plainText?.isEmpty != false {
                 resolved.data = await repository.resolveData(for: entry)
@@ -200,9 +204,7 @@ final class ClipboardListViewModel: ObservableObject {
             }
             AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(HTML+text): \(resolvedData.count) bytes")
         case .image:
-            // 采集端保留原始 PNG 或 TIFF 数据，声明类型必须与字节一致。
-            let type: NSPasteboard.PasteboardType = resolvedData.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? .png : .tiff
-            pasteboard.setData(resolvedData, forType: type)
+            pasteboard.setData(resolvedData, forType: PasteboardTypeMapper.imageType(for: resolvedData))
             AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(图片): \(resolvedData.count) bytes")
         case .fileURL:
             if let rawString = String(data: resolvedData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -220,12 +222,8 @@ final class ClipboardListViewModel: ObservableObject {
                     // 直接文件路径
                     url = URL(fileURLWithPath: rawString)
                 }
-                // 写入多种格式以确保兼容性
-                pasteboard.setString(url.path, forType: NSPasteboard.PasteboardType.string)  // 文件路径文本
-                pasteboard.setString(url.absoluteString, forType: NSPasteboard.PasteboardType.fileURL)  // file:// URL
-                // 写入实际文件引用（NSURL 对象，Finder 可识别）
-                pasteboard.writeObjects([url as NSURL])
-                AppLogger.clipboard.info("[ViewModel] ✅ 已写入剪贴板(文件): \(url.path)")
+                // 同一项提供文件引用和文本路径，避免接收端插入两份。
+                pasteboard.writeObjects([PasteboardTypeMapper.fileItem(for: url)])
             } else {
                 AppLogger.clipboard.error("[ViewModel] ⚠️ 文件路径解析失败")
             }

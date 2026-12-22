@@ -114,6 +114,54 @@ extension ScreenMemoryStore {
         }
     }
 
+    /// 命中后自动扩展相邻块上下文（Parent/Neighbor Chunk Expansion）：
+    /// 为高分文件命中补充不在现有命中列表中的前/后相邻分块首尾摘录。
+    func fetchNeighborContext(
+        for hits: [ScreenMemorySearchHit],
+        maxDocuments: Int = 2,
+        neighborSnippetChars: Int = 320
+    ) throws -> [String: (prev: String?, next: String?)] {
+        guard maxDocuments > 0, neighborSnippetChars > 0 else { return [:] }
+        var presentChunkNumbersByPath: [String: Set<Int>] = [:]
+        for hit in hits where hit.frame.sourceType == 1 {
+            guard let path = hit.frame.urlOrPath, !path.isEmpty else { continue }
+            let key = URL(fileURLWithPath: path).standardizedFileURL.path
+            presentChunkNumbersByPath[key, default: []].insert(Self.chunkIndex(fromFrameID: hit.frame.id) + 1)
+        }
+
+        var result: [String: (prev: String?, next: String?)] = [:]
+        var handledDocs = Set<String>()
+        for hit in hits where hit.frame.sourceType == 1 && hit.matchReason != "暂无直接命中" {
+            guard let path = hit.frame.urlOrPath, !path.isEmpty else { continue }
+            let normPath = URL(fileURLWithPath: path).standardizedFileURL.path
+            guard handledDocs.insert(normPath).inserted else { continue }
+            if handledDocs.count > maxDocuments { break }
+
+            let chunkNum = Self.chunkIndex(fromFrameID: hit.frame.id) + 1
+            let present = presentChunkNumbersByPath[normPath] ?? []
+            let needPrev = chunkNum > 1 && !present.contains(chunkNum - 1)
+            let needNext = !present.contains(chunkNum + 1)
+            guard needPrev || needNext else { continue }
+
+            let start = max(1, chunkNum - 1)
+            let end = chunkNum + 1
+            guard let neighbors = try? fetchFileChunks(path: path, range: start...end), !neighbors.isEmpty else { continue }
+            let byNum = Dictionary(uniqueKeysWithValues: neighbors.map { ($0.chunkNumber, $0.text) })
+
+            let prevSnippet: String? = needPrev ? byNum[chunkNum - 1].map {
+                String($0.suffix(neighborSnippetChars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }.flatMap { $0.isEmpty ? nil : $0 } : nil
+            let nextSnippet: String? = needNext ? byNum[chunkNum + 1].map {
+                String($0.prefix(neighborSnippetChars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }.flatMap { $0.isEmpty ? nil : $0 } : nil
+
+            if prevSnippet != nil || nextSnippet != nil {
+                result[hit.frame.id] = (prev: prevSnippet, next: nextSnippet)
+            }
+        }
+        return result
+    }
+
     /// 提取已索引文档的章节大纲（PageIndex 思路：按分块提取标题或首行摘要，便于 Agent 先定位再精读）。
     func extractDocumentOutline(path: String, maxEntries: Int = 30) throws -> [String] {
         let chunks = try fetchFileChunks(path: path)

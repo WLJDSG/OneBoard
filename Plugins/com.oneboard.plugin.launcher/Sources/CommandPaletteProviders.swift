@@ -133,7 +133,7 @@ final class CommandPaletteProviders {
         }
 
         // 2.2 mem / 回忆 / 回想 快捷入口
-        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let memQuery = Self.extractScreenMemoryPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.screenMemory), let memQuery = Self.extractScreenMemoryPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "screenMemory.open.\(memQuery)",
                 kind: .oneboardAction,
@@ -167,7 +167,7 @@ final class CommandPaletteProviders {
             ))
         }
         // 2.3 mem: / 问： 直达问答：打开窗口后自动提问并生成带证据的答案
-        if plugins.isEnabled(OneBoardPluginID.localIntelligence), let askQuery = Self.extractDirectAskPrefix(trimmed) {
+        if plugins.isEnabled(OneBoardPluginID.localIntelligence) || plugins.isEnabled(OneBoardPluginID.screenMemory), let askQuery = Self.extractDirectAskPrefix(trimmed) {
             items.append(CommandPaletteItem(
                 id: "screenMemory.ask.\(askQuery)",
                 kind: .oneboardAction,

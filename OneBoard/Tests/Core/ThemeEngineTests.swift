@@ -38,6 +38,45 @@ struct ThemeEngineTests {
         #expect(manager.resolvedStyle.surfaceMaterial == .solid)
     }
 
+    @Test("导入失败保留选择与草稿，外部主题不能删除插件目录")
+    func invalidImportAndPluginOwnership() throws {
+        let (manager, defaults, suite, root) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let fixtures = root.appendingPathComponent(".fixtures")
+        let fm = FileManager.default
+        try fm.createDirectory(at: fixtures, withIntermediateDirectories: true)
+        let json = fixtures.appendingPathComponent("theme.json")
+        let css = fixtures.appendingPathComponent("broken.css")
+        let selected = manager.activeThemeID
+        let encoder = JSONEncoder()
+        var theme = OneBoardThemePresets.defaultNeutral
+        theme.id = "test.external"
+        theme.isBuiltin = false
+        manager.beginEditingDraft()
+        defer { manager.cancelDraft() }
+        try Data("sidebar { position:".utf8).write(to: css)
+        #expect(throws: (any Error).self) { try manager.importTheme(from: css) }
+        theme.schemaVersion = OneBoardThemeDefinition.currentSchemaVersion + 1
+        try encoder.encode(theme).write(to: json)
+        #expect(throws: (any Error).self) { try manager.importTheme(from: json) }
+        #expect(manager.activeThemeID == selected)
+        #expect(manager.draftTheme != nil)
+        manager.cancelDraft()
+        theme.id = "test.plugin"
+        theme.schemaVersion = 1
+        try encoder.encode(theme).write(to: json)
+        manager.registerExternalThemePlugin(pluginID: "fixture", directoryURL: fixtures, themeEntry: "theme.json")
+        manager.selectTheme(id: theme.id)
+        #expect(manager.activeThemeID == theme.id)
+        #expect(throws: (any Error).self) { try manager.deleteCustomTheme(id: theme.id) }
+        #expect(fm.fileExists(atPath: json.path))
+        manager.unregisterExternalThemePlugin(pluginID: "fixture")
+        #expect(manager.activeThemeID == selected)
+    }
+
     @Test("JSON 主题导入、导出、删除与广播通知")
     func importExportDeleteAndNotification() throws {
         let (manager, defaults, suiteName, tempDir) = try makeManager()

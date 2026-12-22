@@ -1,6 +1,6 @@
 # 文件处理源码
 
-实现独立文件工作区和 macOS 原生处理能力。
+实现独立文件工作区和 macOS 原生处理能力。压缩包目录浏览与拖出界面复用 [ArchiveBrowser.swift](../../../OneBoard/FolderPreviewExtension/ArchiveBrowser.swift)，解压由插件引擎执行。
 
 - [FileProcessingModel.swift](FileProcessingModel.swift) 插件入口、任务状态、批次与临时结果管理。
 - [FileProcessingWindow.swift](FileProcessingWindow.swift) 文件选择、动态工具、拖放与结果保存。

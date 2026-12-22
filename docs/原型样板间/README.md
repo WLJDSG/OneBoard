@@ -8,6 +8,46 @@
 2. 直接向用户展示交互预览或渲染图。方向未定时可在同一原型中对比方案。用户确认后再修改宿主或插件的正式界面，已确认的同版方案可直接沿用。
 3. 修复或新功能上线后，同步对应原型并恢复 `.launched`，移除本次临时高亮、过时角标与方案开关。
 
+## 设置中心与快捷面板（迭代中）
+
+双击 [打开设置与菜单栏原型.command](打开设置与菜单栏原型.command) 或使用下列命令切换到新版布局。普通启动仍使用现有基线。
+
+```bash
+bash docs/原型样板间/run-preview.sh --workspace
+bash docs/原型样板间/run-preview.sh --workspace --tab menuLayout
+bash docs/原型样板间/run-preview.sh --workspace --tab files --trash --dark
+bash docs/原型样板间/run-preview.sh --render-workspace
+```
+
+- 设置侧栏可搜索、折叠、整理。左下角的月亮切换样板间外观，在「菜单栏」页右侧查看实时预览。
+- 「菜单栏」的三个区域支持跨区拖动，眼睛切换显示，省略号提供移动选项。搜索包含已隐藏工具。
+- 「文件与访达」分为右键菜单和文件工具。五种场景可直接点选，选择废纸篓后在预览区切换空白处或项目。已隐藏操作在列表底部展开。
+- 本方案默认模拟已安装官方插件。卸载后可从侧栏搜索并前往市场，重新安装的工具进入更多工具。预览状态保留在本次会话中。
+- 使用 `--workspace --tab files --file-tools` 查看文件工具。渲染图见 [46–51](预览/README.md)。
+
+## AI 工具访问（已上线）
+
+以下为已验收的历史演示，保留原布局和短码场景。正式版已取消短码，当前流程见[使用指南](../产品文档/使用指南.md#ai-工具访问)。
+
+双击 [打开AI工具访问原型.command](打开AI工具访问原型.command) 进入「授权 → AI 工具访问」。默认关闭。页脚是演示操作区，场景和最近五条活动只在样板间内存中保留。原型不访问真实待办、系统权限、客户端或 MCP 服务。
+
+1. 打开总开关，点「模拟配对」。对照 OneBoard 与模拟客户端的短码，选择「两端一致，继续」。配对和授权共用 90 秒。按 Esc、拒绝或离开页面可取消。
+2. 勾选「读取待办」「新建待办」，选定一条本地待办和有效期，点「授权并连接」。本次连接断开时许可失效，选「15 分钟」会额外限制时长。
+3. 点「模拟调用」预览一项写入，试用「允许一次」或「拒绝」。60 秒未确认时取消。用「管理权限」调整工具和范围。
+4. 再点「模拟配对」连接未验证客户端。它只能在本次连接中使用 JSON 格式化。分别试用单个客户端的「撤销」、「断开全部」和总开关。撤销时该客户端待确认的请求立即失效。
+5. 从「演示场景」试用配对码不一致、未授权工具、缺少系统权限或超时。系统提醒事项同步仅用于说明缺少系统权限的情形。用「重新演示」清空样例。
+
+可直接打开 [配对](预览/53-本机配对.png)、[工具与期限](预览/54-选择工具与期限.png)、[连接管理](预览/55-管理客户端.png)、[逐次确认](预览/56-确认写入-深色.png)和[撤销结果](预览/57-已撤销.png)。
+
+```bash
+bash docs/原型样板间/run-preview.sh --workspace --access grant
+bash docs/原型样板间/run-preview.sh --workspace --access confirm --dark
+bash docs/原型样板间/run-preview.sh --check-access
+bash docs/原型样板间/run-preview.sh --render-access
+```
+
+`--access` 可选 `off`、`waiting`、`pair`、`mismatch`、`grant`、`unknown`、`connected`、`confirm`、`denied`、`system` 和 `revoked`。客户端管理的四款示例可在样板间内模拟配置与还原。正式应用通过「授权 → AI 工具访问」操作本机服务，保留默认系统权限页。
+
 ## 运行、校验与批量渲染
 
 ```bash
@@ -30,7 +70,7 @@ bash docs/原型样板间/run-preview.sh --render-all
 bash docs/原型样板间/run-preview.sh --surface screenMemory --render /tmp/kb.png
 bash docs/原型样板间/run-preview.sh --surface settings --tab intelligence --render /tmp/settings-kb.png
 
-# 文件处理独立插件与访达右键菜单。可加 --overlay file、folder、archive 或 mixed 切换样例。
+# 文件处理独立插件与访达右键菜单。可加 --overlay file、folder、archive 或 mixed 切换样例。--overlay space 可对照压缩包、文件夹和文档预览。
 bash docs/原型样板间/run-preview.sh --surface fileProcessing
 
 # 桌面小组件，查看账号与周期额度、AirPods 电量。可加 --widget-size small/medium/large、--dark、--split-pods 或 --device-count 1/2/4/5/8。
@@ -128,6 +168,7 @@ Mac 分别显示无人值守、文稿操作、跨网直连、按需唤醒和锁�
 | --- | --- |
 | [Sources/](Sources/README.md) | 样板间核心兼容层、模型、外壳、分页面源码与渲染宿主 |
 | [预览/](预览/README.md) | 由 `--render-all` 原生离屏渲染的高清 PNG 效果图 |
+| [打开设置与菜单栏原型.command](打开设置与菜单栏原型.command) | 启动新版设置中心与快捷面板的交互预览 |
 | [run-preview.sh](run-preview.sh) | 真实主题直编、增量缓存、健康校验与批量渲染脚本 |
 
 [返回文档导航](../README.md)

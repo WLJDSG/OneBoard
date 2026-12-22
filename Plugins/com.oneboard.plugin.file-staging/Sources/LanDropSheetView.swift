@@ -16,8 +16,9 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
     }
 
     func show(files: [URL] = [], text: String? = nil) {
+        guard LanDropServer.enabled else { return }
+        LanDropServer.shared.updateDestination()
         LanDropServer.shared.start(files: files, text: text)
-        NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
 
         if let window {
@@ -49,10 +50,21 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
         self.window = panel
     }
 
+    func confirmReceive(_ name: String, completion: @escaping (Bool) -> Void) {
+        guard let window, window.isVisible, window.attachedSheet == nil else { completion(false); return }
+        let alert = NSAlert()
+        alert.messageText = L10n.tr("接收来自局域网的内容？")
+        alert.informativeText = name
+        alert.addButton(withTitle: L10n.tr("拒绝"))
+        alert.addButton(withTitle: L10n.tr("接收"))
+        alert.beginSheetModal(for: window) { completion($0 == .alertSecondButtonReturn) }
+    }
+
     func close() {
         LanDropServer.shared.stop()
         let current = window
         window = nil
+        if let current, let sheet = current.attachedSheet { current.endSheet(sheet, returnCode: .cancel) }
         current?.delegate = nil
         current?.orderOut(nil)
         current?.close()

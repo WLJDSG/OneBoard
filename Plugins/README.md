@@ -22,12 +22,14 @@
 | [com.oneboard.plugin.calendar](com.oneboard.plugin.calendar/README.md) | 原生 `.bundle` | 菜单栏日历、7 天天气、农历与节假日、倒数日与系统日历同步 |
 | [com.oneboard.plugin.text-tools](com.oneboard.plugin.text-tools/README.md) | 原生 `.bundle` | AI 文本处理、JSON、时间戳、编解码、密码运算、JWT 与本机 IP |
 | [com.oneboard.plugin.clipboard](com.oneboard.plugin.clipboard/README.md) | 原生 `.bundle` | 剪贴板历史、图片 OCR 与顶部速览条 |
+| [com.oneboard.plugin.finder-enhancements](com.oneboard.plugin.finder-enhancements/README.md) | 原生 `.bundle` | 访达、桌面与废纸篓右键菜单及编辑预览 |
 | [com.oneboard.plugin.file-staging](com.oneboard.plugin.file-staging/README.md) | 原生 `.bundle` | 灵动岛文件暂存区与扫码局域网互传 |
 | [com.oneboard.plugin.file-processing](com.oneboard.plugin.file-processing/README.md) | 原生 `.bundle` | 归档、批量命名、图片、PDF、影音与隐私清理 |
 | [com.oneboard.plugin.screenshot](com.oneboard.plugin.screenshot/README.md) | 原生 `.bundle` | 区域/窗口/长截图与标注、OCR 文字识别、划词与面板翻译、屏幕录制与操作指南导出 |
 | [com.oneboard.plugin.launcher](com.oneboard.plugin.launcher/README.md) | 原生 `.bundle` | 全局居中命令面板、黑色磨砂全屏启动台、拼音模糊搜索与四指捏合手势 |
 | [com.oneboard.plugin.ai-hub](com.oneboard.plugin.ai-hub/README.md) | 原生 `.bundle` | AI 模型供应商、本地 Rust 代理运行时与 Codex / Gemini / Claude / DeepSeek / WorkBuddy 官方账号 |
-| [com.oneboard.plugin.local-intelligence](com.oneboard.plugin.local-intelligence/README.md) | 原生 `.bundle` | 本地 MLX 小模型推理、屏幕记忆（ScreenMemory）、全盘文件索引与网页归档 |
+| [com.oneboard.plugin.local-intelligence](com.oneboard.plugin.local-intelligence/README.md) | 原生 `.bundle` | 本地问答、文件索引与网页归档，共享 MLX 引擎 |
+| [com.oneboard.plugin.screen-memory](com.oneboard.plugin.screen-memory/README.md) | 原生 `.bundle` | 屏幕记忆、回想、保留期限和隐私黑名单 |
 | [com.oneboard.plugin.remote-desktop](com.oneboard.plugin.remote-desktop/README.md) | 原生 `.bundle` | 远程桌面开发版，独立 Mac 共享引擎、主控与按设备授权 |
 | [com.oneboard.plugin.theme-studio](com.oneboard.plugin.theme-studio/README.md) | 原生 `.bundle` | 可选外观与主题工坊：Figma 实时画布、CSS 覆写、主题预设与 `.obtheme.zip` 一键分享 |
 

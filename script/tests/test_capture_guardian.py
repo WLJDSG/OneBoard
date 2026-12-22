@@ -1,10 +1,15 @@
 """Exercise proxy lease restoration against a fake networksetup, never host settings."""
-import json, os, pathlib, subprocess, tempfile, time
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix='capture-guardian-test-') as folder:
     folder = pathlib.Path(folder)
     binary = folder/'guardian'
-    subprocess.run(['swiftc','-D','GUARDIAN_TEST','-parse-as-library', str(ROOT/'OneBoard/Modules/NetworkCapture/Runtime/CaptureProxyGuardian.swift'),'-o',str(binary)],check=True)
+    subprocess.run(['nice','-n','10','xcrun','swiftc','-j','4','-D','GUARDIAN_TEST','-parse-as-library', str(ROOT/'Plugins/com.oneboard.plugin.network-capture/Runtime/CaptureProxyGuardian.swift'),'-o',str(binary)],check=True)
     fake=folder/'networksetup'
     fake.write_text('''#!/usr/bin/python3
 import json,os,sys
@@ -19,8 +24,8 @@ json.dump(s,open(p,'w'))
     state=folder/'state.json';lease=folder/'lease.json'
     original={'web':{'server':'','port':0,'enabled':False},'secure':{'server':'old.proxy','port':8080,'enabled':True}}
     env=dict(os.environ,ONEBOARD_TEST_NETWORKSETUP=str(fake),ONEBOARD_TEST_STATE=str(state))
-    def start():
-        p=subprocess.Popen([str(binary),'Wi-Fi','18899',str(os.getpid()),str(lease)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env)
+    def start(engine_pid=None):
+        p=subprocess.Popen([str(binary),'Wi-Fi','18899',str(engine_pid or os.getpid()),str(lease)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env)
         line=json.loads(p.stdout.readline());assert line['event']=='ready',line
         return p
     json.dump(original,state.open('w'));p=start()
@@ -36,3 +41,18 @@ json.dump(s,open(p,'w'))
     subprocess.run([str(binary),'--recover',str(lease)],env=env,check=True,stdout=subprocess.DEVNULL)
     assert json.load(state.open())==original;assert not lease.exists()
     print('PASS abandoned lease recovery')
+
+    # Exercise the unchanged liveness check with stdin still open. No network traffic.
+    with subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as engine:
+        p = start(engine.pid)
+        try:
+            assert lease.exists() and p.poll() is None
+            engine.stdin.close()
+            assert engine.wait(timeout=3) == 0
+            assert p.wait(timeout=8) == 0
+            assert json.loads(state.read_bytes()) == original and not lease.exists()
+            assert json.loads(p.stdout.readline())["event"] == "restored"
+        finally:
+            p.stdin.close()
+            p.wait(timeout=8)
+    print("PASS engine exit restores both snapshots while the host is still connected")

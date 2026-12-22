@@ -147,7 +147,7 @@ final class ClipboardRepository: @unchecked Sendable {
     }
 
     private func fetchAllRows(db: OpaquePointer, limit: Int) throws -> [ClipboardEntry] {
-        let sql = "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history ORDER BY clipboard_history.createdAt DESC LIMIT ?"
+        let sql = "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history ORDER BY clipboard_history.createdAt DESC, clipboard_history.id DESC LIMIT ?"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw Self.sqliteError(db)
@@ -166,7 +166,7 @@ final class ClipboardRepository: @unchecked Sendable {
         try await database.perform(setup: { try self.ensureSchema($0) }) { db in
             let plan = ClipboardSearchQuery.plan(for: query)
             let predicate = plan.sqlPredicate.isEmpty ? "" : " AND " + plan.sqlPredicate
-            let sql = "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history WHERE isPinned = 1\(predicate) ORDER BY createdAt DESC"
+            let sql = "SELECT \(Self.lightweightColumnsSQL) FROM clipboard_history WHERE isPinned = 1\(predicate) ORDER BY createdAt DESC, id DESC"
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
                 throw Self.sqliteError(db)
@@ -203,7 +203,7 @@ final class ClipboardRepository: @unchecked Sendable {
             SELECT \(Self.lightweightColumnsSQL)
             FROM clipboard_history
             WHERE \(plan.sqlPredicate)
-            ORDER BY clipboard_history.createdAt DESC
+            ORDER BY clipboard_history.createdAt DESC, clipboard_history.id DESC
             LIMIT ?
             """
         var stmt: OpaquePointer?
@@ -323,13 +323,17 @@ final class ClipboardRepository: @unchecked Sendable {
         }
     }
 
+    private static var retentionFilter: String {
+        UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.protectFavorites) as? Bool == false ? "1" : "isPinned = 0"
+    }
+
     /// 删除超过保留天数的记录
     func deleteOlderThan(days: Int) async throws -> Int {
         guard days > 0 else { return 0 }
         return try await database.perform(setup: { try self.ensureSchema($0) }) { db in
             let cutoffDate = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
             var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "DELETE FROM clipboard_history WHERE isPinned = 0 AND createdAt < ?", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            guard sqlite3_prepare_v2(db, "DELETE FROM clipboard_history WHERE \(Self.retentionFilter) AND createdAt < ?", -1, &stmt, nil) == SQLITE_OK, let stmt else {
                 throw Self.sqliteError(db)
             }
             defer { sqlite3_finalize(stmt) }
@@ -341,31 +345,26 @@ final class ClipboardRepository: @unchecked Sendable {
         }
     }
 
-    /// 删除超出数量限制的记录（保留最新的 N 条 + 所有置顶记录）
+    /// 删除超出数量限制的记录
     func deleteExcess(keepingCount: Int) async throws -> Int {
-        try await database.perform(setup: { try self.ensureSchema($0) }) { db in
-            let thresholdSQL = """
-                SELECT id FROM clipboard_history
-                WHERE isPinned = 0
-                ORDER BY createdAt DESC
-                LIMIT 1 OFFSET ?
+        guard keepingCount > 0 else { return 0 }
+        return try await database.perform(setup: { try self.ensureSchema($0) }) { db in
+            // 导入的历史可能晚于新记录入库。按列表顺序一次选取要清理的行，避免用 ID 推断时间。
+            let sql = """
+                DELETE FROM clipboard_history WHERE id IN (
+                    SELECT id FROM clipboard_history
+                    WHERE \(Self.retentionFilter)
+                    ORDER BY createdAt DESC, id DESC
+                    LIMIT -1 OFFSET ?
+                )
                 """
             var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, thresholdSQL, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
                 throw Self.sqliteError(db)
             }
             defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int(stmt, 1, Int32(keepingCount))
-            guard sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
-            let thresholdId = sqlite3_column_int64(stmt, 0)
-
-            var delStmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "DELETE FROM clipboard_history WHERE isPinned = 0 AND id < ?", -1, &delStmt, nil) == SQLITE_OK, let delStmt else {
-                throw Self.sqliteError(db)
-            }
-            defer { sqlite3_finalize(delStmt) }
-            sqlite3_bind_int64(delStmt, 1, thresholdId)
-            guard sqlite3_step(delStmt) == SQLITE_DONE else {
+            sqlite3_bind_int64(stmt, 1, Int64(keepingCount))
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
                 throw Self.sqliteError(db)
             }
             return Int(sqlite3_changes(db))

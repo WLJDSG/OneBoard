@@ -46,10 +46,12 @@ final class LanDropSessionState: @unchecked Sendable {
     var remainingSeconds: Int = 300
     private var connections: [ObjectIdentifier: NWConnection] = [:]
 
-    func registerConnection(_ connection: NWConnection) {
+    func registerConnection(_ connection: NWConnection, sessionToken: String) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        guard !token.isEmpty, token == sessionToken else { return false }
         connections[ObjectIdentifier(connection)] = connection
-        lock.unlock()
+        return true
     }
 
     func unregisterConnection(_ connection: NWConnection) {
@@ -98,10 +100,13 @@ final class LanDropSessionState: @unchecked Sendable {
         return (token, filesByID, orderedFiles, sharedText, receiveDirectoryURL, remainingSeconds)
     }
 
-    func registerTempZip(_ url: URL) {
+    @discardableResult
+    func registerTempZip(_ url: URL, session: String? = nil) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        if let session, session != token || session.isEmpty { return false }
         tempZipURLs.append(url)
-        lock.unlock()
+        return true
     }
 
     func drainTempZips() -> [URL] {
@@ -124,10 +129,10 @@ final class LanDropSessionState: @unchecked Sendable {
 final class LanDropServer: ObservableObject {
     static let shared = LanDropServer()
 
-    static let chunkSize = 256 * 1024 // 256 KB
-    static let maxHeaderBytes = 64 * 1024
-    static let maxTextBytes = 1_048_576 // 1 MB
-    static let maxUploadBytes: Int64 = 2_147_483_648 // 2 GB
+    nonisolated static let chunkSize = 256 * 1024 // 256 KB
+    nonisolated static let maxHeaderBytes = 64 * 1024
+    nonisolated static let maxTextBytes = 1_048_576 // 1 MB
+    nonisolated static let maxUploadBytes: Int64 = 2_147_483_648 // 2 GB
     static let defaultTimeoutSeconds = 300
 
     @Published private(set) var isRunning = false
@@ -161,14 +166,31 @@ final class LanDropServer: ObservableObject {
         return "http://\(host):\(port)/s/\(token)"
     }
 
+    nonisolated static var enabled: Bool {
+        UserDefaults.standard.object(forKey: "lanDrop.enabled") as? Bool ?? true
+    }
+
+    func updateDestination() {
+        receiveDirectoryURL = Self.defaultReceiveDirectoryURL()
+        if isRunning {
+            sessionState.update(token: token, files: sharedFiles, sharedText: sharedText,
+                                receiveDirectoryURL: receiveDirectoryURL, remainingSeconds: remainingSeconds)
+        }
+    }
+
     nonisolated static func defaultReceiveDirectoryURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Downloads/OneBoard 互传", isDirectory: true)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch UserDefaults.standard.string(forKey: "lanDrop.location") {
+        case "desktop": return home.appendingPathComponent("Desktop/OneBoard 互传", isDirectory: true)
+        case "staging": return AppStoragePaths.stagedOutputsDir.appendingPathComponent("LanDrop-Received", isDirectory: true)
+        default: return home.appendingPathComponent("Downloads/OneBoard 互传", isDirectory: true)
+        }
     }
 
     func start(files: [URL] = [], text: String? = nil) {
         stop()
         errorMessage = nil
+        guard Self.enabled else { return }
         receivedItems = []
 
         let discovered = Self.discoverLANInterfaces()
@@ -196,10 +218,13 @@ final class LanDropServer: ObservableObject {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
+            #if ONEBOARD_LANDROP_TEST
+            params.requiredInterfaceType = .loopback
+            #endif
             let nwListener = try NWListener(using: params, on: .any)
             nwListener.stateUpdateHandler = { [weak self] state in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.listener === nwListener else { return }
                     switch state {
                     case .ready:
                         self.port = nwListener.port?.rawValue ?? 0
@@ -216,15 +241,19 @@ final class LanDropServer: ObservableObject {
                 }
             }
             nwListener.newConnectionHandler = { [weak self] connection in
-                self?.handleNewConnection(connection)
+                guard let self, self.sessionState.registerConnection(connection, sessionToken: newToken) else {
+                    connection.cancel()
+                    return
+                }
+                self.handleNewConnection(connection)
             }
-            nwListener.start(queue: serverQueue)
             listener = nwListener
+            nwListener.start(queue: serverQueue)
             startCountdownTimer()
         } catch {
             AppLogger.shared.error("[LanDropServer] 启动 NWListener 失败: \(error.localizedDescription, privacy: .public)")
             errorMessage = error.localizedDescription
-            isRunning = false
+            stop()
         }
     }
 
@@ -263,6 +292,10 @@ final class LanDropServer: ObservableObject {
             remainingSeconds: 0
         )
 
+        token = ""
+        remainingSeconds = 0
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
         sessionState.cancelAllConnections()
@@ -283,9 +316,10 @@ final class LanDropServer: ObservableObject {
 
     private func startCountdownTimer() {
         countdownTimer?.invalidate()
+        let session = token
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, self.token == session else { return }
                 guard self.activeTransfers == 0 else { return }
                 if self.remainingSeconds <= 1 {
                     self.stop()
@@ -298,6 +332,14 @@ final class LanDropServer: ObservableObject {
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         countdownTimer = timer
+    }
+
+    // Network callbacks can reach the main queue after stop or a new start.
+    nonisolated func inCurrentSession(_ session: String, _ update: @escaping @MainActor (LanDropServer) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !session.isEmpty, self.token == session else { return }
+            update(self)
+        }
     }
 
     func beginTransfer() {

@@ -27,12 +27,46 @@ public enum BasicInteractionRuntime {
     }
 }
 
+// The child can publish a count, never a general host action or a captured image.
+struct StepGuideStatus: Codable {
+    let count: Int?
+
+    static func parse(pluginID: String, action: String, payload: String?) -> Self? {
+        guard pluginID == OneBoardPluginID.fileStaging, action == "updateStepGuideStatus",
+              let payload, let status = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
+              (status.count ?? 0) >= 0 else { return nil }
+        return status
+    }
+
+    @MainActor func publish() {
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.fileStaging),
+              let data = try? JSONEncoder().encode(self) else { return }
+        InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging,
+            action: "updateStepGuideStatus", payloadJSON: String(decoding: data, as: UTF8.self))
+    }
+}
+
 struct InteractionRuntimeMessage: Codable {
     var command: String
     var screenshotKeys: [String]?
     var screenshotModifiers: UInt32?
+    var aiHubEnabled: Bool?
+    var guide: StepGuideStatus?
     var status: String?
     var appearance: String?
+    var settingsTab: String?
+
+    var screenshotSettingsDestination: SettingsTab? {
+        guard command == "settings" else { return nil }
+        guard let settingsTab else { return .history }
+        // 老截图插件的历史按钮发送 history。无参数的应用菜单仍打开默认页。
+        if settingsTab == "history" { return .screenshotHistory }
+        switch SettingsTab.resolve(settingsTab) {
+        case .screenshotHistory: return .screenshotHistory
+        case .translation: return .translation
+        default: return nil
+        }
+    }
 
     func line() -> Data? {
         guard var data = try? JSONEncoder().encode(self) else { return nil }
@@ -99,6 +133,7 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     private func receive(_ message: InteractionRuntimeMessage) {
         switch message.command {
         case "keys":
+            ScreenshotRuntimeHostContext.shared.setAIEnabled(message.aiHubEnabled == true)
             QuickLaunchBindings.registerScreenshotRuntime(
                 keys: message.screenshotKeys ?? [],
                 modifiers: message.screenshotModifiers ?? QuickLaunchModifierPreset.current().carbonModifiers
@@ -152,6 +187,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
 
     private func shutdown() {
         QuickLaunchBindings.registerScreenshotRuntime(keys: [])
+        ScreenshotRuntimeHostContext.shared.setAIEnabled(false)
+        InstalledPluginStore.shared.shutdownAllHelpers()
         NSApp.terminate(nil)
     }
 
@@ -174,6 +211,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         let input: Pipe
         let output: Pipe
         var ready = false
+        var aiHubEnabled: Bool?
+        var showingGuide = false
         var keys: [String]?
         var screenshotModifiers: UInt32?
         var appearance: String?
@@ -192,9 +231,16 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     private var lastKnownScreenRecordingPermission = PermissionManager.shared.hasScreenRecordingPermission
     var screenshotReady: Bool { children[.screenshot]?.ready == true }
 
+    func handlesScreenshotKey(_ key: String, modifiers: UInt32) -> Bool {
+        guard let child = children[.screenshot], child.ready else { return false }
+        return child.screenshotModifiers == modifiers && child.keys?.contains(key) == true
+    }
+
     private init() {
+        // JS plugins can write defaults while holding the JavaScriptCore lock.
+        // Never synchronously wait for the main queue while delivering this notification.
         appearanceObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
-            object: nil, queue: .main) { [weak self] _ in
+            object: nil, queue: nil) { [weak self] _ in
                 Task { @MainActor in self?.syncAppearance() }
             }
         for name in [Notification.Name.permissionFlowCompleted, .systemCapabilityStatusDidChange, NSApplication.didBecomeActiveNotification] {
@@ -228,18 +274,21 @@ final class InteractionRuntimePipe: @unchecked Sendable {
         modifiers: UInt32 = QuickLaunchModifierPreset.current().carbonModifiers,
         force: Bool = false
     ) {
-        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot), !keys.isEmpty else {
+        guard FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot),
+              !keys.isEmpty || capturePending || (screenshotKeys.isEmpty && screenshotReady) else {
             screenshotKeys = []
             stop(.screenshot)
             return
         }
         screenshotKeys = keys.sorted()
         start(.screenshot)
+        let aiEnabled = FeaturePluginRegistry.shared.isActive(OneBoardPluginID.aiHub)
         if let child = children[.screenshot], child.ready,
-           (force || child.keys != screenshotKeys || child.screenshotModifiers != modifiers) {
+           (force || child.aiHubEnabled != aiEnabled || child.keys != screenshotKeys || child.screenshotModifiers != modifiers) {
             child.keys = screenshotKeys
             child.screenshotModifiers = modifiers
-            send(.init(command: "keys", screenshotKeys: screenshotKeys, screenshotModifiers: modifiers), to: .screenshot)
+            child.aiHubEnabled = aiEnabled
+            send(.init(command: "keys", screenshotKeys: screenshotKeys, screenshotModifiers: modifiers, aiHubEnabled: aiEnabled), to: .screenshot)
         }
         syncAppearance()
     }
@@ -260,7 +309,9 @@ final class InteractionRuntimePipe: @unchecked Sendable {
     }
 
     func stop(_ role: BasicInteractionRuntime.Role) {
+        capturePending = false
         guard let child = children.removeValue(forKey: role) else { return }
+        if child.showingGuide { StepGuideStatus(count: nil).publish() }
         // EOF closes the session, including all screenshot windows.
         try? child.input.fileHandleForWriting.close()
         let process = child.process
@@ -280,6 +331,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
 
     private func start(_ role: BasicInteractionRuntime.Role) {
         guard BasicInteractionRuntime.role == nil, !stopped, children[role] == nil,
+              FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot),
+              capturePending || !screenshotKeys.isEmpty,
               (failures[role] ?? []).filter({ ProcessInfo.processInfo.systemUptime - $0 < 60 }).count < 3,
               let executable = Bundle.main.executableURL,
               executable.lastPathComponent == "OneBoard" else { return }
@@ -304,12 +357,17 @@ final class InteractionRuntimePipe: @unchecked Sendable {
                     // Parent releases its shortcut before the screenshot process registers it.
                     QuickLaunchBindings.register()
                     if self.capturePending { self.capturePending = false; self.capture() }
+                } else if message.command == "stepGuideStatus", let guide = message.guide,
+                          (guide.count ?? 0) >= 0, FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) {
+                    child.showingGuide = guide.count != nil
+                    guide.publish()
                 } else if message.command == "keysReady" {
                     QuickLaunchBindings.finishScreenshotHandoff()
                 } else if message.command == "captureStarted" {
                     OptionHoldBindingsPanel.shared.shortcutTriggered()
-                } else if message.command == "settings" {
-                    SettingsWindowManager.shared.show()
+                } else if let tab = message.screenshotSettingsDestination,
+                          message.settingsTab == nil || FeaturePluginRegistry.shared.isActive(OneBoardPluginID.screenshot) {
+                    SettingsWindowManager.shared.show(selectedTab: tab)
                 } else if message.command == "requestScreenRecording" {
                     PermissionManager.shared.promptScreenRecordingPermission()
                 } else if message.command == "screenRecordingGranted" {
@@ -322,6 +380,8 @@ final class InteractionRuntimePipe: @unchecked Sendable {
             }, ended: { [weak self, weak child] in
                 guard let self, let child, self.children[role] === child else { return }
                 self.children[role] = nil
+                if child.showingGuide { StepGuideStatus(count: nil).publish() }
+                self.capturePending = false
                 guard !self.stopped else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 self.failures[role] = (self.failures[role] ?? []).filter { now - $0 < 60 } + [now]
@@ -386,7 +446,9 @@ private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostCo
 
     @MainActor
     func openSettings(tab: String) {
-        InteractionRuntimeSession.sendToHost(.init(command: "settings"))
+        let request = InteractionRuntimeMessage(command: "settings", settingsTab: tab)
+        guard let target = request.screenshotSettingsDestination else { return }
+        InteractionRuntimeSession.sendToHost(.init(command: "settings", settingsTab: target.rawValue))
     }
 
     func log(level: String, message: String) {
@@ -401,24 +463,31 @@ private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostCo
         return dir.path
     }
 
+    @MainActor private var aiEnabled = false
+    @MainActor private var aiStore: InstalledPluginStore?
+
+    @MainActor func setAIEnabled(_ enabled: Bool) {
+        aiEnabled = enabled
+        if !enabled {
+            aiStore?.shutdownAllHelpers()
+            aiStore = nil
+        }
+    }
+
     @MainActor
     func isPluginEnabled(_ pluginID: String) -> Bool {
-        if pluginID == OneBoardPluginID.aiHub {
-            if !InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub) {
-                InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.aiHub])
-            }
-            return InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub)
-                && FeaturePluginRegistry.shared.isEnabled(OneBoardPluginID.aiHub)
-        }
+        if pluginID == OneBoardPluginID.aiHub { return aiEnabled }
         return FeaturePluginRegistry.shared.isActive(pluginID)
     }
 
     @MainActor
     func performPluginAction(pluginID: String, action: String, payloadJSON: String?) -> String? {
-        if !InstalledPluginStore.shared.isInstalled(pluginID) {
-            InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [pluginID])
+        guard let guide = StepGuideStatus.parse(pluginID: pluginID, action: action, payload: payloadJSON) else {
+            AppLogger.screenshot.warning("[ScreenshotRuntime] Unsupported cross-plugin action")
+            return nil
         }
-        return InstalledPluginStore.shared.performAction(forPluginID: pluginID, action: action, payloadJSON: payloadJSON)
+        InteractionRuntimeSession.sendToHost(.init(command: "stepGuideStatus", guide: guide))
+        return nil
     }
 
     func readSelectedText(completion: @escaping @Sendable (String?) -> Void) {
@@ -436,10 +505,14 @@ private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostCo
         completion: @escaping @Sendable (String?, String?) -> Void
     ) {
         Task { @MainActor in
-            if !InstalledPluginStore.shared.isInstalled(OneBoardPluginID.aiHub) {
-                InstalledPluginStore.shared.bootstrapOnly(pluginIDs: [OneBoardPluginID.aiHub])
+            // Reload persisted enablement after a disable/re-enable while the child stays alive.
+            if self.aiEnabled && self.aiStore == nil {
+                let store = InstalledPluginStore(registry: FeaturePluginRegistry())
+                store.nativeHostContext = self
+                store.bootstrapOnly(pluginIDs: [OneBoardPluginID.aiHub])
+                if store.isInstalled(OneBoardPluginID.aiHub) { self.aiStore = store }
             }
-            let handled = InstalledPluginStore.shared.completeAIAsync(
+            let handled = self.aiStore?.completeAIAsync(
                 forPluginID: OneBoardPluginID.aiHub,
                 selection: selection,
                 prompt: prompt,
@@ -447,7 +520,7 @@ private final class ScreenshotRuntimeHostContext: NSObject, OneBoardPluginHostCo
                 bypassProxy: bypassProxy,
                 completion: completion
             )
-            if !handled {
+            if handled != true {
                 completion(nil, L10n.tr("请先在插件市场安装并启用「AI 模型与账号中心」插件"))
             }
         }

@@ -21,6 +21,7 @@ final class CloudSyncViewModel: ObservableObject {
     private var isApplyingRemote = false
     private var defaultsFingerprint = Data()
     private var needsRestore = false
+    private var explicitRestore = false
     private var synchronizationInProgress = false
 
     init(service: ConfigurationSyncService? = nil) {
@@ -71,11 +72,17 @@ final class CloudSyncViewModel: ObservableObject {
     }
 
     func restoreBackup() {
-        guard !synchronizationInProgress else { return }
+        guard !synchronizationInProgress, pendingConflict == nil, !explicitRestore else { return }
+        explicitRestore = true
         needsRestore = true
+        Task { await synchronize(preferRemote: true) }
+    }
+
+    private func completeRestore() {
+        guard explicitRestore else { return }
+        explicitRestore = false
         UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.iCloudSyncEnabled)
         startPolling()
-        Task { await synchronize(preferRemote: true) }
     }
 
     func revealBackup() {
@@ -129,7 +136,14 @@ final class CloudSyncViewModel: ObservableObject {
     func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: Constants.UserDefaultsKeys.iCloudSyncEnabled)
         statusMessage = enabled ? "正在连接 iCloud…" : "同步已关闭，本地配置会保留"
-        guard enabled else { scheduledTask?.cancel(); pollingTask?.cancel(); pollingTask = nil; return }
+        guard enabled else {
+            needsRestore = false
+            explicitRestore = false
+            scheduledTask?.cancel()
+            pollingTask?.cancel()
+            pollingTask = nil
+            return
+        }
         startPolling()
         Task { await synchronize(preferRemote: lastSync == nil) }
     }
@@ -162,23 +176,23 @@ final class CloudSyncViewModel: ObservableObject {
     }
 
     func synchronize(preferRemote: Bool = false, showProgress: Bool = true) async {
-        guard isEnabled, !synchronizationInProgress else { return }
+        guard isEnabled || explicitRestore, !synchronizationInProgress, pendingConflict == nil else { return }
         needsRestore = needsRestore || preferRemote
         synchronizationInProgress = true
         if showProgress { isSyncing = true }
-        if showProgress { statusMessage = "正在备份配置…" }
+        if showProgress { statusMessage = explicitRestore ? "正在恢复配置…" : "正在备份配置…" }
         isApplyingRemote = true
         defer { isApplyingRemote = false; synchronizationInProgress = false; if showProgress { isSyncing = false } }
         do {
             let syncService = try configuredService()
-            let restoring = needsRestore
+            let mode: ConfigurationSyncService.BackupMode = explicitRestore ? .restore : (needsRestore ? .initial : .save)
             let baselineRemote = UserDefaults.standard.object(forKey: Self.lastSyncedRemoteModifiedAtKey) as? Date
             let lastLocalChange = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.iCloudLastLocalChange) as? Date
 
             if let conflict = try await syncService.inspectConflict(
                 lastSyncedRemoteModifiedAt: baselineRemote,
                 lastLocalChangeAt: lastLocalChange,
-                preferRemote: restoring
+                preferRemote: mode != .save
             ) {
                 needsRestore = false
                 pendingConflict = PendingCloudSyncConflict(
@@ -191,7 +205,8 @@ final class CloudSyncViewModel: ObservableObject {
                 return
             }
 
-            let date = try await syncService.backup(restore: restoring)
+            guard isEnabled || explicitRestore else { return }
+            let (date, restoring) = try await syncService.backup(mode: mode)
             if service == nil, let access = try? FolderAccessStore().resolve(.iCloud) {
                 let backupDir = ICloudBackupStore.resolvedBackupDirectory(from: access.url)
                 let localAntigravity = {
@@ -212,6 +227,7 @@ final class CloudSyncViewModel: ObservableObject {
                 }.value
             }
             needsRestore = false
+            completeRestore()
             errorMessage = nil
             defaultsFingerprint = Self.makeDefaultsFingerprint()
             let snapshot = try? await syncService.makeLocalSnapshot()
@@ -220,9 +236,13 @@ final class CloudSyncViewModel: ObservableObject {
                 lastSync = date
                 UserDefaults.standard.set(date, forKey: Constants.UserDefaultsKeys.iCloudLastSync)
             }
-            let message = restoring ? "已恢复或创建 iCloud 配置备份" : "备份已完成"
+            let message = restoring ? "已恢复 iCloud 配置备份" : "备份已完成"
             if statusMessage != message { statusMessage = message }
         } catch {
+            if explicitRestore {
+                explicitRestore = false
+                needsRestore = false
+            }
             errorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
         }
@@ -275,6 +295,7 @@ final class CloudSyncViewModel: ObservableObject {
             }
 
             pendingConflict = nil
+            completeRestore()
             errorMessage = nil
             defaultsFingerprint = Self.makeDefaultsFingerprint()
             let now = Date()
@@ -289,6 +310,7 @@ final class CloudSyncViewModel: ObservableObject {
     }
 
     func dismissConflict() {
+        explicitRestore = false
         pendingConflict = nil
     }
 

@@ -65,6 +65,14 @@ public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
     @MainActor @objc optional func makeSettingsViewController(forSlot slot: String) -> NSViewController?
     @MainActor @objc optional func performAction(_ action: String, payloadJSON: String?) -> String?
     @MainActor @objc optional func receiveEvent(topic: String, payloadJSON: String?)
+    /// Optional v1 provider. The host creates the opaque request ID and owns the commit decision.
+    @MainActor @objc(performAutomation:requestJSON:beginCommit:completion:)
+    optional func performAutomation(
+        _ requestID: String, requestJSON: String,
+        beginCommit: @escaping @Sendable () -> Bool,
+        completion: @escaping @Sendable (String) -> Void
+    )
+    @MainActor @objc(cancelAutomation:) optional func cancelAutomation(_ requestID: String)
     @MainActor @objc optional func completeAIAsync(
         selection: String,
         prompt: String,
@@ -72,6 +80,64 @@ public protocol OneBoardNativePluginEntryPoint: NSObjectProtocol {
         bypassProxy: Bool,
         completion: @escaping @Sendable (String?, String?) -> Void
     )
+}
+
+/// 宿主单独传递主体与数据域。arguments 永远不参与身份或权限判断。
+struct PluginAutomationRequest<Input: Decodable & Sendable>: Decodable, Sendable {
+    let actionID: String
+    let contractVersion: Int
+    let subject: UUID
+    let domain: UUID
+    let digest: String
+    let arguments: Input
+
+    static func decode(_ json: String) throws -> Self {
+        guard json.utf8.count <= 256 * 1024,
+              let request = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
+              request.contractVersion == 1, request.digest.utf8.count == 64 else {
+            throw PluginAutomationError.invalidInput
+        }
+        return request
+    }
+}
+
+enum PluginAutomationError: String, Error {
+    case invalidInput = "INVALID_INPUT", denied = "DENIED", conflict = "CONFLICT"
+    case busy = "BUSY", cancelled = "CANCELLED", unknown = "OUTCOME_UNKNOWN"
+
+    var response: String { #"{"error":"\#(rawValue)"}"# }
+}
+
+/// 宿主先按资源预算调度，插件再限制尚未结束的任务。SQLite 排队时也保留任务槽。
+@MainActor
+final class PluginAutomationTasks {
+    private var jobs: [String: Task<Void, Never>] = [:]
+
+    func start(_ id: String, completion: @escaping @Sendable (String) -> Void,
+               operation: @escaping @Sendable () async throws -> String) {
+        guard jobs[id] == nil, jobs.count < 2 else {
+            completion(PluginAutomationError.busy.response)
+            return
+        }
+        jobs[id] = Task { @MainActor [weak self] in
+            let response: String
+            do {
+                try Task.checkCancellation()
+                response = try await operation()
+            } catch let error as PluginAutomationError {
+                response = error.response
+            } catch is CancellationError {
+                response = PluginAutomationError.cancelled.response
+            } catch {
+                response = PluginAutomationError.unknown.response
+            }
+            self?.jobs[id] = nil
+            completion(response)
+        }
+    }
+
+    func cancel(_ id: String) { jobs[id]?.cancel() }
+    func cancelAll() { for job in jobs.values { job.cancel() } }
 }
 
 /// 插件进程内线程安全持有宿主上下文的弱引用，并提供本地化、权限与日志桥接。
@@ -1407,32 +1473,102 @@ public struct PluginSectionCard<Content: View, Header: View>: View {
 }
 
 @MainActor
-public final class PluginHoverCardController: ObservableObject {
+public final class PluginHoverCardController: NSObject, ObservableObject {
     private let title: String
     private let size: CGSize
     private let contentBuilder: () -> AnyView
     private var panel: PluginFloatingPanel?
     private var deactivateObserver: NSObjectProtocol?
     private var globalMouseMonitor: Any?
+    private var keyMonitor: Any?
+    private weak var anchor: NSView?
+    private var trackingArea: NSTrackingArea?
+    private var openTimer: Timer?
+    private var leaveTimer: Timer?
+    private var outsideSince: TimeInterval?
+    private var suppressUntilExit = false
+    private var entered = false
+    public var willOpen: (() -> Void)?
     @Published public var isPresented = false
-    @Published public var pinned = false
+    @Published public var pinned = false {
+        didSet {
+            panel?.level = pinned ? .statusBar : .floating
+            updateTracking()
+        }
+    }
     private var isEditing = false
 
     public init(title: String, size: CGSize, content: @escaping () -> AnyView) {
         self.title = title
         self.size = size
         self.contentBuilder = content
+        super.init()
     }
 
-    public func attach(to view: NSView) {}
-    public func detach() { close() }
-    public func setEditing(_ editing: Bool) { isEditing = editing }
+    public func attach(to view: NSView) {
+        guard anchor !== view || trackingArea == nil else { return }
+        detachIcon()
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        anchor = view
+        trackingArea = area
+        view.addTrackingArea(area)
+    }
+
+    private func detachIcon() {
+        openTimer?.invalidate()
+        openTimer = nil
+        if let trackingArea { anchor?.removeTrackingArea(trackingArea) }
+        trackingArea = nil
+        anchor = nil
+        suppressUntilExit = false
+    }
+
+    public func detach() {
+        detachIcon()
+        close()
+    }
+
+    private func overIcon(_ point: CGPoint) -> Bool {
+        guard let view = anchor, let window = view.window, !view.isHiddenOrHasHiddenAncestor else { return false }
+        return window.convertToScreen(view.convert(view.bounds, to: nil)).contains(point)
+    }
+
+    @objc(mouseEntered:) private func enterIcon(_ event: NSEvent) {
+        guard event.trackingArea === trackingArea, !suppressUntilExit, !isVisible, openTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.7, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.openTimer = nil
+                guard !self.suppressUntilExit, !self.isVisible, self.overIcon(NSEvent.mouseLocation),
+                      NSEvent.pressedMouseButtons == 0 else { return }
+                self.present(activate: false)
+            }
+        }
+        timer.tolerance = 0.015
+        openTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc(mouseExited:) private func exitIcon(_ event: NSEvent) {
+        guard event.trackingArea === trackingArea else { return }
+        suppressUntilExit = false
+        openTimer?.invalidate()
+        openTimer = nil
+    }
+
+    public func setEditing(_ editing: Bool) {
+        guard isEditing != editing else { return }
+        isEditing = editing
+        updateTracking()
+    }
     public func setPinned(_ value: Bool) { pinned = value }
 
     public var isVisible: Bool { panel?.isVisible == true }
 
     public func toggle() {
         if let panel, panel.isVisible {
+            suppressUntilExit = overIcon(NSEvent.mouseLocation)
             close()
         } else {
             show()
@@ -1440,16 +1576,34 @@ public final class PluginHoverCardController: ObservableObject {
     }
 
     public func show() {
+        present(activate: true)
+    }
+
+    private func present(activate: Bool) {
+        openTimer?.invalidate()
+        openTimer = nil
         if let panel, panel.isVisible {
-            panel.makeKeyAndOrderFront(nil)
+            if activate { panel.makeKeyAndOrderFront(nil) }
             return
         }
+        if panel != nil { close() }
+        willOpen?()
         let floatingPanel = PluginFloatingPanel.makeFloating(size: size, rootView: contentBuilder())
+        floatingPanel.title = title
+        floatingPanel.isReleasedWhenClosed = false
+        floatingPanel.level = pinned ? .statusBar : .floating
         floatingPanel.positionAtTopRight()
-        NSApp.activate(ignoringOtherApps: true)
-        floatingPanel.makeKeyAndOrderFront(nil)
         panel = floatingPanel
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            floatingPanel.makeKeyAndOrderFront(nil)
+        } else {
+            floatingPanel.orderFrontRegardless()
+        }
         isPresented = true
+        // A keyboard invocation away from both surfaces must stay available until the first visit.
+        entered = overIcon(NSEvent.mouseLocation) || floatingPanel.frame.contains(NSEvent.mouseLocation)
+        updateTracking()
 
         deactivateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -1457,23 +1611,74 @@ public final class PluginHoverCardController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard self?.isEditing == false, self?.pinned == false else { return }
+                guard self?.mayDismiss == true else { return }
                 self?.close()
             }
         }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
-            guard !self.isEditing, !self.pinned else { return }
+            guard self.mayDismiss else { return }
             if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
                 self.close()
             }
         }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.panel, event.keyCode == 53, self.mayDismiss else { return event }
+            self.close()
+            return nil
+        }
+    }
+
+    private var mayDismiss: Bool {
+        !pinned && !isEditing && panel?.attachedSheet == nil && NSApp.modalWindow == nil
+    }
+
+    private func updateTracking() {
+        outsideSince = nil
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        guard isVisible, !pinned, !isEditing else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                self.checkPointer(NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        timer.tolerance = 0.01
+        leaveTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func checkPointer(_ point: CGPoint, now: TimeInterval) {
+        guard let panel, panel.isVisible else { close(); return }
+        if overIcon(point) || panel.frame.contains(point) {
+            entered = true
+            outsideSince = nil
+        } else if !mayDismiss || !entered {
+            outsideSince = nil
+        } else if let outsideSince {
+            if now - outsideSince >= 0.35 { close() }
+        } else {
+            outsideSince = now
+        }
     }
 
     public func close() {
-        panel?.close()
+        openTimer?.invalidate()
+        openTimer = nil
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        outsideSince = nil
+        entered = false
+        isEditing = false
+        let old = panel
         panel = nil
-        isPresented = false
+        old?.close()
+        if isPresented { isPresented = false }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil

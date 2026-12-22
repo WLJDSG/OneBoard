@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import SwiftUI
 import VisionKit
+import UniformTypeIdentifiers
 
 struct RopeCurveShape: Shape {
     let nodeCount: Int
@@ -78,6 +79,7 @@ struct RopeClipboardNode: View {
     let onDelete: () -> Void
 
     @State var hovered = false
+    @State private var sourceIcon: NSImage?
     @State var decodedThumbnail: NSImage?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -127,7 +129,17 @@ struct RopeClipboardNode: View {
         }
         .animation(reduceMotion || isWheelScrolling ? nil : .easeOut(duration: 0.16), value: hovered)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+        .task(id: entry.sourceAppBundleId) {
+            let icon = await TopClipboardMetadataCache.icon(for: entry.sourceAppBundleId)
+            if !Task.isCancelled { sourceIcon = icon }
+        }
         .task(id: item.stableID) {
+            if entry.contentTypeEnum == .fileURL {
+                decodedThumbnail = nil
+                let thumbnail = await ClipboardThumbnailCache.fileThumbnail(for: entry, size: CGSize(width: 196, height: 140))
+                if !Task.isCancelled { decodedThumbnail = thumbnail }
+                return
+            }
             guard entry.isImage else {
                 decodedThumbnail = nil
                 return
@@ -153,6 +165,12 @@ struct RopeClipboardNode: View {
     var cardView: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                if let sourceIcon {
+                    Image(nsImage: sourceIcon)
+                        .resizable().scaledToFit()
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                }
                 Text(item.appDisplayName)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -186,7 +204,21 @@ struct RopeClipboardNode: View {
             }
 
             Group {
-                if entry.isImage {
+                if let url = entry.copiedFileURL {
+                    if let thumbnail = decodedThumbnail {
+                        Image(nsImage: thumbnail)
+                            .resizable().scaledToFit()
+                            .frame(width: 196, height: 70)
+                            .background(Color.primary.opacity(0.045))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: entry.fileSymbol).foregroundStyle(.secondary)
+                            Text(url.lastPathComponent).font(.system(size: 12)).lineLimit(3).truncationMode(.middle)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    }
+                } else if entry.isImage {
                     if let img = decodedThumbnail ?? TopClipboardImageCache.shared.image(for: entry.id) {
                         Image(nsImage: img)
                             .resizable()
@@ -208,9 +240,18 @@ struct RopeClipboardNode: View {
                 }
 
                 HStack(spacing: 6) {
-                    Text(entry.contentTypeEnum?.displayName ?? "文本")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                    if let url = entry.copiedFileURL {
+                        if decodedThumbnail != nil {
+                            Image(systemName: entry.fileSymbol)
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                        Text(decodedThumbnail == nil ? (url.pathExtension.isEmpty ? L10n.tr("文件") : url.pathExtension.uppercased()) : url.lastPathComponent)
+                            .lineLimit(1).truncationMode(.middle)
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else {
+                        Text(entry.contentTypeEnum?.displayName ?? "文本")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
                     if entry.isImage, !(entry.ocrText ?? "").isEmpty {
                         Text("OCR")
                             .font(.system(size: 9, weight: .semibold))
@@ -420,6 +461,8 @@ struct TopClipboardQuickLookView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else if let url = entry.copiedFileURL {
+                ClipboardFilePreview(url: url).id(url)
             } else {
                 ScrollView {
                     Text(entry.plainText ?? entry.previewText)
@@ -485,7 +528,9 @@ struct TopClipboardQuickLookView: View {
             Task {
                 let rawData = await ClipboardRepository().resolveData(for: entry)
                 guard !rawData.isEmpty else { return }
-                let fileName = "clipboard-share-\(entry.id ?? Int64(Date().timeIntervalSince1970)).png"
+                let type = PasteboardTypeMapper.imageType(for: rawData)
+                let ext = UTType(type.rawValue)?.preferredFilenameExtension ?? "png"
+                let fileName = "clipboard-share-\(entry.id ?? Int64(Date().timeIntervalSince1970)).\(ext)"
                 let tempURL = AppStoragePaths.stagedOutputsDir.appendingPathComponent(fileName)
                 let written = await Task.detached(priority: .userInitiated) { () -> Bool in
                     do {

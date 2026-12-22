@@ -38,5 +38,11 @@ let package = Package(
                 .linkedFramework("IOKit"),
             ]
         ),
+        .testTarget(
+            name: "LocalIntelligenceTests",
+            dependencies: ["LocalIntelligence"],
+            path: "Tests/LocalIntelligenceTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

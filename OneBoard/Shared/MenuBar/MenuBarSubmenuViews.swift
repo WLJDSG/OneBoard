@@ -7,7 +7,7 @@ private final class MenuBarSubmenuPanel: NSPanel {
 }
 
 enum MenuBarSubmenuKind: Equatable {
-    case desktopNewFile
+    case desktopNewFile, more
     case aiModels
     case accounts
     case maintenance
@@ -187,11 +187,38 @@ final class MenuBarSubmenuCoordinator: ObservableObject {
 
 private struct MenuBarLevel2SubmenuView: View {
     let kind: MenuBarSubmenuKind
+    @AppStorage(MenuPanelLayout.key) private var layoutData = Data()
     @ObservedObject private var coordinator = MenuBarSubmenuCoordinator.shared
 
     var body: some View {
         VStack(spacing: 2) {
             switch kind {
+            case .more:
+                let tools = MenuPanelLayout.current(layoutData).tools(.more).filter { $0.available(.shared) }
+                let rows = VStack(spacing: 2) {
+                    ForEach(tools) { tool in
+                        if tool == .newFile {
+                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon) {
+                                if let anchor = MenuBarManager.shared.mainMenuPanel?.contentView {
+                                    coordinator.openLevel2(.desktopNewFile, anchor: anchor)
+                                }
+                            }
+                        } else {
+                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon) { tool.run() }
+                                .help(QuickLaunchBindings.featureOwner(tool.id) ?? tool.info.title)
+                        }
+                    }
+                }
+                if tools.count > 12 {
+                    ScrollView { rows }.frame(height: 382)
+                } else {
+                    rows
+                }
+                Divider()
+                SubmenuActionRow(title: L10n.tr("自定义菜单栏"), icon: "slider.horizontal.3") {
+                    MenuBarManager.shared.closeMainMenuPanel()
+                    SettingsWindowManager.shared.show(selectedTab: .menuLayout)
+                }
             case .desktopNewFile:
                 let enabledTypes = UserDefaults(suiteName: Constants.appGroupIdentifier)?
                     .stringArray(forKey: Constants.UserDefaultsKeys.enabledFileTypes) ?? ["txt", "docx", "xlsx"]

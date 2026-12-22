@@ -1,0 +1,48 @@
+{
+  "id": "com.oneboard.plugin.screen-memory",
+  "name": "屏幕记忆",
+  "version": "1.2.1",
+  "pluginApiVersion": 2,
+  "minHostVersion": "1.0.34",
+  "kind": "nativeBundle",
+  "entry": "LocalIntelligence.bundle",
+  "author": "OneBoard",
+  "summary": "经授权记录画面与文字，按时间或内容回想，管理保留期限和隐私黑名单。",
+  "category": "aiHub",
+  "icon": "clock.arrow.circlepath",
+  "permissions": [
+    "screenRecording",
+    "accessibility",
+    "pasteboard"
+  ],
+  "settingsPages": [
+    {
+      "id": "screenMemory",
+      "title": "屏幕记忆",
+      "subtitle": "回想、原图保留、摘要保留与隐私黑名单",
+      "icon": "clock.arrow.circlepath",
+      "iconColor": "pink",
+      "group": "aiHub",
+      "slot": "settings.screenMemory"
+    }
+  ],
+  "systemPermissions": [
+    {
+      "kind": "screenRecording",
+      "isRequired": false,
+      "reason": "回想画面低功耗采集"
+    },
+    {
+      "kind": "accessibility",
+      "isRequired": false,
+      "reason": "开启输入意图采集时识别当前窗口与输入上下文"
+    }
+  ],
+  "highlights": [
+    "低功耗定时采集屏幕画面与文字，随时回想检索历史内容"
+  ],
+  "usageSteps": [
+    "在「屏幕记忆」设置页授权屏幕录制并开启回想",
+    "打开回想，按时间或关键词检索已记录的画面。"
+  ]
+}

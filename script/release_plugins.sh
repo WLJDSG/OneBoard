@@ -13,6 +13,7 @@ REPO="WLJDSG/OneBoard-Plugins"
 VERSION=""
 KEY_FILE="$DEFAULT_KEY_FILE"
 DRY_RUN=0
+INITIAL_CATALOG=0
 SELECTED_PLUGINS=()
 REVOKED_IDS=()
 REMOVE_IDS=()
@@ -43,13 +44,17 @@ while [ "$#" -gt 0 ]; do
             REMOVE_IDS+=("${2:?missing value for --remove-plugin}")
             shift 2
             ;;
+        --initial-catalog)
+            INITIAL_CATALOG=1
+            shift
+            ;;
         --dry-run)
             DRY_RUN=1
             shift
             ;;
         *)
             echo "Unknown option: $1" >&2
-            echo "Usage: $0 --version X.Y.Z [--plugin <dir>]... [--repo owner/name] [--key-file path] [--revoked <id>]... [--remove-plugin <id>]... [--dry-run]" >&2
+            echo "Usage: $0 --version X.Y.Z [--plugin <dir>]... [--repo owner/name] [--key-file path] [--revoked <id>]... [--remove-plugin <id>]... [--initial-catalog] [--dry-run]" >&2
             exit 1
             ;;
     esac
@@ -112,10 +117,24 @@ export ONEBOARD_CODESIGN_IDENTITY
 echo "Using plugin codesign identity: $ONEBOARD_CODESIGN_IDENTITY"
 
 EXISTING_CATALOG="$WORK_DIR/existing-catalog.json"
-if gh release download --repo "$REPO" --pattern "catalog.json" --output "$EXISTING_CATALOG" >/dev/null 2>&1; then
+if [ "$INITIAL_CATALOG" -eq 1 ]; then
+    if [ "${#SELECTED_PLUGINS[@]}" -gt 0 ] || [ "${#REMOVE_IDS[@]}" -gt 0 ]; then
+        echo "Initial catalog requires a full build." >&2
+        exit 1
+    fi
+    if [ "$DRY_RUN" -eq 0 ]; then
+        COUNT="$(gh release list --repo "$REPO" --limit 1 --json tagName --jq length)"
+        if [ "$COUNT" != 0 ]; then
+            echo "Initial catalog requires a repository without releases." >&2
+            exit 1
+        fi
+    fi
+elif gh release download --repo "$REPO" --pattern "catalog.json" --output "$EXISTING_CATALOG"; then
+    test -s "$EXISTING_CATALOG"
     echo "Fetched existing catalog.json from latest release of $REPO"
 else
-    rm -f "$EXISTING_CATALOG"
+    echo "Cannot preserve previous plugin links and revocations without catalog.json. Release stopped." >&2
+    exit 1
 fi
 
 ARGS=(
@@ -123,6 +142,7 @@ ARGS=(
     --output-dir "$WORK_DIR/dist"
     --base-url "$BASE_URL"
     --verified
+    --check-bundles
 )
 
 if [ -f "$EXISTING_CATALOG" ]; then

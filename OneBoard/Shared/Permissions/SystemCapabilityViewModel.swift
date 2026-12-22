@@ -14,6 +14,16 @@ protocol SystemPermissionProviding {
     func checkAppManagementPermission() -> Bool?
     func checkFolderPreviewExtensionEnabled() -> Bool
     func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool)
+    func checkScreenRecordingFromTCCIfReadable() -> Bool?
+    func checkCalendarFromTCCIfReadable() -> Bool?
+    func checkRemindersFromTCCIfReadable() -> Bool?
+    func markScreenRecordingGrantedInSession()
+    func markCalendarGrantedInSession()
+    func markRemindersGrantedInSession()
+    func syncStoredPermissionStates()
+    func requestCalendarAccess() async -> Bool
+    func requestRemindersAccess() async -> Bool
+    func openPrivacySetting(for kind: OneBoardPermissionKind)
     func hasNotificationPermission() async -> Bool
     func requestNotificationAccess() async -> Bool
     func showPermissionGuide(for kind: OneBoardPermissionKind)
@@ -27,6 +37,16 @@ extension SystemPermissionProviding {
     func checkAppManagementPermission() -> Bool? { nil }
     func checkFolderPreviewExtensionEnabled() -> Bool { false }
     func checkBrowserAutomationStatus() -> (grantedNames: [String], hasDenied: Bool) { ([], false) }
+    func checkScreenRecordingFromTCCIfReadable() -> Bool? { nil }
+    func checkCalendarFromTCCIfReadable() -> Bool? { nil }
+    func checkRemindersFromTCCIfReadable() -> Bool? { nil }
+    func markScreenRecordingGrantedInSession() {}
+    func markCalendarGrantedInSession() {}
+    func markRemindersGrantedInSession() {}
+    func syncStoredPermissionStates() {}
+    func requestCalendarAccess() async -> Bool { false }
+    func requestRemindersAccess() async -> Bool { false }
+    func openPrivacySetting(for kind: OneBoardPermissionKind) {}
     func requestNotificationAccess() async -> Bool { await hasNotificationPermission() }
 }
 
@@ -131,6 +151,18 @@ struct PluginUninstallerHelperStatusProvider: GatewayHelperStatusProviding {
 }
 
 struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
+    private struct Receipt: Decodable {
+        let ok: Bool?
+        let async: Bool?
+        let requestID: String?
+        let error: String?
+
+        var message: String? {
+            guard let text = error?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+    }
+
     func isHelperInstalled() -> Bool {
         let fm = FileManager.default
         let helperPath = "/usr/local/bin/oneboard-gateway-helper"
@@ -224,10 +256,13 @@ struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
                 forPluginID: OneBoardPluginID.gateway,
                 action: asyncAction,
                 payloadJSON: payloadJSON
-            ),
-               let data = raw.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (obj["async"] as? Bool) == true {
+            ) {
+                let receipt = try? JSONDecoder().decode(Receipt.self, from: Data(raw.utf8))
+                // 只有没有实现异步动作的旧插件返回 nil。收到坏回执时不能再执行一次安装或卸载。
+                if receipt?.async != true || receipt?.ok == false ||
+                    (receipt?.requestID != nil && receipt?.requestID != requestID) {
+                    if state.finish(error: receipt?.message ?? defaultError) { sem.signal() }
+                }
                 return
             }
 
@@ -236,11 +271,8 @@ struct PluginGatewayHelperStatusProvider: GatewayHelperStatusProviding {
                 forPluginID: OneBoardPluginID.gateway,
                 action: fallbackSyncAction
             ) {
-                if let data = raw.data(using: .utf8),
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let ok = obj["ok"] as? Bool, !ok {
-                    syncError = (obj["error"] as? String) ?? defaultError
-                }
+                let receipt = try? JSONDecoder().decode(Receipt.self, from: Data(raw.utf8))
+                if receipt?.ok != true { syncError = receipt?.message ?? defaultError }
             } else {
                 syncError = "\(defaultError)（网关插件未加载，请重新安装或重启应用）"
             }
@@ -362,7 +394,7 @@ final class SystemCapabilityViewModel: ObservableObject {
            !PermissionGuideWindowManager.shared.hasActiveFlow {
             permissionRequestingKind = nil
         }
-        PermissionManager.shared.syncStoredPermissionStates()
+        permissions.syncStoredPermissionStates()
         scheduleProbes()
     }
 
@@ -399,26 +431,26 @@ final class SystemCapabilityViewModel: ObservableObject {
             let granted = await permissions.hasNotificationPermission()
             guard self?.needsAnotherProbe == false else { return }
             let tccScreenRecording: Bool? = await Task.detached(priority: .utility) {
-                PermissionManager.shared.checkScreenRecordingFromTCCIfReadable()
+                permissions.checkScreenRecordingFromTCCIfReadable()
             }.value
             let tccCalendar: Bool? = await Task.detached(priority: .utility) {
-                PermissionManager.shared.checkCalendarFromTCCIfReadable()
+                permissions.checkCalendarFromTCCIfReadable()
             }.value
             let tccReminders: Bool? = await Task.detached(priority: .utility) {
-                PermissionManager.shared.checkRemindersFromTCCIfReadable()
+                permissions.checkRemindersFromTCCIfReadable()
             }.value
             await MainActor.run {
                 guard let self, !self.needsAnotherProbe else { return }
                 if tccScreenRecording == true {
-                    PermissionManager.shared.markScreenRecordingGrantedInSession()
+                    permissions.markScreenRecordingGrantedInSession()
                     self.assignIfChanged(\.screenRecordingGranted, true)
                 }
                 if tccCalendar == true {
-                    PermissionManager.shared.markCalendarGrantedInSession()
+                    permissions.markCalendarGrantedInSession()
                     self.assignIfChanged(\.calendarGranted, true)
                 }
                 if tccReminders == true {
-                    PermissionManager.shared.markRemindersGrantedInSession()
+                    permissions.markRemindersGrantedInSession()
                     self.assignIfChanged(\.remindersGranted, true)
                 }
                 self.assignIfChanged(\.gatewayHelperInstalled, installed)
@@ -430,7 +462,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                 self.assignIfChanged(\.browserAutomationHasDenied, automation.hasDenied)
                 self.assignIfChanged(\.notificationGranted, granted)
                 UserDefaults.standard.set(granted, forKey: Constants.UserDefaultsKeys.notificationPermissionEnabled)
-                PermissionManager.shared.syncStoredPermissionStates()
+                permissions.syncStoredPermissionStates()
                 if self.permissionRequestingKind != nil,
                    self.activePermissionOperation == nil,
                    !PermissionGuideWindowManager.shared.hasActiveFlow {
@@ -488,7 +520,7 @@ final class SystemCapabilityViewModel: ObservableObject {
             activePermissionOperation = .calendar
             permissionRequestingKind = .calendar
             Task { @MainActor in
-                let granted = await PermissionManager.shared.requestCalendarAccess()
+                let granted = await permissions.requestCalendarAccess()
                 if granted {
                     assignIfChanged(\.calendarGranted, true)
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
@@ -513,7 +545,7 @@ final class SystemCapabilityViewModel: ObservableObject {
             activePermissionOperation = .reminders
             permissionRequestingKind = .reminders
             Task { @MainActor in
-                let granted = await PermissionManager.shared.requestRemindersAccess()
+                let granted = await permissions.requestRemindersAccess()
                 if granted {
                     assignIfChanged(\.remindersGranted, true)
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
@@ -676,7 +708,7 @@ final class SystemCapabilityViewModel: ObservableObject {
             } catch {
                 errorMessage = error.localizedDescription
             }
-            PermissionManager.shared.openPrivacySetting(for: kind)
+            permissions.openPrivacySetting(for: kind)
             refresh()
             NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
         }

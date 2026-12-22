@@ -80,7 +80,40 @@ private struct ClipboardRetentionSettingsSection: View {
     @AppStorage(Constants.UserDefaultsKeys.maxClipboardItems) private var maxClipboardItems = Constants.defaultMaxClipboardItems
     @AppStorage(Constants.UserDefaultsKeys.retentionDays) private var clipboardRetentionDays = Constants.defaultRetentionDays
 
+    @AppStorage(Constants.UserDefaultsKeys.images) private var images = true
+    @AppStorage(Constants.UserDefaultsKeys.files) private var files = true
+    @AppStorage(Constants.UserDefaultsKeys.formatted) private var formatted = true
+    @AppStorage(Constants.UserDefaultsKeys.protectFavorites) private var protect = true
+    @AppStorage(Constants.UserDefaultsKeys.ignorePasswords) private var ignorePasswords = true
+    @AppStorage(Constants.UserDefaultsKeys.directPaste) private var direct = true
+    @State private var confirmRemoval = false
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            retention
+            PluginSectionCard {
+                Toggle(L10n.tr("记录图片"), isOn: $images)
+                Toggle(L10n.tr("记录文件"), isOn: $files)
+                Toggle(L10n.tr("记录富文本格式"), isOn: $formatted)
+            } header: { Text(L10n.tr("记录内容")) }
+            PluginSectionCard {
+                Toggle(L10n.tr("保留收藏项目"), isOn: Binding(get: { protect }, set: {
+                    if $0 { protect = true } else { confirmRemoval = true }
+                }))
+                Toggle(L10n.tr("忽略密码管理器"), isOn: $ignorePasswords)
+                    .help(L10n.tr("跳过标记为机密的内容和常见密码管理器的复制记录"))
+            } header: { Text(L10n.tr("内容过滤")) }
+            PluginSectionCard {
+                Toggle(L10n.tr("选中项目后直接粘贴"), isOn: $direct)
+                    .help(L10n.tr("关闭后，快捷面板选中的内容只复制到剪贴板"))
+            } header: { Text(L10n.tr("粘贴行为")) }
+        }.alert(L10n.tr("超出容量或保留时长的收藏项目也将被删除"), isPresented: $confirmRemoval) {
+            Button(L10n.tr("取消"), role: .cancel) {}
+            Button(L10n.tr("关闭收藏保护"), role: .destructive) { protect = false }
+        }
+    }
+
+    private var retention: some View {
         PluginSectionCard {
             SettingsDropdownPicker(
                 title: L10n.tr("历史记录容量"),
@@ -136,6 +169,7 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
     @MainActor
     public func deactivate() {
         PasteboardMonitor.shared.stop()
+        ClipboardPopoverHostController.shared.closeAll()
     }
 
     @MainActor

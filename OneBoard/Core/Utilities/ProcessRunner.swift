@@ -43,20 +43,6 @@ public enum ProcessRunner {
         let stderrBox = LockedDataBox()
         let readGroup = DispatchGroup()
 
-        readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            stdoutBox.set(data)
-            readGroup.leave()
-        }
-
-        readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            stderrBox.set(data)
-            readGroup.leave()
-        }
-
         let exitSemaphore = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in
             exitSemaphore.signal()
@@ -66,9 +52,27 @@ public enum ProcessRunner {
             try process.run()
         } catch {
             AppLogger.shared.error("[ProcessRunner] 启动进程失败 \(executablePath, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
             try? stdoutPipe.fileHandleForReading.close()
             try? stderrPipe.fileHandleForReading.close()
             return ProcessRunResult(exitCode: -1, stdoutData: Data(), stderrData: Data(), timedOut: false)
+        }
+
+        // A failed launch can close the read ends. Never race that cleanup with a reader.
+        // Drain both streams before waiting so neither pipe can block the child.
+        for (pipe, box) in [(stdoutPipe, stdoutBox), (stderrPipe, stderrBox)] {
+            readGroup.enter()
+            DispatchQueue.global(qos: .utility).async {
+                defer { readGroup.leave() }
+                let handle = pipe.fileHandleForReading
+                defer { try? handle.close() }
+                do {
+                    box.set(try handle.readToEnd() ?? Data())
+                } catch {
+                    AppLogger.shared.error("[ProcessRunner] 读取子进程管道失败")
+                }
+            }
         }
 
         let waitResult = exitSemaphore.wait(timeout: .now() + max(0.1, timeout))

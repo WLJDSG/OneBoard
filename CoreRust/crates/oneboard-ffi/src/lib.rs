@@ -1,5 +1,7 @@
 //! OneBoard 跨平台 C-ABI 导出层：供 Windows (C# P/Invoke via csbindgen) 与 macOS (Swift C Header) 共用。
 
+mod automation;
+
 use oneboard_contracts::{
     fnv1a_64_hash, validate_manifest, ErrorCode, PluginManifestV2, ONEBOARD_CONTRACT_ABI_VERSION,
     ONEBOARD_PLUGIN_API_VERSION,
@@ -61,6 +63,29 @@ pub unsafe extern "C" fn oneboard_ffi_validate_manifest_json(
         Ok(()) => ErrorCode::Ok as i32,
         Err(err) => err.code as i32,
     }
+}
+
+/// Validate an automation request or response, describe the host contract, or format supplied JSON.
+/// No command can initiate I/O. Returned bytes must be released with oneboard_ffi_free_bytes.
+///
+/// # Safety
+/// `input` must point to `len` readable bytes. Both output addresses must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn oneboard_ffi_automation(
+    input: *const u8,
+    len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if input.is_null() || len == 0 || len > 2 * oneboard_contracts::automation::MAX_FRAME_BYTES {
+        return ErrorCode::InvalidArgument as i32;
+    }
+    let bytes = unsafe { slice::from_raw_parts(input, len) };
+    let answer = automation::run(bytes);
+    let Ok(output) = serde_json::to_vec(&answer) else {
+        return ErrorCode::SerializationError as i32;
+    };
+    unsafe { write_owned_bytes(output, out_ptr, out_len) }
 }
 
 /// 计算字节切片的 64 位 FNV-1a 哈希，供去重与内容指纹使用。

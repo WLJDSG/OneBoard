@@ -148,7 +148,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
             let lastDistillTS = UserDefaults.standard.double(forKey: Self.lastKnowledgeDistillAtKey)
             let interval = UserDefaults.standard.bool(forKey: Self.lastDistillEmptyKey) ? 300.0 : 3600.0
             let shouldDistill = ignoreIdleCheck || (Date().timeIntervalSince1970 - lastDistillTS >= interval)
-            if shouldDistill && !Task.isCancelled && Date().timeIntervalSince(batchStart) <= 300 {
+            if IntelligenceServices.knowledge && shouldDistill && !Task.isCancelled && Date().timeIntervalSince(batchStart) <= 300 {
                 let distilledCount = await self.distillKnowledgeFacts(isBackgroundIdle: !ignoreIdleCheck)
                 processed += distilledCount
                 if !Task.isCancelled {
@@ -195,6 +195,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
 
             // 0. 先补跑采集高峰被积压跳过的帧识别（ocrStatus=3，纯本地 Vision，不耗模型配额），
             //    消掉「记了画面但没识别文字」造成的检索盲区。
+            guard IntelligenceServices.memory, !Task.isCancelled else { return }
             let backlogFrames = await Task.detached(priority: .utility) {
                 (try? ScreenMemoryStore.shared.fetchFramesForOCRRetry(limit: 8)) ?? []
             }.value
@@ -272,6 +273,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
             }
 
             // 2. 顺带为剪贴板未打标记录（v16 semanticStatus == 0）生成语义标题与关键词
+            guard ScreenMemoryClipboardBridge.isEnabled, !Task.isCancelled else { return }
             let pendingClips = await Task.detached(priority: .utility) {
                 Self.fetchUnlabeledClipboardItems(limit: 10)
             }.value
@@ -324,7 +326,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
 
     /// 从近期已分析会话与已索引核心文件提炼 L3 长期事实（带入已有事实支持冲突覆写/淘汰；模型不可用时降级为规则提炼）。
     private func distillKnowledgeFacts(isBackgroundIdle: Bool) async -> Int {
-        guard !isDistilling else { return 0 }
+        guard IntelligenceServices.knowledge, !isDistilling else { return 0 }
         isDistilling = true
         defer { isDistilling = false }
         let since = Date().timeIntervalSince1970 - 14 * 86_400
@@ -337,7 +339,7 @@ final class IdleIntelligenceScheduler: ObservableObject {
                 documentExtensions: ScreenMemoryFileIndexer.documentExtensions
             )
             let distilledPaths = (try? ScreenMemoryStore.shared.distilledSourcePaths()) ?? []
-            let s = (try? ScreenMemoryStore.shared.recentAnalyzedSessions(since: since, limit: 24)) ?? []
+            let s = IntelligenceServices.memory ? (try? ScreenMemoryStore.shared.recentAnalyzedSessions(since: since, limit: 24)) ?? [] : []
             let f = (try? ScreenMemoryStore.shared.recentFileFramesForDistillation(limit: 16, excludingPaths: distilledPaths)) ?? []
             let p = (try? ScreenMemoryStore.shared.recentEntities(types: [.person], limit: 8)) ?? []
             let e = (try? ScreenMemoryStore.shared.fetchFacts(limit: 25)) ?? []

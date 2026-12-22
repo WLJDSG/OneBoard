@@ -208,10 +208,6 @@ private struct ThemeStudioSettingsView: View {
                         Spacer(minLength: 0)
                     }
 
-                    Text(PluginHostBridge.localize("提示：可直接把 .obtheme.zip、.json 或 .css 文件拖入此窗口一键导入并应用。"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
                     if let msg = vm.feedbackMessage {
                         Text(msg)
                             .font(.system(size: 11.5))

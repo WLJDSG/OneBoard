@@ -1,0 +1,1684 @@
+{
+  "schema": 2,
+  "dynamicPolicy": "deny",
+  "fallbacks": [
+    {
+      "provider": "screen-memory",
+      "action": "clearFrames",
+      "policy": "deny",
+      "caller": "OneBoard/App/HistorySettingsView.swift",
+      "reason": "插件无此动作，确认后由宿主本地清理",
+      "test": "T12"
+    }
+  ],
+  "requiresConsent": {
+    "oneboard_plugin_list": {
+      "actionID": "plugin.list",
+      "provider": "host",
+      "symbol": "AutomationBroker.pluginList",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T07",
+        "T12"
+      ]
+    },
+    "oneboard_host_status": {
+      "actionID": "host.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_host_open": {
+      "actionID": "host.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_host_set_appearance": {
+      "actionID": "host.set_appearance",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_text_format_json": {
+      "actionID": "text.format_json",
+      "provider": "text-tools",
+      "symbol": "TextToolsCoreRustBridge",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T03",
+        "T06",
+        "T08",
+        "T12"
+      ]
+    },
+    "oneboard_text_transform": {
+      "actionID": "text.transform",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T03",
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_text_open_tool": {
+      "actionID": "text.open_tool",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_todo_create": {
+      "actionID": "todo.create",
+      "provider": "todo",
+      "symbol": "TodoAutomation.write",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": true,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": true,
+      "tests": [
+        "T04",
+        "T05",
+        "T06",
+        "T07",
+        "T09",
+        "T12"
+      ]
+    },
+    "oneboard_todo_get": {
+      "actionID": "todo.get",
+      "provider": "todo",
+      "symbol": "TodoAutomation.load",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T04",
+        "T06",
+        "T08",
+        "T12"
+      ]
+    },
+    "oneboard_todo_list": {
+      "actionID": "todo.list",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T04",
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_todo_set_completed": {
+      "actionID": "todo.set_completed",
+      "provider": "todo",
+      "symbol": "TodoRepository.setCompleted",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": true,
+      "tests": [
+        "T04",
+        "T06",
+        "T07",
+        "T09",
+        "T12"
+      ]
+    },
+    "oneboard_calendar_info": {
+      "actionID": "calendar.info",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_calendar_open": {
+      "actionID": "calendar.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_clipboard_search": {
+      "actionID": "clipboard.search",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_clipboard_open": {
+      "actionID": "clipboard.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_screenshot_ocr": {
+      "actionID": "screenshot.ocr",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T10",
+        "T12"
+      ]
+    },
+    "oneboard_screenshot_capture": {
+      "actionID": "screenshot.capture",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_screenshot_translate": {
+      "actionID": "screenshot.translate",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_file_archive_list": {
+      "actionID": "file.archive_list",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_file_process_open": {
+      "actionID": "file.process_open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_staging_open": {
+      "actionID": "staging.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_transfer_open": {
+      "actionID": "transfer.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_finder_status": {
+      "actionID": "finder.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_launcher_search": {
+      "actionID": "launcher.search",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_launcher_open": {
+      "actionID": "launcher.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_knowledge_search": {
+      "actionID": "knowledge.search",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_knowledge_open": {
+      "actionID": "knowledge.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_screen_memory_status": {
+      "actionID": "screen_memory.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_screen_memory_open": {
+      "actionID": "screen_memory.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_ai_status": {
+      "actionID": "ai.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_ai_open": {
+      "actionID": "ai.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_system_status": {
+      "actionID": "system.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_theme_list": {
+      "actionID": "theme.list",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_theme_open": {
+      "actionID": "theme.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_apps_list": {
+      "actionID": "apps.list",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_apps_open": {
+      "actionID": "apps.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_gateway_status": {
+      "actionID": "gateway.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_gateway_open": {
+      "actionID": "gateway.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_capture_status": {
+      "actionID": "capture.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_capture_open": {
+      "actionID": "capture.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_remote_status": {
+      "actionID": "remote.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_remote_open": {
+      "actionID": "remote.open",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
+        "T12"
+      ]
+    },
+    "oneboard_scrolling_status": {
+      "actionID": "scrolling.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_scrolling_set_enabled": {
+      "actionID": "scrolling.set_enabled",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": true,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    }
+  },
+  "exportedTools": [],
+  "policies": {
+    "ui": [
+      "实机交互",
+      "依赖窗口、焦点、按键或当前选区",
+      "T11"
+    ],
+    "internal": [
+      "内部测试",
+      "内部生命周期、路由、配置或副作用，仅用隔离夹具",
+      "T07"
+    ],
+    "review": [
+      "待授权",
+      "需要限定数据范围、核权并验证结果",
+      "T06"
+    ],
+    "deny": [
+      "禁止",
+      "涉及特权、敏感内容、外发、删除或系统控制",
+      "T12"
+    ]
+  },
+  "defaultPolicy": "deny",
+  "surfacePolicy": "ui",
+  "aliasProviders": {
+    "screen-memory-clipboard": "screen-memory",
+    "ocr": "screenshot",
+    "translation": "screenshot",
+    "screen-recording": "screenshot",
+    "ai-models": "ai-hub",
+    "ai-accounts": "ai-hub"
+  },
+  "host": {
+    "destinations": {
+      "appManager": [
+        "action",
+        "openApplicationManager"
+      ],
+      "lanDrop": [
+        "action",
+        "openLanDrop"
+      ],
+      "translationPanel": [
+        "action",
+        "openTranslationPanel"
+      ],
+      "aiModels": [
+        "action",
+        "openModels"
+      ],
+      "aiAccounts": [
+        "action",
+        "openAccounts"
+      ],
+      "remoteDesktopSettings": [
+        "settings",
+        "remoteDesktop"
+      ]
+    },
+    "settings": [
+      "history",
+      "schedule",
+      "general",
+      "screenshotHistory",
+      "appSettings",
+      "appearance",
+      "menuLayout",
+      "authorization",
+      "hotkeys",
+      "gateway",
+      "aiModels",
+      "aiAccounts",
+      "intelligence",
+      "claudeAccounts",
+      "codexAccounts",
+      "geminiAccounts",
+      "deepseekAccounts",
+      "recognition",
+      "translation",
+      "files",
+      "contextMenu",
+      "todo",
+      "calendar",
+      "mouseScrolling",
+      "macStatus",
+      "launcher",
+      "appManager",
+      "plugins",
+      "storage",
+      "iCloud",
+      "about"
+    ],
+    "finder": [
+      "terminal",
+      "copyPath",
+      "newFile",
+      "ocr",
+      "pack",
+      "extract",
+      "archivePreview",
+      "knowledgeBase"
+    ],
+    "widgets": [
+      "battery",
+      "quota",
+      "schedule"
+    ],
+    "menu": {
+      "apps": "app-uninstaller",
+      "transfer": "file-staging",
+      "remote": "remote-desktop",
+      "clipboard": "clipboard",
+      "todo": "todo",
+      "tools": "text-tools",
+      "files": "file-processing",
+      "capture": "network-capture",
+      "newFile": "finder-enhancements",
+      "history": "screenshot",
+      "search": "launcher",
+      "launchpad": "launcher",
+      "gateway": "gateway",
+      "staging": "file-staging",
+      "knowledge": "local-intelligence",
+      "memory": "screen-memory"
+    },
+    "shortcut": {
+      "clipboard": "clipboard",
+      "screenshot": "screenshot",
+      "screenshotHistory": "screenshot",
+      "screenRecording": "screenshot",
+      "screenMemory": "screen-memory",
+      "knowledgeBase": "local-intelligence",
+      "fileIndex": "local-intelligence",
+      "webArchive": "local-intelligence",
+      "translate": "screenshot",
+      "textTools": "text-tools",
+      "polish": "text-tools",
+      "summarize": "text-tools",
+      "explainError": "text-tools",
+      "openPolish": "text-tools",
+      "openSummarize": "text-tools",
+      "openExplainError": "text-tools",
+      "localIP": "text-tools",
+      "json": "text-tools",
+      "jwt": "text-tools",
+      "timestamp": "text-tools",
+      "crypto": "text-tools",
+      "diff": "text-tools",
+      "regex": "text-tools",
+      "cron": "text-tools",
+      "uuidUlid": "text-tools",
+      "qrGen": "text-tools",
+      "qrScan": "text-tools",
+      "privacyClean": "text-tools",
+      "gateway": "gateway",
+      "networkCapture": "network-capture",
+      "fileProcessing": "file-processing",
+      "todo": "todo",
+      "addTodo": "todo",
+      "calendar": "calendar",
+      "status": "system-status",
+      "commandPalette": "launcher",
+      "launchpad": "launcher",
+      "appManager": "app-uninstaller",
+      "lanDrop": "file-staging",
+      "translationPanel": "screenshot",
+      "aiModels": "ai-hub",
+      "aiAccounts": "ai-hub",
+      "remoteDesktopSettings": "remote-desktop"
+    },
+    "legacyAliases": [
+      "calendar",
+      "openExplainError",
+      "openPolish",
+      "openSummarize"
+    ],
+    "selection": true
+  },
+  "plugins": {
+    "ai-hub": {
+      "version": "1.0.10",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.ai-hub/Sources/AIHubPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openModels",
+          "openAccounts"
+        ],
+        "internal": [
+          "resumeProxyIfNeeded"
+        ],
+        "review": [
+          "listModels"
+        ],
+        "deny": [
+          "listPaletteItems",
+          "switchPaletteItem",
+          "switchAIProfile",
+          "switchCodexAccount",
+          "switchGeminiAccount",
+          "syncAntigravity",
+          "listSubmenuData"
+        ]
+      },
+      "slots": [
+        "settings.aiAccounts",
+        "settings.aiModels"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.ai-completion"
+      ]
+    },
+    "app-uninstaller": {
+      "version": "1.0.14",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.app-uninstaller/Sources/AppUninstallerPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openApplicationManager"
+        ],
+        "deny": [
+          "installHelperAsync",
+          "uninstallHelperAsync"
+        ]
+      },
+      "slots": [
+        "settings.appUninstaller"
+      ],
+      "pages": [],
+      "features": [
+        {
+          "id": "appManager",
+          "title": "应用管理",
+          "icon": "square.grid.2x2.fill",
+          "detail": "卸载与清理",
+          "action": "openApplicationManager",
+          "menu": true,
+          "shortcut": true
+        }
+      ],
+      "commands": [],
+      "capabilities": []
+    },
+    "calendar": {
+      "version": "1.0.10",
+      "minHost": "1.0.28",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.calendar/Sources/CalendarPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "toggle",
+          "show",
+          "close"
+        ],
+        "internal": [
+          "updateVisibility"
+        ]
+      },
+      "slots": [
+        "settings.schedule.calendar"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "clipboard": {
+      "version": "1.0.10",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.clipboard/Sources/ClipboardPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "togglePopover",
+          "openBrowser",
+          "openTopClipboard",
+          "toggleTopClipboard",
+          "pasteEntry"
+        ],
+        "internal": [
+          "applyRetentionPolicy",
+          "setIgnorePasteboard"
+        ],
+        "review": [
+          "search",
+          "copyEntry"
+        ]
+      },
+      "slots": [
+        "settings.history.clipboard"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.clipboard-history"
+      ]
+    },
+    "file-processing": {
+      "version": "1.0.6",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.file-processing/Sources/FileProcessingModel.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openFileProcessing"
+        ]
+      },
+      "slots": [],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.file-processing"
+      ]
+    },
+    "file-staging": {
+      "version": "1.0.10",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.file-staging/Sources/FileStagingPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "toggleShelf",
+          "openShelf",
+          "openFileProcessing",
+          "openLanDrop"
+        ],
+        "internal": [
+          "updateStepGuideStatus"
+        ],
+        "review": [
+          "stageFiles"
+        ]
+      },
+      "slots": [
+        "settings.files.staging"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.file-staging",
+        "oneboard.capability.lan-drop"
+      ]
+    },
+    "finder-enhancements": {
+      "version": "1.0.9",
+      "minHost": "1.0.33",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.finder-enhancements/Sources/FinderPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "internal": [
+          "finder.protocol",
+          "finder.disconnect",
+          "finder.connect.v1"
+        ]
+      },
+      "slots": [
+        "finder.menu",
+        "finder.menu.trash"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "gateway": {
+      "version": "1.0.4",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.gateway/Sources/GatewayPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "toggle",
+          "show",
+          "close"
+        ],
+        "internal": [
+          "refreshHelperStatus"
+        ],
+        "review": [
+          "helperStatus"
+        ],
+        "deny": [
+          "activeProfileTitle",
+          "listProfiles",
+          "switchProfile",
+          "installHelper",
+          "installHelperAsync",
+          "uninstallHelper",
+          "uninstallHelperAsync"
+        ]
+      },
+      "slots": [
+        "settings.gateway"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "launcher": {
+      "version": "1.0.22",
+      "minHost": "1.0.34",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.launcher/Sources/LauncherPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openCommandPalette",
+          "toggleCommandPalette",
+          "openLaunchpad",
+          "toggleLaunchpad"
+        ],
+        "internal": [
+          "receivePaletteResults",
+          "restoreLayout"
+        ]
+      },
+      "slots": [
+        "settings.launcher"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.launcher",
+        "oneboard.capability.command-palette"
+      ]
+    },
+    "local-intelligence": {
+      "version": "1.2.1",
+      "minHost": "1.0.34",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/LocalIntelligencePluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openWindow"
+        ],
+        "internal": [
+          "searchPaletteAsync",
+          "cancelPaletteSearch"
+        ],
+        "deny": [
+          "triggerArchive",
+          "searchFacts",
+          "rewriteSearchQuery",
+          "addFileIndexFromFinder",
+          "exportFacts",
+          "importFacts"
+        ]
+      },
+      "slots": [
+        "settings.intelligence"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.local-intelligence"
+      ]
+    },
+    "mouse-scrolling": {
+      "version": "1.0.4",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.mouse-scrolling/Sources/MouseScrollingPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "internal": [
+          "refresh"
+        ]
+      },
+      "slots": [
+        "settings.mouseScrolling"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "network-capture": {
+      "version": "1.0.6",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.network-capture/Sources/NetworkCapturePluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "show"
+        ],
+        "internal": [
+          "shutdown"
+        ],
+        "review": [
+          "isActive"
+        ]
+      },
+      "slots": [],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "remote-desktop": {
+      "version": "0.1.0",
+      "minHost": "1.0.28",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.remote-desktop/Sources/RemoteDesktopPlugin.swift"
+      ],
+      "deactivate": true,
+      "actions": {},
+      "slots": [
+        "settings.remoteDesktop"
+      ],
+      "pages": [
+        "remoteDesktop"
+      ],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "screen-memory": {
+      "version": "1.2.1",
+      "minHost": "1.0.34",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.local-intelligence/Sources/LocalIntelligence/ScreenMemory/ScreenMemoryPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "openWindow"
+        ],
+        "deny": [
+          "searchMemory"
+        ]
+      },
+      "slots": [
+        "settings.screenMemory"
+      ],
+      "pages": [
+        "screenMemory"
+      ],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "screenshot": {
+      "version": "1.0.19",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.screenshot/Sources/ScreenshotPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "startAreaCapture",
+          "startWindowCapture",
+          "startFullScreenCapture",
+          "startLongScreenshot",
+          "startOCR",
+          "openTranslationPanel",
+          "openHistory",
+          "openImageFile",
+          "stopStepGuideAndOpenEditor"
+        ],
+        "internal": [
+          "isStepGuideRecording",
+          "stepGuideCount",
+          "stepGuideShelfChanged",
+          "applyRetentionPolicy",
+          "closeActiveSession"
+        ],
+        "deny": [
+          "startScreenRecording",
+          "stopRecording",
+          "startStepGuide",
+          "translateSelectedText"
+        ]
+      },
+      "slots": [
+        "settings.history.screenshot",
+        "settings.translation"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.screenshot",
+        "oneboard.capability.ocr",
+        "oneboard.capability.translation",
+        "oneboard.capability.screen-recording"
+      ]
+    },
+    "system-status": {
+      "version": "1.0.4",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.system-status/Sources/SystemStatusPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "toggle",
+          "show",
+          "close"
+        ],
+        "internal": [
+          "updateVisibility"
+        ],
+        "deny": [
+          "queryPorts",
+          "presentPortAction"
+        ]
+      },
+      "slots": [
+        "settings.macStatus"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "text-tools": {
+      "version": "1.0.7",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.text-tools/Sources/TextToolsPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "show",
+          "openTool",
+          "showFromShortcut",
+          "showSelected"
+        ],
+        "internal": [
+          "allTools"
+        ],
+        "deny": [
+          "localIP"
+        ]
+      },
+      "slots": [],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "theme-studio": {
+      "version": "1.0.2",
+      "minHost": "1.0.22",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.theme-studio/Sources/ThemeStudioPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {},
+      "slots": [
+        "settings.themeStudio"
+      ],
+      "pages": [
+        "appearance"
+      ],
+      "features": [],
+      "commands": [],
+      "capabilities": []
+    },
+    "todo": {
+      "version": "1.0.4",
+      "minHost": "1.0.20",
+      "api": 2,
+      "entry": [
+        "Plugins/com.oneboard.plugin.todo/Sources/TodoPluginEntry.swift"
+      ],
+      "deactivate": true,
+      "actions": {
+        "ui": [
+          "toggle",
+          "show",
+          "close"
+        ],
+        "internal": [
+          "toggleCompleteByID",
+          "applyRetention",
+          "rescheduleReminders"
+        ],
+        "review": [
+          "addTodo",
+          "setPriority",
+          "setDueDate",
+          "summary",
+          "queryRange"
+        ],
+        "deny": [
+          "delete"
+        ]
+      },
+      "slots": [
+        "settings.schedule.todo"
+      ],
+      "pages": [],
+      "features": [],
+      "commands": [],
+      "capabilities": [
+        "oneboard.capability.todo-query"
+      ]
+    }
+  },
+  "calls": {
+    "calendar -> todo": [
+      "addTodo",
+      "delete",
+      "queryRange",
+      "setDueDate",
+      "setPriority",
+      "toggleCompleteByID"
+    ],
+    "clipboard -> file-staging": [
+      "openLanDrop"
+    ],
+    "clipboard -> text-tools": [
+      "allTools",
+      "openTool"
+    ],
+    "file-processing -> file-staging": [
+      "openLanDrop"
+    ],
+    "file-staging -> file-processing": [
+      "openFileProcessing"
+    ],
+    "file-staging -> screenshot": [
+      "stepGuideCount",
+      "stepGuideShelfChanged",
+      "stopRecording",
+      "stopStepGuideAndOpenEditor"
+    ],
+    "host -> ai-hub": [
+      "listSubmenuData",
+      "openAccounts",
+      "openModels",
+      "switchAIProfile",
+      "switchCodexAccount",
+      "switchGeminiAccount",
+      "syncAntigravity"
+    ],
+    "host -> app-uninstaller": [
+      "installHelperAsync",
+      "openApplicationManager",
+      "uninstallHelperAsync"
+    ],
+    "host -> calendar": [
+      "show",
+      "toggle",
+      "updateVisibility"
+    ],
+    "host -> clipboard": [
+      "openBrowser",
+      "search",
+      "setIgnorePasteboard",
+      "toggleTopClipboard"
+    ],
+    "host -> file-processing": [
+      "openFileProcessing"
+    ],
+    "host -> file-staging": [
+      "openLanDrop",
+      "openShelf",
+      "stageFiles",
+      "updateStepGuideStatus"
+    ],
+    "host -> finder-enhancements": [
+      "finder.connect.v1",
+      "finder.disconnect",
+      "finder.protocol"
+    ],
+    "host -> gateway": [
+      "activeProfileTitle",
+      "close",
+      "installHelper",
+      "installHelperAsync",
+      "refreshHelperStatus",
+      "show",
+      "toggle",
+      "uninstallHelper",
+      "uninstallHelperAsync"
+    ],
+    "host -> launcher": [
+      "openCommandPalette",
+      "openLaunchpad",
+      "toggleCommandPalette",
+      "toggleLaunchpad"
+    ],
+    "host -> local-intelligence": [
+      "addFileIndexFromFinder",
+      "exportFacts",
+      "importFacts",
+      "openWindow",
+      "searchFacts",
+      "triggerArchive"
+    ],
+    "host -> network-capture": [
+      "isActive",
+      "show",
+      "shutdown"
+    ],
+    "host -> screen-memory": [
+      "openWindow"
+    ],
+    "host -> screenshot": [
+      "openHistory",
+      "openImageFile",
+      "openTranslationPanel",
+      "startAreaCapture",
+      "startScreenRecording",
+      "translateSelectedText"
+    ],
+    "host -> system-status": [
+      "toggle",
+      "updateVisibility"
+    ],
+    "host -> text-tools": [
+      "localIP",
+      "openTool",
+      "show",
+      "showFromShortcut",
+      "showSelected"
+    ],
+    "host -> todo": [
+      "addTodo",
+      "show",
+      "summary",
+      "toggle"
+    ],
+    "launcher -> ai-hub": [
+      "listPaletteItems",
+      "switchPaletteItem"
+    ],
+    "launcher -> app-uninstaller": [
+      "openApplicationManager"
+    ],
+    "launcher -> calendar": [
+      "toggle"
+    ],
+    "launcher -> clipboard": [
+      "toggleTopClipboard"
+    ],
+    "launcher -> file-processing": [
+      "openFileProcessing"
+    ],
+    "launcher -> file-staging": [
+      "openLanDrop"
+    ],
+    "launcher -> gateway": [
+      "listProfiles",
+      "switchProfile",
+      "toggle"
+    ],
+    "launcher -> local-intelligence": [
+      "cancelPaletteSearch",
+      "openWindow",
+      "searchPaletteAsync",
+      "triggerArchive"
+    ],
+    "launcher -> mouse-scrolling": [
+      "refresh"
+    ],
+    "launcher -> network-capture": [
+      "show"
+    ],
+    "launcher -> screen-memory": [
+      "openWindow"
+    ],
+    "launcher -> screenshot": [
+      "isStepGuideRecording",
+      "openHistory",
+      "openTranslationPanel",
+      "startAreaCapture",
+      "startScreenRecording",
+      "startStepGuide",
+      "stopStepGuideAndOpenEditor",
+      "translateSelectedText"
+    ],
+    "launcher -> system-status": [
+      "presentPortAction",
+      "queryPorts",
+      "toggle"
+    ],
+    "launcher -> text-tools": [
+      "openTool",
+      "show"
+    ],
+    "launcher -> todo": [
+      "addTodo",
+      "toggle"
+    ],
+    "local-intelligence -> launcher": [
+      "receivePaletteResults"
+    ],
+    "remote-desktop -> file-staging": [
+      "stageFiles"
+    ],
+    "remote-desktop -> launcher": [
+      "openCommandPalette",
+      "openLaunchpad"
+    ],
+    "screenshot -> file-staging": [
+      "updateStepGuideStatus"
+    ],
+    "todo -> calendar": [
+      "show"
+    ]
+  },
+  "dynamic": [
+    "host/FinderServices.swift manifest.id action",
+    "host/HostCapabilityRouter.swift \"com.oneboard.plugin.ai-hub\" mapped",
+    "host/HostCapabilityRouter.swift \"com.oneboard.plugin.launcher\" mapped",
+    "host/HostCapabilityRouter.swift \"com.oneboard.plugin.screenshot\" mapped",
+    "host/MenuBarManager+Menus.swift $0 $1",
+    "host/MenuPanelLayout.swift info.plugin action",
+    "host/OneBoardPluginsBootstrap.swift pluginID action",
+    "host/QuickLaunchBindings.swift plugin action",
+    "host/SystemCapabilityViewModel.swift OneBoardPluginID.appUninstaller action",
+    "host/SystemCapabilityViewModel.swift OneBoardPluginID.gateway asyncAction",
+    "host/SystemCapabilityViewModel.swift OneBoardPluginID.gateway fallbackSyncAction",
+    "launcher/LauncherPluginSupport.swift OneBoardPluginID.localIntelligence action",
+    "launcher/LauncherPluginSupport.swift pluginID action"
+  ]
+}

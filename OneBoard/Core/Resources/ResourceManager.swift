@@ -87,6 +87,15 @@ public final class ResourceManager: @unchecked Sendable {
             return true
         }
 
+        /// 取消指定的排队任务，保留其他任务的顺序并立即释放队列容量。
+        @discardableResult
+        public func remove(taskId: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard let index = pendingIds.firstIndex(of: taskId) else { return false }
+            pendingIds.remove(at: index)
+            return true
+        }
+
         public func dequeue() -> String? {
             lock.lock(); defer { lock.unlock() }
             guard !pendingIds.isEmpty else { return nil }

@@ -1,0 +1,33 @@
+name: Calendar holiday snapshots
+on:
+  push:
+    paths: ['calendar-holidays/**', 'CoreRust/crates/oneboard-weather/**', '.github/workflows/calendar-holidays.yml']
+  pull_request:
+    paths: ['calendar-holidays/**', 'CoreRust/crates/oneboard-weather/**', '.github/workflows/calendar-holidays.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare calendar years with the previous release data
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          dir=calendar-holidays/cn/v1
+          export HOLIDAY_BASE="$RUNNER_TEMP/previous-holidays"
+          mkdir -p "$HOLIDAY_BASE"
+          if [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git ls-tree -r --name-only "$BASE_SHA" -- "$dir" > "$RUNNER_TEMP/previous-files"
+            while read -r file; do
+              [[ "$file" == "$dir/"*.json ]] || continue
+              test -f "$file" || { echo "Missing annual file $file"; exit 1; }
+              git show "$BASE_SHA:$file" > "$HOLIDAY_BASE/${file##*/}"
+            done < "$RUNNER_TEMP/previous-files"
+          fi
+          cargo test --locked --manifest-path CoreRust/Cargo.toml -p oneboard-weather holidays:: -- --nocapture
