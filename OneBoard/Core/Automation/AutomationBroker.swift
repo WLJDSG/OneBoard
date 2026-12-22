@@ -106,6 +106,7 @@ final class AutomationBroker {
 
     func binding(_ connection: UUID, tool: AutomationTool) -> UUID? {
         guard let session = sessions[connection], allowed(tool, for: session) else { return nil }
+        if tool.descriptor.providerId == "host" { return session.generation }
         return session.bindings[tool.descriptor.providerId]
     }
 

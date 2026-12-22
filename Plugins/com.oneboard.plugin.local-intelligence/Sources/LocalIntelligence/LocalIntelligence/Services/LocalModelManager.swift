@@ -801,6 +801,216 @@ public final class LocalModelManager: ObservableObject {
         return total
     }
 
+    private struct ProbedSource: Sendable {
+        let url: URL
+        let totalBytes: Int64
+        let supportsRange: Bool
+        let elapsed: TimeInterval
+    }
+
+    private struct ChunkMeta: Codable, Sendable {
+        let totalBytes: Int64
+        let chunkCount: Int
+    }
+
+    private final class AtomicProgressTracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private let totalBytes: Int64
+        private let onProgress: @Sendable (Double) -> Void
+        private var completedBytes: Int64
+        private var lastEmit: TimeInterval = 0
+
+        init(totalBytes: Int64, initialBytes: Int64 = 0, onProgress: @escaping @Sendable (Double) -> Void) {
+            self.totalBytes = max(1, totalBytes)
+            self.completedBytes = max(0, initialBytes)
+            self.onProgress = onProgress
+        }
+
+        func add(_ bytes: Int64) {
+            let fraction: Double? = lock.withLock {
+                completedBytes = min(totalBytes, completedBytes + bytes)
+                let now = ProcessInfo.processInfo.systemUptime
+                if completedBytes >= totalBytes || now - lastEmit >= 0.2 {
+                    lastEmit = now
+                    return Double(completedBytes) / Double(totalBytes)
+                }
+                return nil
+            }
+            if let fraction { onProgress(fraction) }
+        }
+    }
+
+    nonisolated private static func candidateURLs(repoID: String, file: String) -> [URL] {
+        [
+            "https://hf-mirror.com/\(repoID)/resolve/main/\(file)",
+            "https://www.modelscope.cn/models/\(repoID)/resolve/master/\(file)",
+            "https://huggingface.co/\(repoID)/resolve/main/\(file)",
+        ].compactMap { URL(string: $0) }
+    }
+
+    nonisolated private static func probeSources(
+        repoID: String,
+        file: String,
+        session: URLSession
+    ) async -> [ProbedSource] {
+        let urls = candidateURLs(repoID: repoID, file: file)
+        return await withTaskGroup(of: ProbedSource?.self, returning: [ProbedSource].self) { group in
+            for url in urls {
+                group.addTask {
+                    var req = URLRequest(url: url, timeoutInterval: 6)
+                    req.httpMethod = "GET"
+                    req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+                    let start = ProcessInfo.processInfo.systemUptime
+                    do {
+                        let (_, response) = try await session.data(for: req)
+                        let elapsed = ProcessInfo.processInfo.systemUptime - start
+                        guard let http = response as? HTTPURLResponse else { return nil }
+                        if http.statusCode == 206 {
+                            let contentRange = http.value(forHTTPHeaderField: "Content-Range") ?? ""
+                            let total = contentRange.split(separator: "/").last.flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) } ?? 0
+                            guard total > 0 else { return nil }
+                            return ProbedSource(url: http.url ?? url, totalBytes: total, supportsRange: true, elapsed: elapsed)
+                        } else if http.statusCode == 200 {
+                            let total = Int64(http.value(forHTTPHeaderField: "Content-Length") ?? "") ?? http.expectedContentLength
+                            let acceptRanges = (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased()
+                            return ProbedSource(url: http.url ?? url, totalBytes: max(0, total), supportsRange: acceptRanges == "bytes", elapsed: elapsed)
+                        }
+                        return nil
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+            var found: [ProbedSource] = []
+            for await item in group {
+                if let item { found.append(item) }
+            }
+            return found.sorted { $0.elapsed < $1.elapsed }
+        }
+    }
+
+    nonisolated private static func fileSize(at url: URL, fileManager: FileManager = .default) -> Int64 {
+        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber else { return 0 }
+        return size.int64Value
+    }
+
+    nonisolated private static func downloadChunk(
+        sourceURL: URL,
+        rangeStart: Int64,
+        rangeEnd: Int64,
+        partURL: URL,
+        session: URLSession,
+        tracker: AtomicProgressTracker
+    ) async throws {
+        let fm = FileManager.default
+        let expectedLen = rangeEnd - rangeStart + 1
+        var existing = fm.fileExists(atPath: partURL.path) ? fileSize(at: partURL, fileManager: fm) : 0
+        if existing > expectedLen {
+            try? fm.removeItem(at: partURL)
+            existing = 0
+        }
+        if existing == expectedLen { return }
+
+        var req = URLRequest(url: sourceURL, timeoutInterval: 30)
+        req.setValue("bytes=\(rangeStart + existing)-\(rangeEnd)", forHTTPHeaderField: "Range")
+        let (byteStream, response) = try await session.bytes(for: req)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206 else {
+            throw NSError(
+                domain: "LocalModelManager",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "镜像分片响应异常"]
+            )
+        }
+
+        if !fm.fileExists(atPath: partURL.path) {
+            fm.createFile(atPath: partURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        let handle = try FileHandle(forWritingTo: partURL)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+
+        var buffer = [UInt8]()
+        buffer.reserveCapacity(65_536)
+        for try await byte in byteStream {
+            buffer.append(byte)
+            if buffer.count >= 65_536 {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: buffer)
+                tracker.add(Int64(buffer.count))
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty {
+            try Task.checkCancellation()
+            try handle.write(contentsOf: buffer)
+            tracker.add(Int64(buffer.count))
+        }
+    }
+
+    nonisolated private static func downloadStream(
+        source: ProbedSource,
+        destination: URL,
+        session: URLSession,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let fm = FileManager.default
+        let partURL = destination.appendingPathExtension("part")
+        var existing = (source.supportsRange && fm.fileExists(atPath: partURL.path)) ? fileSize(at: partURL, fileManager: fm) : 0
+        if source.totalBytes > 0 && existing > source.totalBytes {
+            try? fm.removeItem(at: partURL)
+            existing = 0
+        }
+        var req = URLRequest(url: source.url, timeoutInterval: 30)
+        if existing > 0 && source.supportsRange {
+            req.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range")
+        } else {
+            existing = 0
+            try? fm.removeItem(at: partURL)
+        }
+        let (byteStream, response) = try await session.bytes(for: req)
+        guard let http = response as? HTTPURLResponse,
+              (existing > 0 ? http.statusCode == 206 : http.statusCode == 200) else {
+            throw NSError(
+                domain: "LocalModelManager",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "下载 \(destination.lastPathComponent) 失败"]
+            )
+        }
+        let total = source.totalBytes > 0 ? source.totalBytes : max(1, http.expectedContentLength + existing)
+        let tracker = AtomicProgressTracker(totalBytes: total, initialBytes: existing, onProgress: onProgress)
+        if !fm.fileExists(atPath: partURL.path) {
+            fm.createFile(atPath: partURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        let handle = try FileHandle(forWritingTo: partURL)
+        defer { try? handle.close() }
+        if existing > 0 { try handle.seekToEnd() }
+
+        var buffer = [UInt8]()
+        buffer.reserveCapacity(65_536)
+        for try await byte in byteStream {
+            buffer.append(byte)
+            if buffer.count >= 65_536 {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: buffer)
+                tracker.add(Int64(buffer.count))
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty {
+            try Task.checkCancellation()
+            try handle.write(contentsOf: buffer)
+            tracker.add(Int64(buffer.count))
+        }
+        try handle.close()
+        guard fileSize(at: partURL, fileManager: fm) > 0 else {
+            throw NSError(domain: "LocalModelManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "下载 \(destination.lastPathComponent) 为空"])
+        }
+        if fm.fileExists(atPath: destination.path) { try? fm.removeItem(at: destination) }
+        try fm.moveItem(at: partURL, to: destination)
+        onProgress(1.0)
+    }
+
     nonisolated private static func download(
         descriptor: LocalMLXModelDescriptor,
         onProgress: @escaping @Sendable (Double) -> Void
@@ -808,33 +1018,127 @@ public final class LocalModelManager: ObservableObject {
         let fm = FileManager.default
         let dir = descriptor.directoryURL
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let endpoints = ["https://huggingface.co", "https://hf-mirror.com"]
 
-        func downloadSingleFile(_ file: String) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 8
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 3600
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        func downloadSingleFile(_ file: String, fileProgress: @escaping @Sendable (Double) -> Void) async throws {
             let destination = dir.appendingPathComponent(file)
-            if fm.fileExists(atPath: destination.path),
-               let attrs = try? fm.attributesOfItem(atPath: destination.path),
-               let size = attrs[.size] as? NSNumber,
-               size.int64Value > 0 {
+            if fm.fileExists(atPath: destination.path), fileSize(at: destination, fileManager: fm) > 0 {
+                fileProgress(1.0)
                 return
             }
+            let sources = await probeSources(repoID: descriptor.repoID, file: file, session: session)
+            guard !sources.isEmpty else {
+                throw NSError(
+                    domain: "LocalModelManager",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "无法连接模型源下载 \(file)"]
+                )
+            }
             var lastError: Error?
-            for base in endpoints {
-                guard let url = URL(string: "\(base)/\(descriptor.repoID)/resolve/main/\(file)") else { continue }
+            for source in sources {
+                try Task.checkCancellation()
                 do {
-                    let (tempURL, response) = try await URLSession.shared.download(from: url)
-                    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                        throw NSError(
-                            domain: "LocalModelManager",
-                            code: -2,
-                            userInfo: [NSLocalizedDescriptionKey: "下载 \(file) 失败"]
+                    if source.supportsRange && source.totalBytes >= 8 * 1024 * 1024 {
+                        let chunkCount = min(6, max(2, Int(source.totalBytes / (8 * 1024 * 1024))))
+                        let chunksDir = dir.appendingPathComponent(".\(file).chunks", isDirectory: true)
+                        let metaURL = chunksDir.appendingPathComponent("meta.json")
+                        let expectedMeta = ChunkMeta(totalBytes: source.totalBytes, chunkCount: chunkCount)
+                        let existingMeta = (try? Data(contentsOf: metaURL)).flatMap { try? JSONDecoder().decode(ChunkMeta.self, from: $0) }
+                        if existingMeta?.totalBytes != expectedMeta.totalBytes || existingMeta?.chunkCount != expectedMeta.chunkCount {
+                            try? fm.removeItem(at: chunksDir)
+                            try fm.createDirectory(at: chunksDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                            if let data = try? JSONEncoder().encode(expectedMeta) {
+                                try data.write(to: metaURL, options: .atomic)
+                            }
+                        }
+
+                        let chunkSize = source.totalBytes / Int64(chunkCount)
+                        var ranges: [(Int, Int64, Int64, URL)] = []
+                        var alreadyBytes: Int64 = 0
+                        for i in 0..<chunkCount {
+                            let start = Int64(i) * chunkSize
+                            let end = (i == chunkCount - 1) ? (source.totalBytes - 1) : (start + chunkSize - 1)
+                            let partURL = chunksDir.appendingPathComponent("part-\(i).bin")
+                            let expectedLen = end - start + 1
+                            let cur = fm.fileExists(atPath: partURL.path) ? fileSize(at: partURL, fileManager: fm) : 0
+                            if cur > expectedLen {
+                                try? fm.removeItem(at: partURL)
+                            } else {
+                                alreadyBytes += cur
+                            }
+                            ranges.append((i, start, end, partURL))
+                        }
+
+                        let tracker = AtomicProgressTracker(
+                            totalBytes: source.totalBytes,
+                            initialBytes: alreadyBytes,
+                            onProgress: fileProgress
                         )
+                        if alreadyBytes > 0 {
+                            fileProgress(Double(alreadyBytes) / Double(source.totalBytes))
+                        }
+
+                        let frozenRanges = ranges
+                        try await withThrowingTaskGroup(of: Void.self) { group in
+                            for (_, start, end, partURL) in frozenRanges {
+                                group.addTask {
+                                    try await downloadChunk(
+                                        sourceURL: source.url,
+                                        rangeStart: start,
+                                        rangeEnd: end,
+                                        partURL: partURL,
+                                        session: session,
+                                        tracker: tracker
+                                    )
+                                }
+                            }
+                            try await group.waitForAll()
+                        }
+
+                        // 流式合并分片，避免将 1GB+ 模型加载进内存。
+                        let tmpURL = destination.appendingPathExtension("tmp")
+                        try? fm.removeItem(at: tmpURL)
+                        fm.createFile(atPath: tmpURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                        let writer = try FileHandle(forWritingTo: tmpURL)
+                        do {
+                            for (_, start, end, partURL) in frozenRanges {
+                                let expectedLen = end - start + 1
+                                guard fileSize(at: partURL, fileManager: fm) == expectedLen else {
+                                    throw NSError(domain: "LocalModelManager", code: -4, userInfo: [NSLocalizedDescriptionKey: "分片校验失败"])
+                                }
+                                let reader = try FileHandle(forReadingFrom: partURL)
+                                defer { try? reader.close() }
+                                while let chunk = try reader.read(upToCount: 1_048_576), !chunk.isEmpty {
+                                    try writer.write(contentsOf: chunk)
+                                }
+                            }
+                            try writer.close()
+                        } catch {
+                            try? writer.close()
+                            try? fm.removeItem(at: tmpURL)
+                            throw error
+                        }
+                        guard fileSize(at: tmpURL, fileManager: fm) == source.totalBytes else {
+                            try? fm.removeItem(at: tmpURL)
+                            throw NSError(domain: "LocalModelManager", code: -4, userInfo: [NSLocalizedDescriptionKey: "模型文件大小不匹配"])
+                        }
+                        if fm.fileExists(atPath: destination.path) { try? fm.removeItem(at: destination) }
+                        try fm.moveItem(at: tmpURL, to: destination)
+                        try? fm.removeItem(at: chunksDir)
+                        fileProgress(1.0)
+                        return
+                    } else {
+                        try await downloadStream(source: source, destination: destination, session: session, onProgress: fileProgress)
+                        return
                     }
-                    if fm.fileExists(atPath: destination.path) {
-                        try? fm.removeItem(at: destination)
-                    }
-                    try fm.moveItem(at: tempURL, to: destination)
-                    return
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     lastError = error
                 }
@@ -842,31 +1146,41 @@ public final class LocalModelManager: ObservableObject {
             throw lastError ?? NSError(domain: "LocalModelManager", code: -1)
         }
 
-        var filesToFetch: [String] = []
-        for file in descriptor.requiredFiles {
-            if file == "model.safetensors" {
-                do {
-                    try await downloadSingleFile("model.safetensors")
-                } catch {
-                    try await downloadSingleFile("model.safetensors.index.json")
-                    let indexData = try Data(contentsOf: dir.appendingPathComponent("model.safetensors.index.json"))
-                    if let json = try JSONSerialization.jsonObject(with: indexData) as? [String: Any],
-                       let weightMap = json["weight_map"] as? [String: String] {
-                        filesToFetch.append(contentsOf: Set(weightMap.values).sorted())
-                    } else {
-                        throw error
+        // 先下载小配置文件（0.02 -> 0.10），再下载大权重文件（0.10 -> 1.0）。
+        let metaFiles = descriptor.requiredFiles.filter { $0 != "model.safetensors" }
+        let needsWeights = descriptor.requiredFiles.contains("model.safetensors")
+        let metaCount = Double(max(1, metaFiles.count))
+        for (index, file) in metaFiles.enumerated() {
+            try Task.checkCancellation()
+            try await downloadSingleFile(file) { _ in }
+            onProgress(0.02 + 0.08 * Double(index + 1) / metaCount)
+        }
+        if needsWeights {
+            do {
+                try await downloadSingleFile("model.safetensors") { fraction in
+                    onProgress(0.10 + 0.90 * fraction)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try await downloadSingleFile("model.safetensors.index.json") { _ in }
+                let indexData = try Data(contentsOf: dir.appendingPathComponent("model.safetensors.index.json"))
+                guard let json = try JSONSerialization.jsonObject(with: indexData) as? [String: Any],
+                      let weightMap = json["weight_map"] as? [String: String] else {
+                    throw error
+                }
+                let shards = Set(weightMap.values).sorted()
+                let shardCount = Double(max(1, shards.count))
+                for (index, shard) in shards.enumerated() {
+                    try Task.checkCancellation()
+                    let base = 0.10 + 0.90 * Double(index) / shardCount
+                    let span = 0.90 / shardCount
+                    try await downloadSingleFile(shard) { fraction in
+                        onProgress(base + span * fraction)
                     }
                 }
-            } else {
-                filesToFetch.append(file)
             }
         }
-
-        let totalCount = Double(max(1, filesToFetch.count))
-        for (index, file) in filesToFetch.enumerated() {
-            try Task.checkCancellation()
-            try await downloadSingleFile(file)
-            onProgress(Double(index + 1) / totalCount)
-        }
+        onProgress(1.0)
     }
 }

@@ -36,9 +36,6 @@ import OneBoardDesignSystem
             }
             if let message = manager.message {
                 Label(message, systemImage: "info.circle").foregroundStyle(.secondary)
-            } else {
-                Text(L10n.tr("点击一键配置即可连接，全部移除后自动停止本机服务。"))
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
             }
         }
         .onAppear { manager.refresh() }
@@ -74,7 +71,7 @@ import OneBoardDesignSystem
                         detail = detail == client.id ? nil : client.id
                         if detail != nil { manager.refresh() }
                     }.accessibilityIdentifier("access.diagnose." + client.id)
-                    if client.canUndo {
+                    if client.interrupted && client.canUndo {
                         Button(L10n.tr("还原")) { manager.apply(.restore, to: client) }
                             .help(L10n.tr("恢复上一次变更前的配置并断开当前连接"))
                             .accessibilityIdentifier("access.undo." + client.id)
@@ -124,12 +121,12 @@ import OneBoardDesignSystem
         case .current:
             if let connection {
                 return connection.client.verified ? L10n.format("当前允许使用 %@。", connection.grant.summary)
-                    : L10n.tr("连接已建立。标准流无法证明上游身份，本次只开放 JSON 格式化。")
+                    : L10n.tr("连接已建立，可使用全部已启用能力，风险操作需二次确认。")
             }
             if !model.enabled { return L10n.tr("本机服务尚未启动。请点击一键配置或重新检测。") }
             if !model.formatAvailable { return L10n.tr("请在插件中安装并启用文本工具，再重新连接。") }
             if client.running {
-                return L10n.tr("请在客户端重新加载 MCP 服务或重启客户端。")
+                return L10n.tr("配置已生效，部分客户端仅在发起对话或调用工具时按需连接。")
             }
             return L10n.tr("已找到配置。请启动客户端，在 MCP 服务中连接 OneBoard。")
         case .missing: return client.managed ? L10n.tr("未找到原有条目。修复后请重新加载客户端。")

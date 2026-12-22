@@ -82,21 +82,24 @@ public struct FeaturePanelIconButton: View {
 public struct FeatureSelectionStyle: ButtonStyle {
     public let selected: Bool
     public var horizontalPadding: CGFloat = 10
+    public var accentOverride: Color? = nil
     @Environment(\.isEnabled) private var enabled
 
-    public init(selected: Bool, horizontalPadding: CGFloat = 10) {
+    public init(selected: Bool, horizontalPadding: CGFloat = 10, accentOverride: Color? = nil) {
         self.selected = selected
         self.horizontalPadding = horizontalPadding
+        self.accentOverride = accentOverride
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        Selection(configuration: configuration, selected: selected, horizontalPadding: horizontalPadding, enabled: enabled)
+        Selection(configuration: configuration, selected: selected, horizontalPadding: horizontalPadding, accentOverride: accentOverride, enabled: enabled)
     }
 
     private struct Selection: View {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
         let horizontalPadding: CGFloat
+        let accentOverride: Color?
         let enabled: Bool
         @State private var hovered = false
         @ObservedObject private var themeManager = OneBoardThemeManager.shared
@@ -105,7 +108,7 @@ public struct FeatureSelectionStyle: ButtonStyle {
 
         var body: some View {
             let _ = themeManager.revision
-            let accentColor = SettingsPalette.resolved(
+            let accentColor = accentOverride ?? SettingsPalette.resolved(
                 \.accent,
                 colorScheme: colorScheme,
                 fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)

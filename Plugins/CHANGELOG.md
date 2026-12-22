@@ -2,6 +2,24 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.23] - 2026-12-23
+
+### 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `screen-memory` v1.2.2）
+
+- 本地模型下载支持多源测速择优（HuggingFace Mirror / ModelScope / HuggingFace）与并发分片断点续传。
+
+### 文件暂存与互传（`com.oneboard.plugin.file-staging` v1.0.11）
+
+- 修正刘海暂存架与番茄钟灵动岛面板浮动层级设置顺序，防止窗口显示时层级回退。
+
+### 截图与标注（`com.oneboard.plugin.screenshot`）
+
+- 截图历史时间轴打开后默认选中第一条记录，支持方向键切换（`←`/`↑` 上一条、`→`/`↓` 下一条）并自动滚动居中，`Return`/`Space` 打开，`⌘C` 复制，`Delete` 删除（自动选中相邻记录），`Esc` 关闭。
+
+### 全量官方插件重签
+
+- 全部 19 个官方插件及合包使用新版 Ed25519 私钥全量重新签名发布。
+
 ## [1.0.22] - 2026-12-22
 
 ### 主题工坊（`com.oneboard.plugin.theme-studio` v1.0.2）

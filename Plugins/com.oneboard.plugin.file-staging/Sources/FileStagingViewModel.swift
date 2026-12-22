@@ -357,6 +357,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             if let screen {
                 panel.setFrame(NotchShelfAnimationLayout.expandedFrame(on: screen.frame), display: false)
             }
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
             panel.alphaValue = 1
             panel.orderFrontRegardless()
         } else {
@@ -376,10 +377,10 @@ final class FileStagingViewModel: NSObject, ObservableObject {
                 backing: .buffered,
                 defer: false
             )
+            panel.isFloatingPanel = true
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.isFloatingPanel = true
             panel.animationBehavior = .none
             panel.titlebarAppearsTransparent = true
             panel.backgroundColor = .clear
@@ -390,6 +391,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             if let screen {
                 panel.setFrame(NotchShelfAnimationLayout.expandedFrame(on: screen.frame), display: false)
             }
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
             panel.alphaValue = 1
             panel.orderFrontRegardless()
             floatingWindow = panel

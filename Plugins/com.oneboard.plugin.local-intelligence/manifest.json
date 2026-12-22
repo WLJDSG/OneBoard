@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.local-intelligence",
   "name": "本地知识库",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.34",
   "kind": "nativeBundle",

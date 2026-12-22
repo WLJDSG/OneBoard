@@ -389,7 +389,11 @@ struct SettingsView: View {
     @AppStorage("settings.collapsedGroups.v1") private var foldedGroups = ""
     @State private var isEditingSidebar = false
     @State private var isLiveThemeCanvasActive = false
+    @State private var isLiveCanvasInteractiveMode = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
+    @State private var liveCanvasTargets: [LiveCanvasTargetFrame] = []
+    @State private var hoveredCanvasTarget: LiveCanvasTargetFrame? = nil
+    @State private var selectedCanvasTarget: LiveCanvasTargetFrame? = nil
     @State private var isDraggingSidebarDock = false
     @State private var hoveredDockZone: OneBoardSidebarPosition? = nil
     @State private var liveCanvasSize: CGSize = .zero
@@ -450,16 +454,47 @@ struct SettingsView: View {
                         LiveCanvasWindowSelectionOverlay()
                     }
 
+                    if isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode {
+                        LiveCanvasFineSelectionOverlay(
+                            hoveredTarget: hoveredCanvasTarget,
+                            selectedTarget: selectedCanvasTarget
+                        )
+                    }
+
                     if isLiveThemeCanvasActive && isDraggingSidebarDock {
                         liveCanvasDockZonesOverlay(highlighted: hoveredDockZone)
                     }
+
+                    if isLiveThemeCanvasActive {
+                        VStack {
+                            LiveCanvasTopToolbarPill(
+                                isInteractiveMode: $isLiveCanvasInteractiveMode,
+                                selectedElementLabel: selectedCanvasTarget?.label
+                            )
+                            .padding(.top, 10)
+                            Spacer()
+                        }
+                    }
                 }
                 .coordinateSpace(name: "LiveCanvasRoot")
+                .environment(\.isLiveThemeCanvasSelecting, isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode)
+                .onPreferenceChange(LiveCanvasTargetsPreferenceKey.self) { targets in
+                    liveCanvasTargets = targets
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onChange(of: isLiveThemeCanvasActive) { _, active in
                     if !active {
                         isDraggingSidebarDock = false
+                        isLiveCanvasInteractiveMode = false
                         hoveredDockZone = nil
+                        hoveredCanvasTarget = nil
+                        selectedCanvasTarget = nil
+                        liveCanvasTargets = []
+                    }
+                }
+                .onChange(of: isLiveCanvasInteractiveMode) { _, interactive in
+                    if interactive {
+                        hoveredCanvasTarget = nil
                     }
                 }
                 .onAppear {
@@ -474,11 +509,15 @@ struct SettingsView: View {
             if isLiveThemeCanvasActive {
                 LiveThemeCanvasDockView(
                     allPageDescriptors: descriptors,
-                    selectedNode: $liveCanvasSelectedNode
+                    selectedNode: $liveCanvasSelectedNode,
+                    selectedElementLabel: selectedCanvasTarget?.label
                 ) {
                     isLiveThemeCanvasActive = false
+                    isLiveCanvasInteractiveMode = false
                     isDraggingSidebarDock = false
                     hoveredDockZone = nil
+                    hoveredCanvasTarget = nil
+                    selectedCanvasTarget = nil
                     NotificationCenter.default.post(
                         name: .oneBoardLiveThemeCanvasToggle,
                         object: nil,
@@ -569,7 +608,12 @@ struct SettingsView: View {
                             .buttonStyle(.plain).help(L10n.tr("清空搜索"))
                     }
                 }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
-                    .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 8))
+                    .background(SettingsPalette.resolvedInputBackground(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(sidebarSearchFocused ? SettingsPalette.resolvedInputFocusBorder(colorScheme: colorScheme) : .clear, lineWidth: 1.2)
+                    )
+                    .liveCanvasTarget(id: "sidebar:search", kind: .sidebarSearch, label: L10n.tr("侧栏搜索框"))
             }
 
             ScrollView {
@@ -613,6 +657,7 @@ struct SettingsView: View {
         .padding(.top, 10)
         .frame(width: CGFloat(width))
         .sidebarSurfaceStyle()
+        .liveCanvasTarget(id: "sidebar:container", kind: .sidebarContainer, label: L10n.tr("侧栏容器"))
         .overlay {
             SettingsMascotOverlay(targetPlacement: .sidebarBottom)
         }
@@ -889,7 +934,11 @@ struct SettingsView: View {
                     targetID: activePage.id
                 )
                 Text(activePage.title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(
+                        size: 24 * themeManager.resolvedStyle.fontScale * themeManager.resolvedStyle.pageTitleScale,
+                        weight: themeManager.resolvedStyle.headingWeightBold ? .bold : .semibold
+                    ))
+                    .liveCanvasTarget(id: "pageHeader:\(activePage.id)", kind: .pageHeader, label: L10n.tr("页眉标题"))
                 Spacer()
                 if activePage.id == SettingsTab.plugins.rawValue {
                     HStack(spacing: 8) {
@@ -987,6 +1036,33 @@ struct SettingsView: View {
                 .id(activePage.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .overlay {
+                    if isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode {
+                        GeometryReader { paneGeo in
+                            let paneOrigin = paneGeo.frame(in: .named("LiveCanvasRoot")).origin
+                            LiveCanvasHitInterceptorView(
+                                onHoverPoint: { localPoint in
+                                    guard let localPoint else {
+                                        hoveredCanvasTarget = nil
+                                        return
+                                    }
+                                    let rootPoint = CGPoint(x: paneOrigin.x + localPoint.x, y: paneOrigin.y + localPoint.y)
+                                    hoveredCanvasTarget = hitTestCanvasTarget(at: rootPoint)
+                                },
+                                onClickPoint: { localPoint in
+                                    let rootPoint = CGPoint(x: paneOrigin.x + localPoint.x, y: paneOrigin.y + localPoint.y)
+                                    if let hit = hitTestCanvasTarget(at: rootPoint) {
+                                        selectedCanvasTarget = hit
+                                        liveCanvasSelectedNode = mappedCanvasNode(for: hit.kind)
+                                    } else {
+                                        selectedCanvasTarget = nil
+                                        liveCanvasSelectedNode = .card
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                .overlay {
                     if isLiveThemeCanvasActive && liveCanvasSelectedNode == .card {
                         LiveCanvasCardSelectionOverlay(
                             cardStyle: themeManager.resolvedStyle.cardStyle,
@@ -1013,6 +1089,29 @@ struct SettingsView: View {
             if isLiveThemeCanvasActive && liveCanvasSelectedNode != .card {
                 liveCanvasSelectedNode = .card
             }
+        }
+    }
+
+    private func hitTestCanvasTarget(at rootPoint: CGPoint) -> LiveCanvasTargetFrame? {
+        let candidates = liveCanvasTargets.filter { $0.rect.contains(rootPoint) }
+        return candidates.min { lhs, rhs in
+            let lhsArea = lhs.rect.width * lhs.rect.height
+            let rhsArea = rhs.rect.width * rhs.rect.height
+            if lhs.kind.hitPriority != rhs.kind.hitPriority {
+                return lhs.kind.hitPriority > rhs.kind.hitPriority
+            }
+            return lhsArea < rhsArea
+        }
+    }
+
+    private func mappedCanvasNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
+        switch kind {
+        case .windowBackground: return .background
+        case .sidebarContainer, .sidebarSearch, .sidebarItem: return .sidebar
+        case .settingsCard: return .card
+        case .control: return .controls
+        case .pageHeader, .sectionHeader: return .typography
+        case .icon: return .icon
         }
     }
 

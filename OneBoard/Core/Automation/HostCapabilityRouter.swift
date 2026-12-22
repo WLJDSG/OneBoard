@@ -144,7 +144,16 @@ public enum HostCapabilityRouter {
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.local-intelligence",
                                           action: "searchFacts",
                                           payloadJSON: jsonString(["query": query, "limit": limit]))
-            let entries = parseStringList(raw, limit: limit)
+            var entries = parseStringList(raw, limit: limit)
+            if entries.count < limit, store.canRunFeature("com.oneboard.plugin.screen-memory") {
+                let remaining = limit - entries.count
+                let memRaw = store.performAction(forPluginID: "com.oneboard.plugin.screen-memory",
+                                                 action: "searchMemory",
+                                                 payloadJSON: jsonString(["query": query, "limit": remaining]))
+                for item in parseStringList(memRaw, limit: remaining) where !entries.contains(item) {
+                    entries.append(item)
+                }
+            }
             result = ["items": entries, "note": entries.isEmpty ? "本地知识库暂无匹配或需在插件内索引。" : "来源：本地知识库。"]
         case "knowledge.open":
             let ok = store.performAction(forPluginID: "com.oneboard.plugin.local-intelligence",

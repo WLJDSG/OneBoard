@@ -29,6 +29,17 @@ struct ThemeCSSCompilerTests {
         base.style.fontDesign = .rounded
         base.style.fontScale = 1.05
         base.style.toggleAccentHex = "#F25C66"
+        base.style.cardDividerOpacity = 0.25
+        base.style.cardSpacingScale = 1.25
+        base.style.secondaryButtonBgHex = "#EAECEF"
+        base.style.secondaryButtonBorderHex = "#D0D7DE"
+        base.style.segmentedAccentHex = "#0EA5E9"
+        base.style.inputBgHex = "#F8FAFC"
+        base.style.inputFocusBorderHex = "#2563EB"
+        base.style.pageTitleScale = 1.15
+        base.style.sectionHeaderScale = 1.10
+        base.style.captionScale = 0.95
+        base.style.headingWeightBold = true
         base.sidebar.useIndependentStyle = true
         base.sidebar.lightBackgroundHex = "#009FE8"
         base.sidebar.lightTextHex = "#FFFFFF"
@@ -52,6 +63,12 @@ struct ThemeCSSCompilerTests {
         #expect(css.contains("shadow-color: #0077B6;"))
         #expect(css.contains("font-design: rounded;"))
         #expect(css.contains("toggle-accent: #F25C66;"))
+        #expect(css.contains("divider-opacity: 0.25;"))
+        #expect(css.contains("spacing-scale: 1.25;"))
+        #expect(css.contains("secondary-bg: #EAECEF;"))
+        #expect(css.contains("segmented-accent: #0EA5E9;"))
+        #expect(css.contains("title-scale: 1.15;"))
+        #expect(css.contains("heading-bold: true;"))
 
         let parsed = OneBoardCSSCompiler.parse(css, onto: OneBoardThemePresets.defaultNeutral)
         #expect(parsed.diagnostics.isEmpty)
@@ -64,6 +81,17 @@ struct ThemeCSSCompilerTests {
         #expect(parsed.theme.style.cardShadowHex == "#0077B6")
         #expect(parsed.theme.style.fontDesign == .rounded)
         #expect(parsed.theme.style.toggleAccentHex == "#F25C66")
+        #expect(parsed.theme.style.cardDividerOpacity == 0.25)
+        #expect(parsed.theme.style.cardSpacingScale == 1.25)
+        #expect(parsed.theme.style.secondaryButtonBgHex == "#EAECEF")
+        #expect(parsed.theme.style.secondaryButtonBorderHex == "#D0D7DE")
+        #expect(parsed.theme.style.segmentedAccentHex == "#0EA5E9")
+        #expect(parsed.theme.style.inputBgHex == "#F8FAFC")
+        #expect(parsed.theme.style.inputFocusBorderHex == "#2563EB")
+        #expect(parsed.theme.style.pageTitleScale == 1.15)
+        #expect(parsed.theme.style.sectionHeaderScale == 1.10)
+        #expect(parsed.theme.style.captionScale == 0.95)
+        #expect(parsed.theme.style.headingWeightBold == true)
         #expect(parsed.theme.layout.contentLayout == .twoColumn)
         #expect(parsed.theme.style.cardStyle == .glass)
         #expect(parsed.theme.style.buttonStyle == .pill)

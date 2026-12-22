@@ -1560,7 +1560,8 @@
       "shutdown"
     ],
     "host -> screen-memory": [
-      "openWindow"
+      "openWindow",
+      "searchMemory"
     ],
     "host -> screenshot": [
       "openHistory",

@@ -98,6 +98,143 @@ public enum SettingsPalette {
         }
         return .secondary
     }
+
+    public static func resolvedInputBackground(colorScheme: ColorScheme) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        if let hex = snap.style.inputBgHex, !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .textBackgroundColor))
+        }
+        return resolved(
+            \.hover,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.055)
+        )
+    }
+
+    public static func resolvedInputFocusBorder(colorScheme: ColorScheme) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        if let hex = snap.style.inputFocusBorderHex, !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .controlAccentColor))
+        }
+        return resolved(
+            \.accent,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+        )
+    }
+
+    public static func resolvedSegmentedAccent(colorScheme: ColorScheme) -> Color {
+        let snap = OneBoardThemeManager.currentSnapshot()
+        if let hex = snap.style.segmentedAccentHex, !hex.isEmpty {
+            return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .controlAccentColor))
+        }
+        return resolved(
+            \.accent,
+            colorScheme: colorScheme,
+            fallback: colorScheme == .dark ? NSColor(red: 0.43, green: 0.76, blue: 0.69, alpha: 1) : NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1)
+        )
+    }
+}
+
+public enum LiveCanvasElementKind: String, Hashable, Sendable {
+    case windowBackground
+    case sidebarContainer
+    case sidebarSearch
+    case sidebarItem
+    case pageHeader
+    case sectionHeader
+    case settingsCard
+    case control
+    case icon
+
+    public var localizedTitle: String {
+        switch self {
+        case .windowBackground: return L10n.tr("窗口背景")
+        case .sidebarContainer: return L10n.tr("侧栏容器")
+        case .sidebarSearch: return L10n.tr("侧栏搜索框")
+        case .sidebarItem: return L10n.tr("侧栏导航项")
+        case .pageHeader: return L10n.tr("页眉标题")
+        case .sectionHeader: return L10n.tr("分组标题")
+        case .settingsCard: return L10n.tr("设置卡片")
+        case .control: return L10n.tr("按钮与表单控件")
+        case .icon: return L10n.tr("图标")
+        }
+    }
+
+    public var hitPriority: Int {
+        switch self {
+        case .icon: return 70
+        case .control: return 60
+        case .pageHeader, .sectionHeader: return 50
+        case .sidebarSearch, .sidebarItem: return 40
+        case .settingsCard: return 30
+        case .sidebarContainer: return 20
+        case .windowBackground: return 10
+        }
+    }
+}
+
+public struct LiveCanvasTargetFrame: Equatable, Sendable {
+    public let id: String
+    public let kind: LiveCanvasElementKind
+    public let label: String
+    public let rect: CGRect
+
+    public init(id: String, kind: LiveCanvasElementKind, label: String, rect: CGRect) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.rect = rect
+    }
+}
+
+public struct LiveCanvasTargetsPreferenceKey: PreferenceKey {
+    public static let defaultValue: [LiveCanvasTargetFrame] = []
+    public static func reduce(value: inout [LiveCanvasTargetFrame], nextValue: () -> [LiveCanvasTargetFrame]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+private struct IsLiveThemeCanvasSelectingKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    var isLiveThemeCanvasSelecting: Bool {
+        get { self[IsLiveThemeCanvasSelectingKey.self] }
+        set { self[IsLiveThemeCanvasSelectingKey.self] = newValue }
+    }
+}
+
+private struct LiveCanvasTargetModifier: ViewModifier {
+    let id: String
+    let kind: LiveCanvasElementKind
+    let label: String?
+    @Environment(\.isLiveThemeCanvasSelecting) private var isSelecting
+
+    func body(content: Content) -> some View {
+        if isSelecting {
+            content.background {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("LiveCanvasRoot"))
+                    Color.clear.preference(
+                        key: LiveCanvasTargetsPreferenceKey.self,
+                        value: frame.width > 1 && frame.height > 1
+                            ? [LiveCanvasTargetFrame(id: id, kind: kind, label: label ?? kind.localizedTitle, rect: frame)]
+                            : []
+                    )
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+public extension View {
+    func liveCanvasTarget(id: String, kind: LiveCanvasElementKind, label: String? = nil) -> some View {
+        modifier(LiveCanvasTargetModifier(id: id, kind: kind, label: label))
+    }
 }
 
 public enum InterfaceMetrics {
@@ -213,9 +350,11 @@ public struct SettingsForm<Content: View>: View {
     }
     public var body: some View {
         let _ = themeManager.revision
-        let density = themeManager.resolvedStyle.density
+        let style = themeManager.resolvedStyle
+        let density = style.density
         let layout = themeManager.resolvedLayout.contentLayout
         let resolvedInset = inset ?? density.pageInset
+        let sectionSpacing = density.sectionSpacing * CGFloat(style.cardSpacingScale)
         ScrollView {
             Group {
                 if layout == .twoColumn {
@@ -225,16 +364,16 @@ public struct SettingsForm<Content: View>: View {
                             GridItem(.flexible(), spacing: 18, alignment: .top),
                         ],
                         alignment: .leading,
-                        spacing: density.sectionSpacing
+                        spacing: sectionSpacing
                     ) {
                         ForEach(sections: content) { section in
-                            sectionCard(section, density: density)
+                            sectionCard(section, density: density, style: style)
                         }
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: sectionSpacing) {
                         ForEach(sections: content) { section in
-                            sectionCard(section, density: density)
+                            sectionCard(section, density: density, style: style)
                         }
                     }
                 }
@@ -253,19 +392,20 @@ public struct SettingsForm<Content: View>: View {
     }
 
     @ViewBuilder
-    private func sectionCard(_ section: SectionConfiguration, density: OneBoardInterfaceDensity) -> some View {
+    private func sectionCard(_ section: SectionConfiguration, density: OneBoardInterfaceDensity, style: OneBoardThemeStyleTokens) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if !section.header.isEmpty {
                 VStack(alignment: .leading, spacing: 6) { ForEach(section.header) { $0 } }
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12 * style.fontScale * style.sectionHeaderScale, weight: style.headingWeightBold ? .bold : .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
+                    .liveCanvasTarget(id: "sectionHeader:\(section.id)", kind: .sectionHeader)
             }
             SettingsCard {
                 VStack(spacing: 0) {
                     ForEach(section.content) { row in
                         if row.id != section.content.first?.id {
-                            Divider().opacity(0.45).padding(.horizontal, 20)
+                            Divider().opacity(style.cardDividerOpacity).padding(.horizontal, 20)
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,9 +414,10 @@ public struct SettingsForm<Content: View>: View {
                     }
                 }
             }
+            .liveCanvasTarget(id: "card:\(section.id)", kind: .settingsCard)
             if !section.footer.isEmpty {
                 VStack(alignment: .leading, spacing: 4) { ForEach(section.footer) { $0 } }
-                    .font(.system(size: 11))
+                    .font(.system(size: 11 * style.fontScale * style.captionScale))
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
                     .padding(.horizontal, 4)
@@ -345,6 +486,7 @@ public struct OneBoardCustomIconView: View {
             }
         }
         .accessibilityHidden(true)
+        .liveCanvasTarget(id: "icon:\(targetID ?? defaultSymbol)", kind: .icon, label: L10n.tr("图标"))
     }
 
     @ViewBuilder
@@ -454,7 +596,12 @@ public struct SettingsActionStyle: ButtonStyle {
             }()
 
             let bgColor: Color = {
-                guard prominent else { return hoverColor }
+                guard prominent else {
+                    if let secBg = style.secondaryButtonBgHex, !secBg.isEmpty {
+                        return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: secBg, fallback: .controlBackgroundColor))
+                    }
+                    return hoverColor
+                }
                 switch buttonStyle {
                 case .filled, .pill: return accentColor
                 case .soft: return accentColor.opacity(hovered ? 0.20 : 0.14)
@@ -465,6 +612,9 @@ public struct SettingsActionStyle: ButtonStyle {
             let borderColor: Color = {
                 if prominent && buttonStyle == .outlined {
                     return accentColor.opacity(hovered ? 0.85 : 0.65)
+                }
+                if !prominent, let secBorder = style.secondaryButtonBorderHex, !secBorder.isEmpty {
+                    return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: secBorder, fallback: .separatorColor))
                 }
                 return hovered && enabled ? accentColor.opacity(0.45) : .clear
             }()
@@ -480,6 +630,7 @@ public struct SettingsActionStyle: ButtonStyle {
                         .strokeBorder(borderColor, lineWidth: prominent && buttonStyle == .outlined ? 1.2 : 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .liveCanvasTarget(id: prominent ? "control:primaryButton" : "control:secondaryButton", kind: .control, label: prominent ? L10n.tr("主要按钮") : L10n.tr("次要按钮"))
                 .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.97 : 1)
                 .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
                 .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
@@ -1000,6 +1151,7 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
             colorScheme: colorScheme,
             fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09)
         )
+        let segmentedAccent = SettingsPalette.resolvedSegmentedAccent(colorScheme: colorScheme)
 
         return HStack(spacing: 3) {
             ForEach(options) { option in
@@ -1010,7 +1162,7 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
                         .font(.system(size: compact ? 11.5 : 12, weight: selection == option.value ? .semibold : .medium))
                         .lineLimit(1)
                 }
-                .buttonStyle(FeatureSelectionStyle(selected: selection == option.value, horizontalPadding: compact ? 8 : 11))
+                .buttonStyle(FeatureSelectionStyle(selected: selection == option.value, horizontalPadding: compact ? 8 : 11, accentOverride: segmentedAccent))
             }
         }
         .padding(3)
@@ -1023,5 +1175,6 @@ public struct SettingsSegmentedPicker<Value: Hashable>: View {
                 .strokeBorder(borderColor, lineWidth: 1)
         )
         .fixedSize(horizontal: true, vertical: true)
+        .liveCanvasTarget(id: "control:segmented:\(title ?? "picker")", kind: .control, label: L10n.tr("分段选择器"))
     }
 }

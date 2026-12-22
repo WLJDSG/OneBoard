@@ -25,7 +25,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.34</string>
+	<string>1.0.35</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -38,7 +38,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>39</string>
+	<string>40</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -118,6 +118,6 @@
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>OneBoardPluginMarketplacePublicKey</key>
-	<string>Qk/vNQuU1Wh16un7Md2XBoLvZkr5LzAMRNTfvvBsEAs=</string>
+	<string>R7LzzsDggKwXxrkeugGPL/ADKz6eIjROwsPdmvVH89I=</string>
 </dict>
 </plist>

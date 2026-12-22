@@ -113,6 +113,12 @@ public enum OneBoardCSSCompiler {
         if abs(theme.style.cardPaddingScale - 1.0) > 0.01 {
             lines.append("  padding-scale: \(String(format: "%.2f", theme.style.cardPaddingScale));")
         }
+        if abs(theme.style.cardDividerOpacity - 0.45) > 0.01 {
+            lines.append("  divider-opacity: \(String(format: "%.2f", theme.style.cardDividerOpacity));")
+        }
+        if abs(theme.style.cardSpacingScale - 1.0) > 0.01 {
+            lines.append("  spacing-scale: \(String(format: "%.2f", theme.style.cardSpacingScale));")
+        }
         if let topAccent = theme.style.cardTopAccentHex, !topAccent.isEmpty {
             lines.append("  top-accent: \(topAccent);")
         }
@@ -128,12 +134,39 @@ public enum OneBoardCSSCompiler {
         if let toggleHex = theme.style.toggleAccentHex, !toggleHex.isEmpty {
             lines.append("  toggle-accent: \(toggleHex);")
         }
+        if let secBg = theme.style.secondaryButtonBgHex, !secBg.isEmpty {
+            lines.append("  secondary-bg: \(secBg);")
+        }
+        if let secBorder = theme.style.secondaryButtonBorderHex, !secBorder.isEmpty {
+            lines.append("  secondary-border: \(secBorder);")
+        }
+        if let segAccent = theme.style.segmentedAccentHex, !segAccent.isEmpty {
+            lines.append("  segmented-accent: \(segAccent);")
+        }
+        if let inputBg = theme.style.inputBgHex, !inputBg.isEmpty {
+            lines.append("  input-bg: \(inputBg);")
+        }
+        if let inputFocus = theme.style.inputFocusBorderHex, !inputFocus.isEmpty {
+            lines.append("  input-focus-border: \(inputFocus);")
+        }
         lines.append("}")
         lines.append("")
         lines.append("typography {")
         lines.append("  font-design: \(theme.style.fontDesign.rawValue);")
         if abs(theme.style.fontScale - 1.0) > 0.01 {
             lines.append("  font-scale: \(String(format: "%.2f", theme.style.fontScale));")
+        }
+        if abs(theme.style.pageTitleScale - 1.0) > 0.01 {
+            lines.append("  title-scale: \(String(format: "%.2f", theme.style.pageTitleScale));")
+        }
+        if abs(theme.style.sectionHeaderScale - 1.0) > 0.01 {
+            lines.append("  section-scale: \(String(format: "%.2f", theme.style.sectionHeaderScale));")
+        }
+        if abs(theme.style.captionScale - 1.0) > 0.01 {
+            lines.append("  caption-scale: \(String(format: "%.2f", theme.style.captionScale));")
+        }
+        if theme.style.headingWeightBold {
+            lines.append("  heading-bold: true;")
         }
         if let tp = theme.light.textPrimary, !tp.isEmpty {
             lines.append("  text-primary: \(tp);")
@@ -365,6 +398,12 @@ public enum OneBoardCSSCompiler {
             case "padding-scale":
                 guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
                 theme.style.cardPaddingScale = min(1.35, max(0.75, s))
+            case "divider-opacity":
+                guard let op = Double(value) else { return L10n.format("无效数值：%@", value) }
+                theme.style.cardDividerOpacity = min(1.0, max(0.0, op))
+            case "spacing-scale":
+                guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
+                theme.style.cardSpacingScale = min(1.5, max(0.6, s))
             case "border-width":
                 let numeric = value.replacingOccurrences(of: "px", with: "", options: .caseInsensitive)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -425,6 +464,41 @@ public enum OneBoardCSSCompiler {
                     guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
                     theme.style.toggleAccentHex = normalizedHex(value)
                 }
+            case "secondary-bg":
+                if value.lowercased() == "none" {
+                    theme.style.secondaryButtonBgHex = nil
+                } else {
+                    guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
+                    theme.style.secondaryButtonBgHex = normalizedHex(value)
+                }
+            case "secondary-border":
+                if value.lowercased() == "none" {
+                    theme.style.secondaryButtonBorderHex = nil
+                } else {
+                    guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
+                    theme.style.secondaryButtonBorderHex = normalizedHex(value)
+                }
+            case "segmented-accent":
+                if value.lowercased() == "none" {
+                    theme.style.segmentedAccentHex = nil
+                } else {
+                    guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
+                    theme.style.segmentedAccentHex = normalizedHex(value)
+                }
+            case "input-bg":
+                if value.lowercased() == "none" {
+                    theme.style.inputBgHex = nil
+                } else {
+                    guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
+                    theme.style.inputBgHex = normalizedHex(value)
+                }
+            case "input-focus-border":
+                if value.lowercased() == "none" {
+                    theme.style.inputFocusBorderHex = nil
+                } else {
+                    guard isValidHex(value) else { return L10n.format("无效颜色值：%@", value) }
+                    theme.style.inputFocusBorderHex = normalizedHex(value)
+                }
             default:
                 return L10n.format("未知属性：%@", property)
             }
@@ -438,6 +512,21 @@ public enum OneBoardCSSCompiler {
             case "font-scale":
                 guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
                 theme.style.fontScale = min(1.15, max(0.90, s))
+            case "title-scale":
+                guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
+                theme.style.pageTitleScale = min(1.30, max(0.85, s))
+            case "section-scale":
+                guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
+                theme.style.sectionHeaderScale = min(1.30, max(0.85, s))
+            case "caption-scale":
+                guard let s = Double(value) else { return L10n.format("无效数值：%@", value) }
+                theme.style.captionScale = min(1.25, max(0.85, s))
+            case "heading-bold":
+                switch value.lowercased() {
+                case "true", "1", "yes", "bold": theme.style.headingWeightBold = true
+                case "false", "0", "no", "semibold", "normal": theme.style.headingWeightBold = false
+                default: return L10n.format("无效布尔值：%@", value)
+                }
             case "text-primary":
                 if value.lowercased() == "none" {
                     theme.light.textPrimary = nil

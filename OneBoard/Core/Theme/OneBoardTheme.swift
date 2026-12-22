@@ -655,6 +655,17 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
     public var fontDesign: OneBoardFontDesign
     public var fontScale: Double
     public var toggleAccentHex: String?
+    public var cardDividerOpacity: Double
+    public var cardSpacingScale: Double
+    public var secondaryButtonBgHex: String?
+    public var secondaryButtonBorderHex: String?
+    public var segmentedAccentHex: String?
+    public var inputBgHex: String?
+    public var inputFocusBorderHex: String?
+    public var pageTitleScale: Double
+    public var sectionHeaderScale: Double
+    public var captionScale: Double
+    public var headingWeightBold: Bool
 
     public init(
         density: OneBoardInterfaceDensity = .standard,
@@ -679,7 +690,18 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         cardPaddingScale: Double = 1.0,
         fontDesign: OneBoardFontDesign = .default,
         fontScale: Double = 1.0,
-        toggleAccentHex: String? = nil
+        toggleAccentHex: String? = nil,
+        cardDividerOpacity: Double = 0.45,
+        cardSpacingScale: Double = 1.0,
+        secondaryButtonBgHex: String? = nil,
+        secondaryButtonBorderHex: String? = nil,
+        segmentedAccentHex: String? = nil,
+        inputBgHex: String? = nil,
+        inputFocusBorderHex: String? = nil,
+        pageTitleScale: Double = 1.0,
+        sectionHeaderScale: Double = 1.0,
+        captionScale: Double = 1.0,
+        headingWeightBold: Bool = false
     ) {
         self.density = density
         self.cornerStyle = cornerStyle
@@ -708,6 +730,22 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         self.fontScale = min(1.15, max(0.90, fontScale))
         let trimmedToggle = toggleAccentHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.toggleAccentHex = trimmedToggle.isEmpty ? nil : trimmedToggle
+        self.cardDividerOpacity = min(1.0, max(0.0, cardDividerOpacity))
+        self.cardSpacingScale = min(1.5, max(0.6, cardSpacingScale))
+        self.secondaryButtonBgHex = Self.normalizedOptionalHex(secondaryButtonBgHex)
+        self.secondaryButtonBorderHex = Self.normalizedOptionalHex(secondaryButtonBorderHex)
+        self.segmentedAccentHex = Self.normalizedOptionalHex(segmentedAccentHex)
+        self.inputBgHex = Self.normalizedOptionalHex(inputBgHex)
+        self.inputFocusBorderHex = Self.normalizedOptionalHex(inputFocusBorderHex)
+        self.pageTitleScale = min(1.30, max(0.85, pageTitleScale))
+        self.sectionHeaderScale = min(1.30, max(0.85, sectionHeaderScale))
+        self.captionScale = min(1.25, max(0.85, captionScale))
+        self.headingWeightBold = headingWeightBold
+    }
+
+    private static func normalizedOptionalHex(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -717,6 +755,10 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         case cardOpacity, cardBlur, buttonShape, buttonSize
         case cardCornerRadius, cardShadowOpacity, cardShadowRadius, cardShadowHex, cardPaddingScale
         case fontDesign, fontScale, toggleAccentHex
+        case cardDividerOpacity, cardSpacingScale
+        case secondaryButtonBgHex, secondaryButtonBorderHex, segmentedAccentHex
+        case inputBgHex, inputFocusBorderHex
+        case pageTitleScale, sectionHeaderScale, captionScale, headingWeightBold
     }
 
     public init(from decoder: Decoder) throws {
@@ -766,6 +808,22 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         let decodedToggle = (try? c.decodeIfPresent(String.self, forKey: .toggleAccentHex))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.toggleAccentHex = decodedToggle.isEmpty ? nil : decodedToggle
+        let rawDividerOpacity = (try? c.decodeIfPresent(Double.self, forKey: .cardDividerOpacity)) ?? 0.45
+        self.cardDividerOpacity = min(1.0, max(0.0, rawDividerOpacity))
+        let rawSpacingScale = (try? c.decodeIfPresent(Double.self, forKey: .cardSpacingScale)) ?? 1.0
+        self.cardSpacingScale = min(1.5, max(0.6, rawSpacingScale))
+        self.secondaryButtonBgHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .secondaryButtonBgHex))
+        self.secondaryButtonBorderHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .secondaryButtonBorderHex))
+        self.segmentedAccentHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .segmentedAccentHex))
+        self.inputBgHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .inputBgHex))
+        self.inputFocusBorderHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .inputFocusBorderHex))
+        let rawPageTitleScale = (try? c.decodeIfPresent(Double.self, forKey: .pageTitleScale)) ?? 1.0
+        self.pageTitleScale = min(1.30, max(0.85, rawPageTitleScale))
+        let rawSectionHeaderScale = (try? c.decodeIfPresent(Double.self, forKey: .sectionHeaderScale)) ?? 1.0
+        self.sectionHeaderScale = min(1.30, max(0.85, rawSectionHeaderScale))
+        let rawCaptionScale = (try? c.decodeIfPresent(Double.self, forKey: .captionScale)) ?? 1.0
+        self.captionScale = min(1.25, max(0.85, rawCaptionScale))
+        self.headingWeightBold = (try? c.decodeIfPresent(Bool.self, forKey: .headingWeightBold)) ?? false
     }
 }
 

@@ -89,6 +89,65 @@ private struct CursorHoverModifier: ViewModifier {
     }
 }
 
+/// 带 −/+ 单步微调、精确数值显示与单项重置的检查器滑块行。
+private struct InspectorSliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let defaultValue: Double
+    let format: (Double) -> String
+
+    private var canReset: Bool {
+        abs(value - defaultValue) > max(0.001, step * 0.25)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 11.5))
+                Spacer()
+                if canReset {
+                    Button {
+                        value = defaultValue
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("重置为默认值"))
+                }
+                Text(format(value))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 38, alignment: .trailing)
+            }
+            HStack(spacing: 6) {
+                stepperButton(systemImage: "minus", enabled: value > range.lowerBound + 0.0001) {
+                    value = max(range.lowerBound, ((value - step) / step).rounded() * step)
+                }
+                Slider(value: $value, in: range, step: step)
+                stepperButton(systemImage: "plus", enabled: value < range.upperBound - 0.0001) {
+                    value = min(range.upperBound, ((value + step) / step).rounded() * step)
+                }
+            }
+        }
+    }
+
+    private func stepperButton(systemImage: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9.5, weight: .bold))
+                .frame(width: 18, height: 18)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+                .background(SettingsPalette.hover.opacity(0.75), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
 /// 可折叠检查器分组卡片（基础项默认展开，进阶精调默认折叠）。
 private struct InspectorCollapsibleSection<Content: View>: View {
     let title: String
@@ -381,11 +440,199 @@ struct LiveCanvasWindowSelectionOverlay: View {
     }
 }
 
+/// 在选择模式下拦截主内容区真实控件点击，同时保留滚轮滚动与悬停/点击坐标采集。
+struct LiveCanvasHitInterceptorView: NSViewRepresentable {
+    let onHoverPoint: (CGPoint?) -> Void
+    let onClickPoint: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> InterceptorNSView {
+        let view = InterceptorNSView()
+        view.onHoverPoint = onHoverPoint
+        view.onClickPoint = onClickPoint
+        return view
+    }
+
+    func updateNSView(_ nsView: InterceptorNSView, context: Context) {
+        nsView.onHoverPoint = onHoverPoint
+        nsView.onClickPoint = onClickPoint
+    }
+
+    final class InterceptorNSView: NSView {
+        var onHoverPoint: ((CGPoint?) -> Void)?
+        var onClickPoint: ((CGPoint) -> Void)?
+        private var trackingAreaRef: NSTrackingArea?
+
+        override var isFlipped: Bool { true }
+        override var acceptsFirstResponder: Bool { false }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingAreaRef {
+                removeTrackingArea(trackingAreaRef)
+            }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            onClickPoint?(point)
+        }
+
+        override func mouseUp(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            onClickPoint?(point)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            onHoverPoint?(point)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            onHoverPoint?(nil)
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            // 将滚轮事件透传给底层设置页的 NSScrollView，确保选择模式下仍可滚动查看整页卡片。
+            if let scrollView = findUnderlyingScrollView(for: event) {
+                scrollView.scrollWheel(with: event)
+            } else {
+                nextResponder?.scrollWheel(with: event)
+            }
+        }
+
+        private func findUnderlyingScrollView(for event: NSEvent) -> NSScrollView? {
+            guard let contentView = window?.contentView else { return nil }
+            let winPoint = event.locationInWindow
+            return deepestScrollView(in: contentView, windowPoint: winPoint)
+        }
+
+        private func deepestScrollView(in view: NSView, windowPoint: NSPoint) -> NSScrollView? {
+            guard view !== self, !view.isHidden else { return nil }
+            let local = view.convert(windowPoint, from: nil)
+            guard view.bounds.contains(local) else { return nil }
+            for subview in view.subviews.reversed() {
+                if let match = deepestScrollView(in: subview, windowPoint: windowPoint) {
+                    return match
+                }
+            }
+            return view as? NSScrollView
+        }
+    }
+}
+
+/// 细粒度 UI 单元的悬停虚线框与选中实线框叠加层。
+struct LiveCanvasFineSelectionOverlay: View {
+    let hoveredTarget: LiveCanvasTargetFrame?
+    let selectedTarget: LiveCanvasTargetFrame?
+
+    private let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let hovered = hoveredTarget, hovered.id != selectedTarget?.id {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(figmaBlue.opacity(0.65), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    .frame(width: max(8, hovered.rect.width), height: max(8, hovered.rect.height))
+                    .position(x: hovered.rect.midX, y: hovered.rect.midY)
+
+                Text(hovered.label)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(figmaBlue.opacity(0.85), in: Capsule())
+                    .position(x: max(36, hovered.rect.minX + 36), y: max(12, hovered.rect.minY - 10))
+            }
+
+            if let selected = selectedTarget {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(figmaBlue, lineWidth: 1.6)
+                    .frame(width: max(8, selected.rect.width), height: max(8, selected.rect.height))
+                    .position(x: selected.rect.midX, y: selected.rect.midY)
+
+                Text(selected.label)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(figmaBlue, in: Capsule())
+                    .shadow(color: figmaBlue.opacity(0.32), radius: 3, y: 1)
+                    .position(x: max(40, selected.rect.minX + 40), y: max(12, selected.rect.minY - 11))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 画布顶部悬浮模式切换条：支持在「选择模式（拦截点击）」与「临时交互」之间切换。
+struct LiveCanvasTopToolbarPill: View {
+    @Binding var isInteractiveMode: Bool
+    let selectedElementLabel: String?
+
+    private let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                modeButton(title: L10n.tr("选择模式"), icon: "cursorarrow", active: !isInteractiveMode) {
+                    isInteractiveMode = false
+                }
+                modeButton(title: L10n.tr("临时交互"), icon: "hand.tap", active: isInteractiveMode) {
+                    isInteractiveMode = true
+                }
+            }
+            .padding(2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+
+            if !isInteractiveMode {
+                Divider().frame(height: 14)
+                Text(selectedElementLabel ?? L10n.tr("点选界面元素"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(isInteractiveMode ? Color.orange.opacity(0.55) : figmaBlue.opacity(0.38), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.12), radius: 10, y: 3)
+    }
+
+    private func modeButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(active ? (isInteractiveMode ? Color.orange : figmaBlue) : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// 停靠在真实画布右侧的 Figma Inspector 风格属性检查器与实时 CSS 覆写面板。
 struct LiveThemeCanvasDockView: View {
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     let allPageDescriptors: [SettingsPageDescriptor]
     @Binding var selectedNode: LiveCanvasNode
+    var selectedElementLabel: String? = nil
     let onClose: () -> Void
 
     @State private var dockTab: LiveCanvasDockTab = .properties
@@ -515,6 +762,21 @@ struct LiveThemeCanvasDockView: View {
     private var propertiesPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let label = selectedElementLabel, !label.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.05, green: 0.60, blue: 1.0))
+                        Text(L10n.format("已选中：%@", label))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color(red: 0.05, green: 0.60, blue: 1.0).opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+
                 nodeSelectorSection
 
                 switch selectedNode {
@@ -603,14 +865,14 @@ struct LiveThemeCanvasDockView: View {
                             set: { if editingDarkPalette { draft.background.darkGradientEndHex = $0 } else { draft.background.lightGradientEndHex = $0 } }
                         )
                     )
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("渐变角度")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.gradientAngle, in: 0...360, step: 15)
-                        Text("\(Int(draft.background.gradientAngle.rounded()))°")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("渐变角度"),
+                        value: $draft.background.gradientAngle,
+                        range: 0...360,
+                        step: 15,
+                        defaultValue: 135,
+                        format: { "\(Int($0.rounded()))°" }
+                    )
                 } else if draft.background.kind == .wallpaper {
                     HStack(spacing: 6) {
                         Button(L10n.tr("选择壁纸图片…")) { pickWallpaperImage() }.controlSize(.small)
@@ -618,14 +880,22 @@ struct LiveThemeCanvasDockView: View {
                             Button(L10n.tr("清除")) { draft.background.wallpaperRelativePath = nil }.controlSize(.small)
                         }
                     }
-                    HStack {
-                        Text(L10n.tr("壁纸模糊")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.wallpaperBlur, in: 0...40, step: 1)
-                    }
-                    HStack {
-                        Text(L10n.tr("蒙层浓度")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.wallpaperDimOpacity, in: 0...0.85, step: 0.05)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("壁纸模糊"),
+                        value: $draft.background.wallpaperBlur,
+                        range: 0...40,
+                        step: 1,
+                        defaultValue: 16,
+                        format: { "\(Int($0.rounded()))px" }
+                    )
+                    InspectorSliderRow(
+                        title: L10n.tr("蒙层浓度"),
+                        value: $draft.background.wallpaperDimOpacity,
+                        range: 0...0.85,
+                        step: 0.05,
+                        defaultValue: 0.25,
+                        format: { "\(Int(($0 * 100).rounded()))%" }
+                    )
                 }
 
                 accentPaletteGeneratorSection
@@ -649,32 +919,32 @@ struct LiveThemeCanvasDockView: View {
                         compact: true
                     )
 
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("挂件尺寸")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.mascotSize, in: 60...280, step: 5)
-                        Text("\(Int(draft.background.mascotSize.rounded()))px")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("挂件尺寸"),
+                        value: $draft.background.mascotSize,
+                        range: 60...280,
+                        step: 5,
+                        defaultValue: 140,
+                        format: { "\(Int($0.rounded()))px" }
+                    )
 
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("透明度")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.mascotOpacity, in: 0.1...1.0, step: 0.05)
-                        Text("\(Int((draft.background.mascotOpacity * 100).rounded()))%")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("透明度"),
+                        value: $draft.background.mascotOpacity,
+                        range: 0.1...1.0,
+                        step: 0.05,
+                        defaultValue: 0.9,
+                        format: { "\(Int(($0 * 100).rounded()))%" }
+                    )
 
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("边距微调")).font(.system(size: 11.5))
-                        Slider(value: $draft.background.mascotOffsetX, in: 0...48, step: 2)
-                        Text("\(Int(draft.background.mascotOffsetX.rounded()))px")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("边距微调"),
+                        value: $draft.background.mascotOffsetX,
+                        range: 0...48,
+                        step: 2,
+                        defaultValue: 12,
+                        format: { "\(Int($0.rounded()))px" }
+                    )
                 } else {
                     Text(L10n.tr("支持上传透明背景角色/插画 PNG 挂载到窗口角落或侧栏底部，全程鼠标透传不遮挡操作。"))
                         .font(.system(size: 11))
@@ -697,14 +967,14 @@ struct LiveThemeCanvasDockView: View {
                 )
 
                 if draft.layout.sidebarPosition != .top {
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("侧栏宽度")).font(.system(size: 11.5))
-                        Slider(value: $draft.layout.sidebarWidth, in: 180...280, step: 2)
-                        Text("\(Int(draft.layout.sidebarWidth.rounded()))px")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("侧栏宽度"),
+                        value: $draft.layout.sidebarWidth,
+                        range: 180...280,
+                        step: 2,
+                        defaultValue: 224,
+                        format: { "\(Int($0.rounded()))px" }
+                    )
                 }
 
                 tipBanner(L10n.tr("提示：直接拖动左侧画布中侧栏左上角的蓝色把手，即可放置到左、顶、右侧；拖动边缘蓝条可调整宽度。"))
@@ -794,23 +1064,23 @@ struct LiveThemeCanvasDockView: View {
                         )
                     }
 
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("底色透明度")).font(.system(size: 11.5))
-                        Slider(value: $draft.sidebar.opacity, in: 0.2...1.0, step: 0.05)
-                        Text("\(Int((draft.sidebar.opacity * 100).rounded()))%")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("底色透明度"),
+                        value: $draft.sidebar.opacity,
+                        range: 0.2...1.0,
+                        step: 0.05,
+                        defaultValue: 1.0,
+                        format: { "\(Int(($0 * 100).rounded()))%" }
+                    )
 
-                    HStack(spacing: 8) {
-                        Text(L10n.tr("背景模糊度")).font(.system(size: 11.5))
-                        Slider(value: $draft.sidebar.blur, in: 0...24, step: 2)
-                        Text("\(Int(draft.sidebar.blur.rounded()))px")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .trailing)
-                    }
+                    InspectorSliderRow(
+                        title: L10n.tr("背景模糊度"),
+                        value: $draft.sidebar.blur,
+                        range: 0...24,
+                        step: 2,
+                        defaultValue: 0,
+                        format: { "\(Int($0.rounded()))px" }
+                    )
 
                     colorRow(
                         L10n.tr("选中强调色"),
@@ -866,71 +1136,67 @@ struct LiveThemeCanvasDockView: View {
                 }
 
                 let currentRadius = draft.style.cardCornerRadius ?? Double(draft.style.cornerStyle.cardRadius)
-                HStack(spacing: 8) {
-                    Text(L10n.tr("卡片圆角")).font(.system(size: 11.5))
-                    Slider(
-                        value: Binding(
-                            get: { currentRadius },
-                            set: { draft.style.cardCornerRadius = $0 }
-                        ),
-                        in: 0...28,
-                        step: 1
-                    )
-                    Text("\(Int(currentRadius.rounded()))px")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("卡片圆角"),
+                    value: Binding(
+                        get: { currentRadius },
+                        set: { draft.style.cardCornerRadius = $0 }
+                    ),
+                    range: 0...28,
+                    step: 1,
+                    defaultValue: Double(draft.style.cornerStyle.cardRadius),
+                    format: { "\(Int($0.rounded()))px" }
+                )
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("边框粗细")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardBorderWidth, in: 0...2.5, step: 0.5)
-                    Text(String(format: "%.1f", draft.style.cardBorderWidth))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("边框粗细"),
+                    value: $draft.style.cardBorderWidth,
+                    range: 0...2.5,
+                    step: 0.5,
+                    defaultValue: 1.0,
+                    format: { String(format: "%.1fpx", $0) }
+                )
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("底色透明度")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardOpacity, in: 0.2...1.0, step: 0.05)
-                    Text("\(Int((draft.style.cardOpacity * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("底色透明度"),
+                    value: $draft.style.cardOpacity,
+                    range: 0.2...1.0,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("背景模糊度")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardBlur, in: 0...24, step: 2)
-                    Text("\(Int(draft.style.cardBlur.rounded()))px")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("背景模糊度"),
+                    value: $draft.style.cardBlur,
+                    range: 0...24,
+                    step: 2,
+                    defaultValue: 0,
+                    format: { "\(Int($0.rounded()))px" }
+                )
 
                 colorRow(L10n.tr("卡片底色"), hex: paletteBinding(\.surface))
                 colorRow(L10n.tr("边框线"), hex: paletteBinding(\.border), supportsOpacity: true)
             }
 
             InspectorCollapsibleSection(L10n.tr("阴影与排布留白"), defaultExpanded: false) {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("阴影强度")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardShadowOpacity, in: 0...0.45, step: 0.02)
-                    Text("\(Int((draft.style.cardShadowOpacity * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("阴影强度"),
+                    value: $draft.style.cardShadowOpacity,
+                    range: 0...0.45,
+                    step: 0.02,
+                    defaultValue: 0.08,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("阴影扩散")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardShadowRadius, in: 0...28, step: 2)
-                    Text("\(Int(draft.style.cardShadowRadius.rounded()))px")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("阴影扩散"),
+                    value: $draft.style.cardShadowRadius,
+                    range: 0...28,
+                    step: 2,
+                    defaultValue: 12,
+                    format: { "\(Int($0.rounded()))px" }
+                )
 
                 colorRow(
                     L10n.tr("阴影颜色"),
@@ -954,14 +1220,32 @@ struct LiveThemeCanvasDockView: View {
                     compact: true
                 )
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("留白缩放")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.cardPaddingScale, in: 0.75...1.35, step: 0.05)
-                    Text("\(Int((draft.style.cardPaddingScale * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("留白缩放"),
+                    value: $draft.style.cardPaddingScale,
+                    range: 0.75...1.35,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+
+                InspectorSliderRow(
+                    title: L10n.tr("分割线透明度"),
+                    value: $draft.style.cardDividerOpacity,
+                    range: 0...1.0,
+                    step: 0.05,
+                    defaultValue: 0.45,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+
+                InspectorSliderRow(
+                    title: L10n.tr("卡片间距"),
+                    value: $draft.style.cardSpacingScale,
+                    range: 0.6...1.5,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
             }
         }
     }
@@ -1137,6 +1421,14 @@ struct LiveThemeCanvasDockView: View {
                 colorRow(L10n.tr("按钮文字色"), hex: paletteBinding(\.onAccent))
             }
 
+            InspectorCollapsibleSection(L10n.tr("次按钮、分段器与输入框"), defaultExpanded: false) {
+                optionalColorRow(L10n.tr("次按钮底色"), hex: $draft.style.secondaryButtonBgHex, fallbackHex: editingDarkPalette ? draft.dark.hover : draft.light.hover)
+                optionalColorRow(L10n.tr("次按钮边框"), hex: $draft.style.secondaryButtonBorderHex, fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border)
+                optionalColorRow(L10n.tr("分段器强调色"), hex: $draft.style.segmentedAccentHex, fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent)
+                optionalColorRow(L10n.tr("输入框底色"), hex: $draft.style.inputBgHex, fallbackHex: editingDarkPalette ? draft.dark.hover : draft.light.hover)
+                optionalColorRow(L10n.tr("输入框聚焦框"), hex: $draft.style.inputFocusBorderHex, fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent)
+            }
+
             InspectorCollapsibleSection(L10n.tr("开关与滑块强调色"), defaultExpanded: false) {
                 HStack {
                     Text(L10n.tr("独立开关颜色")).font(.system(size: 11.5))
@@ -1162,11 +1454,17 @@ struct LiveThemeCanvasDockView: View {
     private var typographyNodeSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.tr("字体与排版预览"))
-                    .font(.system(size: 14 * draft.style.fontScale, weight: .semibold, design: draft.style.fontDesign.swiftUIDesign))
+                Text(L10n.tr("页眉标题预览"))
+                    .font(.system(size: 15 * draft.style.fontScale * draft.style.pageTitleScale, weight: draft.style.headingWeightBold ? .bold : .semibold, design: draft.style.fontDesign.swiftUIDesign))
                     .foregroundStyle(SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
-                Text(L10n.tr("Aa Bb Cc · 一键定制全局字体风格、字号比例与文字对比度"))
-                    .font(.system(size: 11.5 * draft.style.fontScale, design: draft.style.fontDesign.swiftUIDesign))
+                Text(L10n.tr("分组标题"))
+                    .font(.system(size: 12 * draft.style.fontScale * draft.style.sectionHeaderScale, weight: draft.style.headingWeightBold ? .bold : .semibold, design: draft.style.fontDesign.swiftUIDesign))
+                    .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
+                Text(L10n.tr("Aa Bb Cc · 正文示例"))
+                    .font(.system(size: 12 * draft.style.fontScale, design: draft.style.fontDesign.swiftUIDesign))
+                    .foregroundStyle(SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
+                Text(L10n.tr("辅助说明文字示例"))
+                    .font(.system(size: 11 * draft.style.fontScale * draft.style.captionScale, design: draft.style.fontDesign.swiftUIDesign))
                     .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
             }
             .padding(10)
@@ -1204,14 +1502,48 @@ struct LiveThemeCanvasDockView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    Text(L10n.tr("字号缩放")).font(.system(size: 11.5))
-                    Slider(value: $draft.style.fontScale, in: 0.90...1.15, step: 0.05)
-                    Text("\(Int((draft.style.fontScale * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
-                }
+                InspectorSliderRow(
+                    title: L10n.tr("字号缩放"),
+                    value: $draft.style.fontScale,
+                    range: 0.90...1.15,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+            }
+
+            InspectorCollapsibleSection(L10n.tr("四级排版层级"), defaultExpanded: false) {
+                Toggle(L10n.tr("标题加粗"), isOn: $draft.style.headingWeightBold)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 11.5))
+
+                InspectorSliderRow(
+                    title: L10n.tr("页眉标题缩放"),
+                    value: $draft.style.pageTitleScale,
+                    range: 0.85...1.30,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+
+                InspectorSliderRow(
+                    title: L10n.tr("分组标题缩放"),
+                    value: $draft.style.sectionHeaderScale,
+                    range: 0.85...1.30,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+
+                InspectorSliderRow(
+                    title: L10n.tr("辅助说明缩放"),
+                    value: $draft.style.captionScale,
+                    range: 0.85...1.25,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
             }
 
             InspectorCollapsibleSection(L10n.tr("主副文字颜色"), defaultExpanded: false) {
@@ -1493,6 +1825,30 @@ struct LiveThemeCanvasDockView: View {
                 supportsOpacity: supportsOpacity
             )
             .labelsHidden()
+        }
+    }
+
+    private func optionalColorRow(_ label: String, hex: Binding<String?>, fallbackHex: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).font(.system(size: 11.5))
+                Spacer()
+                if hex.wrappedValue != nil {
+                    Button(L10n.tr("跟随默认")) { hex.wrappedValue = nil }.controlSize(.mini)
+                }
+                Text(hex.wrappedValue ?? fallbackHex)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                ColorPicker(
+                    "",
+                    selection: Binding(
+                        get: { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex.wrappedValue ?? fallbackHex, fallback: .gray)) },
+                        set: { hex.wrappedValue = OneBoardThemeColorParser.hexString(from: NSColor($0), includeAlpha: true) }
+                    ),
+                    supportsOpacity: true
+                )
+                .labelsHidden()
+            }
         }
     }
 

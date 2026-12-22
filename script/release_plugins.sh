@@ -7,7 +7,11 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT_DIR/script/build_environment.sh"
 PLUGINS_DIR="$ROOT_DIR/Plugins"
 WORK_DIR="$ROOT_DIR/.build-work/plugins-release"
-DEFAULT_KEY_FILE="$ROOT_DIR/.build-work/oneboard-plugin-signing.key"
+if [ -f "$HOME/.config/oneboard/oneboard-plugin-signing.key" ]; then
+    DEFAULT_KEY_FILE="$HOME/.config/oneboard/oneboard-plugin-signing.key"
+else
+    DEFAULT_KEY_FILE="$ROOT_DIR/.build-work/oneboard-plugin-signing.key"
+fi
 
 REPO="WLJDSG/OneBoard-Plugins"
 VERSION=""
