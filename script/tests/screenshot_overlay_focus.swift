@@ -15,6 +15,8 @@ struct ScreenshotOverlayFocusChecks {
         do {
             try checkOverlay()
             print("PASS: overlay focus, first frame, edge cursors, screen ownership, drag and Escape")
+            try checkSmallSelection()
+            print("PASS: small selections, zero-area magnifier retention, window snap click, and handle hit-testing")
             try checkToolbarKeys()
             try checkAdjustableAnnotations()
             try checkDrawingTools()
@@ -229,4 +231,130 @@ struct ScreenshotOverlayFocusChecks {
         panels.removeAll()
         try checkFrontmost()
     }
+
+    @MainActor
+    private static func checkSmallSelection() throws {
+        func require(_ condition: Bool, _ message: String) throws {
+            if !condition { throw Failure(description: message) }
+        }
+        let frame = CGRect(x: -16000, y: -16000, width: 400, height: 300)
+        let fullWindow = CGRect(origin: .zero, size: frame.size)
+        let base = NSImage(size: frame.size, flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            return true
+        }
+        func makeMouseEvent(_ type: NSEvent.EventType, window: NSWindow, at point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type,
+                location: point,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: type == .leftMouseUp ? 0 : 1
+            )!
+        }
+        func makeOverlay() -> (ScreenshotOverlayPanel, ScreenshotOverlayContentView) {
+            let panel = ScreenshotOverlayPanel(screenFrame: frame)
+            let view = ScreenshotOverlayContentView(
+                screenshot: base,
+                eventManager: OverlayEventManager(),
+                windowTargets: [ScreenshotWindowTarget(windowID: 42, rect: fullWindow)]
+            )
+            view.frame = fullWindow
+            panel.contentView = view
+            view.onPointerRefresh = {
+                ScreenshotCaptureService.routePointer(at: panel.convertPoint(toScreen: view.bounds.center), windows: [panel])
+            }
+            return (panel, view)
+        }
+
+        // 1. 细长小图（120×18）、极小图（2×2）和 1×1 均能保留，不会失效吸附到整窗
+        for expected in [CGRect(x: 40, y: 60, width: 120, height: 18),
+                         CGRect(x: 40, y: 60, width: 2, height: 2),
+                         CGRect(x: 40, y: 60, width: 1, height: 1)] {
+            let (panel, view) = makeOverlay()
+            defer { view.closeOverlayWindow() }
+            var copiedImages: [NSImage] = []
+            view.onConfirmPayload = { image, _, action, _, _ in
+                if action == .copy { copiedImages.append(image) }
+            }
+            let start = CGPoint(x: expected.minX, y: expected.minY)
+            let end = CGPoint(x: expected.maxX, y: expected.maxY)
+            view.mouseDown(with: makeMouseEvent(.leftMouseDown, window: panel, at: start))
+            if hypot(end.x - start.x, end.y - start.y) <= 4 {
+                // 通过 >4pt 的位移突破窗口点击阈值，再拉回目标极小尺寸
+                view.mouseDragged(with: makeMouseEvent(.leftMouseDragged, window: panel, at: CGPoint(x: start.x + 20, y: start.y + 20)))
+            }
+            view.mouseDragged(with: makeMouseEvent(.leftMouseDragged, window: panel, at: end))
+            view.mouseUp(with: makeMouseEvent(.leftMouseUp, window: panel, at: end))
+
+            try require(view.selectionRect == expected, "Expected selection \(expected), got \(String(describing: view.selectionRect))")
+            try require(view.selectionModel.phase == .adjusting, "Small selection did not stay adjusting")
+            try require(view.hoveredWindowRectForTesting == nil, "Small selection snapped back to window hover")
+            try require(view.magnifierDismissed, "Valid small selection did not dismiss magnifier")
+            try require(view.selectionToolbarView?.isHidden == false, "Small selection did not show toolbar")
+            try require(view.canCropSelectionForTesting, "Small selection could not be cropped")
+            view.finishSelection(.copy)
+            try require(copiedImages.count == 1 && copiedImages[0].size.width >= 1 && copiedImages[0].size.height >= 1,
+                        "Small selection failed to finish copy")
+        }
+
+        // 2. 零高度拖拽会被作废，但不关闭放大镜
+        do {
+            let (panel, view) = makeOverlay()
+            defer { view.closeOverlayWindow() }
+            let start = CGPoint(x: 50, y: 80)
+            let end = CGPoint(x: 110, y: 80)
+            view.mouseDown(with: makeMouseEvent(.leftMouseDown, window: panel, at: start))
+            view.mouseDragged(with: makeMouseEvent(.leftMouseDragged, window: panel, at: end))
+            view.mouseUp(with: makeMouseEvent(.leftMouseUp, window: panel, at: end))
+            try require(view.selectionRect == nil, "Zero-height drag should be discarded")
+            try require(!view.magnifierDismissed, "Zero-height discarded drag must keep magnifier visible")
+        }
+
+        // 3. 单击窗口（位移 <= 4pt）仍正常吸附整窗
+        do {
+            let (panel, view) = makeOverlay()
+            defer { view.closeOverlayWindow() }
+            let point = CGPoint(x: 120, y: 120)
+            view.mouseDown(with: makeMouseEvent(.leftMouseDown, window: panel, at: point))
+            view.mouseUp(with: makeMouseEvent(.leftMouseUp, window: panel, at: CGPoint(x: point.x + 2, y: point.y + 1)))
+            try require(view.selectionRect == fullWindow && view.snappedRect == fullWindow,
+                        "Single click should still snap to the window candidate")
+        }
+
+        // 4. 小选区内部仍可命中移动区，外侧仍保留边缘/角点拉伸，缩放可缩至 1×1
+        for rect in [CGRect(x: 50, y: 50, width: 120, height: 18), CGRect(x: 50, y: 50, width: 4, height: 4)] {
+            let model = ScreenshotSelectionModel(rect: rect)
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            try require(model.handle(at: center, in: rect, hitRadius: ScreenshotSelectionModel.handleHitRadius) == nil,
+                        "Center of small rect \(rect) should remain movable")
+            try require(model.handle(at: CGPoint(x: rect.minX, y: rect.maxY), in: rect, hitRadius: ScreenshotSelectionModel.handleHitRadius) == .topLeft,
+                        "Top-left corner handle missing for \(rect)")
+            if rect.width >= 24 {
+                try require(model.handle(at: CGPoint(x: rect.midX, y: rect.maxY + 4), in: rect, hitRadius: ScreenshotSelectionModel.handleHitRadius) == .top,
+                            "Outer top edge handle missing for \(rect)")
+            } else {
+                try require(model.handle(at: CGPoint(x: rect.midX, y: rect.maxY + 4), in: rect, hitRadius: ScreenshotSelectionModel.handleHitRadius) != nil,
+                            "Outer top handle missing for \(rect)")
+            }
+            let shrunk = ScreenshotSelectionGeometry.resized(
+                rect,
+                handle: .topRight,
+                to: CGPoint(x: rect.minX, y: rect.minY),
+                inside: fullWindow,
+                minimumSize: ScreenshotSelectionModel.minimumSize
+            )
+            try require(shrunk.size == CGSize(width: 1, height: 1),
+                        "Expected resize minimum 1x1, got \(shrunk.size)")
+        }
+    }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
 }

@@ -319,7 +319,7 @@ enum Constants {
 
     enum NotificationNames {
         static let pasteboardDidChange = "com.oneboard.pasteboardDidChange"
-        static let willActivateAuxiliaryWindow = "com.oneboard.willActivateAuxiliaryWindow"
+        static let willActivateAuxiliaryWindow = "OneBoardWillActivateAuxiliaryWindow"
     }
 
     enum UserDefaultsKeys {

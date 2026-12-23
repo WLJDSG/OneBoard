@@ -1626,6 +1626,11 @@ public final class InstalledPluginStore: ObservableObject {
         return runtime
     }
 
+    /// 返回指定原生插件当前是否已有活跃的进程内运行时（含待重启期间继续服务旧界面的映像）。
+    public func hasActiveNativeRuntime(_ pluginID: String) -> Bool {
+        activeNativeRuntime(pluginID) != nil
+    }
+
     public func makeSettingsViewController(forPluginID pluginID: String, slot: String) -> NSViewController? {
         activeNativeRuntime(pluginID)?.makeSettingsViewController(forSlot: slot)
     }

@@ -67,6 +67,8 @@ struct AIModelSettingsView: View {
     @State private var toolsMenuHovered = false
     @State private var toastMessage: String?
     @State private var toastDismissTask: Task<Void, Never>?
+    @State private var isPageVisible = false
+    @State private var lastUsageRefreshAt: Date = .distantPast
 
     private var selectedClient: AIClient {
         switch selectedScope {
@@ -177,22 +179,50 @@ struct AIModelSettingsView: View {
             }
         }
         .onAppear {
+            isPageVisible = true
             codexAccountViewModel.refreshState()
             viewModel.pruneOrphanedCodexOfficialProfiles(
                 validAccountIDs: Set(codexAccountViewModel.profiles.map(\.id))
             )
             geminiViewModel.refreshState()
-            Task { await geminiViewModel.syncExternalAntigravityAccount() }
-            geminiViewModel.refreshStatusesInBackground()
+            usageViewModel.loadLocal(viewModel.profiles)
+            triggerScopeRefresh(force: false)
+        }
+        .onDisappear {
+            isPageVisible = false
+        }
+        .onChange(of: selectedScope) { _, _ in
+            guard isPageVisible else { return }
+            triggerScopeRefresh(force: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard isPageVisible else { return }
+            triggerScopeRefresh(force: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            guard isPageVisible else { return }
+            triggerScopeRefresh(force: false)
         }
         .onChange(of: viewModel.statusMessage) { _, message in
             guard let message, !message.isEmpty else { return }
             showSwitchToast(message)
             viewModel.statusMessage = nil
         }
-        .task { await usageViewModel.refresh(viewModel.profiles) }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-            usageViewModel.loadLocal(viewModel.profiles)
+        .task(id: "\(selectedScope.rawValue)-\(isPageVisible)") {
+            guard isPageVisible else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60), tolerance: .seconds(5))
+                guard !Task.isCancelled, isPageVisible, NSApp.isActive else { continue }
+                triggerScopeRefresh(force: false)
+            }
+        }
+        .task(id: isPageVisible) {
+            guard isPageVisible else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
+                guard !Task.isCancelled, isPageVisible else { continue }
+                usageViewModel.loadLocal(viewModel.profiles)
+            }
         }
         .sheet(isPresented: antigravityLoginPresented) {
             AntigravityLoginSheet(viewModel: geminiViewModel)
@@ -250,6 +280,52 @@ struct AIModelSettingsView: View {
         } message: { profile in
             Text(L10n.format("移除「%@」在 %@ 中的模型配置？", String(describing: profile.title), selectedScope.title))
         }
+    }
+
+    private func triggerScopeRefresh(force: Bool) {
+        switch selectedScope {
+        case .antigravity:
+            if force {
+                Task { await geminiViewModel.refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: false) }
+            } else {
+                Task { await geminiViewModel.syncExternalAntigravityAccount() }
+                geminiViewModel.refreshStatusesInBackground()
+            }
+        case .codex:
+            if force {
+                Task { await codexAccountViewModel.refreshAllAccountStatuses() }
+            } else {
+                codexAccountViewModel.refreshStatusesInBackground(skipFreshSeconds: 60)
+            }
+        case .workbuddy:
+            Task {
+                await workBuddyViewModel.refreshStatusesIfStale(maxAge: force ? 0 : 300)
+            }
+        case .claude:
+            break
+        }
+        if force || Date().timeIntervalSince(lastUsageRefreshAt) >= 180 {
+            lastUsageRefreshAt = Date()
+            Task { await usageViewModel.refresh(viewModel.profiles) }
+        }
+    }
+
+    private func refreshAllButton(isRefreshing: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if isRefreshing {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                Text(isRefreshing ? L10n.tr("刷新中…") : L10n.tr("全部刷新"))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .buttonStyle(SettingsActionStyle())
+        .disabled(isRefreshing)
     }
 
     /// 账号切换成功由卡片上的“使用中”反馈，不再弹底部提示；失败才提示。
@@ -345,10 +421,19 @@ struct AIModelSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.tr("Antigravity 官方账号"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                    HStack {
+                        Text(L10n.tr("Antigravity 官方账号"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if !officialAccounts.isEmpty {
+                            let refreshing = geminiViewModel.isRefreshingAll || !geminiViewModel.refreshingAccountIDs.isEmpty
+                            refreshAllButton(isRefreshing: refreshing) {
+                                triggerScopeRefresh(force: true)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
 
                     if officialAccounts.isEmpty {
                         SettingsCard {
@@ -427,10 +512,18 @@ struct AIModelSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.tr("WorkBuddy 账号"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                    HStack {
+                        Text(L10n.tr("WorkBuddy 账号"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if !accounts.isEmpty {
+                            refreshAllButton(isRefreshing: !workBuddyViewModel.checkingInIDs.isEmpty) {
+                                triggerScopeRefresh(force: true)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
 
                     if accounts.isEmpty {
                         SettingsCard {
@@ -579,10 +672,18 @@ struct AIModelSettingsView: View {
         }
 
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.format("%@ 官方账号", selectedScope.title))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+            HStack {
+                Text(L10n.format("%@ 官方账号", selectedScope.title))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if selectedClient == .codex && !codexAccountViewModel.profiles.isEmpty {
+                    refreshAllButton(isRefreshing: !codexAccountViewModel.refreshingAccountIDs.isEmpty) {
+                        triggerScopeRefresh(force: true)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
 
             if selectedClient == .codex {
                 if codexAccountViewModel.profiles.isEmpty {

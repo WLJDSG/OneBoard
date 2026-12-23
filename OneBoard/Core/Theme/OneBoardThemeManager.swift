@@ -109,6 +109,8 @@ public final class OneBoardThemeManager: ObservableObject {
     }
     @Published public private(set) var draftTheme: OneBoardThemeDefinition?
     @Published public private(set) var revision: Int = 0
+    /// 当前是否处于实时主题画布「选择」模式（供插件桥接主动查询初始状态，避免晚挂载漏收通知）。
+    @Published public var isLiveCanvasSelecting: Bool = false
 
     public let themesDirectoryURL: URL
     private let userDefaults: UserDefaults
@@ -299,13 +301,59 @@ public final class OneBoardThemeManager: ObservableObject {
         return "assets/\(fileName)"
     }
 
-    public func elementOverride(for elementID: String?) -> OneBoardElementStyleOverride? {
-        guard let elementID, !elementID.isEmpty,
-              let ov = effectiveTheme.elementOverrides[elementID],
-              !ov.isEmpty else {
-            return nil
+    /// 4 级级联解析覆写：L2 同类组件 (`roleOverrides`) < L3 页面/插件 (`pageOverrides`) < 复用样式类 (`styleClasses`) < L4 单元素 (`elementOverrides`)。
+    public func resolvedOverride(
+        elementID: String? = nil,
+        role: String? = nil,
+        pageID: String? = nil
+    ) -> OneBoardElementStyleOverride? {
+        let theme = effectiveTheme
+        var merged = OneBoardElementStyleOverride()
+        var hasAny = false
+
+        if let role, !role.isEmpty {
+            if role == "primaryButton" || role == "secondaryButton",
+               let baseBtn = theme.roleOverrides["button"], !baseBtn.isEmpty {
+                merged = baseBtn.merged(over: merged)
+                hasAny = true
+            }
+            if let roleOv = theme.roleOverrides[role], !roleOv.isEmpty {
+                merged = roleOv.merged(over: merged)
+                hasAny = true
+            }
         }
-        return ov
+
+        if let pageID, !pageID.isEmpty, let role, !role.isEmpty,
+           let pageMap = theme.pageOverrides[pageID] {
+            if let pageAll = pageMap["*"], !pageAll.isEmpty {
+                merged = pageAll.merged(over: merged)
+                hasAny = true
+            }
+            if let pageRole = pageMap[role], !pageRole.isEmpty {
+                merged = pageRole.merged(over: merged)
+                hasAny = true
+            }
+        }
+
+        if let elementID, !elementID.isEmpty,
+           let classID = theme.elementClassBindings[elementID],
+           let styleClass = theme.styleClasses[classID],
+           !styleClass.override.isEmpty {
+            merged = styleClass.override.merged(over: merged)
+            hasAny = true
+        }
+
+        if let elementID, !elementID.isEmpty,
+           let elemOv = theme.elementOverrides[elementID], !elemOv.isEmpty {
+            merged = elemOv.merged(over: merged)
+            hasAny = true
+        }
+
+        return hasAny && !merged.isEmpty ? merged : nil
+    }
+
+    public func elementOverride(for elementID: String?) -> OneBoardElementStyleOverride? {
+        resolvedOverride(elementID: elementID)
     }
 
     public func stageDraftMascotImage(from sourceURL: URL) throws -> String {

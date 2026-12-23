@@ -152,7 +152,6 @@ extension ScreenshotOverlayContentView {
         }
         guard !hasFinished, !isAnnotationLocked else { return }
         let point = convert(event.locationInWindow, from: nil)
-        magnifierDismissed = true
         if let anchor = windowClickAnchor, let rect = pendingWindowRect {
             if hypot(point.x - anchor.x, point.y - anchor.y) <= 4 {
                 selectionModel = ScreenshotSelectionModel(rect: rect)
@@ -170,6 +169,9 @@ extension ScreenshotOverlayContentView {
         }
         if let pinnedSelection, selectionRect == nil {
             selectionModel = ScreenshotSelectionModel(rect: pinnedSelection.bounds)
+        }
+        if selectionRect != nil {
+            magnifierDismissed = true
         }
         windowClickAnchor = nil
         pendingWindowRect = nil
@@ -220,12 +222,16 @@ extension ScreenshotOverlayContentView {
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
         ctx.beginPath()
         ctx.addRect(bounds)
-        if let rect = previewRect, rect.width > 1, rect.height > 1 {
+        if let rect = previewRect,
+           rect.width >= ScreenshotSelectionModel.minimumSize.width,
+           rect.height >= ScreenshotSelectionModel.minimumSize.height {
             if let path = outline(for: rect) { ctx.addPath(path) } else { ctx.addRect(rect) }
         }
         ctx.drawPath(using: .eoFill)
 
-        if let rect = previewRect, rect.width > 1, rect.height > 1 {
+        if let rect = previewRect,
+           rect.width >= ScreenshotSelectionModel.minimumSize.width,
+           rect.height >= ScreenshotSelectionModel.minimumSize.height {
 
             OneBoardColors.nsAccent.setStroke()
             ctx.setStrokeColor(OneBoardColors.nsAccent.cgColor)
@@ -260,8 +266,8 @@ extension ScreenshotOverlayContentView {
         if deferUntilOutlineReady({ [weak self] in self?.beginInlineAnnotation(firstEvent: firstEvent) }) { return }
         guard !hasFinished, !isAnnotationLocked,
               let rect = selectionModel.lock(),
-              rect.width > 10,
-              rect.height > 10,
+              rect.width >= ScreenshotSelectionModel.minimumSize.width,
+              rect.height >= ScreenshotSelectionModel.minimumSize.height,
               let window,
               let image = croppedImage(for: rect),
               let service = annotationService,
@@ -346,8 +352,8 @@ extension ScreenshotOverlayContentView {
             captureRect = selectionModel.lock()
         }
         guard let rect = captureRect,
-              rect.width > 10,
-              rect.height > 10,
+              rect.width >= ScreenshotSelectionModel.minimumSize.width,
+              rect.height >= ScreenshotSelectionModel.minimumSize.height,
               let screen = window?.screen ?? NSScreen.main,
               let cg = cachedCGImage else {
             return
@@ -360,8 +366,8 @@ extension ScreenshotOverlayContentView {
             screenFrame: screen.frame,
             imagePixelSize: imagePixelSize
         )
-        guard crop.width > 10,
-              crop.height > 10,
+        guard crop.width >= ScreenshotSelectionModel.minimumSize.width,
+              crop.height >= ScreenshotSelectionModel.minimumSize.height,
               let cropped = cg.cropping(to: crop) else {
             selectionModel.unlockAfterFailedCrop()
             showSelectionToolbarIfNeeded()

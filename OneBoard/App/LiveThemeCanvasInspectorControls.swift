@@ -3,11 +3,31 @@ import OneBoardCore
 import OneBoardDesignSystem
 import SwiftUI
 
-/// 实时画布编辑作用域：全局同类令牌或单元素局部覆写。
+/// 实时画布 4 级编辑作用域：L1 全局令牌 / L2 同类组件 / L3 仅当前页 / L4 仅此元素。
 enum LiveCanvasEditScope: String, CaseIterable, Identifiable {
-    case global = "全局同类"
+    case global = "全局令牌"
+    case role = "同类组件"
+    case page = "仅当前页"
     case element = "仅此元素"
     var id: String { rawValue }
+
+    var badgeColor: Color {
+        switch self {
+        case .global: return Color(red: 0.05, green: 0.60, blue: 1.0)
+        case .role: return .teal
+        case .page: return .orange
+        case .element: return .indigo
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .global: return L10n.tr("全局")
+        case .role: return L10n.tr("同类")
+        case .page: return L10n.tr("本页")
+        case .element: return L10n.tr("单项")
+        }
+    }
 }
 
 /// 实时画布草稿撤销/重做历史栈（上限 60 步，支持连续拖拽/滑块防抖合并）。

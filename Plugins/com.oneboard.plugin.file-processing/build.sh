@@ -11,7 +11,8 @@ if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
     sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 fi
 arch="$(uname -m)"
-identity="${ONEBOARD_CODESIGN_IDENTITY:--}"
+source "$plugin/../_SDK/resolve_codesign_identity.sh"
+identity="$(oneboard_resolve_codesign_identity "$repo")"
 mkdir -p "$bin" "$res" "$cache"
 if [ "$identity" != "-" ]; then
     probe="$(mktemp "$cache/signature.XXXXXX")"

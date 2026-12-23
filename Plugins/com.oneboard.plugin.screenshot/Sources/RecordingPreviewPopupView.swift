@@ -46,8 +46,8 @@ final class RecordingPreviewWindowManager {
             )
         )
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.panel = panel
         player.play()
     }

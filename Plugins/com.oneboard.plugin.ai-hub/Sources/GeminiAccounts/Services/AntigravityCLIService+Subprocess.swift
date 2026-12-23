@@ -80,8 +80,11 @@ extension AntigravityCLIService {
         let process = state.process
         process.executableURL = URL(fileURLWithPath: binaryPath)
         process.arguments = isLogin ? ["login", "--no-browser"] : ["usage", "--json"]
-        var env = Self.enrichedEnvironment(homeDirectory: homeDirectory)
+        var env = Self.enrichedEnvironment(homeDirectory: homeDirectory, ensureKeychainSymlink: isLogin)
         env["BROWSER"] = "/usr/bin/true"
+        if !isLogin {
+            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        }
         if let directory = browserGuard.directory {
             env["PATH"] = "\(directory.path):\(env["PATH"] ?? "")"
         }

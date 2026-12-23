@@ -175,6 +175,18 @@ private extension AccessTool {
         case .captureStatus, .captureOpen: "waveform.path.ecg"
         case .remoteStatus, .remoteOpen: "desktopcomputer"
         case .scrollingStatus, .scrollingSetEnabled: "computermouse"
+        case .textCapabilities: "text.alignleft"
+        case .textQR: "qrcode"
+        case .weatherPlaces, .weatherForecast: "cloud.sun"
+        case .stagingAdd: "tray.and.arrow.down"
+        case .transferStatus: "arrow.left.arrow.right"
+        case .systemMetrics, .systemPanel: "cpu"
+        case .screenMemoryState: "clock.arrow.circlepath"
+        case .gatewayHealth: "network"
+        case .captureState: "waveform.path.ecg"
+        case .remoteState: "desktopcomputer"
+        case .accessSelf, .settingsPages, .shortcutsList, .menuLayout, .servicesHealth, .storageSummary, .updatesState, .syncState, .pluginDetail, .shortcutCheck: "slider.horizontal.3"
+        case .jobStatus, .jobCancel: "hourglass"
         default: "slider.horizontal.3"
         }
     }

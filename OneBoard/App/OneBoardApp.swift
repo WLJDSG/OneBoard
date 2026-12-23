@@ -232,6 +232,34 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// 设置窗口：在浮窗会话期间阻止 AppKit 自动把后台设置窗口提升为 key/main 窗口，
+/// 用户直接点击设置窗口时则在事件派发前解除抑制，确保首次点击立即生效。
+final class SettingsWindow: NSWindow {
+    var suppressAutomaticKeyOrdering = false
+    var onExplicitUserInteraction: (() -> Void)?
+
+    override var canBecomeKey: Bool {
+        !suppressAutomaticKeyOrdering && super.canBecomeKey
+    }
+
+    override var canBecomeMain: Bool {
+        !suppressAutomaticKeyOrdering && super.canBecomeMain
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if suppressAutomaticKeyOrdering {
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                suppressAutomaticKeyOrdering = false
+                onExplicitUserInteraction?()
+            default:
+                break
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
 /// 设置窗口管理器
 @MainActor
 public final class SettingsWindowManager: NSObject, NSWindowDelegate {
@@ -240,13 +268,44 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public var isWindowVisible: Bool { window?.isVisible == true }
 
     private var window: NSWindow?
-    private var bringToFrontObserver: Any?
+    private let notifications: NotificationCenter
+    private var observers: [NSObjectProtocol] = []
     private var deferredReleaseTask: Task<Void, Never>?
+    private(set) var preserveBackgroundForAuxiliarySession = false
+    private var previousExternalApplication: NSRunningApplication?
+    private var deferredClosePending = false
+    private let restoreFocusHandler: (NSRunningApplication) -> Void
+    private let frontmostExternalAppProvider: () -> NSRunningApplication?
+    private let hasVisibleAuxiliaryWindowProvider: (() -> Bool)?
+    private let canRestoreFocusProvider: (() -> Bool)?
 
-    init(window: NSWindow? = nil, notifications: NotificationCenter = .default) {
+    init(
+        window: NSWindow? = nil,
+        notifications: NotificationCenter = .default,
+        restoreFocusHandler: @escaping (NSRunningApplication) -> Void = { $0.activate(options: []) },
+        frontmostExternalAppProvider: @escaping () -> NSRunningApplication? = {
+            guard let front = NSWorkspace.shared.frontmostApplication,
+                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                return nil
+            }
+            return front
+        },
+        hasVisibleAuxiliaryWindowProvider: (() -> Bool)? = nil,
+        canRestoreFocusProvider: (() -> Bool)? = nil
+    ) {
         self.window = window
+        self.notifications = notifications
+        self.restoreFocusHandler = restoreFocusHandler
+        self.frontmostExternalAppProvider = frontmostExternalAppProvider
+        self.hasVisibleAuxiliaryWindowProvider = hasVisibleAuxiliaryWindowProvider
+        self.canRestoreFocusProvider = canRestoreFocusProvider
         super.init()
-        bringToFrontObserver = notifications.addObserver(
+        if let settingsWindow = window as? SettingsWindow {
+            settingsWindow.onExplicitUserInteraction = { [weak self] in
+                self?.clearAuxiliaryBackgroundHold()
+            }
+        }
+        observers.append(notifications.addObserver(
             forName: Notification.Name("OneBoardBringSettingsToFrontIfVisible"),
             object: nil,
             queue: nil
@@ -254,7 +313,179 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 self?.bringToFrontIfVisible(afterSystemDialog: true)
             }
+        })
+        for auxName in ["OneBoardWillActivateAuxiliaryWindow", "com.oneboard.willActivateAuxiliaryWindow", "oneBoardWillActivateAuxiliaryWindow"] {
+            observers.append(notifications.addObserver(
+                forName: Notification.Name(auxName),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.prepareForAuxiliaryWindowActivation()
+                }
+            })
         }
+        for closeName in ["OneBoardDidCloseAuxiliaryWindow", "com.oneboard.didCloseAuxiliaryWindow"] {
+            observers.append(notifications.addObserver(
+                forName: Notification.Name(closeName),
+                object: nil,
+                queue: nil
+            ) { [weak self] note in
+                let restoreFocus = (note.userInfo?["restoreFocus"] as? Bool) ?? true
+                MainActor.assumeIsolated {
+                    self?.handleAuxiliaryWindowDidClose(restoreFocus: restoreFocus)
+                }
+            })
+        }
+        observers.append(notifications.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleApplicationDidBecomeActive()
+            }
+        })
+        observers.append(notifications.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleApplicationDidResignActive()
+            }
+        })
+        observers.append(notifications.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let sender = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, sender !== self.window else { return }
+                self.handleAuxiliaryWindowDidClose(restoreFocus: true, deferred: true)
+            }
+        })
+        observers.append(notifications.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let sender = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, sender !== self.window else { return }
+                self.handleAuxiliaryWindowDidClose(restoreFocus: true, deferred: true)
+            }
+        })
+    }
+
+    deinit {
+        for observer in observers {
+            notifications.removeObserver(observer)
+        }
+    }
+
+    func clearAuxiliaryBackgroundHold() {
+        preserveBackgroundForAuxiliarySession = false
+        deferredClosePending = false
+        previousExternalApplication = nil
+        (window as? SettingsWindow)?.suppressAutomaticKeyOrdering = false
+    }
+
+    /// 浮窗快捷键激活应用前，仅将非焦点设置窗口压回后台（不隐藏、不改 Dock 策略），
+    /// 并在整个浮窗会话期间阻止 AppKit 自动提升设置窗口（含打开、关闭与焦点切换）。
+    func prepareForAuxiliaryWindowActivation() {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        if NSApp == nil || !NSApp.isActive || !window.isKeyWindow {
+            if let external = frontmostExternalAppProvider() {
+                previousExternalApplication = external
+            }
+            preserveBackgroundForAuxiliarySession = true
+            (window as? SettingsWindow)?.suppressAutomaticKeyOrdering = true
+            window.orderBack(nil)
+        }
+    }
+
+    func handleApplicationDidBecomeActive() {
+        guard preserveBackgroundForAuxiliarySession,
+              let window, window.isVisible, !window.isMiniaturized else { return }
+        window.orderBack(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.preserveBackgroundForAuxiliarySession,
+                  let window = self.window, window.isVisible, !window.isMiniaturized else { return }
+            window.orderBack(nil)
+        }
+    }
+
+    func handleApplicationDidResignActive() {
+        clearAuxiliaryBackgroundHold()
+    }
+
+    private func hasOtherVisibleInteractiveAuxiliaryWindow() -> Bool {
+        if let provider = hasVisibleAuxiliaryWindowProvider {
+            return provider()
+        }
+        guard NSApp != nil else { return false }
+        return NSApp.windows.contains { win in
+            guard win !== self.window,
+                  win.isVisible,
+                  !win.isMiniaturized,
+                  win.alphaValue > 0.01,
+                  win.canBecomeKey else { return false }
+            let className = NSStringFromClass(type(of: win))
+            return !className.contains("StatusBar") && !className.contains("CarbonMenu")
+        }
+    }
+
+    func handleAuxiliaryWindowDidClose(restoreFocus: Bool, deferred: Bool = false) {
+        guard preserveBackgroundForAuxiliarySession else { return }
+        func finishClose() {
+            deferredClosePending = false
+            guard preserveBackgroundForAuxiliarySession else { return }
+            if let window, window.isVisible, !window.isMiniaturized {
+                window.orderBack(nil)
+            }
+            guard restoreFocus else { return }
+            if let canRestoreFocusProvider {
+                guard canRestoreFocusProvider() else { return }
+            } else {
+                guard NSApp == nil || (NSApp.isActive && NSApp.modalWindow == nil) else { return }
+                if NSApp != nil,
+                   let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                   frontPID != ProcessInfo.processInfo.processIdentifier {
+                    return
+                }
+            }
+            guard !hasOtherVisibleInteractiveAuxiliaryWindow() else { return }
+            if let previous = previousExternalApplication, !previous.isTerminated {
+                previousExternalApplication = nil
+                restoreFocusHandler(previous)
+            }
+        }
+        if deferred {
+            guard !deferredClosePending else { return }
+            deferredClosePending = true
+            DispatchQueue.main.async { [weak self] in
+                guard self != nil else { return }
+                finishClose()
+            }
+        } else {
+            finishClose()
+        }
+    }
+
+    public func windowDidBecomeKey(_ notification: Notification) {
+        guard preserveBackgroundForAuxiliarySession,
+              (notification.object as? NSWindow) === window,
+              let window, window.isVisible, !window.isMiniaturized else { return }
+        window.orderBack(nil)
+    }
+
+    public func windowDidBecomeMain(_ notification: Notification) {
+        guard preserveBackgroundForAuxiliarySession,
+              (notification.object as? NSWindow) === window,
+              let window, window.isVisible, !window.isMiniaturized else { return }
+        window.orderBack(nil)
     }
 
     // 浮窗获得焦点不代表用户关闭设置。窗口显隐与 Dock 状态由设置自身的打开、关闭操作管理。
@@ -282,6 +513,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     public func show(pageID: String) {
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
+        clearAuxiliaryBackgroundHold()
         syncActivationPolicy(forSettingsVisible: true)
         NSApp.activate(ignoringOtherApps: true)
         UserDefaults.standard.set(pageID, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
@@ -296,12 +528,15 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         }
 
         let hostingView = NSHostingView(rootView: SettingsView())
-        let window = NSWindow(
+        let window = SettingsWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1060, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        window.onExplicitUserInteraction = { [weak self] in
+            self?.clearAuxiliaryBackgroundHold()
+        }
         window.identifier = NSUserInterfaceItemIdentifier("SettingsWindow")
         window.title = L10n.tr("OneBoard 设置")
         window.titleVisibility = .hidden
@@ -332,6 +567,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         guard NSApp != nil else { return }
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
+        clearAuxiliaryBackgroundHold()
         if let window, window.isVisible {
             syncActivationPolicy(forSettingsVisible: true)
             if !NSApp.isActive || !window.isKeyWindow {
@@ -345,6 +581,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         guard NSApp != nil, let window, window.isVisible else { return }
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
+        clearAuxiliaryBackgroundHold()
         syncActivationPolicy(forSettingsVisible: true)
         if !NSApp.isActive || !window.isKeyWindow {
             NSApp.activate(ignoringOtherApps: true)
@@ -393,15 +630,19 @@ struct SettingsView: View {
     @State private var isSpaceHeldInteractive = false
     @State private var isShowingCanvasShowcase = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
-    @State private var liveCanvasEditScope: LiveCanvasEditScope = .global
+    @State private var liveCanvasEditScope: LiveCanvasEditScope = .element
     @State private var liveCanvasTargets: [LiveCanvasTargetFrame] = []
     @State private var pluginCanvasTargetsBySource: [String: [LiveCanvasTargetFrame]] = [:]
     @State private var canvasRootWindowOrigin: CGPoint = .zero
     @State private var canvasRootWindowHeight: CGFloat = 0
     @State private var hoveredCanvasTarget: LiveCanvasTargetFrame? = nil
     @State private var selectedCanvasTarget: LiveCanvasTargetFrame? = nil
+    @State private var lastCanvasClickPoint: CGPoint? = nil
+    @State private var selectedCanvasTargetIDs: Set<String> = []
     @State private var selectionBreadcrumbTargets: [LiveCanvasTargetFrame] = []
     @State private var selectedStickerID: String? = nil
+    @State private var copiedStyleOverride: OneBoardElementStyleOverride? = nil
+    @State private var editingStyleClassID: String? = nil
     @StateObject private var liveCanvasHistory = LiveCanvasHistoryStack()
     @State private var isDraggingSidebarDock = false
     @State private var hoveredDockZone: OneBoardSidebarPosition? = nil
@@ -427,7 +668,41 @@ struct SettingsView: View {
         let isSelectingNow = isLiveThemeCanvasActive && !effectiveInteractive
 
         HStack(spacing: 0) {
-            GeometryReader { canvasGeo in
+            VStack(spacing: 0) {
+                if isLiveThemeCanvasActive {
+                    LiveCanvasTopBar(
+                        isInteractiveMode: $isLiveCanvasInteractiveMode,
+                        isShowingShowcase: $isShowingCanvasShowcase,
+                        isSpaceHeld: isSpaceHeldInteractive,
+                        activePage: activePage,
+                        allPages: descriptors,
+                        breadcrumbs: selectionBreadcrumbTargets,
+                        selectedElementID: selectedCanvasTarget?.id,
+                        onSwitchPage: { pageID in
+                            if let page = descriptors.first(where: { $0.id == pageID }) {
+                                openSettingsPage(page, duration: 0.2)
+                                selectedCanvasTarget = nil
+                                lastCanvasClickPoint = nil
+                                selectedCanvasTargetIDs = []
+                                selectionBreadcrumbTargets = []
+                                pluginCanvasTargetsBySource = [:]
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                                }
+                            }
+                        },
+                        onAddStickerKind: addSticker(kind:),
+                        onSelectBreadcrumb: { crumb in
+                            selectedStickerID = nil
+                            selectedCanvasTarget = crumb
+                            lastCanvasClickPoint = nil
+                            selectedCanvasTargetIDs = [crumb.id]
+                            liveCanvasSelectedNode = mappedCanvasNode(for: crumb.kind)
+                        }
+                    )
+                }
+
+                GeometryReader { canvasGeo in
                 ZStack {
                     SettingsBackdrop()
 
@@ -482,35 +757,89 @@ struct SettingsView: View {
                                         hoveredCanvasTarget = nil
                                         return
                                     }
-                                    hoveredCanvasTarget = hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets).first
+                                    hoveredCanvasTarget = Self.resolvedSelectableStack(
+                                        from: hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets)
+                                    ).first
                                 },
-                                onClickPoint: { rootPoint, _, fallbackTargets in
-                                    handleCanvasClick(at: rootPoint, fallbackTargets: fallbackTargets)
+                                onClickPoint: { rootPoint, modifiers, clickCount, fallbackTargets in
+                                    handleCanvasClick(
+                                        at: rootPoint,
+                                        modifiers: modifiers,
+                                        clickCount: clickCount,
+                                        descriptors: descriptors,
+                                        fallbackTargets: fallbackTargets
+                                    )
                                 },
                                 onSpaceHeldChanged: { held in
                                     isSpaceHeldInteractive = held
                                 },
                                 onUndo: performLiveCanvasUndo,
                                 onRedo: performLiveCanvasRedo,
+                                onCopyStyle: {
+                                    if let target = selectedCanvasTarget {
+                                        let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
+                                        let ov = themeManager.resolvedOverride(elementID: target.id, role: target.kind.rawValue, pageID: resolvedPage)
+                                        copiedStyleOverride = (ov?.isEmpty == false) ? ov : nil
+                                    }
+                                },
+                                onPasteStyle: {
+                                    guard let copied = copiedStyleOverride, let target = selectedCanvasTarget,
+                                          var draft = themeManager.draftTheme else { return }
+                                    let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
+                                    switch liveCanvasEditScope {
+                                    case .global:
+                                        break
+                                    case .role:
+                                        draft.roleOverrides[target.kind.rawValue] = copied
+                                    case .page:
+                                        var map = draft.pageOverrides[resolvedPage] ?? [:]
+                                        map[target.kind.rawValue] = copied
+                                        draft.pageOverrides[resolvedPage] = map
+                                    case .element:
+                                        let ids = selectedCanvasTargetIDs.isEmpty ? Set([target.id]) : selectedCanvasTargetIDs
+                                        for id in ids { draft.elementOverrides[id] = copied }
+                                    }
+                                    themeManager.updateDraft(draft)
+                                },
                                 onDeleteKey: deleteSelectedSticker,
                                 onNudge: { delta in
                                     nudgeSelectedSticker(by: delta)
                                 },
                                 onEscape: {
-                                    selectedStickerID = nil
-                                    selectedCanvasTarget = nil
-                                    selectionBreadcrumbTargets = []
-                                    liveCanvasEditScope = .global
+                                    if selectedStickerID != nil {
+                                        selectedStickerID = nil
+                                    } else if let current = selectedCanvasTarget,
+                                              let idx = selectionBreadcrumbTargets.firstIndex(where: { $0.id == current.id }),
+                                              idx > 0 {
+                                        let parent = selectionBreadcrumbTargets[idx - 1]
+                                        selectedCanvasTarget = parent
+                                        lastCanvasClickPoint = nil
+                                        selectedCanvasTargetIDs = [parent.id]
+                                        liveCanvasSelectedNode = mappedCanvasNode(for: parent.kind)
+                                    } else {
+                                        selectedCanvasTarget = nil
+                                        lastCanvasClickPoint = nil
+                                        selectedCanvasTargetIDs = []
+                                        selectionBreadcrumbTargets = []
+                                    }
                                 }
                             )
                         }
                     }
 
-                    // 将侧栏 / 顶栏选中拖拽层上移到拦截器之上，确保换位与调宽把手始终可拖
-                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar && selectedStickerID == nil {
+                    // 仅在无具体目标且选中侧栏分类，或明确选中侧栏容器时显示侧栏拖放/调宽叠加层
+                    let showsSidebarOverlay = Self.shouldShowSidebarOverlay(
+                        isCanvasActive: isLiveThemeCanvasActive,
+                        selectedStickerID: selectedStickerID,
+                        selectedNode: liveCanvasSelectedNode,
+                        selectedTargetKind: selectedCanvasTarget?.kind
+                    )
+                    let sidebarOverlayShowsFrame = (selectedCanvasTarget == nil)
+                    if showsSidebarOverlay {
                         if layoutTokens.sidebarPosition == .top,
                            let barRect = liveCanvasTargets.first(where: { $0.id == "topbar:container" })?.rect {
                             LiveCanvasTopBarSelectionOverlay(
+                                showsSelectionFrame: sidebarOverlayShowsFrame,
                                 onDragDockChanged: { location in
                                     isDraggingSidebarDock = true
                                     hoveredDockZone = resolvedDockZone(for: location)
@@ -536,6 +865,7 @@ struct SettingsView: View {
                             LiveCanvasSidebarSelectionOverlay(
                                 sidebarPosition: layoutTokens.sidebarPosition,
                                 width: layoutTokens.sidebarWidth,
+                                showsSelectionFrame: sidebarOverlayShowsFrame,
                                 onWidthChange: { nextWidth in
                                     if var draft = themeManager.draftTheme {
                                         draft.layout.sidebarWidth = nextWidth
@@ -567,52 +897,112 @@ struct SettingsView: View {
                     }
 
                     if isSelectingNow && selectedStickerID == nil {
-                        let parentCard: LiveCanvasTargetFrame? = {
-                            guard let current = selectedCanvasTarget, current.kind != .settingsCard else { return nil }
-                            return selectionBreadcrumbTargets.last(where: { $0.kind == .settingsCard && $0.id != current.id })
+                        let parentTarget: LiveCanvasTargetFrame? = {
+                            guard let current = selectedCanvasTarget,
+                                  let idx = selectionBreadcrumbTargets.firstIndex(where: { $0.id == current.id }),
+                                  idx > 0 else { return nil }
+                            return selectionBreadcrumbTargets[idx - 1]
+                        }()
+                        let multiTargets = combinedCanvasTargets.filter { selectedCanvasTargetIDs.contains($0.id) }
+                        let siblingTargets: [LiveCanvasTargetFrame] = {
+                            guard let current = selectedCanvasTarget,
+                                  liveCanvasEditScope != .element,
+                                  current.kind != .windowBackground else { return [] }
+                            return combinedCanvasTargets.filter {
+                                $0.kind == current.kind
+                                    && $0.id != current.id
+                                    && !selectedCanvasTargetIDs.contains($0.id)
+                                    && (liveCanvasEditScope != .page || $0.pageID == current.pageID)
+                            }
+                        }()
+                        let hasCurrentOverride: Bool = {
+                            guard let target = selectedCanvasTarget else { return false }
+                            let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
+                            let theme = themeManager.effectiveTheme
+                            switch liveCanvasEditScope {
+                            case .global: return false
+                            case .role: return theme.roleOverrides[target.kind.rawValue].map { !$0.isEmpty } ?? false
+                            case .page: return theme.pageOverrides[resolvedPage]?[target.kind.rawValue].map { !$0.isEmpty } ?? false
+                            case .element: return theme.elementOverrides[target.id].map { !$0.isEmpty } ?? false
+                            }
                         }()
                         LiveCanvasFineSelectionOverlay(
                             hoveredTarget: hoveredCanvasTarget,
                             selectedTarget: selectedCanvasTarget,
-                            parentCardTarget: parentCard,
+                            affectedSiblingTargets: siblingTargets,
+                            multiSelectedTargets: multiTargets,
+                            parentTarget: parentTarget,
                             editScope: liveCanvasEditScope,
-                            hasOverride: selectedCanvasTarget.flatMap { themeManager.effectiveTheme.elementOverrides[$0.id] }.map { !$0.isEmpty } ?? false,
-                            onToggleScope: { next in
-                                liveCanvasEditScope = next
+                            hasOverride: hasCurrentOverride,
+                            onCycleScope: {
+                                let all = LiveCanvasEditScope.allCases
+                                if let idx = all.firstIndex(of: liveCanvasEditScope) {
+                                    liveCanvasEditScope = all[(idx + 1) % all.count]
+                                }
                             },
-                            onSelectParentCard: {
-                                if let parentCard {
-                                    selectedCanvasTarget = parentCard
-                                    liveCanvasSelectedNode = .card
+                            onSelectParent: {
+                                if let parentTarget {
+                                    selectedCanvasTarget = parentTarget
+                                    lastCanvasClickPoint = nil
+                                    selectedCanvasTargetIDs = [parentTarget.id]
+                                    liveCanvasSelectedNode = mappedCanvasNode(for: parentTarget.kind)
                                 }
                             },
                             onClearOverride: {
-                                if let id = selectedCanvasTarget?.id, var draft = themeManager.draftTheme {
-                                    draft.elementOverrides.removeValue(forKey: id)
-                                    themeManager.updateDraft(draft)
+                                guard let target = selectedCanvasTarget, var draft = themeManager.draftTheme else { return }
+                                let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
+                                switch liveCanvasEditScope {
+                                case .global: break
+                                case .role:
+                                    draft.roleOverrides.removeValue(forKey: target.kind.rawValue)
+                                case .page:
+                                    draft.pageOverrides[resolvedPage]?.removeValue(forKey: target.kind.rawValue)
+                                    if draft.pageOverrides[resolvedPage]?.isEmpty == true {
+                                        draft.pageOverrides.removeValue(forKey: resolvedPage)
+                                    }
+                                case .element:
+                                    let ids = selectedCanvasTargetIDs.isEmpty ? Set([target.id]) : selectedCanvasTargetIDs
+                                    for id in ids { draft.elementOverrides.removeValue(forKey: id) }
                                 }
+                                themeManager.updateDraft(draft)
                             }
                         )
                     }
 
                     // 选中卡片时的 Figma 圆角直拖把手
                     if isSelectingNow, selectedStickerID == nil,
-                       let target = selectedCanvasTarget, target.kind == .settingsCard, target.rect.width > 40 {
+                       let target = selectedCanvasTarget,
+                       (target.kind == .settingsCard || target.kind == .subCard || target.kind == .themeSwatchCard),
+                       target.rect.width > 40 {
+                        let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
                         let currentRadius: Double = {
-                            if liveCanvasEditScope == .element,
-                               let r = themeManager.effectiveTheme.elementOverrides[target.id]?.cornerRadius {
+                            if let r = themeManager.resolvedOverride(elementID: target.id, role: target.kind.rawValue, pageID: resolvedPage)?.cornerRadius {
                                 return r
                             }
                             return Double(InterfaceMetrics.cardRadius)
                         }()
                         LiveCanvasCardCornerHandleOverlay(cardRect: target.rect, currentRadius: currentRadius) { nextR in
                             guard var draft = themeManager.draftTheme else { return }
-                            if liveCanvasEditScope == .element {
-                                var ov = draft.elementOverrides[target.id] ?? OneBoardElementStyleOverride()
-                                ov.cornerRadius = nextR
-                                draft.elementOverrides[target.id] = ov
-                            } else {
+                            switch liveCanvasEditScope {
+                            case .global:
                                 draft.style.cardCornerRadius = nextR
+                            case .role:
+                                var ov = draft.roleOverrides[target.kind.rawValue] ?? OneBoardElementStyleOverride()
+                                ov.cornerRadius = nextR
+                                draft.roleOverrides[target.kind.rawValue] = ov
+                            case .page:
+                                var map = draft.pageOverrides[resolvedPage] ?? [:]
+                                var ov = map[target.kind.rawValue] ?? OneBoardElementStyleOverride()
+                                ov.cornerRadius = nextR
+                                map[target.kind.rawValue] = ov
+                                draft.pageOverrides[resolvedPage] = map
+                            case .element:
+                                let ids = selectedCanvasTargetIDs.isEmpty ? Set([target.id]) : selectedCanvasTargetIDs
+                                for id in ids {
+                                    var ov = draft.elementOverrides[id] ?? OneBoardElementStyleOverride()
+                                    ov.cornerRadius = nextR
+                                    draft.elementOverrides[id] = ov
+                                }
                             }
                             themeManager.updateDraft(draft)
                         }
@@ -643,30 +1033,6 @@ struct SettingsView: View {
                     if isLiveThemeCanvasActive && isDraggingSidebarDock {
                         liveCanvasDockZonesOverlay(highlighted: hoveredDockZone)
                     }
-
-                    if isLiveThemeCanvasActive {
-                        VStack {
-                            LiveCanvasTopToolbarPill(
-                                isInteractiveMode: $isLiveCanvasInteractiveMode,
-                                isShowingShowcase: $isShowingCanvasShowcase,
-                                isSpaceHeld: isSpaceHeldInteractive,
-                                canUndo: liveCanvasHistory.canUndo,
-                                canRedo: liveCanvasHistory.canRedo,
-                                breadcrumbs: selectionBreadcrumbTargets,
-                                selectedElementID: selectedCanvasTarget?.id,
-                                onUndo: performLiveCanvasUndo,
-                                onRedo: performLiveCanvasRedo,
-                                onAddStickerKind: addSticker(kind:),
-                                onSelectBreadcrumb: { crumb in
-                                    selectedStickerID = nil
-                                    selectedCanvasTarget = crumb
-                                    liveCanvasSelectedNode = mappedCanvasNode(for: crumb.kind)
-                                }
-                            )
-                            .padding(.top, 10)
-                            Spacer()
-                        }
-                    }
                 }
                 .coordinateSpace(name: "LiveCanvasRoot")
                 .environment(\.isLiveThemeCanvasSelecting, isSelectingNow)
@@ -684,20 +1050,34 @@ struct SettingsView: View {
                         hoveredDockZone = nil
                         hoveredCanvasTarget = nil
                         selectedCanvasTarget = nil
+                        lastCanvasClickPoint = nil
+                        selectedCanvasTargetIDs = []
                         selectionBreadcrumbTargets = []
                         selectedStickerID = nil
+                        editingStyleClassID = nil
                         liveCanvasTargets = []
                         pluginCanvasTargetsBySource = [:]
-                        liveCanvasEditScope = .global
+                        liveCanvasEditScope = .element
                         liveCanvasHistory.reset()
                     }
+                    let selecting = active && !isLiveCanvasInteractiveMode && !isSpaceHeldInteractive
+                    themeManager.isLiveCanvasSelecting = selecting
                     NotificationCenter.default.post(
                         name: .oneBoardLiveCanvasSelectionState,
                         object: nil,
-                        userInfo: ["selecting": active && !isLiveCanvasInteractiveMode && !isSpaceHeldInteractive]
+                        userInfo: ["selecting": selecting]
                     )
+                    if active {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
+                    }
                 }
                 .onChange(of: isSelectingNow) { _, selecting in
+                    themeManager.isLiveCanvasSelecting = selecting
                     NotificationCenter.default.post(
                         name: .oneBoardLiveCanvasSelectionState,
                         object: nil,
@@ -705,6 +1085,13 @@ struct SettingsView: View {
                     )
                     if !selecting {
                         hoveredCanvasTarget = nil
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .oneBoardLiveCanvasPluginTargetReport)) { notification in
@@ -724,13 +1111,20 @@ struct SettingsView: View {
                               let h = dict["h"] as? Double,
                               let kind = LiveCanvasElementKind(rawValue: kindRaw),
                               w > 1, h > 1 else { return nil }
+                        let targetPageID = (dict["pageID"] as? String) ?? activePage.id
                         let rect = CGRect(
                             x: x - Double(canvasRootWindowOrigin.x),
                             y: y - Double(canvasRootWindowOrigin.y),
                             width: w,
                             height: h
                         )
-                        return LiveCanvasTargetFrame(id: id, kind: kind, label: label, rect: rect)
+                        guard Self.isPlausiblePluginTargetRect(
+                            rect,
+                            kind: kind,
+                            canvasSize: liveCanvasSize,
+                            slotRects: []
+                        ) else { return nil }
+                        return LiveCanvasTargetFrame(id: id, kind: kind, label: label, rect: rect, pageID: targetPageID)
                     }
                     if converted.isEmpty {
                         pluginCanvasTargetsBySource.removeValue(forKey: source)
@@ -752,7 +1146,14 @@ struct SettingsView: View {
                     liveCanvasSize = newSize
                     let winFrame = canvasGeo.frame(in: .global)
                     canvasRootWindowOrigin = winFrame.origin
+                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                 }
+                .onChange(of: canvasGeo.frame(in: .global).origin) { _, newOrigin in
+                    canvasRootWindowOrigin = newOrigin
+                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -761,11 +1162,22 @@ struct SettingsView: View {
                     history: liveCanvasHistory,
                     allPageDescriptors: descriptors,
                     liveCanvasTargets: combinedCanvasTargets,
+                    activePageID: isShowingCanvasShowcase ? "showcase" : activePage.id,
+                    activePageTitle: isShowingCanvasShowcase ? L10n.tr("样本墙") : activePage.title,
                     selectedNode: $liveCanvasSelectedNode,
                     selectedTarget: $selectedCanvasTarget,
+                    selectedTargetIDs: $selectedCanvasTargetIDs,
                     selectedStickerID: $selectedStickerID,
                     editScope: $liveCanvasEditScope,
+                    copiedStyleOverride: $copiedStyleOverride,
+                    editingStyleClassID: $editingStyleClassID,
                     onAddStickerKind: addSticker(kind:),
+                    onSelectAllSameKind: {
+                        guard let current = selectedCanvasTarget else { return }
+                        let matches = combinedCanvasTargets.filter { $0.kind == current.kind }.map(\.id)
+                        selectedCanvasTargetIDs = Set(matches)
+                        liveCanvasEditScope = .element
+                    },
                     onUndo: performLiveCanvasUndo,
                     onRedo: performLiveCanvasRedo
                 ) {
@@ -777,9 +1189,12 @@ struct SettingsView: View {
                     hoveredDockZone = nil
                     hoveredCanvasTarget = nil
                     selectedCanvasTarget = nil
+                    selectedCanvasTargetIDs = []
                     selectionBreadcrumbTargets = []
                     selectedStickerID = nil
-                    liveCanvasEditScope = .global
+                    editingStyleClassID = nil
+                    liveCanvasEditScope = .element
+                    themeManager.isLiveCanvasSelecting = false
                     NotificationCenter.default.post(
                         name: .oneBoardLiveThemeCanvasToggle,
                         object: nil,
@@ -835,10 +1250,28 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSidebarBrand()
             if !isEditingSidebar {
+                let searchOv = themeManager.resolvedOverride(elementID: "sidebar:search", role: "sidebarSearch", pageID: "sidebar")
+                let searchIconOv = themeManager.resolvedOverride(elementID: "sidebar:search:icon", role: "icon", pageID: "sidebar")
+                let searchRadius = CGFloat(searchOv?.cornerRadius ?? 8)
+                let searchPadScale = CGFloat(searchOv?.paddingScale ?? 1.0)
+                let searchShadowOpacity = searchOv?.shadowOpacity ?? 0.0
+                let searchShadowRadius = CGFloat(searchOv?.shadowRadius ?? (searchShadowOpacity > 0.005 ? 6 : 0))
+                let searchTextColor = searchOv?.textColorHex.flatMap {
+                    $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor))
+                } ?? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme)
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12 * CGFloat(searchIconOv?.fontScale ?? 1.0)))
+                        .foregroundStyle(
+                            (searchIconOv?.accentHex ?? searchIconOv?.textColorHex).flatMap {
+                                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor))
+                            } ?? .secondary
+                        )
+                        .opacity(searchIconOv?.isHidden == true ? 0.25 : (searchIconOv?.opacity ?? 1.0))
+                        .liveCanvasTarget(id: "sidebar:search:icon", kind: .icon, label: L10n.tr("搜索图标"))
                     TextField(L10n.tr("搜索设置"), text: $search)
                         .textFieldStyle(.plain)
+                        .foregroundStyle(searchTextColor)
                         .focused($sidebarSearchFocused)
                         .accessibilityIdentifier("settings.sidebar.search")
                         .onSubmit {
@@ -869,13 +1302,38 @@ struct SettingsView: View {
                             .accessibilityLabel(L10n.tr("清空搜索"))
                             .buttonStyle(.plain).help(L10n.tr("清空搜索"))
                     }
-                }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
-                    .background(SettingsPalette.resolvedInputBackground(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(sidebarSearchFocused ? SettingsPalette.resolvedInputFocusBorder(colorScheme: colorScheme) : .clear, lineWidth: 1.2)
-                    )
-                    .liveCanvasTarget(id: "sidebar:search", kind: .sidebarSearch, label: L10n.tr("侧栏搜索框"))
+                }
+                .font(.system(size: 12 * CGFloat(searchOv?.fontScale ?? 1.0)))
+                .padding(.horizontal, 9 * searchPadScale)
+                .frame(height: max(24, 30 * searchPadScale))
+                .background {
+                    let startC = searchOv?.backgroundHex.flatMap {
+                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear))
+                    } ?? SettingsPalette.resolvedInputBackground(colorScheme: colorScheme)
+                    if let endHex = searchOv?.backgroundEndHex, !endHex.isEmpty {
+                        let endC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: endHex, fallback: .clear))
+                        RoundedRectangle(cornerRadius: searchRadius, style: .continuous)
+                            .fill(LinearGradient(colors: [startC, endC], startPoint: .leading, endPoint: .trailing))
+                    } else {
+                        RoundedRectangle(cornerRadius: searchRadius, style: .continuous)
+                            .fill(startC)
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: searchRadius, style: .continuous)
+                        .strokeBorder(
+                            searchOv?.borderColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear)) }
+                                ?? (sidebarSearchFocused ? SettingsPalette.resolvedInputFocusBorder(colorScheme: colorScheme) : .clear),
+                            lineWidth: CGFloat(searchOv?.borderWidth ?? 1.2)
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(searchShadowOpacity),
+                    radius: searchShadowOpacity > 0.005 ? searchShadowRadius : 0,
+                    y: searchShadowOpacity > 0.005 ? 2 : 0
+                )
+                .opacity(searchOv?.isHidden == true ? 0.25 : (searchOv?.opacity ?? 1.0))
+                .liveCanvasTarget(id: "sidebar:search", kind: .sidebarSearch, label: L10n.tr("侧栏搜索框"))
             }
 
             ScrollView {
@@ -902,13 +1360,25 @@ struct SettingsView: View {
             .scrollIndicators(.hidden)
             .hideAppKitScrollIndicators()
 
-            Divider()
-                .opacity(0.45)
-                .padding(.top, 6)
-                .overlay {
-                    Color.clear.frame(height: 8)
-                        .liveCanvasTarget(id: "sidebar:divider", kind: .divider, label: L10n.tr("侧栏分割线"))
+            let divOv = themeManager.resolvedOverride(elementID: "sidebar:divider", role: "divider", pageID: "sidebar")
+            let divColor = (divOv?.borderColorHex ?? divOv?.backgroundHex).flatMap {
+                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+            }
+            Group {
+                if let divColor {
+                    Rectangle()
+                        .fill(divColor)
+                        .frame(height: max(0.5, CGFloat(divOv?.borderWidth ?? 1.0)))
+                } else {
+                    Divider()
                 }
+            }
+            .opacity(divOv?.isHidden == true ? 0.0 : (divOv?.opacity ?? 0.45))
+            .padding(.top, 6)
+            .overlay {
+                Color.clear.frame(height: 8)
+                    .liveCanvasTarget(id: "sidebar:divider", kind: .divider, label: L10n.tr("侧栏分割线"))
+            }
 
             if let market = descriptors.first(where: { $0.id == SettingsTab.plugins.rawValue }) {
                 WorkspaceNavigationItem(title: market.title, icon: market.systemImage,
@@ -917,8 +1387,35 @@ struct SettingsView: View {
                         openSettingsPage(market, duration: 0.25)
                     }
             }
+            let orgOv = themeManager.resolvedOverride(elementID: "sidebar:organize", role: "button", pageID: "sidebar")
+            let orgRadius = CGFloat(orgOv?.cornerRadius ?? 6)
+            let orgBorderColor = orgOv?.borderColorHex.flatMap {
+                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+            }
+            let orgBorderWidth = CGFloat(orgOv?.borderWidth ?? (orgBorderColor != nil ? 1.0 : 0.0))
+            let orgPadScale = CGFloat(orgOv?.paddingScale ?? 1.0)
             sidebarOrganizeBar
-                .padding(.horizontal, 6)
+                .font(.system(size: 11.5 * CGFloat(orgOv?.fontScale ?? 1.0), weight: .medium))
+                .foregroundStyle(
+                    orgOv?.textColorHex.flatMap {
+                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor))
+                    } ?? sidebarMutedTextColor
+                )
+                .padding(.horizontal, 6 * orgPadScale)
+                .padding(.vertical, (orgOv?.backgroundHex != nil || orgBorderWidth > 0) ? 4 * orgPadScale : 0)
+                .background {
+                    if let bgHex = orgOv?.backgroundHex, !bgHex.isEmpty {
+                        RoundedRectangle(cornerRadius: orgRadius, style: .continuous)
+                            .fill(Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear)))
+                    }
+                }
+                .overlay {
+                    if let orgBorderColor, orgBorderWidth > 0 {
+                        RoundedRectangle(cornerRadius: orgRadius, style: .continuous)
+                            .strokeBorder(orgBorderColor, lineWidth: orgBorderWidth)
+                    }
+                }
+                .opacity(orgOv?.isHidden == true ? 0.25 : (orgOv?.opacity ?? 1.0))
                 .padding(.top, 8)
                 .liveCanvasTarget(id: "sidebar:organize", kind: .button, label: L10n.tr("侧栏整理栏"))
         }
@@ -1040,13 +1537,33 @@ struct SettingsView: View {
                 targetID: "app.brand",
                 defaultSymbol: "square.stack.3d.up.fill",
                 defaultColor: SettingsPalette.accent,
-                size: 28
+                size: 28,
+                elementID: "topbar:brand:icon",
+                canvasLabel: L10n.tr("品牌图标")
             )
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(resolvedGroups) { group in
                         ForEach(group.pages) { page in
                             let selected = page.id == activePage.id
+                            let itemID = "topbar:item:\(page.id)"
+                            let itemIconID = "topbar:icon:\(page.id)"
+                            let itemTitleID = "topbar:item:title:\(page.id)"
+                            let itemOv = themeManager.resolvedOverride(elementID: itemID, role: "sidebarItem", pageID: "sidebar")
+                            let titleOv = themeManager.resolvedOverride(elementID: itemTitleID, role: "bodyText", pageID: "sidebar")
+                            let itemRadius = CGFloat(itemOv?.cornerRadius ?? 8)
+                            let itemPadScale = CGFloat(itemOv?.paddingScale ?? 1.0)
+                            let itemBorderColor = itemOv?.borderColorHex.flatMap {
+                                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+                            }
+                            let itemBorderWidth = CGFloat(itemOv?.borderWidth ?? (itemBorderColor != nil ? 1.0 : 0.0))
+                            let defaultFg = selected ? SettingsPalette.accent : Color.primary
+                            let itemFg = itemOv?.textColorHex.flatMap {
+                                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor))
+                            } ?? defaultFg
+                            let titleFg = titleOv?.textColorHex.flatMap {
+                                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor))
+                            } ?? itemFg
                             Button {
                                 openSettingsPage(page, duration: 0.25)
                             } label: {
@@ -1055,22 +1572,39 @@ struct SettingsView: View {
                                         targetID: page.id,
                                         defaultSymbol: page.systemImage,
                                         defaultColor: Self.resolvedIconColor(page.iconColorName),
-                                        size: 16
+                                        size: 16,
+                                        elementID: itemIconID,
+                                        canvasLabel: "\(page.title) · \(L10n.tr("图标"))"
                                     )
                                     Text(page.title)
-                                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                        .font(.system(
+                                            size: 12 * CGFloat(itemOv?.fontScale ?? 1.0) * CGFloat(titleOv?.fontScale ?? 1.0),
+                                            weight: selected ? .semibold : .medium
+                                        ))
+                                        .foregroundStyle(titleFg)
+                                        .opacity(titleOv?.isHidden == true ? 0.25 : (titleOv?.opacity ?? 1.0))
                                         .lineLimit(1)
+                                        .liveCanvasTarget(id: itemTitleID, kind: .bodyText, label: "\(page.title) · \(L10n.tr("文字"))")
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 9 * itemPadScale)
+                                .padding(.vertical, 6 * itemPadScale)
                                 .background(
-                                    selected ? SettingsPalette.accent.opacity(0.14) : SettingsPalette.hover.opacity(0.45),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    itemOv?.backgroundHex.flatMap {
+                                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear))
+                                    } ?? (selected ? SettingsPalette.accent.opacity(0.14) : SettingsPalette.hover.opacity(0.45)),
+                                    in: RoundedRectangle(cornerRadius: itemRadius, style: .continuous)
                                 )
-                                .foregroundStyle(selected ? SettingsPalette.accent : Color.primary)
+                                .overlay {
+                                    if let itemBorderColor, itemBorderWidth > 0 {
+                                        RoundedRectangle(cornerRadius: itemRadius, style: .continuous)
+                                            .strokeBorder(itemBorderColor, lineWidth: itemBorderWidth)
+                                    }
+                                }
+                                .foregroundStyle(itemFg)
+                                .opacity(itemOv?.isHidden == true ? 0.25 : (itemOv?.opacity ?? 1.0))
                             }
                             .buttonStyle(.plain)
-                            .liveCanvasTarget(id: "topbar:item:\(page.id)", kind: .sidebarItem, label: page.title)
+                            .liveCanvasTarget(id: itemID, kind: .sidebarItem, label: page.title)
                         }
                     }
                 }
@@ -1079,7 +1613,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .sidebarSurfaceStyle()
+        .sidebarSurfaceStyle(elementID: "topbar:container")
         .liveCanvasTarget(id: "topbar:container", kind: .sidebarContainer, label: L10n.tr("顶部导航栏"))
     }
 
@@ -1130,22 +1664,79 @@ struct SettingsView: View {
         activePage: SettingsPageDescriptor,
         descriptors: [SettingsPageDescriptor]
     ) -> some View {
+        let headerOv = themeManager.resolvedOverride(elementID: "pageHeader:bar:\(activePage.id)", role: "pageHeaderBar", pageID: activePage.id)
+        let headerRadius = CGFloat(headerOv?.cornerRadius ?? 0)
+        let headerBlur = min(24.0, max(0.0, headerOv?.blur ?? 0.0))
+        let headerMaterial: Material = headerBlur >= 16 ? .regularMaterial : (headerBlur >= 8 ? .thinMaterial : .ultraThinMaterial)
+        let headerBorderColor = headerOv?.borderColorHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+        }
+        let headerBorderWidth = CGFloat(headerOv?.borderWidth ?? (headerBorderColor != nil ? 1.0 : 0.0))
+        let headerTopAccentColor = headerOv?.topAccentHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue))
+        }
+        let headerCornerBadge = headerOv?.cornerBadge?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let headerShadowOpacity = min(0.45, max(0.0, headerOv?.shadowOpacity ?? 0.0))
+        let headerShadowRadius = CGFloat(min(28.0, max(0.0, headerOv?.shadowRadius ?? (headerShadowOpacity > 0.005 ? 8 : 0))))
+        let headerShadowColor = headerOv?.shadowColorHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .black))
+        } ?? Color.black
+        let headerPadScale = CGFloat(headerOv?.paddingScale ?? 1.0)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 SettingsBadgeIcon(
                     symbol: activePage.systemImage,
                     color: Self.resolvedIconColor(activePage.iconColorName),
                     size: 28,
-                    targetID: activePage.id
+                    targetID: activePage.id,
+                    elementID: "pageHeader:icon:\(activePage.id)",
+                    canvasLabel: L10n.tr("页眉图标")
                 )
+                let hdrOv = themeManager.resolvedOverride(elementID: "pageHeader:\(activePage.id)", role: "pageHeader", pageID: activePage.id)
+                let hdrRadius = CGFloat(hdrOv?.cornerRadius ?? 0)
+                let hdrBorderColor = hdrOv?.borderColorHex.flatMap {
+                    $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+                }
+                let hdrBorderWidth = CGFloat(hdrOv?.borderWidth ?? (hdrBorderColor != nil ? 1.0 : 0.0))
+                let hdrPadScale = CGFloat(hdrOv?.paddingScale ?? 1.0)
+                let hdrShadowOpacity = min(0.45, max(0.0, hdrOv?.shadowOpacity ?? 0.0))
+                let hdrShadowRadius = CGFloat(min(28.0, max(0.0, hdrOv?.shadowRadius ?? (hdrShadowOpacity > 0.005 ? 6 : 0))))
                 Text(activePage.title)
-                    .font(.system(
-                        size: 24 * themeManager.resolvedStyle.fontScale * themeManager.resolvedStyle.pageTitleScale,
+                    .font(OneBoardFontResolver.font(
+                        size: 24 * themeManager.resolvedStyle.fontScale * themeManager.resolvedStyle.pageTitleScale * (hdrOv?.fontScale ?? 1.0),
                         weight: themeManager.resolvedStyle.headingWeightBold ? .bold : .semibold
                     ))
+                    .foregroundStyle(hdrOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
+                    .padding(.horizontal, (hdrOv?.backgroundHex != nil || hdrBorderWidth > 0) ? 6 * hdrPadScale : 0)
+                    .padding(.vertical, (hdrOv?.backgroundHex != nil || hdrBorderWidth > 0) ? 2 * hdrPadScale : 0)
+                    .background {
+                        if let bgHex = hdrOv?.backgroundHex, !bgHex.isEmpty {
+                            RoundedRectangle(cornerRadius: hdrRadius, style: .continuous)
+                                .fill(Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear)))
+                        }
+                    }
+                    .overlay {
+                        if let hdrBorderColor, hdrBorderWidth > 0 {
+                            RoundedRectangle(cornerRadius: hdrRadius, style: .continuous)
+                                .strokeBorder(hdrBorderColor, lineWidth: hdrBorderWidth)
+                        }
+                    }
+                    .shadow(
+                        color: Color.black.opacity(hdrShadowOpacity),
+                        radius: hdrShadowOpacity > 0.005 ? hdrShadowRadius : 0,
+                        y: hdrShadowOpacity > 0.005 ? 2 : 0
+                    )
+                    .opacity(hdrOv?.isHidden == true ? 0.25 : (hdrOv?.opacity ?? 1.0))
                     .liveCanvasTarget(id: "pageHeader:\(activePage.id)", kind: .pageHeader, label: L10n.tr("页眉标题"))
                 Spacer()
                 if activePage.id == SettingsTab.plugins.rawValue {
+                    let moreOv = themeManager.resolvedOverride(elementID: "pageHeader:moreButton", role: "iconButton", pageID: activePage.id)
+                    let moreCorner = CGFloat(moreOv?.cornerRadius ?? 14)
+                    let moreBorderColor = moreOv?.borderColorHex.flatMap {
+                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+                    }
+                    let moreBorderWidth = CGFloat(moreOv?.borderWidth ?? (moreBorderColor != nil ? 1.0 : 0.0))
+                    let moreSize = 28 * CGFloat(moreOv?.paddingScale ?? 1.0)
                     HStack(spacing: 8) {
                         SettingsSegmentedPicker(
                             selection: $pluginSectionTab,
@@ -1168,22 +1759,89 @@ struct SettingsView: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .background(Color.primary.opacity(0.05), in: Circle())
+                                .font(.system(size: 15 * CGFloat(moreOv?.fontScale ?? 1.0), weight: .medium))
+                                .foregroundStyle(
+                                    (moreOv?.accentHex ?? moreOv?.textColorHex).flatMap {
+                                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor))
+                                    } ?? .secondary
+                                )
+                                .frame(width: moreSize, height: moreSize)
+                                .background(
+                                    moreOv?.backgroundHex.flatMap {
+                                        $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear))
+                                    } ?? Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: moreCorner, style: .continuous)
+                                )
+                                .overlay {
+                                    if let moreBorderColor, moreBorderWidth > 0 {
+                                        RoundedRectangle(cornerRadius: moreCorner, style: .continuous)
+                                            .strokeBorder(moreBorderColor, lineWidth: moreBorderWidth)
+                                    }
+                                }
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                        .opacity(moreOv?.isHidden == true ? 0.25 : (moreOv?.opacity ?? 1.0))
                         .help(L10n.tr("更多选项与开发者工具"))
-                        .liveCanvasTarget(id: "pageHeader:moreButton", kind: .button, label: L10n.tr("更多菜单按钮"))
+                        .liveCanvasTarget(id: "pageHeader:moreButton", kind: .iconButton, label: L10n.tr("更多菜单按钮"))
                     }
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 20)
-            .padding(.bottom, activePage.id == SettingsTab.authorization.rawValue ? 12 : 16)
+            .padding(.horizontal, 28 * headerPadScale)
+            .padding(.top, 20 * headerPadScale)
+            .padding(.bottom, (activePage.id == SettingsTab.authorization.rawValue ? 12 : 16) * headerPadScale)
+            .background {
+                let headerShape = RoundedRectangle(cornerRadius: headerRadius, style: .continuous)
+                ZStack {
+                    if headerBlur > 0.5 {
+                        headerShape.fill(headerMaterial)
+                    }
+                    if let bgHex = headerOv?.backgroundHex, !bgHex.isEmpty {
+                        let startC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear))
+                        if let endHex = headerOv?.backgroundEndHex, !endHex.isEmpty {
+                            let endC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: endHex, fallback: .clear))
+                            headerShape.fill(LinearGradient(colors: [startC, endC], startPoint: .leading, endPoint: .trailing))
+                        } else {
+                            headerShape.fill(startC)
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                if let headerTopAccentColor {
+                    headerTopAccentColor
+                        .frame(height: 3)
+                        .frame(maxWidth: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: headerRadius, style: .continuous))
+            .overlay {
+                if let headerBorderColor, headerBorderWidth > 0 {
+                    RoundedRectangle(cornerRadius: headerRadius, style: .continuous)
+                        .strokeBorder(headerBorderColor, lineWidth: headerBorderWidth)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let badge = headerCornerBadge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.onAccent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(headerTopAccentColor ?? SettingsPalette.accent, in: Capsule())
+                        .padding(.top, 6)
+                        .padding(.trailing, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(
+                color: headerShadowColor.opacity(headerShadowOpacity),
+                radius: headerShadowOpacity > 0.005 ? headerShadowRadius : 0,
+                y: headerShadowOpacity > 0.005 ? 2 : 0
+            )
+            .opacity(headerOv?.isHidden == true ? 0.25 : (headerOv?.opacity ?? 1.0))
             .liveCanvasTarget(id: "pageHeader:bar:\(activePage.id)", kind: .pageHeaderBar, label: L10n.tr("页眉栏"))
 
             if activePage.id == SettingsTab.authorization.rawValue {
@@ -1273,50 +1931,182 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
+    static func isPlausiblePluginTargetRect(
+        _ rect: CGRect,
+        kind: LiveCanvasElementKind,
+        canvasSize: CGSize,
+        slotRects: [CGRect]
+    ) -> Bool {
+        guard rect.minX.isFinite, rect.minY.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 1, rect.height > 1 else {
+            return false
+        }
+        guard rect.minX >= -8, rect.minY >= -8 else {
+            return false
+        }
+        if canvasSize.width > 100 && canvasSize.height > 100 {
+            if rect.width >= canvasSize.width - 12 && rect.height >= canvasSize.height - 12 {
+                return false
+            }
+        }
+        if kind == .icon && (rect.width > 160 || rect.height > 160) {
+            return false
+        }
+        if !slotRects.isEmpty {
+            return slotRects.contains { $0.insetBy(dx: -12, dy: -12).contains(rect) }
+        }
+        return true
+    }
+
     private var combinedCanvasTargets: [LiveCanvasTargetFrame] {
         var seen = Set<String>()
         var result: [LiveCanvasTargetFrame] = []
+        var slotRects: [CGRect] = []
         for item in liveCanvasTargets {
             if seen.insert(item.id).inserted { result.append(item) }
+            if item.kind == .pluginSlot { slotRects.append(item.rect) }
         }
         for group in pluginCanvasTargetsBySource.values {
-            for item in group where seen.insert(item.id).inserted {
-                result.append(item)
+            for item in group {
+                guard Self.isPlausiblePluginTargetRect(
+                    item.rect,
+                    kind: item.kind,
+                    canvasSize: liveCanvasSize,
+                    slotRects: slotRects
+                ) else { continue }
+                if seen.insert(item.id).inserted {
+                    result.append(item)
+                }
             }
         }
         return result
     }
 
-    private func handleCanvasClick(at rootPoint: CGPoint, fallbackTargets: [LiveCanvasTargetFrame] = []) {
-        let stack = hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets)
-        if let first = stack.first, first.kind == .sticker, first.id.hasPrefix("sticker:") {
+    private func handleCanvasClick(
+        at rootPoint: CGPoint,
+        modifiers: NSEvent.ModifierFlags = [],
+        clickCount: Int = 1,
+        descriptors: [SettingsPageDescriptor] = [],
+        fallbackTargets: [LiveCanvasTargetFrame] = []
+    ) {
+        let rawStack = hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets)
+        let isCommand = modifiers.contains(.command)
+        let isShift = modifiers.contains(.shift)
+
+        // ⌘+点击侧栏项：无需退出选择模式直接切页
+        if isCommand, let navItem = rawStack.first(where: { $0.id.hasPrefix("sidebar:item:") || $0.id.hasPrefix("topbar:item:") }) {
+            let prefix = navItem.id.hasPrefix("sidebar:item:") ? "sidebar:item:" : "topbar:item:"
+            let targetPageID = String(navItem.id.dropFirst(prefix.count))
+            if let page = descriptors.first(where: { $0.id == targetPageID }) {
+                isShowingCanvasShowcase = false
+                openSettingsPage(page, duration: 0.2)
+                selectedCanvasTarget = nil
+                lastCanvasClickPoint = nil
+                selectedCanvasTargetIDs = []
+                selectionBreadcrumbTargets = []
+                pluginCanvasTargetsBySource = [:]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                }
+                return
+            }
+        }
+
+        if let first = rawStack.first, first.kind == .sticker, first.id.hasPrefix("sticker:") {
             let sid = String(first.id.dropFirst("sticker:".count))
             selectedStickerID = sid
             selectedCanvasTarget = nil
+            lastCanvasClickPoint = nil
+            selectedCanvasTargetIDs = []
             selectionBreadcrumbTargets = []
             return
         }
         selectedStickerID = nil
-        guard !stack.isEmpty else {
+        editingStyleClassID = nil
+
+        guard !rawStack.isEmpty else {
             selectedCanvasTarget = nil
+            lastCanvasClickPoint = nil
+            selectedCanvasTargetIDs = []
             selectionBreadcrumbTargets = []
             liveCanvasSelectedNode = .background
             return
         }
-        // 更新面包屑（从外层到内层）
-        selectionBreadcrumbTargets = stack.reversed()
-        // 若重复点击同一位置，循环切换到父/子层级
-        if let current = selectedCanvasTarget,
-           let idx = stack.firstIndex(where: { $0.id == current.id }),
-           stack.count > 1 {
-            let next = stack[(idx + 1) % stack.count]
-            selectedCanvasTarget = next
-            liveCanvasSelectedNode = mappedCanvasNode(for: next.kind)
-        } else {
-            let picked = stack[0]
-            selectedCanvasTarget = picked
-            liveCanvasSelectedNode = mappedCanvasNode(for: picked.kind)
+
+        // 悬停与点击共用同一套候选栈解析：仅当存在比 pluginSlot 更细的节点时才跳过 pluginSlot，避免被 windowBackground 反向吞掉。
+        let finalStack = Self.resolvedSelectableStack(from: rawStack)
+
+        // Shift+点击：多选切换并进入 L4 批量编辑
+        if isShift, let top = finalStack.first {
+            if selectedCanvasTargetIDs.contains(top.id) {
+                selectedCanvasTargetIDs.remove(top.id)
+                if selectedCanvasTarget?.id == top.id {
+                    selectedCanvasTarget = combinedCanvasTargets.first(where: { selectedCanvasTargetIDs.contains($0.id) })
+                }
+            } else {
+                selectedCanvasTargetIDs.insert(top.id)
+                selectedCanvasTarget = top
+            }
+            lastCanvasClickPoint = nil
+            liveCanvasEditScope = .element
+            selectionBreadcrumbTargets = finalStack.reversed()
+            if let sel = selectedCanvasTarget {
+                liveCanvasSelectedNode = mappedCanvasNode(for: sel.kind)
+            }
+            return
         }
+
+        // 更新面包屑（从外层到内层）
+        selectionBreadcrumbTargets = finalStack.reversed()
+
+        if let picked = Self.nextSelectedTarget(
+            in: finalStack,
+            currentTargetID: selectedCanvasTarget?.id,
+            clickPoint: rootPoint,
+            lastClickPoint: lastCanvasClickPoint,
+            isCommand: isCommand
+        ) {
+            selectedCanvasTarget = picked
+            selectedCanvasTargetIDs = [picked.id]
+            liveCanvasSelectedNode = mappedCanvasNode(for: picked.kind)
+            lastCanvasClickPoint = rootPoint
+        }
+    }
+
+    static func resolvedSelectableStack(from rawStack: [LiveCanvasTargetFrame]) -> [LiveCanvasTargetFrame] {
+        let hasFinerThanPluginSlot = rawStack.contains {
+            $0.kind.hitPriority > LiveCanvasElementKind.pluginSlot.hitPriority
+        }
+        guard hasFinerThanPluginSlot else {
+            return rawStack
+        }
+        let filtered = rawStack.filter { $0.kind != .pluginSlot }
+        return filtered.isEmpty ? rawStack : filtered
+    }
+
+    static func nextSelectedTarget(
+        in stack: [LiveCanvasTargetFrame],
+        currentTargetID: String?,
+        clickPoint: CGPoint,
+        lastClickPoint: CGPoint?,
+        isCommand: Bool,
+        samePointTolerance: CGFloat = 4.0
+    ) -> LiveCanvasTargetFrame? {
+        guard !stack.isEmpty else { return nil }
+        if isCommand {
+            return stack[0]
+        }
+        let isSamePoint = lastClickPoint.map {
+            hypot(clickPoint.x - $0.x, clickPoint.y - $0.y) <= samePointTolerance
+        } ?? false
+        if isSamePoint,
+           let currentTargetID,
+           let idx = stack.firstIndex(where: { $0.id == currentTargetID }),
+           stack.count > 1 {
+            return stack[(idx + 1) % stack.count]
+        }
+        return stack[0]
     }
 
     private func hitTestCanvasStack(at rootPoint: CGPoint, fallbackTargets: [LiveCanvasTargetFrame] = []) -> [LiveCanvasTargetFrame] {
@@ -1342,15 +2132,32 @@ struct SettingsView: View {
         }
     }
 
-    private func mappedCanvasNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
+    static func shouldShowSidebarOverlay(
+        isCanvasActive: Bool,
+        selectedStickerID: String?,
+        selectedNode: LiveCanvasNode,
+        selectedTargetKind: LiveCanvasElementKind?
+    ) -> Bool {
+        guard isCanvasActive, selectedStickerID == nil else { return false }
+        if let selectedTargetKind {
+            return selectedTargetKind == .sidebarContainer
+        }
+        return selectedNode == .sidebar
+    }
+
+    static func mappedCanvasNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
         switch kind {
-        case .windowBackground, .statusBadge: return .background
-        case .sidebarContainer, .sidebarSearch, .sidebarItem, .sidebarGroupHeader, .brandHeader, .pageHeaderBar: return .sidebar
-        case .settingsCard, .cardRow, .divider, .themeSwatchCard: return .card
-        case .button, .dropdown, .toggle, .input, .segmented, .control: return .controls
-        case .pageHeader, .sectionHeader, .sectionFooter, .bodyText: return .typography
+        case .windowBackground, .pluginSlot, .statusBadge: return .background
+        case .sidebarContainer, .sidebarItem, .sidebarGroupHeader, .brandHeader: return .sidebar
+        case .settingsCard, .subCard, .cardRow, .divider, .themeSwatchCard, .swatchPreview: return .card
+        case .sidebarSearch, .button, .primaryButton, .secondaryButton, .iconButton, .dropdown, .toggle, .input, .segmented, .control: return .controls
+        case .pageHeaderBar, .pageHeader, .sectionHeader, .sectionFooter, .bodyText, .cardTitle, .cardSubtitle: return .typography
         case .icon, .sticker: return .icon
         }
+    }
+
+    private func mappedCanvasNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
+        Self.mappedCanvasNode(for: kind)
     }
 
     private func addSticker(kind: OneBoardCanvasSticker.Kind) {
@@ -1651,6 +2458,16 @@ struct SettingsView: View {
         let resolvedSelectedID = resolveSelectedPage(in: allDescriptors).id
         VStack(alignment: .leading, spacing: 0) {
             let folded = collapsed.contains(group.id.rawValue) && !isEditingSidebar && search.isEmpty
+            let grpID = "sidebar:group:\(group.id.rawValue)"
+            let grpOv = themeManager.resolvedOverride(elementID: grpID, role: "sidebarGroupHeader", pageID: "sidebar")
+            let chevronID = "sidebar:group:\(group.id.rawValue):chevron"
+            let chevronOv = themeManager.resolvedOverride(elementID: chevronID, role: "icon", pageID: "sidebar")
+            let grpRadius = CGFloat(grpOv?.cornerRadius ?? 0)
+            let grpBorderColor = grpOv?.borderColorHex.flatMap {
+                $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+            }
+            let grpBorderWidth = CGFloat(grpOv?.borderWidth ?? (grpBorderColor != nil ? 1.0 : 0.0))
+            let grpPadScale = CGFloat(grpOv?.paddingScale ?? 1.0)
             Button {
                 var ids = collapsed
                 if folded { ids.remove(group.id.rawValue) } else { ids.insert(group.id.rawValue) }
@@ -1660,17 +2477,44 @@ struct SettingsView: View {
                     Text(group.title)
                     Spacer()
                     if !isEditingSidebar && search.isEmpty {
-                        Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 9))
+                        Image(systemName: folded ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 9 * CGFloat(chevronOv?.fontScale ?? 1.0)))
+                            .foregroundStyle(
+                                (chevronOv?.accentHex ?? chevronOv?.textColorHex).flatMap {
+                                    $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor))
+                                } ?? (grpOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor)) } ?? sidebarMutedTextColor)
+                            )
+                            .opacity(chevronOv?.isHidden == true ? 0.25 : (chevronOv?.opacity ?? 1.0))
+                            .liveCanvasTarget(id: chevronID, kind: .icon, label: "\(group.title) · \(L10n.tr("折叠图标"))")
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(isEditingSidebar || !search.isEmpty)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(sidebarMutedTextColor)
-                .padding(.horizontal, 13)
-                .padding(.top, 10)
-                .padding(.bottom, 5)
+                .font(.system(
+                    size: 11 * CGFloat(grpOv?.fontScale ?? 1.0),
+                    weight: .medium
+                ))
+                .foregroundStyle(
+                    grpOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor)) }
+                        ?? sidebarMutedTextColor
+                )
+                .padding(.horizontal, 13 * grpPadScale)
+                .padding(.top, 10 * grpPadScale)
+                .padding(.bottom, 5 * grpPadScale)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .liveCanvasTarget(id: "sidebar:group:\(group.id.rawValue)", kind: .sidebarGroupHeader, label: group.title)
+                .background {
+                    if let bgHex = grpOv?.backgroundHex, !bgHex.isEmpty {
+                        RoundedRectangle(cornerRadius: grpRadius, style: .continuous)
+                            .fill(Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear)))
+                    }
+                }
+                .overlay {
+                    if let grpBorderColor, grpBorderWidth > 0 {
+                        RoundedRectangle(cornerRadius: grpRadius, style: .continuous)
+                            .strokeBorder(grpBorderColor, lineWidth: grpBorderWidth)
+                    }
+                }
+                .opacity(grpOv?.isHidden == true ? 0.25 : (grpOv?.opacity ?? 1.0))
+                .liveCanvasTarget(id: grpID, kind: .sidebarGroupHeader, label: group.title)
                 .dropDestination(for: String.self) { items, _ in
                     guard isEditingSidebar, items.count == 1, let draggedID = items.first,
                           draggedID != SettingsTab.plugins.rawValue,

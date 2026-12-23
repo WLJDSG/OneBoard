@@ -219,8 +219,8 @@ extension ScreenshotOverlayContentView {
             screenFrame: CGRect(origin: .zero, size: selectionBounds.size),
             imagePixelSize: imagePixelSize
         )
-        guard crop.width > 10,
-              crop.height > 10,
+        guard crop.width >= ScreenshotSelectionModel.minimumSize.width,
+              crop.height >= ScreenshotSelectionModel.minimumSize.height,
               let cropped = cg.cropping(to: crop) else { return nil }
         return ScreenshotWindowOutline.mask(NSImage(cgImage: cropped, size: effectiveRect.size), selection: effectiveRect, outline: activeOutline)
     }
@@ -299,9 +299,19 @@ extension ScreenshotOverlayContentView {
     }
 
     func drawResizeHandles(for rect: CGRect) {
-        for handle in ScreenshotResizeHandle.allCases {
+        let minSide = min(rect.width, rect.height)
+        let diameter: CGFloat = minSide < 12 ? 5 : (minSide < 20 ? 6 : 8)
+        let radius = diameter / 2
+        var handles: [ScreenshotResizeHandle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
+        if rect.width >= 24 {
+            handles.append(contentsOf: [.top, .bottom])
+        }
+        if rect.height >= 24 {
+            handles.append(contentsOf: [.left, .right])
+        }
+        for handle in handles {
             let center = handle.center(in: rect)
-            let handleRect = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+            let handleRect = CGRect(x: center.x - radius, y: center.y - radius, width: diameter, height: diameter)
             NSColor.white.setFill()
             OneBoardColors.nsAccent.setStroke()
             let path = NSBezierPath(ovalIn: handleRect)

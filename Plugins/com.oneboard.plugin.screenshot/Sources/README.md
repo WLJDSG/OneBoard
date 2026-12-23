@@ -14,7 +14,8 @@ com.oneboard.plugin.screenshot/Sources 目录源码与资源。
 - `ConfiguredAITranslationService.swift`
 - `InlineScreenshotOCR.swift` 在已有选区上提供实况文本选择、复制和退出后的画布恢复。
 - `LiveTextOCRWindow.swift`
-- `LongScreenshotCaptureService.swift`
+- `LongScreenshotCaptureService.swift` 长截图采集控制、自身窗口排除、悬浮控制条、实时预览与接缝放大检查。
+- `LongScreenshotStitchEngine.swift` 长截图固定区域识别、多区域像素级对齐、内容感知接缝、自然回滚恢复、分段撤销与条带化存储引擎。
 - `MosaicPixels.swift`
 - `OCRBubbleWindowManager.swift`
 - `OCRService.swift`

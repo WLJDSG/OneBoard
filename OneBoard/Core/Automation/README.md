@@ -4,6 +4,7 @@
 
 - [AutomationContract.swift](AutomationContract.swift) 通过共享内核读取契约，校验工具参数、插件返回值和错误。
 - [AutomationBroker.swift](AutomationBroker.swift) 管理会话、可见目录、资源预算、停用和提交前撤销。
+- [AutomationJobRegistry.swift](AutomationJobRegistry.swift) 管理绑定主体与数据域的有界长任务状态、取消与临时目录清理。
 - [HostCapabilityRouter.swift](HostCapabilityRouter.swift) 统一路由全部宿主与 19 个官方插件的风险分级能力（状态、计算、打开页面与受限本地操作）。
 - [AutomationSession.swift](AutomationSession.swift) 保存授权范围、会话游标、写入许可与取消状态。
 - [MCPListener.swift](MCPListener.swift) 接受经校验的本机连接，限制并发、字节数和消息速率。

@@ -88,6 +88,7 @@ final class WebArchiveHUDController: ObservableObject {
         openPanel.prompt = L10n.tr("选择")
         openPanel.directoryURL = WebArchiveService.archiveDirectoryURL ?? FileManager.default.homeDirectoryForCurrentUser
 
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         openPanel.begin { [weak self] response in
             guard let self else { return }

@@ -38,6 +38,10 @@ final class GeminiAccountViewModel: ObservableObject {
     private var manualBatchRefreshTask: Task<Void, Never>?
     private var accountRefreshTasks: [UUID: Task<Void, Never>] = [:]
     private var statusRefreshTask: Task<Void, Never>?
+    private var quotaResetRefreshTask: Task<Void, Never>?
+    private var resetTriggeredMarks: [UUID: Date] = [:]
+    private var authFailedAccountIDs: Set<UUID> = []
+    private let startsAutomaticStatusRefresh: Bool
     private var loginTask: Task<String, Error>?
     private var loginID: UUID?
     private weak var loginWindow: NSWindow?
@@ -66,6 +70,7 @@ final class GeminiAccountViewModel: ObservableObject {
         self.antigravityCLI = antigravityCLI
         self.store = store
         self.antigravityAccountsRoot = antigravityAccountsRoot
+        self.startsAutomaticStatusRefresh = startsAutomaticStatusRefresh
         refreshState()
         if startsAutomaticStatusRefresh {
             setupExternalSyncObservers()
@@ -77,6 +82,7 @@ final class GeminiAccountViewModel: ObservableObject {
             statusRefreshTask = Task { [weak self] in
                 await self?.runAccountStatusRefreshLoop()
             }
+            scheduleNextQuotaResetRefresh()
         }
     }
 
@@ -178,6 +184,10 @@ final class GeminiAccountViewModel: ObservableObject {
             }
             if isAntigravity {
                 AIModelSwitcherViewModel.shared.clearAntigravityCustomSelection()
+                authFailedAccountIDs.remove(id)
+                Task { @MainActor [weak self] in
+                    await self?.refreshAccountStatus(id: id)
+                }
             }
             let title = service.profiles.first(where: { $0.id == id })?.displayTitle ?? ""
             let message = isAntigravity
@@ -285,14 +295,18 @@ final class GeminiAccountViewModel: ObservableObject {
         case .unchanged:
             break
         case .activatedExisting(let id, let tokenUpdated):
+            if tokenUpdated {
+                authFailedAccountIDs.remove(id)
+            }
             refreshState()
             let profile = profiles.first(where: { $0.id == id })
-            if tokenUpdated || profile?.status == nil || profile?.statusError != nil {
+            if tokenUpdated || profile?.status == nil || (profile?.statusError != nil && !authFailedAccountIDs.contains(id)) {
                 Task { @MainActor [weak self] in
                     await self?.refreshAccountStatus(id: id)
                 }
             }
         case .importedNew(let id):
+            authFailedAccountIDs.remove(id)
             refreshState()
             Task { @MainActor [weak self] in
                 await self?.refreshAccountStatus(id: id)
@@ -301,35 +315,105 @@ final class GeminiAccountViewModel: ObservableObject {
         return result
     }
 
+    // MARK: - Freshness & Reset Scheduling
+
+    /// 判断账号是否需要刷新额度：
+    /// 1. 从未获取过额度；
+    /// 2. 任意额度桶已跨过 `resetAt` 且重置后尚未刷新；
+    /// 3. 距上次成功获取已超过 `maxAge`（默认 60 秒）；
+    /// 4. 存在非凭据失效错误。
+    static func needsQuotaRefresh(
+        _ profile: GeminiAccountProfile,
+        maxAge: TimeInterval = 60,
+        now: Date = Date(),
+        skipAuthFailed: Bool = false,
+        authFailedIDs: Set<UUID> = []
+    ) -> Bool {
+        if skipAuthFailed, authFailedIDs.contains(profile.id) {
+            return false
+        }
+        guard let status = profile.status,
+              let buckets = status.antigravityBuckets,
+              !buckets.isEmpty else {
+            return profile.agyHomePath != nil ? !(skipAuthFailed && authFailedIDs.contains(profile.id)) : true
+        }
+        if buckets.contains(where: { bucket in
+            guard let resetAt = bucket.resetAt else { return false }
+            return resetAt <= now && status.fetchedAt < resetAt
+        }) {
+            return true
+        }
+        if now.timeIntervalSince(status.fetchedAt) >= maxAge {
+            return true
+        }
+        if profile.statusError != nil && !authFailedIDs.contains(profile.id) {
+            return true
+        }
+        return false
+    }
+
+    /// 找出所有账号中最早尚未补刷的 `resetAt` 时间点（忽略已被 `triggeredMarks` 标记过的同一重置点）。
+    static func earliestPendingResetDate(
+        in profiles: [GeminiAccountProfile],
+        triggeredMarks: [UUID: Date] = [:],
+        authFailedIDs: Set<UUID> = []
+    ) -> Date? {
+        var earliest: Date?
+        for profile in profiles where !authFailedIDs.contains(profile.id) {
+            guard let status = profile.status,
+                  let buckets = status.antigravityBuckets else { continue }
+            for bucket in buckets {
+                guard let resetAt = bucket.resetAt,
+                      resetAt > status.fetchedAt else { continue }
+                if let marked = triggeredMarks[profile.id], marked >= resetAt {
+                    continue
+                }
+                if let current = earliest {
+                    if resetAt < current { earliest = resetAt }
+                } else {
+                    earliest = resetAt
+                }
+            }
+        }
+        return earliest
+    }
+
     /// 任务由账号模型持有，切换设置页不取消网络请求。
+    /// 使用独立文件凭据后，可安全刷新全部超过 60 秒或已过重置点的账号，不再跳过非当前账号。
     func refreshStatusesInBackground() {
         guard pageStatusRefreshTask == nil else { return }
         pageStatusRefreshTask = Task { [weak self] in
             guard let self else { return }
             defer { pageStatusRefreshTask = nil }
-            await refreshAllAccountStatuses(includeInactiveAntigravity: false, skipFreshAntigravity: true)
+            await refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: true)
         }
     }
 
     func refreshAllAccountStatuses(
         includeInactiveAntigravity: Bool = true,
-        skipFreshAntigravity: Bool = false
+        skipFreshAntigravity: Bool = false,
+        retryAuthFailed: Bool = true
     ) async {
-        if includeInactiveAntigravity {
+        let isManualFull = includeInactiveAntigravity && !skipFreshAntigravity
+        if isManualFull {
             guard !isRefreshingAll else { return }
             isRefreshingAll = true
+            if retryAuthFailed {
+                authFailedAccountIDs.removeAll()
+            }
             defer {
                 isRefreshingAll = false
                 manualBatchRefreshTask = nil
+                scheduleNextQuotaResetRefresh()
             }
             let batchTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 await syncExternalAntigravityAccount(force: true)
-                let snapshotProfiles = profiles
-                for profile in snapshotProfiles {
-                    guard !Task.isCancelled else { break }
-                    await refreshAccountStatus(id: profile.id)
-                }
+                let targetIDs = profiles
+                    .filter { retryAuthFailed || !self.authFailedAccountIDs.contains($0.id) }
+                    .map(\.id)
+                guard !targetIDs.isEmpty else { return }
+                await refreshProfilesConcurrently(targetIDs, maxConcurrency: 3)
             }
             manualBatchRefreshTask = batchTask
             await batchTask.value
@@ -337,22 +421,106 @@ final class GeminiAccountViewModel: ObservableObject {
         }
 
         await syncExternalAntigravityAccount()
+        let now = Date()
         let activeAntigravityID = primaryQuotaAccountID
         let snapshotProfiles = profiles
+        var targetIDs: [UUID] = []
         for profile in snapshotProfiles {
             guard !Task.isCancelled else { break }
             if profile.agyHomePath != nil {
-                // 自动/后台批量刷新仅刷新当前“使用中”的 Antigravity 账号，避免临时覆写系统钥匙串导致桌面端串号。
-                guard profile.id == activeAntigravityID else { continue }
+                if !includeInactiveAntigravity, profile.id != activeAntigravityID {
+                    continue
+                }
                 if skipFreshAntigravity,
-                   profile.statusError == nil,
-                   let fetchedAt = profile.status?.fetchedAt,
-                   Date().timeIntervalSince(fetchedAt) < 60 {
+                   !Self.needsQuotaRefresh(
+                       profile,
+                       maxAge: 60,
+                       now: now,
+                       skipAuthFailed: true,
+                       authFailedIDs: authFailedAccountIDs
+                   ) {
                     continue
                 }
             }
-            await refreshAccountStatus(id: profile.id)
+            if authFailedAccountIDs.contains(profile.id) && skipFreshAntigravity {
+                continue
+            }
+            targetIDs.append(profile.id)
         }
+        guard !targetIDs.isEmpty else { return }
+        await refreshProfilesConcurrently(targetIDs, maxConcurrency: 3)
+        scheduleNextQuotaResetRefresh()
+    }
+
+    private func refreshProfilesConcurrently(_ ids: [UUID], maxConcurrency: Int) async {
+        let limit = max(1, maxConcurrency)
+        await withTaskGroup(of: Void.self) { group in
+            var iterator = ids.makeIterator()
+            var running = 0
+            while running < limit, let id = iterator.next() {
+                running += 1
+                group.addTask { [weak self] in
+                    await self?.refreshAccountStatus(id: id)
+                }
+            }
+            while await group.next() != nil {
+                guard !Task.isCancelled else {
+                    group.cancelAll()
+                    break
+                }
+                if let nextID = iterator.next() {
+                    group.addTask { [weak self] in
+                        await self?.refreshAccountStatus(id: nextID)
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleNextQuotaResetRefresh() {
+        guard startsAutomaticStatusRefresh else { return }
+        quotaResetRefreshTask?.cancel()
+        quotaResetRefreshTask = nil
+        guard let nextReset = Self.earliestPendingResetDate(
+            in: profiles,
+            triggeredMarks: resetTriggeredMarks,
+            authFailedIDs: authFailedAccountIDs
+        ) else { return }
+        let delay = max(0, nextReset.addingTimeInterval(5).timeIntervalSinceNow)
+        quotaResetRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(5))
+            }
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshDueResetAccounts()
+        }
+    }
+
+    func refreshDueResetAccounts(now: Date = Date()) async {
+        var dueIDs: [UUID] = []
+        for profile in profiles where !authFailedAccountIDs.contains(profile.id) {
+            guard let status = profile.status,
+                  let buckets = status.antigravityBuckets else { continue }
+            let dueResets = buckets.compactMap { bucket -> Date? in
+                guard let resetAt = bucket.resetAt,
+                      resetAt <= now,
+                      status.fetchedAt < resetAt else { return nil }
+                if let marked = resetTriggeredMarks[profile.id], marked >= resetAt {
+                    return nil
+                }
+                return resetAt
+            }
+            if let latestDue = dueResets.max() {
+                resetTriggeredMarks[profile.id] = latestDue
+                dueIDs.append(profile.id)
+            }
+        }
+        guard !dueIDs.isEmpty else {
+            scheduleNextQuotaResetRefresh()
+            return
+        }
+        await refreshProfilesConcurrently(dueIDs, maxConcurrency: 3)
+        scheduleNextQuotaResetRefresh()
     }
 
     private func cancelAllInFlightRefreshes() {
@@ -360,6 +528,8 @@ final class GeminiAccountViewModel: ObservableObject {
         pageStatusRefreshTask = nil
         manualBatchRefreshTask?.cancel()
         manualBatchRefreshTask = nil
+        quotaResetRefreshTask?.cancel()
+        quotaResetRefreshTask = nil
         for task in accountRefreshTasks.values {
             task.cancel()
         }
@@ -470,31 +640,28 @@ final class GeminiAccountViewModel: ObservableObject {
 
         isRefreshingAntigravityQuota = true
         defer { isRefreshingAntigravityQuota = false }
-        do {
-            let snapshot = try await antigravityCLI.fetchUsage(homeDirectory: nil)
-            let existing = profiles.first { $0.agyHomePath == "" }
-            let profile = service.saveAntigravityAccount(
-                id: existing?.id ?? UUID(),
-                title: GeminiAccountProfile.clean(snapshot.accountEmail)
-                    ?? existing?.title ?? L10n.tr("本机 Antigravity"),
-                agyHomePath: "",
-                snapshot: snapshot
-            )
-            suppressedAutoImportEmail = nil
-            suppressedAutoImportToken = nil
-            lastAuthorizedAccountID = profile.id
+        let syncResult = await syncExternalAntigravityAccount(force: true)
+        switch syncResult {
+        case .importedNew(let id), .activatedExisting(let id, _):
+            authFailedAccountIDs.remove(id)
             antigravityAuthRequired = false
             antigravityStatusError = nil
             if !silentIfUnauthenticated {
                 statusMessage = L10n.tr("已导入本机 Antigravity 账号")
             }
-            refreshState()
+            await refreshAccountStatus(id: id)
             return true
-        } catch is CancellationError {
-            return false
-        } catch {
+        case .unchanged:
+            if let activeID = activeAccountID,
+               let active = profiles.first(where: { $0.id == activeID }),
+               let home = active.agyHomePath, !home.isEmpty {
+                antigravityAuthRequired = false
+                antigravityStatusError = nil
+                await refreshAccountStatus(id: activeID)
+                return true
+            }
             if !silentIfUnauthenticated {
-                antigravityStatusError = error.localizedDescription
+                antigravityStatusError = AntigravityCLIError.authenticationRequired.localizedDescription
             }
             return false
         }
@@ -594,6 +761,10 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     private func finishAntigravityLogin(accountID: UUID?) {
+        if let accountID {
+            authFailedAccountIDs.remove(accountID)
+            resetTriggeredMarks.removeValue(forKey: accountID)
+        }
         antigravityAuthRequired = false
         antigravityStatusError = nil
         statusMessage = L10n.tr("已授权")
@@ -689,29 +860,39 @@ final class GeminiAccountViewModel: ObservableObject {
     private func performRefreshAccountStatus(id: UUID) async {
         if let profile = profiles.first(where: { $0.id == id }),
            let agyHomePath = profile.agyHomePath {
+            let trimmedHome = agyHomePath.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 禁止回退到共享系统钥匙串查询：缺少独立目录凭据时保留旧额度并提示重新登录。
+            guard !trimmedHome.isEmpty else {
+                authFailedAccountIDs.insert(id)
+                antigravityAuthRequired = true
+                service.updateAntigravityAccountStatus(
+                    id: id,
+                    snapshot: nil,
+                    error: AntigravityCLIError.authenticationRequired.localizedDescription
+                )
+                return
+            }
             do {
-                let resolvedHome = agyHomePath.isEmpty ? nil : agyHomePath
                 var snapshot = try await antigravityCLI.fetchUsage(
-                    homeDirectory: resolvedHome,
+                    homeDirectory: trimmedHome,
                     expectedEmail: profile.email.isEmpty ? nil : profile.email
                 )
-                // 身份校验：AGY CLI 从共享系统钥匙串读取登录态，可能返回另一个账号的额度。
-                // 若快照邮箱与目标账号不符，拒绝把这份串号额度写入该账号，并给出明确提示。
                 if let returnedEmail = GeminiAccountProfile.clean(snapshot.accountEmail),
                    !profile.email.isEmpty,
                    returnedEmail.caseInsensitiveCompare(profile.email) != .orderedSame {
+                    authFailedAccountIDs.insert(id)
                     service.updateAntigravityAccountStatus(
                         id: id,
                         snapshot: nil,
                         error: L10n.format(
-                            "登录账号不符：读取到的是 %@，而此账号是 %@。AGY CLI 使用共享系统钥匙串，请改用该账号自身的隔离凭据重新登录，或删除后重新添加。",
+                            "独立凭据账号不符：读取到的是 %@，而此账号是 %@。请点击该账号的“重新登录”以更新凭据。",
                             returnedEmail,
                             profile.email
                         )
                     )
                     return
                 }
-                // 目标账号尚无邮箱时，用 CLI 返回的邮箱补全（仅补空，不覆盖）。
+                // 目标账号尚无邮箱时，用返回的邮箱补全（仅补空，不覆盖）。
                 if profile.email.isEmpty, let returnedEmail = GeminiAccountProfile.clean(snapshot.accountEmail) {
                     snapshot = AntigravityQuotaSnapshot(
                         buckets: snapshot.buckets,
@@ -719,14 +900,17 @@ final class GeminiAccountViewModel: ObservableObject {
                         accountEmail: returnedEmail
                     )
                 }
+                authFailedAccountIDs.remove(id)
                 service.updateAntigravityAccountStatus(id: id, snapshot: snapshot, error: nil)
                 antigravityAuthRequired = false
                 antigravityStatusError = nil
             } catch let error as AntigravityCLIError where error == .authenticationRequired {
+                authFailedAccountIDs.insert(id)
                 antigravityAuthRequired = true
                 service.updateAntigravityAccountStatus(id: id, snapshot: nil, error: error.localizedDescription)
             } catch let error as AntigravityCLIError {
                 if case let .sessionAccountMismatch(expected, actual) = error {
+                    authFailedAccountIDs.insert(id)
                     service.updateAntigravityAccountStatus(
                         id: id,
                         snapshot: nil,
@@ -777,12 +961,16 @@ final class GeminiAccountViewModel: ObservableObject {
     }
 
     private func runAccountStatusRefreshLoop() async {
-        // 启动时不立即拉起外部 CLI，避免启动弹框或拉起浏览器；仅在定期后台周期刷新。
+        // 启动时不立即拉起外部 CLI，避免启动弹框或拉起浏览器；每 15 分钟使用独立文件凭据刷新全部账号（跳过已失效凭据）。
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(900))
+            try? await Task.sleep(for: .seconds(900), tolerance: .seconds(30))
             guard !Task.isCancelled else { break }
             if !profiles.isEmpty {
-                await refreshAllAccountStatuses(includeInactiveAntigravity: false, skipFreshAntigravity: false)
+                await refreshAllAccountStatuses(
+                    includeInactiveAntigravity: true,
+                    skipFreshAntigravity: false,
+                    retryAuthFailed: false
+                )
             }
         }
     }
@@ -822,6 +1010,7 @@ final class GeminiAccountViewModel: ObservableObject {
     deinit {
         statusRefreshTask?.cancel()
         pageStatusRefreshTask?.cancel()
+        quotaResetRefreshTask?.cancel()
         if let appActivationObserver {
             NotificationCenter.default.removeObserver(appActivationObserver)
         }

@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import KeyboardShortcuts
 @testable import OneBoardKit
 
 @MainActor
@@ -124,5 +125,35 @@ final class QuickLaunchMigrationTests: XCTestCase {
     func testMenuImagesShareHeight() {
         XCTAssertEqual(MenuBarManager.menuSymbol("calendar")?.size.height, 18)
         XCTAssertEqual(MenuBarManager.networkImage(upload: 1048576, download: 1024).size.height, 18)
+    }
+
+    func testLegacyNamesIncludeShowFileShelfAndUnboundKeysReturnNil() throws {
+        XCTAssertTrue(QuickLaunchBindings.legacyNames.contains(.showFileShelf))
+        for legacy in [
+            .showClipboard,
+            .captureScreenshot,
+            .translateSelectedText,
+            .showFileShelf,
+            .showGatewaySwitcher,
+            .toggleTodoPanel,
+            .addSelectedTextToTodo,
+        ] as [KeyboardShortcuts.Name] {
+            XCTAssertTrue(QuickLaunchBindings.legacyNames.contains(legacy))
+        }
+
+        let bound = ["V": QuickLaunchBinding(kind: "tool", target: "clipboard", title: "剪贴板")]
+        let unboundEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .option,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "≈",
+            charactersIgnoringModifiers: "x",
+            isARepeat: false,
+            keyCode: 7
+        ))
+        XCTAssertNil(QuickLaunchBindings.localBinding(for: unboundEvent, bindings: bound))
     }
 }

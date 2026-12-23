@@ -148,19 +148,24 @@ public final class OneBoardScreenMemoryPluginEntry: NSObject, OneBoardNativePlug
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = dict["query"] as? String else { return nil }
             let limit = dict["limit"] as? Int ?? 12
-            let results = (try? ScreenMemoryStore.shared.search(query: query, limit: max(1, min(100, limit)), sourceTypes: [0, 2])) ?? []
-            let items: [[String: Any]] = results.map { hit in
-                [
-                    "id": hit.frame.id,
-                    "appName": hit.frame.appName,
-                    "windowTitle": hit.frame.windowTitle,
-                    "snippet": hit.matchedSnippet ?? String((hit.frame.ocrText ?? "").prefix(160)),
-                    "capturedAt": hit.frame.capturedAt,
-                ]
+            do {
+                let results = try ScreenMemoryStore.shared.search(query: query, limit: max(1, min(100, limit)), sourceTypes: [0, 2])
+                let items: [[String: Any]] = results.map { hit in
+                    [
+                        "id": hit.frame.id,
+                        "appName": hit.frame.appName,
+                        "windowTitle": hit.frame.windowTitle,
+                        "snippet": hit.matchedSnippet ?? String((hit.frame.ocrText ?? "").prefix(160)),
+                        "capturedAt": hit.frame.capturedAt,
+                    ]
+                }
+                guard let out = try? JSONSerialization.data(withJSONObject: items),
+                      let json = String(data: out, encoding: .utf8) else { return #"{"error":"ENCODE_FAILED"}"# }
+                return json
+            } catch {
+                AppLogger.shared.error("[ScreenMemory] Memory search failed")
+                return #"{"error":"STORAGE_ERROR"}"#
             }
-            guard let out = try? JSONSerialization.data(withJSONObject: items),
-                  let json = String(data: out, encoding: .utf8) else { return nil }
-            return json
         default: return nil
         }
     }

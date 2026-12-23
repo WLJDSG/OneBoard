@@ -8,6 +8,7 @@ import OneBoardMCPTransport
     public enum Status { case loading, off, starting, listening, paused, unavailable, storageError }
     public enum ReminderStatus { case local, synced, missingPermission }
     public typealias Items = @Sendable (UUID, UUID, String?) async throws -> [AccessItem]
+    public typealias FilteredItems = @Sendable (UUID, UUID, String?, Bool?, Int, Int) async throws -> [AccessItem]
 
     @Published public internal(set) var status = Status.loading
     @Published public var showingTools = false
@@ -33,12 +34,13 @@ import OneBoardMCPTransport
     var links: [UUID: MCPLink] = [:]
     struct PendingApproval {
         let approval: AutomationApproval
-        let reminders: ReminderStatus
+        let reminders: ReminderStatus?
         let expires: Date
     }
     var approval: [UUID: PendingApproval] = [:]
     var preparing: UUID?
     var items: Items = { _, _, _ in [] }
+    var itemsFiltered: FilteredItems = { _, _, _, _, _, _ in [] }
     var reminders: @MainActor () -> ReminderStatus = { .missingPermission }
     var present: @MainActor () -> Void = {}
     var selection: Task<Void, Never>?
@@ -55,11 +57,18 @@ import OneBoardMCPTransport
         self.store = store ?? .shared
     }
 
-    public func start(paused: Bool, items: @escaping Items, reminders: @escaping @MainActor () -> ReminderStatus,
+    public func start(paused: Bool, items: @escaping Items,
+                      itemsFiltered: FilteredItems? = nil,
+                      reminders: @escaping @MainActor () -> ReminderStatus,
                       present: @escaping @MainActor () -> Void) {
         guard !initialized else { return }
         initialized = true
         self.items = items
+        self.itemsFiltered = itemsFiltered ?? { subject, domain, record, completed, limit, offset in
+            let all = try await items(subject, domain, record)
+            let filtered = all.filter { completed == nil || $0.completed == completed }
+            return Array(filtered.dropFirst(max(0, offset)).prefix(max(1, min(100, limit))))
+        }
         self.reminders = reminders
         self.present = present
         self.paused = paused

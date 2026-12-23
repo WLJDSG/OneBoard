@@ -111,7 +111,7 @@ enum AntigravityCLIError: LocalizedError, Equatable {
         case .notInstalled:
             return L10n.tr("未检测到官方 Antigravity CLI（agy），请先点击安装。")
         case .authenticationRequired:
-            return L10n.tr("Antigravity CLI 尚未登录，请点击该账号的“重新登录”完成授权；自动刷新不会打开浏览器。")
+            return L10n.tr("Antigravity 凭据已失效或未登录，请点击该账号的“重新登录”完成授权；自动刷新不会打开浏览器。")
         case .installFailed(let reason):
             return L10n.format("安装 Antigravity CLI 失败：%@", reason)
         case .verificationRequired:

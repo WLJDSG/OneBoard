@@ -28,6 +28,7 @@ final class WorkBuddyAccountViewModel: ObservableObject {
     private let deviceLoginCancellation = DeviceLoginCancellation()
     private var autoCheckinTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var lastStatusesRefreshAt: Date?
 
     init(
         service: WorkBuddyAccountService? = nil,
@@ -212,9 +213,18 @@ final class WorkBuddyAccountViewModel: ObservableObject {
     }
 
     func refreshAllStatuses() async {
+        lastStatusesRefreshAt = Date()
         for profile in profiles {
             await refreshStatus(id: profile.id)
         }
+    }
+
+    func refreshStatusesIfStale(maxAge: TimeInterval = 300) async {
+        guard !profiles.isEmpty else { return }
+        if maxAge > 0, let last = lastStatusesRefreshAt, Date().timeIntervalSince(last) < maxAge {
+            return
+        }
+        await refreshAllStatuses()
     }
 
     @discardableResult

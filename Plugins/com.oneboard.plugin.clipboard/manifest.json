@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.clipboard",
   "name": "剪贴板",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",

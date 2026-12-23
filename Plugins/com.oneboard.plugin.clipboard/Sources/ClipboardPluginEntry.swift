@@ -23,13 +23,30 @@ final class ClipboardPopoverHostController {
     @MainActor
     func closeAll() {
         panel?.orderOut(nil)
-        TopAcrylicClipboardWindowManager.shared.close()
+        TopAcrylicClipboardWindowManager.shared.close(restoreFocus: false)
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": false]
+        )
     }
 
     @MainActor
     func togglePopover() {
         if let panel, panel.isVisible {
             panel.orderOut(nil)
+            NotificationCenter.default.post(
+                name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+                object: nil,
+                userInfo: ["restoreFocus": true]
+            )
+            if NSApp.isActive,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+               NSApp.keyWindow == nil,
+               let previous = lastExternalApplication,
+               !previous.isTerminated {
+                previous.activate(options: [])
+            }
             return
         }
         openPopover()
@@ -44,6 +61,7 @@ final class ClipboardPopoverHostController {
         if let panel {
             panel.contentView = hosting
             panel.center()
+            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -63,6 +81,7 @@ final class ClipboardPopoverHostController {
         created.isOpaque = false
         created.contentView = hosting
         created.center()
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         created.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.panel = created
@@ -190,8 +209,11 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
         let dict = (payloadData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
 
         switch action {
-        case "togglePopover", "openBrowser":
+        case "togglePopover":
             ClipboardPopoverHostController.shared.togglePopover()
+            return "{\"ok\":true}"
+        case "openBrowser":
+            ClipboardPopoverHostController.shared.openPopover()
             return "{\"ok\":true}"
         case "openTopClipboard":
             TopAcrylicClipboardWindowManager.shared.show(onClose: {})
@@ -214,9 +236,18 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
             return "{\"ok\":true}"
         case "search":
             let query = (dict["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let limit = dict["limit"] as? Int ?? 20
+            let limit = max(1, min(100, dict["limit"] as? Int ?? 20))
             let repo = ClipboardRepository()
-            let entries = query.isEmpty ? repo.fetchAllSync(limit: limit) : repo.searchSync(query: query, limit: limit)
+            let passwordManagers: Set<String> = [
+                "com.apple.Passwords", "com.1password.1password", "com.agilebits.onepassword7",
+                "com.bitwarden.desktop", "com.lastpass.LastPass", "com.dashlane.Dashlane",
+                "org.keepassxc.keepassxc", "com.apple.keychainaccess",
+            ]
+            let entries = (query.isEmpty ? repo.fetchAllSync(limit: limit) : repo.searchSync(query: query, limit: limit))
+                .filter { entry in
+                    guard let bundleID = entry.sourceAppBundleId else { return true }
+                    return !passwordManagers.contains(bundleID)
+                }
             let mapped: [[String: Any]] = entries.map { entry in
                 [
                     "id": entry.id ?? 0,
@@ -232,7 +263,7 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
                let json = String(data: data, encoding: .utf8) {
                 return json
             }
-            return "{\"items\":[]}"
+            return "{\"error\":\"ENCODE_FAILED\"}"
         case "copyEntry", "pasteEntry":
             let id = (dict["id"] as? NSNumber)?.int64Value ?? 0
             guard id > 0 else { return "{\"ok\":false}" }

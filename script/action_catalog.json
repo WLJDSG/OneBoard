@@ -75,6 +75,186 @@
         "T12"
       ]
     },
+    "oneboard_access_self": {
+      "actionID": "access.self",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_settings_pages": {
+      "actionID": "host.settings_pages",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_shortcuts_list": {
+      "actionID": "host.shortcuts_list",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_menu_layout": {
+      "actionID": "host.menu_layout",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_services_health": {
+      "actionID": "host.services_health",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_storage_summary": {
+      "actionID": "host.storage_summary",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_updates_state": {
+      "actionID": "host.updates_state",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_sync_state": {
+      "actionID": "host.sync_state",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_plugin_detail": {
+      "actionID": "host.plugin_detail",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_shortcut_check": {
+      "actionID": "host.shortcut_check",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_job_status": {
+      "actionID": "job.status",
+      "provider": "host",
+      "symbol": "AutomationJobRegistry.status",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_job_cancel": {
+      "actionID": "job.cancel",
+      "provider": "host",
+      "symbol": "AutomationJobRegistry.cancel",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
     "oneboard_text_format_json": {
       "actionID": "text.format_json",
       "provider": "text-tools",
@@ -121,6 +301,37 @@
       "tests": [
         "T06",
         "T11",
+        "T12"
+      ]
+    },
+    "oneboard_text_capabilities": {
+      "actionID": "text.capabilities",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T03",
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_text_qr": {
+      "actionID": "text.qr",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
         "T12"
       ]
     },
@@ -222,6 +433,38 @@
       "tests": [
         "T06",
         "T11",
+        "T12"
+      ]
+    },
+    "oneboard_weather_places": {
+      "actionID": "weather.places",
+      "provider": "calendar",
+      "symbol": "WeatherAutomationService.searchPlaces",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T08",
+        "T12"
+      ]
+    },
+    "oneboard_weather_forecast": {
+      "actionID": "weather.forecast",
+      "provider": "calendar",
+      "symbol": "WeatherAutomationService.forecast",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T08",
         "T12"
       ]
     },
@@ -351,6 +594,21 @@
         "T12"
       ]
     },
+    "oneboard_staging_add": {
+      "actionID": "staging.add",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
     "oneboard_transfer_open": {
       "actionID": "transfer.open",
       "provider": "host",
@@ -364,6 +622,21 @@
       "tests": [
         "T06",
         "T11",
+        "T12"
+      ]
+    },
+    "oneboard_transfer_status": {
+      "actionID": "transfer.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
         "T12"
       ]
     },
@@ -459,6 +732,21 @@
         "T12"
       ]
     },
+    "oneboard_screen_memory_state": {
+      "actionID": "screen_memory.state",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
     "oneboard_screen_memory_open": {
       "actionID": "screen_memory.open",
       "provider": "host",
@@ -518,6 +806,37 @@
       "confirmSyncedWrite": false,
       "tests": [
         "T06",
+        "T12"
+      ]
+    },
+    "oneboard_system_metrics": {
+      "actionID": "system.metrics",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_system_panel": {
+      "actionID": "system.panel",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": false,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T11",
         "T12"
       ]
     },
@@ -598,6 +917,21 @@
         "T12"
       ]
     },
+    "oneboard_gateway_health": {
+      "actionID": "gateway.health",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
     "oneboard_gateway_open": {
       "actionID": "gateway.open",
       "provider": "host",
@@ -629,6 +963,21 @@
         "T12"
       ]
     },
+    "oneboard_capture_state": {
+      "actionID": "capture.state",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
     "oneboard_capture_open": {
       "actionID": "capture.open",
       "provider": "host",
@@ -647,6 +996,21 @@
     },
     "oneboard_remote_status": {
       "actionID": "remote.status",
+      "provider": "host",
+      "symbol": "HostCapabilityRouter.execute",
+      "verifiedOnly": false,
+      "selectedItem": false,
+      "basicAccess": true,
+      "rememberLocalCreation": false,
+      "confirmEachWrite": false,
+      "confirmSyncedWrite": false,
+      "tests": [
+        "T06",
+        "T12"
+      ]
+    },
+    "oneboard_remote_state": {
+      "actionID": "remote.state",
       "provider": "host",
       "symbol": "HostCapabilityRouter.execute",
       "verifiedOnly": false,
@@ -889,7 +1253,7 @@
   },
   "plugins": {
     "ai-hub": {
-      "version": "1.0.10",
+      "version": "1.0.11",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -929,7 +1293,7 @@
       ]
     },
     "app-uninstaller": {
-      "version": "1.0.14",
+      "version": "1.0.15",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -964,7 +1328,7 @@
       "capabilities": []
     },
     "calendar": {
-      "version": "1.0.10",
+      "version": "1.0.11",
       "minHost": "1.0.28",
       "api": 2,
       "entry": [
@@ -990,7 +1354,7 @@
       "capabilities": []
     },
     "clipboard": {
-      "version": "1.0.10",
+      "version": "1.0.11",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1025,7 +1389,7 @@
       ]
     },
     "file-processing": {
-      "version": "1.0.6",
+      "version": "1.0.7",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1046,7 +1410,7 @@
       ]
     },
     "file-staging": {
-      "version": "1.0.11",
+      "version": "1.0.12",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1079,7 +1443,7 @@
       ]
     },
     "finder-enhancements": {
-      "version": "1.0.9",
+      "version": "1.0.10",
       "minHost": "1.0.33",
       "api": 2,
       "entry": [
@@ -1103,7 +1467,7 @@
       "capabilities": []
     },
     "gateway": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1141,7 +1505,7 @@
       "capabilities": []
     },
     "launcher": {
-      "version": "1.0.22",
+      "version": "1.0.23",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -1172,7 +1536,7 @@
       ]
     },
     "local-intelligence": {
-      "version": "1.2.2",
+      "version": "1.2.3",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -1207,7 +1571,7 @@
       ]
     },
     "mouse-scrolling": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1228,7 +1592,7 @@
       "capabilities": []
     },
     "network-capture": {
-      "version": "1.0.6",
+      "version": "1.0.7",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1253,7 +1617,7 @@
       "capabilities": []
     },
     "remote-desktop": {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "minHost": "1.0.28",
       "api": 2,
       "entry": [
@@ -1272,7 +1636,7 @@
       "capabilities": []
     },
     "screen-memory": {
-      "version": "1.2.2",
+      "version": "1.2.3",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -1298,7 +1662,7 @@
       "capabilities": []
     },
     "screenshot": {
-      "version": "1.0.20",
+      "version": "1.0.21",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1346,7 +1710,7 @@
       ]
     },
     "system-status": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1376,7 +1740,7 @@
       "capabilities": []
     },
     "text-tools": {
-      "version": "1.0.8",
+      "version": "1.0.9",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1404,7 +1768,7 @@
       "capabilities": []
     },
     "theme-studio": {
-      "version": "1.0.3",
+      "version": "1.0.4",
       "minHost": "1.0.22",
       "api": 2,
       "entry": [
@@ -1423,7 +1787,7 @@
       "capabilities": []
     },
     "todo": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1533,6 +1897,7 @@
     "host -> gateway": [
       "activeProfileTitle",
       "close",
+      "helperStatus",
       "installHelper",
       "installHelperAsync",
       "refreshHelperStatus",
@@ -1561,8 +1926,7 @@
       "shutdown"
     ],
     "host -> screen-memory": [
-      "openWindow",
-      "searchMemory"
+      "openWindow"
     ],
     "host -> screenshot": [
       "openHistory",
@@ -1573,6 +1937,7 @@
       "translateSelectedText"
     ],
     "host -> system-status": [
+      "show",
       "toggle",
       "updateVisibility"
     ],

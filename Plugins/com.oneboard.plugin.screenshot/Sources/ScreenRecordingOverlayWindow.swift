@@ -153,6 +153,7 @@ final class ScreenRecordingOverlayController {
         activeDisplayID = initialDisplayID
         ScreenRecordingEngine.shared.config.screenDisplayID = initialDisplayID
 
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
 
         // 为每一块已连接的显示器创建全屏遮罩窗口，支持多屏同时遮罩与跨屏自由选区

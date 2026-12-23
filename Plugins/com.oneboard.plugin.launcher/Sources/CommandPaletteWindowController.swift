@@ -53,6 +53,7 @@ final class CommandPaletteWindowController {
     private var globalMouseMonitor: Any?
     private var resignObserver: NSObjectProtocol?
     private var resignKeyObserver: NSObjectProtocol?
+    private var previousApplication: NSRunningApplication?
 
     var isVisible: Bool {
         panel?.isVisible == true
@@ -60,7 +61,7 @@ final class CommandPaletteWindowController {
 
     private init() {
         viewModel.onDismiss = { [weak self] in
-            self?.hide()
+            self?.hide(restoreFocus: false)
         }
         viewModel.onSwitchToLaunchpad = {
             LauncherCoordinator.shared.switchPaletteToLaunchpad()
@@ -77,7 +78,7 @@ final class CommandPaletteWindowController {
 
     func toggle() {
         if isVisible {
-            hide()
+            hide(restoreFocus: true)
         } else {
             show()
         }
@@ -87,6 +88,7 @@ final class CommandPaletteWindowController {
         let frontmost = NSWorkspace.shared.frontmostApplication
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let previousApp = (frontmost?.processIdentifier == ownPID) ? nil : frontmost
+        previousApplication = previousApp
 
         viewModel.prepareForDisplay(previousApp: previousApp)
 
@@ -94,8 +96,8 @@ final class CommandPaletteWindowController {
         positionOnActiveScreen(panel)
 
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         viewModel.requestSearchFocus()
         claimSearchFocus(in: panel)
         installMonitors()
@@ -128,13 +130,28 @@ final class CommandPaletteWindowController {
         return nil
     }
 
-    func hide() {
+    func hide(restoreFocus: Bool = false) {
+        let previous = previousApplication
+        previousApplication = nil
         removeMonitors()
         viewModel.dismissCleanup()
         if isQuickLookVisible, let qlPanel = QLPreviewPanel.shared() {
             qlPanel.orderOut(nil)
         }
         panel?.orderOut(nil)
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": restoreFocus]
+        )
+        if restoreFocus,
+           NSApp.isActive,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+           NSApp.keyWindow == nil,
+           let previous,
+           !previous.isTerminated {
+            previous.activate(options: [])
+        }
     }
 
     private var isQuickLookVisible: Bool {
@@ -245,7 +262,7 @@ final class CommandPaletteWindowController {
                     self.panel?.makeKeyAndOrderFront(nil)
                     return nil
                 }
-                self.hide()
+                self.hide(restoreFocus: true)
                 return nil
             case 125: // Down arrow
                 self.viewModel.moveSelection(1)

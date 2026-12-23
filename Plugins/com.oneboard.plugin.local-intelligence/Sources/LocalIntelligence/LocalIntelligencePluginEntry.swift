@@ -124,18 +124,23 @@ public final class OneBoardLocalIntelligencePluginEntry: NSObject, OneBoardNativ
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = dict["query"] as? String else { return nil }
             let limit = max(1, min(100, dict["limit"] as? Int ?? 10))
-            let facts = (try? ScreenMemoryStore.shared.searchRelevantFacts(query: query, limit: limit)) ?? []
-            let items: [[String: Any]] = facts.map { fact in
-                [
-                    "id": fact.id,
-                    "subject": fact.subject,
-                    "fact": fact.fact,
-                    "category": fact.category,
-                ]
+            do {
+                let facts = try ScreenMemoryStore.shared.searchRelevantFacts(query: query, limit: limit)
+                let items: [[String: Any]] = facts.map { fact in
+                    [
+                        "id": fact.id,
+                        "subject": fact.subject,
+                        "fact": fact.fact,
+                        "category": fact.category,
+                    ]
+                }
+                guard let out = try? JSONSerialization.data(withJSONObject: items),
+                      let json = String(data: out, encoding: .utf8) else { return #"{"error":"ENCODE_FAILED"}"# }
+                return json
+            } catch {
+                AppLogger.shared.error("[Knowledge] Fact search failed")
+                return #"{"error":"STORAGE_ERROR"}"#
             }
-            guard let out = try? JSONSerialization.data(withJSONObject: items),
-                  let json = String(data: out, encoding: .utf8) else { return nil }
-            return json
         case "rewriteSearchQuery":
             return "{\"ok\":true}"
         case "addFileIndexFromFinder":

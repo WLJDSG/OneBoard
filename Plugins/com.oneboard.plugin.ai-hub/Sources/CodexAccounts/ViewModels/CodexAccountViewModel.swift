@@ -114,12 +114,24 @@ final class CodexAccountViewModel: ObservableObject {
     }
 
     /// 页面只触发刷新；任务由账号模型持有，切换设置页不会取消网络请求。
-    func refreshStatusesInBackground() {
+    func refreshStatusesInBackground(skipFreshSeconds: TimeInterval = 60) {
         guard pageStatusRefreshTask == nil else { return }
+        let now = Date()
+        let dueProfiles = profiles.filter { profile in
+            guard skipFreshSeconds > 0 else { return true }
+            guard let status = profile.status else { return true }
+            if let r5 = status.fiveHour?.resetAt, r5 <= now, status.fetchedAt < r5 { return true }
+            if let rw = status.weekly?.resetAt, rw <= now, status.fetchedAt < rw { return true }
+            return now.timeIntervalSince(status.fetchedAt) >= skipFreshSeconds
+        }
+        guard !dueProfiles.isEmpty else { return }
         pageStatusRefreshTask = Task { [weak self] in
             guard let self else { return }
             defer { pageStatusRefreshTask = nil }
-            await refreshAllAccountStatuses()
+            for profile in dueProfiles {
+                guard !Task.isCancelled else { return }
+                await refreshAccountStatus(id: profile.id)
+            }
         }
     }
 

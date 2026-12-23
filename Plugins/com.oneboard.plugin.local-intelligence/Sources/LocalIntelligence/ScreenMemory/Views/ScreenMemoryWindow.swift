@@ -101,8 +101,8 @@ final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
         window.contentView = hostingView
         window.center()
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = window
     }
 
@@ -120,6 +120,11 @@ final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             closedWindow.contentView = nil
         }
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
     }
 }
 

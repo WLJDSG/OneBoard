@@ -165,6 +165,7 @@ public protocol OneBoardPluginHostContext: NSObjectProtocol {
     @MainActor @objc optional func openThemesDirectory()
     @MainActor @objc optional func reloadCustomThemes()
     @MainActor @objc optional func setLiveThemeCanvasEnabled(_ enabled: Bool)
+    @MainActor @objc optional func isLiveThemeCanvasSelecting() -> Bool
 }
 
 /// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。

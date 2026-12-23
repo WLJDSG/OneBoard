@@ -8,6 +8,7 @@ struct AppPreferencesView: View {
     @State private var showingChangelogSheet = false
     @StateObject private var systemCapabilities = SystemCapabilityViewModel.shared
     @StateObject private var updateCoordinator = AppUpdateCoordinator.shared
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     private var needsRestart: Bool { language != L10n.language }
     private func selectedText(_ key: String) -> String { L10n.translate(key, language: language) }
@@ -25,10 +26,16 @@ struct AppPreferencesView: View {
                     ]
                 )
                 if needsRestart {
+                    let tipOv = themeManager.resolvedOverride(elementID: "subCard:general:languageRestart", role: "subCard", pageID: "general")
                     Label(selectedText("语言已保存，请退出并重新打开 OneBoard 以应用更改。"), systemImage: "arrow.clockwise.circle")
-                        .font(.callout).foregroundStyle(SettingsPalette.accent)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SettingsPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .font(.callout)
+                        .foregroundStyle(tipOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? SettingsPalette.accent)
+                        .padding(12 * CGFloat(tipOv?.paddingScale ?? 1.0)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            tipOv?.backgroundHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear)) } ?? SettingsPalette.accent.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: CGFloat(tipOv?.cornerRadius ?? 8), style: .continuous)
+                        )
+                        .liveCanvasTarget(id: "subCard:general:languageRestart", kind: .subCard, label: L10n.tr("内嵌子卡片"))
                 }
                 Toggle(
                     L10n.tr("开机自启"),
@@ -48,28 +55,38 @@ struct AppPreferencesView: View {
                         .frame(width: 48, height: 48)
 
                     VStack(alignment: .leading, spacing: 4) {
+                        let nameOv = themeManager.resolvedOverride(elementID: "about:appName", role: "cardTitle", pageID: "about")
+                        let verOv = themeManager.resolvedOverride(elementID: "status:appVersion", role: "statusBadge", pageID: "about")
+                        let subOv = themeManager.resolvedOverride(elementID: "about:subtitle", role: "cardSubtitle", pageID: "about")
                         HStack(spacing: 8) {
                             Text(Constants.appName)
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 16 * CGFloat(nameOv?.fontScale ?? 1.0), weight: .bold))
+                                .foregroundStyle(nameOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? Color.primary)
+                                .liveCanvasTarget(id: "about:appName", kind: .cardTitle, label: L10n.tr("卡片标题"))
                             Text(updateCoordinator.currentVersion.displayString)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(SettingsPalette.accent)
+                                .font(.system(size: 11 * CGFloat(verOv?.fontScale ?? 1.0), weight: .medium, design: .monospaced))
+                                .foregroundStyle(verOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue)) } ?? SettingsPalette.accent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2.5)
-                                .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
+                                .background(
+                                    verOv?.backgroundHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear)) } ?? SettingsPalette.accent.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: CGFloat(verOv?.cornerRadius ?? 999), style: .continuous)
+                                )
                                 .liveCanvasTarget(id: "status:appVersion", kind: .statusBadge, label: L10n.tr("版本徽章"))
                             aboutUpdateStatusBadge
                         }
 
                         if case .failed(let message) = updateCoordinator.state {
                             Text(message)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 11.5 * CGFloat(subOv?.fontScale ?? 1.0)))
                                 .foregroundStyle(.orange)
                                 .lineLimit(2)
+                                .liveCanvasTarget(id: "about:subtitle", kind: .cardSubtitle, label: L10n.tr("说明文字"))
                         } else {
                             Text(L10n.tr("一个轻巧、专注的 macOS 效率工具。"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5 * CGFloat(subOv?.fontScale ?? 1.0)))
+                                .foregroundStyle(subOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor)) } ?? .secondary)
+                                .liveCanvasTarget(id: "about:subtitle", kind: .cardSubtitle, label: L10n.tr("说明文字"))
                         }
                     }
 
@@ -139,12 +156,17 @@ struct AppPreferencesView: View {
     }
 
     private func statusPill(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(color)
+        let ov = themeManager.resolvedOverride(elementID: "status:aboutUpdate", role: "statusBadge", pageID: "about")
+        return Text(text)
+            .font(.system(size: 11 * CGFloat(ov?.fontScale ?? 1.0), weight: .medium))
+            .foregroundStyle(ov?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? color)
             .padding(.horizontal, 8)
             .padding(.vertical, 2.5)
-            .background(color.opacity(0.12), in: Capsule())
+            .background(
+                ov?.backgroundHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .clear)) } ?? color.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: CGFloat(ov?.cornerRadius ?? 999), style: .continuous)
+            )
+            .liveCanvasTarget(id: "status:aboutUpdate", kind: .statusBadge, label: L10n.tr("状态徽章"))
     }
 
     private var aboutUpdateActionTitle: String {
@@ -162,12 +184,20 @@ struct AppPreferencesView: View {
 struct AppearanceSettingsView: View {
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system.rawValue
     @ObservedObject private var plugins = FeaturePluginRegistry.shared
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let headerOv = themeManager.resolvedOverride(elementID: "sectionHeader:appearance:mode", role: "sectionHeader", pageID: "appearance")
         VStack(spacing: 0) {
             SettingsCard(elementID: "card:appearance:mode", canvasLabel: L10n.tr("外观模式卡片")) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(L10n.tr("外观")).font(.system(size: 13, weight: .semibold))
+                    Text(L10n.tr("外观"))
+                        .font(OneBoardFontResolver.font(size: 13 * style.fontScale * (headerOv?.fontScale ?? 1.0), weight: .semibold, style: style))
+                        .foregroundStyle(headerOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? Color.primary)
+                        .opacity(headerOv?.isHidden == true ? 0.25 : (headerOv?.opacity ?? 1.0))
+                        .liveCanvasTarget(id: "sectionHeader:appearance:mode", kind: .sectionHeader, label: L10n.tr("分组标题"))
                     HStack(spacing: 10) {
                         ForEach(AppAppearance.allCases) { item in
                             Button {

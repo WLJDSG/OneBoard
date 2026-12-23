@@ -118,6 +118,68 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
         return nested["access_token"] as? String
     }
 
+    /// 去掉可选的 `go-keyring-base64:` 前缀并解码为原始 JSON 字节（保留原始字段精度）。
+    static func rawJSONData(fromEncodedToken token: String) -> Data? {
+        let base64: String
+        if token.hasPrefix(tokenPrefix) {
+            base64 = String(token.dropFirst(tokenPrefix.count))
+        } else {
+            base64 = token
+        }
+        guard let data = Data(base64Encoded: base64),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              obj is [String: Any] else {
+            return nil
+        }
+        return data
+    }
+
+    /// 将原始 JSON 字节编码回 `go-keyring-base64:` 格式，供系统钥匙串切换使用。
+    static func encodedToken(fromRawJSONData data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data),
+              obj is [String: Any] else {
+            return nil
+        }
+        return tokenPrefix + data.base64EncodedString()
+    }
+
+    /// 从纯 JSON 凭据文件中解析账号邮箱。
+    static func email(fromRawJSONData data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = json["id_token_email"] as? String else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 从纯 JSON 凭据文件中解析 `token.expiry`（ISO8601）。
+    static func expiryDate(fromRawJSONData data: Data) -> Date? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nested = json["token"] as? [String: Any],
+              let raw = nested["expiry"] as? String else {
+            return nil
+        }
+        return AntigravityCLIService.parseISO8601(raw)
+    }
+
+    /// 判断纯 JSON 凭据文件是否包含有效结构（字典且含 `token` 对象）。
+    static func isValidRawJSONCredential(_ data: Data) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nested = json["token"] as? [String: Any] else {
+            return false
+        }
+        return !nested.isEmpty
+    }
+
+    /// 判断纯 JSON 凭据文件是否标记为 `unified`（对应 `antigravity-oauth-token-unified`）。
+    static func isUnifiedRawJSONCredential(_ data: Data) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        return (json["unified"] as? Bool) == true
+    }
+
     private func run(_ arguments: [String]) throws -> Data {
         try runner(arguments)
     }

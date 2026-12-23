@@ -75,7 +75,9 @@ extension ToolAccessController {
             if let approved, let digest = call.digest, let runtime = call.binding {
                 let check = AutomationApproval(connection: call.session, request: job, subject: link.client.subject,
                                                domain: state.domain, runtime: runtime, action: call.kind.rawValue, digest: digest)
-                approval[job] = PendingApproval(approval: check, reminders: approved.sync ? .synced : .local, expires: approved.expires)
+                let expectedReminders: ReminderStatus? = (call.kind == .create || call.kind == .complete)
+                    ? (approved.sync ? .synced : .local) : nil
+                approval[job] = PendingApproval(approval: check, reminders: expectedReminders, expires: approved.expires)
             }
         } catch {
             finish(call, on: link, result: .failure((error as? AutomationFailure) ?? AutomationFailure(.denied)))
@@ -151,6 +153,18 @@ extension ToolAccessController {
                     title = current.title
                     canRemember = false
                     autoApproved = false
+                } else if call.kind == .weatherForecast {
+                    struct WeatherCheck: Decodable { let allowLocation: Bool? }
+                    let w = (try? JSONDecoder().decode(WeatherCheck.self, from: call.arguments))
+                    title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    sync = .local
+                    if w?.allowLocation == true {
+                        canRemember = false
+                        autoApproved = false
+                    } else {
+                        canRemember = true
+                        autoApproved = link.sessionApproved.contains(.weatherForecast)
+                    }
                 } else if call.tool.descriptor.risk == "confirm" {
                     title = Self.previewSummary(for: call.tool, arguments: call.arguments)
                     sync = .local
@@ -210,10 +224,12 @@ extension ToolAccessController {
             scheduleExpiry()
             return
         }
-        let sync = reminders()
-        guard sync != .missingPermission, prompt.sync == (sync == .synced) else {
-            refuse(id, .denied)
-            return
+        if call.kind == .create || call.kind == .complete {
+            let sync = reminders()
+            guard sync != .missingPermission, prompt.sync == (sync == .synced) else {
+                refuse(id, .denied)
+                return
+            }
         }
         confirmation = nil
         submit(call, on: link, approved: prompt)

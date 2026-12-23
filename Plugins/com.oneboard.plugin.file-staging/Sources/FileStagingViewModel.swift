@@ -170,6 +170,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         isSharing = true
         sharingService = service
         service.delegate = self
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         NSApp.activate(ignoringOtherApps: true)
         service.perform(withItems: validURLs)
     }

@@ -131,6 +131,8 @@ enum CalendarWeatherAPI {
         let zh: Bool
         var country: String?
         var region: String?
+        var query: String?
+        var limit: Int?
         var latitude: Double?
         var longitude: Double?
     }

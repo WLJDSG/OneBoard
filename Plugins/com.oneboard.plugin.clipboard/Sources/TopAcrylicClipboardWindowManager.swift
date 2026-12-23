@@ -163,8 +163,8 @@ final class TopAcrylicClipboardWindowManager {
         panel.setFrame(frame, display: false)
 
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeFirstResponder(nil)
         DispatchQueue.main.async { [weak panel] in
             if panel?.firstResponder is NSTextView {
@@ -190,7 +190,8 @@ final class TopAcrylicClipboardWindowManager {
             state: state,
             onPaste: { [weak self] entry in
                 self?.viewModel.selectFromPanel(entry)
-                self?.close(notify: true)
+                let directPaste = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool ?? true
+                self?.close(notify: true, restoreFocus: !directPaste)
             },
             onQuickLook: { [weak self] entry in
                 self?.toggleQuickLook(for: entry)
@@ -227,7 +228,7 @@ final class TopAcrylicClipboardWindowManager {
         return false
     }
 
-    func close(notify: Bool = false) {
+    func close(notify: Bool = false, restoreFocus: Bool = true) {
         closeQuickLook()
         panel?.orderOut(nil)
         removeMonitors()
@@ -238,6 +239,19 @@ final class TopAcrylicClipboardWindowManager {
             cb?()
         } else {
             onCloseCallback = nil
+        }
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": restoreFocus]
+        )
+        if restoreFocus,
+           NSApp.isActive,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+           NSApp.keyWindow == nil,
+           let previous = ClipboardPopoverHostController.shared.lastExternalApplication,
+           !previous.isTerminated {
+            previous.activate(options: [])
         }
     }
 
@@ -269,7 +283,7 @@ final class TopAcrylicClipboardWindowManager {
             Task { @MainActor [weak self] in
                 guard let self, self.isVisible else { return }
                 if !self.panelContains(NSEvent.mouseLocation) {
-                    self.close(notify: true)
+                    self.close(notify: true, restoreFocus: false)
                 }
             }
         }
@@ -282,7 +296,7 @@ final class TopAcrylicClipboardWindowManager {
                 return event
             }
             if !self.panelContains(NSEvent.mouseLocation) {
-                self.close(notify: true)
+                self.close(notify: true, restoreFocus: false)
             }
             return event
         }
@@ -335,7 +349,8 @@ final class TopAcrylicClipboardWindowManager {
                 if !filtered.isEmpty {
                     let idx = min(max(0, self.state.selectedIndex), filtered.count - 1)
                     viewModel.selectFromPanel(filtered[idx])
-                    self.close(notify: true)
+                    let directPaste = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool ?? true
+                    self.close(notify: true, restoreFocus: !directPaste)
                     return nil
                 }
                 return event
@@ -442,7 +457,8 @@ final class TopAcrylicClipboardWindowManager {
                 pixelSize: pixelSize,
                 onPaste: { [weak self] in
                     self?.viewModel.selectFromPanel(entry)
-                    self?.close(notify: true)
+                    let directPaste = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool ?? true
+                    self?.close(notify: true, restoreFocus: !directPaste)
                 },
                 onClose: { [weak self] in
                     self?.closeQuickLook()

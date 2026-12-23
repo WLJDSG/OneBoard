@@ -10,9 +10,10 @@ final class FileProcessingWindowManager {
     private init() {}
 
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         if let window {
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
         let window = NSWindow(
@@ -31,6 +32,7 @@ final class FileProcessingWindowManager {
         window.contentView = NSHostingView(rootView: FileProcessingView(model: .shared))
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = window
     }
 

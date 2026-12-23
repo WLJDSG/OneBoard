@@ -36,6 +36,7 @@
 - [file_staging_drag.swift](file_staging_drag.swift) 与文件暂存插件、SDK 和 SQLite 封装共同编译，检查刘海步数与状态恢复、横向滚动列表中拖出区域、移除按钮的独立命中和文件 URL。
 - [step_guide_export.swift](step_guide_export.swift) 与截图插件和 SDK 共同编译，检查有无刘海的状态条布局、空闲状态、重复停止及合成步骤的 Markdown 图片和 PDF 页数。
 - [screenshot_overlay_focus.swift](screenshot_overlay_focus.swift) 是截图交互检查入口。与插件 SDK、截图插件源码及以下三份检查一同编译，在图形会话中测试双屏焦点、边角指针、受保护窗口跳过、选区快捷键、长截图入口、PNG 保存重名、重绘和取消。
+- [test_long_screenshot.py](test_long_screenshot.py) 编译并运行 [long_screenshot_regression.swift](long_screenshot_regression.swift)，在隔离环境中用合成 AI 中心、网页、聊天记录、代码编辑器、重复表格与低纹理文档验证长截图固定区域保留、相似卡片防误拼、自然回滚与自动恢复、橡皮筋回弹、局部动画抗干扰、按段撤销、条带内存上限、1×/2× Retina 一致性以及选区外标记与预览避让布局。
 - [screenshot_inline_ocr.swift](screenshot_inline_ocr.swift) 用合成文字和独立剪贴板测试原位选字、复制、退出、标注保留和再次置顶。
 - [screenshot_pin_edit.swift](screenshot_pin_edit.swift) 检查贴图菜单、阴影、裁剪边界、像素比例、标注偏移和取消恢复。
 - [screenshot_annotations.swift](screenshot_annotations.swift) 在屏外画布检查红框、文字和框选标注的移动、八向缩放、样式调整、改字与撤销，并校验跨工具重选、邻近线条命中、椭圆缩放与空心区域、线段端点、逐字与输入法组合光标、编号顺序和 1×/2× 导出打码边界。

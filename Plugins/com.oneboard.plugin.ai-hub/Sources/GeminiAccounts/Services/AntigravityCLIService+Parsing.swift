@@ -115,7 +115,7 @@ extension AntigravityCLIService {
         return standard.date(from: string)
     }
 
-    static func enrichedEnvironment(homeDirectory: String? = nil) -> [String: String] {
+    static func enrichedEnvironment(homeDirectory: String? = nil, ensureKeychainSymlink: Bool = true) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let realHome = FileManager.default.homeDirectoryForCurrentUser.path
         let requiredPaths = [
@@ -134,7 +134,9 @@ extension AntigravityCLIService {
         env["PATH"] = parts.joined(separator: ":")
         if let homeDirectory = homeDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
            !homeDirectory.isEmpty {
-            ensureKeychainsSymlinkIfNeeded(in: URL(fileURLWithPath: homeDirectory, isDirectory: true))
+            if ensureKeychainSymlink {
+                ensureKeychainsSymlinkIfNeeded(in: URL(fileURLWithPath: homeDirectory, isDirectory: true))
+            }
             env["HOME"] = homeDirectory
             env["XDG_CONFIG_HOME"] = "\(homeDirectory)/.config"
         }
@@ -176,6 +178,65 @@ extension AntigravityCLIService {
                 if candidate.contains("@"), !candidate.contains(" ") {
                     return candidate
                 }
+            }
+        }
+        return nil
+    }
+
+    /// 当 `agy usage --json` 仅在 stderr 输出 `Please sign in to view account usage.` 时，
+    /// 检查本次新写入的 `cli.log`，区分真实吊销与瞬时网络/超时/TLS 波动。
+    static func classifyTransientAuthRefreshError(fromLogText text: String) -> String? {
+        let lower = text.lowercased()
+        let hardRevocationMarkers = [
+            "invalid_grant",
+            "token has been expired or revoked",
+            "unauthorized_client",
+        ]
+        if hardRevocationMarkers.contains(where: lower.contains) {
+            return nil
+        }
+
+        let authTags = [
+            "keyring.go",
+            "browser.go",
+            "keyringauth:",
+            "token refresh",
+            "token validation",
+        ]
+        for rawLine in text.split(whereSeparator: \.isNewline).reversed() {
+            let line = rawLine.lowercased()
+            guard authTags.contains(where: line.contains) else { continue }
+
+            let isRefreshOrValidationFailure = line.contains("token refresh failed")
+                || line.contains("token validation failed")
+
+            if line.contains("keyringauth: timed out")
+                || (isRefreshOrValidationFailure && (
+                    line.contains("i/o timeout")
+                    || line.contains("context deadline exceeded")
+                    || line.contains("tls handshake timeout")
+                )) {
+                return L10n.tr("刷新凭据超时（网络波动），稍后将自动重试。")
+            }
+
+            if (isRefreshOrValidationFailure || line.contains("keyringauth: saved token invalid"))
+                && (line.contains("tls:") || line.contains("x509:") || line.contains("certificate")) {
+                return L10n.tr("刷新凭据时网络连接异常（TLS 证书校验失败），请检查代理后重试。")
+            }
+
+            if line.contains("token refresh failed due to network error")
+                || line.contains("token validation failed due to network error")
+                || ((isRefreshOrValidationFailure || line.contains("keyringauth:")) && (
+                    line.contains("dial tcp")
+                    || line.contains("no such host")
+                    || line.contains("connection refused")
+                    || line.contains("connection reset")
+                    || line.contains("proxyconnect")
+                    || line.contains("network is unreachable")
+                    || line.contains(": eof")
+                    || line.contains("unexpected eof")
+                )) {
+                return L10n.tr("刷新凭据时网络异常，凭据未失效，网络恢复后将自动重试。")
             }
         }
         return nil

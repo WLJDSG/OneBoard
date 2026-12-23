@@ -239,4 +239,33 @@ struct ThemeCSSCompilerTests {
         #expect(parsed.theme.stickers[0].flipHorizontal == true)
         #expect(parsed.theme.stickers[0].isLocked == true)
     }
+
+    @Test("4 级作用域与命名样式类 CSS 双向编译往返一致")
+    func cascadeAndStyleClassCSSRoundTrip() {
+        var theme = OneBoardThemePresets.defaultNeutral
+        theme.roleOverrides["settingsCard"] = OneBoardElementStyleOverride(cornerRadius: 16, borderWidth: 1.5)
+        theme.pageOverrides["appearance"] = [
+            "themeSwatchCard": OneBoardElementStyleOverride(backgroundHex: "#1E293B", cornerRadius: 12)
+        ]
+        theme.styleClasses["featured"] = OneBoardThemeStyleClass(
+            id: "featured",
+            name: "Featured Card",
+            override: OneBoardElementStyleOverride(topAccentHex: "#38BDF8", cornerBadge: "PRO")
+        )
+        theme.elementClassBindings["card:appearance:0"] = "featured"
+
+        let css = OneBoardCSSCompiler.serialize(theme)
+        #expect(css.contains("[data-role=\"settingsCard\"]"))
+        #expect(css.contains("[data-page=\"appearance\"][data-role=\"themeSwatchCard\"]"))
+        #expect(css.contains(".ob-class-featured"))
+        #expect(css.contains("class: featured;"))
+
+        let parsed = OneBoardCSSCompiler.parse(css, onto: OneBoardThemePresets.defaultNeutral)
+        #expect(parsed.diagnostics.isEmpty)
+        #expect(parsed.theme.roleOverrides["settingsCard"]?.cornerRadius == 16)
+        #expect(parsed.theme.pageOverrides["appearance"]?["themeSwatchCard"]?.backgroundHex == "#1E293B")
+        #expect(parsed.theme.styleClasses["featured"]?.name == "Featured Card")
+        #expect(parsed.theme.styleClasses["featured"]?.override.cornerBadge == "PRO")
+        #expect(parsed.theme.elementClassBindings["card:appearance:0"] == "featured")
+    }
 }

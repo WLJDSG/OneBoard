@@ -15,9 +15,16 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.10</string>
+	<string>1.0.11</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
+	<key>OneBoardAutomationVersion</key>
+	<integer>1</integer>
+	<key>OneBoardAutomationActions</key>
+	<array>
+		<string>weather.places</string>
+		<string>weather.forecast</string>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>

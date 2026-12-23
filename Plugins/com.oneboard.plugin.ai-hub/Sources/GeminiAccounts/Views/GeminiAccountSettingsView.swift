@@ -195,7 +195,9 @@ struct GeminiAccountSettingsView: View {
 
                 HStack(spacing: 14) {
                     Spacer()
-                    Text("\(profile.statusError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")) \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(AIQuotaTimeFormatter.updatedText(fetchedAt: status.fetchedAt, now: context.date, isFallback: profile.statusError != nil))
+                    }
                 }
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)
@@ -211,7 +213,9 @@ struct GeminiAccountSettingsView: View {
                         Label(tier, systemImage: "checkmark.seal")
                     }
                     Spacer()
-                    Text("\(profile.statusError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")) \(status.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(AIQuotaTimeFormatter.updatedText(fetchedAt: status.fetchedAt, now: context.date, isFallback: profile.statusError != nil))
+                    }
                 }
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)
@@ -220,7 +224,9 @@ struct GeminiAccountSettingsView: View {
 
                 HStack(spacing: 14) {
                     Spacer()
-                    Text("\(L10n.tr("更新于")) \(agyQuota.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(AIQuotaTimeFormatter.updatedText(fetchedAt: agyQuota.fetchedAt, now: context.date))
+                    }
                 }
                 .font(.caption)
                 .foregroundColor(SettingsPalette.muted)

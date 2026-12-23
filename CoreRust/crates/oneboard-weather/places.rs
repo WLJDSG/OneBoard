@@ -39,6 +39,49 @@ fn lookup(places: &str, query: &Value) -> Option<Value> {
             }
             Some(Value::Array(results))
         }
+        "search" => {
+            let term = query["query"].as_str()?.trim().to_lowercase();
+            if term.is_empty() {
+                return Some(Value::Array(vec![]));
+            }
+            let region_filter = query["region"]
+                .as_str()
+                .map(|r| r.trim().to_lowercase())
+                .filter(|r| !r.is_empty());
+            let limit = query["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
+            let mut scored: Vec<(u8, u64, Value)> = vec![];
+            for line in places.lines() {
+                let row: Vec<_> = line.split('\t').collect();
+                if row.len() != 10 {
+                    continue;
+                }
+                if let Some(ref rf) = region_filter {
+                    let r_en = row[1].to_lowercase();
+                    let r_zh = row[2].to_lowercase();
+                    if !r_en.contains(rf) && !r_zh.contains(rf) {
+                        continue;
+                    }
+                }
+                let n_en = row[4].to_lowercase();
+                let n_zh = row[5].to_lowercase();
+                let rank = if n_zh == term || n_en == term {
+                    0
+                } else if n_zh.starts_with(&term) || n_en.starts_with(&term) {
+                    1
+                } else if n_zh.contains(&term) || n_en.contains(&term) {
+                    2
+                } else {
+                    continue;
+                };
+                let pop = row[9].parse::<u64>().unwrap_or(0);
+                if let Some(val) = city(&row, zh) {
+                    scored.push((rank, pop, val));
+                }
+            }
+            scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+            let results: Vec<Value> = scored.into_iter().take(limit).map(|(_, _, v)| v).collect();
+            Some(Value::Array(results))
+        }
         "nearest" => {
             let lat = query["latitude"].as_f64()?;
             let lon = query["longitude"].as_f64()?;
@@ -98,7 +141,24 @@ pub unsafe extern "C" fn ob_weather_places(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SAMPLE:&str="CN\tZhejiang\t浙江省\t1\tHangzhou\t杭州\t30.29\t120.16\tAsia/Shanghai\t123\nCN\tZhejiang\t浙江省\t2\tNingbo\t宁波\t29.87\t121.55\tAsia/Shanghai\t100";
+    const SAMPLE:&str="CN\tZhejiang\t浙江省\t1\tHangzhou\t杭州\t30.29\t120.16\tAsia/Shanghai\t123\nCN\tZhejiang\t浙江省\t2\tNingbo\t宁波\t29.87\t121.55\tAsia/Shanghai\t100\nUS\tTexas\t得克萨斯\t3\tSpringfield\t斯普林菲尔德\t35.10\t-101.83\tAmerica/Chicago\t50\nUS\tIllinois\t伊利诺伊\t4\tSpringfield\t斯普林菲尔德\t39.78\t-89.65\tAmerica/New_York\t116";
+
+    #[test]
+    fn search_ranks_and_disambiguates_same_name_cities() {
+        let all = lookup(SAMPLE, &json!({"action":"search","query":"Springfield","zh":false,"limit":5})).unwrap();
+        let arr = all.as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["id"], "4"); // higher population first
+        assert_eq!(arr[1]["id"], "3");
+
+        let filtered = lookup(SAMPLE, &json!({"action":"search","query":"Springfield","region":"Texas","zh":false,"limit":5})).unwrap();
+        assert_eq!(filtered.as_array().unwrap().len(), 1);
+        assert_eq!(filtered[0]["region"], "Texas");
+
+        let zh = lookup(SAMPLE, &json!({"action":"search","query":"杭州","zh":true,"limit":1})).unwrap();
+        assert_eq!(zh.as_array().unwrap().len(), 1);
+        assert_eq!(zh[0]["name"], "杭州");
+    }
 
     #[test]
     fn region_and_local_fix_agree() {

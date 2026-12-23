@@ -57,14 +57,43 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
             .appendingPathComponent("antigravity-oauth-token")
     }
 
+    static func unifiedOAuthTokenFileURL(homeDirectory: String? = nil, fileManager: FileManager = .default) -> URL {
+        let baseHome: URL
+        if let home = homeDirectory?.trimmingCharacters(in: .whitespacesAndNewlines), !home.isEmpty {
+            baseHome = URL(fileURLWithPath: home, isDirectory: true)
+        } else {
+            baseHome = fileManager.homeDirectoryForCurrentUser
+        }
+        return baseHome
+            .appendingPathComponent(".gemini", isDirectory: true)
+            .appendingPathComponent("antigravity-cli", isDirectory: true)
+            .appendingPathComponent("antigravity-oauth-token-unified")
+    }
+
     static func readOAuthTokenData(homeDirectory: String? = nil, fileManager: FileManager = .default) -> Data? {
         let url = oauthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
         guard fileManager.fileExists(atPath: url.path) else { return nil }
         return try? Data(contentsOf: url)
     }
 
+    static func readUnifiedOAuthTokenData(homeDirectory: String? = nil, fileManager: FileManager = .default) -> Data? {
+        let url = unifiedOAuthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     static func writeOAuthTokenData(_ data: Data, homeDirectory: String? = nil, fileManager: FileManager = .default) throws {
         let url = oauthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+        let dir = url.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: dir.path) {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        try data.write(to: url, options: .atomic)
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    static func writeUnifiedOAuthTokenData(_ data: Data, homeDirectory: String? = nil, fileManager: FileManager = .default) throws {
+        let url = unifiedOAuthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
         let dir = url.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: dir.path) {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -101,6 +130,10 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         if readKeychainToken(homeDirectory: trimmed, fileManager: fileManager) != nil {
             return true
         }
+        if let unifiedData = readUnifiedOAuthTokenData(homeDirectory: trimmed, fileManager: fileManager),
+           !unifiedData.isEmpty {
+            return true
+        }
         guard let data = readOAuthTokenData(homeDirectory: trimmed, fileManager: fileManager) else {
             return false
         }
@@ -116,6 +149,10 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         if (try? keychainTokens.currentToken()) != nil {
             return true
         }
+        if let unifiedData = Self.readUnifiedOAuthTokenData(homeDirectory: nil, fileManager: fileManager),
+           !unifiedData.isEmpty {
+            return true
+        }
         guard let data = Self.readOAuthTokenData(homeDirectory: nil, fileManager: fileManager) else {
             return false
         }
@@ -126,6 +163,10 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
     static func containsAuthenticationPrompt(_ text: String) -> Bool {
         text.localizedCaseInsensitiveContains("authentication required")
             || text.localizedCaseInsensitiveContains("please sign in to view account usage")
+            || text.localizedCaseInsensitiveContains("not signed in")
+            || text.localizedCaseInsensitiveContains("invalid_grant")
+            || text.localizedCaseInsensitiveContains("token has been expired or revoked")
+            || text.localizedCaseInsensitiveContains("token expired")
             || extractAuthorizationURL(from: text) != nil
     }
 
@@ -137,6 +178,226 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         }
         try token.data(using: .utf8)?.write(to: url, options: .atomic)
         try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        // 同步生成独立文件凭据，供 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 额度查询使用。
+        if let rawJSON = AntigravityKeychainTokenStore.rawJSONData(fromEncodedToken: token) {
+            try? writeOAuthTokenData(rawJSON, homeDirectory: homeDirectory, fileManager: fileManager)
+            let unifiedURL = unifiedOAuthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+            if AntigravityKeychainTokenStore.isUnifiedRawJSONCredential(rawJSON) {
+                try? writeUnifiedOAuthTokenData(rawJSON, homeDirectory: homeDirectory, fileManager: fileManager)
+            } else if fileManager.fileExists(atPath: unifiedURL.path) {
+                // 移除旧的 unified 文件，避免 agy 优先读取陈旧凭据而忽略刚写入的新 token。
+                try? fileManager.removeItem(at: unifiedURL)
+            }
+        }
+    }
+
+    private enum IsolatedCredentialSource: Int {
+        case unified = 3
+        case legacy = 2
+        case keychain = 1
+    }
+
+    private struct IsolatedCredentialCandidate {
+        let source: IsolatedCredentialSource
+        let data: Data
+        let url: URL
+    }
+
+    private func isNewerCandidate(
+        _ lhs: IsolatedCredentialCandidate,
+        than rhs: IsolatedCredentialCandidate
+    ) -> Bool {
+        let lhsExpiry = AntigravityKeychainTokenStore.expiryDate(fromRawJSONData: lhs.data)
+        let rhsExpiry = AntigravityKeychainTokenStore.expiryDate(fromRawJSONData: rhs.data)
+        if let lhsExpiry, let rhsExpiry, lhsExpiry != rhsExpiry {
+            return lhsExpiry > rhsExpiry
+        }
+        let lhsMod = (try? fileManager.attributesOfItem(atPath: lhs.url.path)[.modificationDate]) as? Date ?? .distantPast
+        let rhsMod = (try? fileManager.attributesOfItem(atPath: rhs.url.path)[.modificationDate]) as? Date ?? .distantPast
+        if lhsMod != rhsMod {
+            return lhsMod > rhsMod
+        }
+        return lhs.source.rawValue > rhs.source.rawValue
+    }
+
+    /// 为独立文件凭据模式准备 `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`（兼容 `-unified`）。
+    /// 仅从账号自有目录读取，禁止回退到系统钥匙串或用户真实 HOME。
+    func prepareIsolatedFileToken(homeDirectory: String, expectedEmail: String?) throws -> Data {
+        let trimmedHome = homeDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHome.isEmpty else {
+            throw AntigravityCLIError.authenticationRequired
+        }
+        let unifiedURL = Self.unifiedOAuthTokenFileURL(homeDirectory: trimmedHome, fileManager: fileManager)
+        let oauthURL = Self.oauthTokenFileURL(homeDirectory: trimmedHome, fileManager: fileManager)
+        let kcURL = Self.keychainTokenFileURL(homeDirectory: trimmedHome, fileManager: fileManager)
+
+        var candidates: [IsolatedCredentialCandidate] = []
+        if let rawUnified = Self.readUnifiedOAuthTokenData(homeDirectory: trimmedHome, fileManager: fileManager),
+           AntigravityKeychainTokenStore.isValidRawJSONCredential(rawUnified) {
+            candidates.append(IsolatedCredentialCandidate(source: .unified, data: rawUnified, url: unifiedURL))
+        }
+        if let rawFileData = Self.readOAuthTokenData(homeDirectory: trimmedHome, fileManager: fileManager),
+           AntigravityKeychainTokenStore.isValidRawJSONCredential(rawFileData) {
+            candidates.append(IsolatedCredentialCandidate(source: .legacy, data: rawFileData, url: oauthURL))
+        }
+        if let kcTokenString = Self.readKeychainToken(homeDirectory: trimmedHome, fileManager: fileManager),
+           let kcData = AntigravityKeychainTokenStore.rawJSONData(fromEncodedToken: kcTokenString),
+           AntigravityKeychainTokenStore.isValidRawJSONCredential(kcData) {
+            candidates.append(IsolatedCredentialCandidate(source: .keychain, data: kcData, url: kcURL))
+        }
+
+        guard !candidates.isEmpty else {
+            throw AntigravityCLIError.authenticationRequired
+        }
+
+        let normalizedExpected: String? = {
+            guard let e = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !e.isEmpty else {
+                return nil
+            }
+            return e
+        }()
+
+        func matchesExpected(_ data: Data) -> Bool {
+            guard let normalizedExpected else { return true }
+            guard let email = AntigravityKeychainTokenStore.email(fromRawJSONData: data) else { return true }
+            return email.caseInsensitiveCompare(normalizedExpected) == .orderedSame
+        }
+
+        let matching = candidates.filter { matchesExpected($0.data) }
+        guard !matching.isEmpty else {
+            let actual = candidates
+                .compactMap { AntigravityKeychainTokenStore.email(fromRawJSONData: $0.data) }
+                .first ?? ""
+            throw AntigravityCLIError.sessionAccountMismatch(expected: normalizedExpected ?? "", actual: actual)
+        }
+
+        var selected = matching[0]
+        for candidate in matching.dropFirst() {
+            if isNewerCandidate(candidate, than: selected) {
+                selected = candidate
+            }
+        }
+
+        // agy 优先读取 antigravity-oauth-token-unified，确保磁盘状态与选中的最新凭据一致。
+        if fileManager.fileExists(atPath: unifiedURL.path) {
+            if selected.source != .unified {
+                if AntigravityKeychainTokenStore.isUnifiedRawJSONCredential(selected.data) {
+                    try Self.writeUnifiedOAuthTokenData(selected.data, homeDirectory: trimmedHome, fileManager: fileManager)
+                } else {
+                    try? fileManager.removeItem(at: unifiedURL)
+                    try Self.writeOAuthTokenData(selected.data, homeDirectory: trimmedHome, fileManager: fileManager)
+                }
+            }
+        } else if selected.source != .legacy {
+            try Self.writeOAuthTokenData(selected.data, homeDirectory: trimmedHome, fileManager: fileManager)
+        }
+        return selected.data
+    }
+
+    /// 额度查询完成后，若 `agy` 自动续期了文件凭据（兼容 `-unified`）且邮箱匹配，同步编码回写 `keychain-token`，
+    /// 保证后续「切换账号」写入系统钥匙串时使用最新凭据。
+    @discardableResult
+    func syncRefreshedFileTokenToKeychainStore(homeDirectory: String, expectedEmail: String?) -> String? {
+        let unifiedURL = Self.unifiedOAuthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+        let oauthURL = Self.oauthTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+
+        var candidates: [IsolatedCredentialCandidate] = []
+        if let unifiedData = Self.readUnifiedOAuthTokenData(homeDirectory: homeDirectory, fileManager: fileManager),
+           AntigravityKeychainTokenStore.isValidRawJSONCredential(unifiedData) {
+            candidates.append(IsolatedCredentialCandidate(source: .unified, data: unifiedData, url: unifiedURL))
+        }
+        if let fileData = Self.readOAuthTokenData(homeDirectory: homeDirectory, fileManager: fileManager),
+           AntigravityKeychainTokenStore.isValidRawJSONCredential(fileData) {
+            candidates.append(IsolatedCredentialCandidate(source: .legacy, data: fileData, url: oauthURL))
+        }
+        guard var chosen = candidates.first else {
+            return nil
+        }
+        for candidate in candidates.dropFirst() {
+            if isNewerCandidate(candidate, than: chosen) {
+                chosen = candidate
+            }
+        }
+
+        let email = AntigravityKeychainTokenStore.email(fromRawJSONData: chosen.data)
+        if let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !expected.isEmpty,
+           let email,
+           email.caseInsensitiveCompare(expected) != .orderedSame {
+            // 邮箱不符时拒绝回写，防止污染账号凭据文件。
+            return email
+        }
+        if let encoded = AntigravityKeychainTokenStore.encodedToken(fromRawJSONData: chosen.data) {
+            let existing = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager)
+            if existing != encoded {
+                let url = Self.keychainTokenFileURL(homeDirectory: homeDirectory, fileManager: fileManager)
+                let dir = url.deletingLastPathComponent()
+                if !fileManager.fileExists(atPath: dir.path) {
+                    try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                }
+                try? encoded.data(using: .utf8)?.write(to: url, options: .atomic)
+                try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+        return email
+    }
+
+    private struct CLILogIdentity: Equatable {
+        let resolvedPath: String
+        let inode: UInt64?
+        let modificationDate: Date?
+        let size: UInt64?
+    }
+
+    private func cliLogIdentity(homeDirectory: String) -> CLILogIdentity? {
+        let logURL = URL(fileURLWithPath: homeDirectory, isDirectory: true)
+            .appendingPathComponent(".gemini/antigravity-cli/cli.log")
+            .resolvingSymlinksInPath()
+        guard fileManager.fileExists(atPath: logURL.path) else { return nil }
+        let attrs = try? fileManager.attributesOfItem(atPath: logURL.path)
+        let inode = (attrs?[.systemFileNumber] as? NSNumber)?.uint64Value
+        let modDate = attrs?[.modificationDate] as? Date
+        let size = (attrs?[.size] as? NSNumber)?.uint64Value
+        return CLILogIdentity(resolvedPath: logURL.path, inode: inode, modificationDate: modDate, size: size)
+    }
+
+    private func readFreshTransientAuthErrorFromLog(homeDirectory: String, before: CLILogIdentity?) -> String? {
+        guard let after = cliLogIdentity(homeDirectory: homeDirectory),
+              after != before else {
+            return nil
+        }
+        let maxBytes: UInt64 = 32_768
+        let data: Data
+        if let size = after.size, size > maxBytes,
+           let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: after.resolvedPath)) {
+            defer { try? handle.close() }
+            try? handle.seek(toOffset: size - maxBytes)
+            data = (try? handle.readToEnd()) ?? Data()
+        } else if let fullData = try? Data(contentsOf: URL(fileURLWithPath: after.resolvedPath)) {
+            data = fullData
+        } else {
+            return nil
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        return Self.classifyTransientAuthRefreshError(fromLogText: text)
+    }
+
+    private func resolveUsageAuthError(
+        stdout: Data,
+        stderr: Data,
+        homeDirectory: String,
+        logBefore: CLILogIdentity?
+    ) -> AntigravityCLIError {
+        let combined = [stderr, stdout].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n").lowercased()
+        if combined.contains("invalid_grant")
+            || combined.contains("token has been expired or revoked")
+            || combined.contains("unauthorized_client") {
+            return .authenticationRequired
+        }
+        if let transient = readFreshTransientAuthErrorFromLog(homeDirectory: homeDirectory, before: logBefore) {
+            return .commandFailed(transient)
+        }
+        return .authenticationRequired
     }
 
     let now: @Sendable () -> Date
@@ -223,125 +484,74 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         try await fetchUsage(homeDirectory: homeDirectory, expectedEmail: nil)
     }
 
+    /// 通过 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 使用账号独立文件凭据查询额度。
+    /// 全程不读写 macOS 系统登录钥匙串，禁止回退到共享钥匙串，支持多账号安全并发查询。
     func fetchUsage(homeDirectory: String? = nil, expectedEmail: String? = nil) async throws -> AntigravityQuotaSnapshot {
         guard let binaryPath = locateBinary() else {
             throw AntigravityCLIError.notInstalled
         }
+        guard let trimmedHome = homeDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmedHome.isEmpty else {
+            throw AntigravityCLIError.authenticationRequired
+        }
         let expected = expectedEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedExpected = (expected?.isEmpty == false) ? expected : nil
 
-        // 若刚切换账号并重启桌面端，先等待保护窗口结束，再覆写全局钥匙串去查其他账号额度。
-        if let homeDirectory, !homeDirectory.isEmpty,
-           let targetToken = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager) {
-            let targetEmail = keychainTokens.email(from: targetToken)
-            let currentEmail = (try? keychainTokens.currentToken()).flatMap { keychainTokens.email(from: $0) }
-            let needsSwitch = targetEmail == nil || currentEmail == nil
-                || targetEmail?.caseInsensitiveCompare(currentEmail ?? "") != .orderedSame
-            if needsSwitch {
-                let wait = await executionGate.remainingKeychainProtection(now: now())
-                if wait > 0 {
-                    try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                }
-            }
+        try Task.checkCancellation()
+        _ = try prepareIsolatedFileToken(homeDirectory: trimmedHome, expectedEmail: normalizedExpected)
+
+        let logBefore = cliLogIdentity(homeDirectory: trimmedHome)
+        let result: UsageCommandResult
+        if let usageRunner {
+            result = try await usageRunner(binaryPath, trimmedHome, true)
+        } else {
+            result = try await runCLICommand(
+                binaryPath: binaryPath,
+                homeDirectory: trimmedHome,
+                timeout: 20,
+                onAuthorizationURL: nil
+            )
         }
-
-        // 钥匙串 token 是全局单例：覆写→查询→回读→还原必须串行，否则并发查询会串号。
-        return try await executionGate.withLock { [self] in
-            try Task.checkCancellation()
-            // 自动刷新只允许读取已有登录态；没有凭据时必须直接失败，不能启动 agy 的登录流程。
-            guard hasAvailableCredential(homeDirectory: homeDirectory) else {
-                throw AntigravityCLIError.authenticationRequired
-            }
-            let startEpoch = lock.withLock { activationEpoch }
-            let originalToken = try? keychainTokens.currentToken()
-            let originalEmail = originalToken.flatMap { keychainTokens.email(from: $0) }
-            var appliedAccountToken: String?
-            if let homeDirectory, !homeDirectory.isEmpty {
-                appliedAccountToken = Self.readKeychainToken(homeDirectory: homeDirectory, fileManager: fileManager)
-            }
-            if let appliedAccountToken,
-               let normalizedExpected,
-               let storedEmail = keychainTokens.email(from: appliedAccountToken),
-               storedEmail.caseInsensitiveCompare(normalizedExpected) != .orderedSame {
-                // 账号专属 keychain-token 已被污染成其他账号时，绝不将其写入系统钥匙串，直接报错提示重新登录。
-                throw AntigravityCLIError.sessionAccountMismatch(expected: normalizedExpected, actual: storedEmail)
-            }
-            let targetEmailForOverride = normalizedExpected ?? appliedAccountToken.flatMap { keychainTokens.email(from: $0) }
-            var didOverrideKeychain = false
-            // 目标账号有自己的 token 且与当前钥匙串不同时，才覆写钥匙串让 CLI 以该账号身份查询。
-            if let appliedAccountToken, appliedAccountToken != originalToken {
-                try keychainTokens.applyToken(appliedAccountToken)
-                didOverrideKeychain = true
-            }
-            defer {
-                // 查询后仅当期间未发生外部或手动切换账号时，才还原原本的登录态。
-                let currentEpoch = lock.withLock { activationEpoch }
-                if didOverrideKeychain, currentEpoch == startEpoch, let originalToken {
-                    let currentAfterEmail = (try? keychainTokens.currentToken())
-                        .flatMap { keychainTokens.email(from: $0) }
-                    let matchesTarget = targetEmailForOverride.map { target in
-                        currentAfterEmail?.caseInsensitiveCompare(target) == .orderedSame
-                    } ?? false
-                    let matchesOriginal = originalEmail.map { orig in
-                        currentAfterEmail?.caseInsensitiveCompare(orig) == .orderedSame
-                    } ?? false
-                    if currentAfterEmail == nil || matchesTarget || matchesOriginal {
-                        try? keychainTokens.applyToken(originalToken)
-                    }
-                }
-            }
-
-            let result: UsageCommandResult
-            if let usageRunner {
-                result = try await usageRunner(binaryPath, homeDirectory, true)
-            } else {
-                result = try await runCLICommand(
-                    binaryPath: binaryPath,
-                    homeDirectory: homeDirectory,
-                    timeout: 20,
-                    onAuthorizationURL: nil
+        if result.authRequired {
+            throw resolveUsageAuthError(
+                stdout: result.stdoutData,
+                stderr: result.stderrData,
+                homeDirectory: trimmedHome,
+                logBefore: logBefore
+            )
+        }
+        if result.timedOut {
+            throw AntigravityCLIError.commandFailed(L10n.tr("读取额度超时，请重试。"))
+        }
+        guard result.exitCode == 0 else {
+            let detail = Self.cleanErrorOutput(result.stderrData, fallback: result.stdoutData)
+                ?? "exit code \(result.exitCode)"
+            if Self.containsAuthenticationPrompt(detail)
+                || detail.localizedCaseInsensitiveContains("unauthenticated") {
+                throw resolveUsageAuthError(
+                    stdout: result.stdoutData,
+                    stderr: result.stderrData,
+                    homeDirectory: trimmedHome,
+                    logBefore: logBefore
                 )
             }
-            if result.authRequired {
-                throw AntigravityCLIError.authenticationRequired
-            }
-            if result.timedOut {
-                throw AntigravityCLIError.commandFailed(L10n.tr("读取额度超时，请重试。"))
-            }
-            guard result.exitCode == 0 else {
-                let detail = Self.cleanErrorOutput(result.stderrData, fallback: result.stdoutData)
-                    ?? "exit code \(result.exitCode)"
-                throw AntigravityCLIError.commandFailed(detail)
-            }
-
-            // CLI 可能自动刷新 token 并写回钥匙串：只有回读到的邮箱与目标账号一致时才回写专属文件，
-            // 防止并发桌面端切换导致把另一个账号的 token 覆写进当前账号目录。
-            let targetEmail = normalizedExpected ?? appliedAccountToken.flatMap { keychainTokens.email(from: $0) }
-            var refreshedEmail: String?
-            if appliedAccountToken != nil, let homeDirectory, !homeDirectory.isEmpty,
-               let refreshed = try? keychainTokens.currentToken(),
-               let currentEmail = keychainTokens.email(from: refreshed) {
-                if let targetEmail {
-                    if currentEmail.caseInsensitiveCompare(targetEmail) == .orderedSame {
-                        try? Self.writeKeychainToken(refreshed, homeDirectory: homeDirectory, fileManager: fileManager)
-                        refreshedEmail = currentEmail
-                    }
-                } else {
-                    try? Self.writeKeychainToken(refreshed, homeDirectory: homeDirectory, fileManager: fileManager)
-                    refreshedEmail = currentEmail
-                }
-            }
-            var snapshot = try Self.parseUsageJSON(result.stdoutData, now: now())
-            let email = refreshedEmail ?? readAuthenticatedEmail(homeDirectory: homeDirectory)
-            if let email {
-                snapshot = AntigravityQuotaSnapshot(
-                    buckets: snapshot.buckets,
-                    fetchedAt: snapshot.fetchedAt,
-                    accountEmail: email
-                )
-            }
-            return snapshot
+            throw AntigravityCLIError.commandFailed(detail)
         }
+
+        let refreshedEmail = syncRefreshedFileTokenToKeychainStore(
+            homeDirectory: trimmedHome,
+            expectedEmail: normalizedExpected
+        )
+        var snapshot = try Self.parseUsageJSON(result.stdoutData, now: now())
+        let email = refreshedEmail ?? readAuthenticatedEmail(homeDirectory: trimmedHome)
+        if let email {
+            snapshot = AntigravityQuotaSnapshot(
+                buckets: snapshot.buckets,
+                fetchedAt: snapshot.fetchedAt,
+                accountEmail: email
+            )
+        }
+        return snapshot
     }
 
     private func loginKeychainTokens() throws -> (active: String?, unified: String?) {

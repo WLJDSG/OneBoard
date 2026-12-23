@@ -235,15 +235,31 @@ def inventory():
         "oneboard_host_status": ["host", "HostCapabilityRouter.execute", "T06/T12"],
         "oneboard_host_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_host_set_appearance": ["host", "HostCapabilityRouter.execute", "T06/T11"],
+        "oneboard_access_self": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_settings_pages": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_shortcuts_list": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_menu_layout": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_services_health": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_storage_summary": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_updates_state": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_sync_state": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_plugin_detail": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_shortcut_check": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_job_status": ["host", "AutomationJobRegistry.status", "T06"],
+        "oneboard_job_cancel": ["host", "AutomationJobRegistry.cancel", "T06/T12"],
         "oneboard_text_format_json": ["text-tools", "TextToolsCoreRustBridge", "T03/T08"],
         "oneboard_text_transform": ["host", "HostCapabilityRouter.execute", "T03/T06"],
         "oneboard_text_open_tool": ["host", "HostCapabilityRouter.execute", "T06/T11"],
+        "oneboard_text_capabilities": ["host", "HostCapabilityRouter.execute", "T03/T06"],
+        "oneboard_text_qr": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_todo_create": ["todo", "TodoAutomation.write", "T04/T05/T07/T09"],
         "oneboard_todo_get": ["todo", "TodoAutomation.load", "T04/T06/T08"],
         "oneboard_todo_list": ["host", "HostCapabilityRouter.execute", "T04/T06"],
         "oneboard_todo_set_completed": ["todo", "TodoRepository.setCompleted", "T04/T07/T09"],
         "oneboard_calendar_info": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_calendar_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
+        "oneboard_weather_places": ["calendar", "WeatherAutomationService.searchPlaces", "T06/T08"],
+        "oneboard_weather_forecast": ["calendar", "WeatherAutomationService.forecast", "T06/T08"],
         "oneboard_clipboard_search": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_clipboard_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_screenshot_ocr": ["host", "HostCapabilityRouter.execute", "T06/T10"],
@@ -252,26 +268,34 @@ def inventory():
         "oneboard_file_archive_list": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_file_process_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_staging_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
+        "oneboard_staging_add": ["host", "HostCapabilityRouter.execute", "T06/T12"],
         "oneboard_transfer_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
+        "oneboard_transfer_status": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_finder_status": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_launcher_search": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_launcher_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_knowledge_search": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_knowledge_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_screen_memory_status": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_screen_memory_state": ["host", "HostCapabilityRouter.execute", "T06/T12"],
         "oneboard_screen_memory_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_ai_status": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_ai_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_system_status": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_system_metrics": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_system_panel": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_theme_list": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_theme_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_apps_list": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_apps_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_gateway_status": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_gateway_health": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_gateway_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_capture_status": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_capture_state": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_capture_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_remote_status": ["host", "HostCapabilityRouter.execute", "T06"],
+        "oneboard_remote_state": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_remote_open": ["host", "HostCapabilityRouter.execute", "T06/T11"],
         "oneboard_scrolling_status": ["host", "HostCapabilityRouter.execute", "T06"],
         "oneboard_scrolling_set_enabled": ["host", "HostCapabilityRouter.execute", "T06/T12"],
@@ -284,8 +308,28 @@ def inventory():
     for tool, (owner, symbol, tests) in candidates.items():
         if tool == "oneboard_screen_memory_status":
             action_id = "screen_memory.status"
+        elif tool == "oneboard_screen_memory_state":
+            action_id = "screen_memory.state"
         elif tool == "oneboard_screen_memory_open":
             action_id = "screen_memory.open"
+        elif tool == "oneboard_settings_pages":
+            action_id = "host.settings_pages"
+        elif tool == "oneboard_shortcuts_list":
+            action_id = "host.shortcuts_list"
+        elif tool == "oneboard_menu_layout":
+            action_id = "host.menu_layout"
+        elif tool == "oneboard_services_health":
+            action_id = "host.services_health"
+        elif tool == "oneboard_storage_summary":
+            action_id = "host.storage_summary"
+        elif tool == "oneboard_updates_state":
+            action_id = "host.updates_state"
+        elif tool == "oneboard_sync_state":
+            action_id = "host.sync_state"
+        elif tool == "oneboard_plugin_detail":
+            action_id = "host.plugin_detail"
+        elif tool == "oneboard_shortcut_check":
+            action_id = "host.shortcut_check"
         else:
             action_id = tool.removeprefix("oneboard_").replace("_", ".", 1)
         if owner != "host" and automation.pop(action_id, None) != owner:
@@ -296,7 +340,7 @@ def inventory():
         swift_actions.remove(action_id)
         consent[tool] = {"actionID": action_id, "provider": owner, "symbol": symbol,
                          "verifiedOnly": False, "selectedItem": False,
-                         "basicAccess": action_id in ("text.format_json", "plugin.list", "host.status", "text.transform", "calendar.info", "finder.status", "launcher.search", "screen_memory.status", "ai.status", "system.status", "theme.list", "apps.list", "gateway.status", "capture.status", "remote.status", "scrolling.status"),
+                         "basicAccess": action_id in ("text.format_json", "plugin.list", "host.status", "text.transform", "text.capabilities", "calendar.info", "finder.status", "launcher.search", "screen_memory.status", "screen_memory.state", "ai.status", "system.status", "system.metrics", "theme.list", "apps.list", "gateway.status", "gateway.health", "capture.status", "capture.state", "remote.status", "remote.state", "scrolling.status", "transfer.status", "access.self", "host.settings_pages", "host.shortcuts_list", "host.menu_layout", "host.services_health", "host.storage_summary", "host.updates_state", "host.sync_state", "host.plugin_detail", "host.shortcut_check", "job.status"),
                          "rememberLocalCreation": action_id == "todo.create",
                          "confirmEachWrite": action_id in ("todo.set_completed", "screenshot.capture", "transfer.open", "apps.open", "gateway.open", "capture.open", "remote.open", "scrolling.set_enabled"),
                          "confirmSyncedWrite": action_id in ("todo.create", "todo.set_completed"),

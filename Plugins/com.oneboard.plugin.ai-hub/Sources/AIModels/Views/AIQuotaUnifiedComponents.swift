@@ -69,6 +69,42 @@ struct AIUnifiedQuotaRingTile: View {
     }
 }
 
+/// 统一格式化额度更新时间与重置时间，避免跨天旧数据只显示时分造成误导。
+enum AIQuotaTimeFormatter {
+    static func updatedText(fetchedAt: Date, now: Date = Date(), isFallback: Bool = false) -> String {
+        let elapsed = max(0, now.timeIntervalSince(fetchedAt))
+        let relative: String
+        if elapsed < 60 {
+            relative = isFallback ? L10n.tr("刚刚") : L10n.tr("刚刚更新")
+        } else if elapsed < 3600 {
+            let minutes = max(1, Int(elapsed / 60))
+            relative = L10n.format("%@ 分钟前", String(minutes))
+        } else {
+            let formatter = DateFormatter()
+            if Calendar.current.isDate(fetchedAt, inSameDayAs: now) {
+                formatter.dateFormat = "HH:mm"
+                relative = L10n.format("今天 %@", formatter.string(from: fetchedAt))
+            } else {
+                formatter.dateFormat = "MM/dd HH:mm"
+                relative = formatter.string(from: fetchedAt)
+            }
+        }
+        if isFallback {
+            return L10n.format("上次成功 · %@", relative)
+        }
+        if elapsed < 60 {
+            return relative
+        }
+        return L10n.format("更新于 %@", relative)
+    }
+
+    static func compactResetTime(_ date: Date, relativeTo now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = Calendar.current.isDate(date, inSameDayAs: now) ? "HH:mm" : "MM/dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
 /// 统一的百分比额度展示（Codex 5h/1w、Claude Code 5h/1w、Google Antigravity Gemini & Codex/Claude 5h/7d 共用）。
 struct AIUnifiedQuotaBarRow: View {
     let label: String
@@ -81,56 +117,59 @@ struct AIUnifiedQuotaBarRow: View {
     var showsResetLine: Bool = true
 
     var body: some View {
-        HStack(spacing: 12) {
-            AIUnifiedQuotaRingView(
-                percent: percent,
-                isDisabled: isDisabled,
-                tint: tint,
-                size: 40,
-                lineWidth: 4.0
-            )
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            HStack(spacing: 12) {
+                AIUnifiedQuotaRingView(
+                    percent: percent,
+                    isDisabled: isDisabled,
+                    tint: tint,
+                    size: 40,
+                    lineWidth: 4.0
+                )
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(label)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if isDisabled {
-                        Text(disabledText)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(OneBoardColors.warning)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(label)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if isDisabled {
+                            Text(disabledText)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(OneBoardColors.warning)
+                        }
+                    }
+                    if showsResetLine {
+                        if isDisabled {
+                            Text(L10n.tr("当前窗口已达上限，等待自动重置"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.68))
+                                .lineLimit(1)
+                        } else if let resetAt {
+                            if resetAt <= context.date {
+                                Text(L10n.tr("已到重置时间，待刷新"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(SettingsPalette.accent)
+                                    .lineLimit(1)
+                            } else {
+                                let prefix = resetPrefix ?? L10n.tr("重置")
+                                Text("\(prefix)：\(AIQuotaTimeFormatter.compactResetTime(resetAt, relativeTo: context.date))")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.primary.opacity(0.72))
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            Text(L10n.tr("重置时间待服务端返回"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
                 }
-                if showsResetLine {
-                    if isDisabled {
-                        Text(L10n.tr("当前窗口已达上限，等待自动重置"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.primary.opacity(0.68))
-                            .lineLimit(1)
-                    } else if let resetAt {
-                        let prefix = resetPrefix ?? L10n.tr("重置")
-                        Text("\(prefix)：\(Self.compactResetTime(resetAt))")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.primary.opacity(0.72))
-                            .lineLimit(1)
-                    } else {
-                        Text(L10n.tr("重置时间待服务端返回"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private static func compactResetTime(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "MM/dd HH:mm"
-        return formatter.string(from: date)
     }
 }
 

@@ -209,6 +209,15 @@ final class AutomationBroker {
             let input = try await contract.prepare(job.tool, arguments: job.arguments, subject: grant.subject, domain: grant.domain)
             try recheck(job)
             if d.providerId == "host" {
+                if d.write {
+                    let approval = AutomationApproval(connection: session.id, request: job.id, subject: grant.subject,
+                                                      domain: grant.domain, runtime: job.generation, action: d.actionId,
+                                                      digest: input.digest)
+                    guard session.approve(approval) else { throw AutomationFailure(.denied) }
+                    try recheck(job)
+                    job.lease.authorizeWrite()
+                }
+                let lease = job.lease
                 let result: String
                 if d.actionId == "plugin.list" {
                     result = try pluginList(input, session: session)
@@ -218,8 +227,12 @@ final class AutomationBroker {
                         prepared: input,
                         store: store,
                         items: ToolAccessController.shared.items,
+                        itemsFiltered: ToolAccessController.shared.itemsFiltered,
                         subject: grant.subject,
-                        domain: grant.domain
+                        domain: grant.domain,
+                        beginCommit: { lease.beginCommit() },
+                        sessionScopes: Array(grant.scopes).sorted(),
+                        sessionExpiresIn: max(0, min(86_400, Int(grant.expiresAt - ProcessInfo.processInfo.systemUptime)))
                     )
                 }
                 await accept(result, for: job)

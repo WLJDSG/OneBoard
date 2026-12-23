@@ -243,4 +243,95 @@ struct ThemeEngineTests {
         try JSONEncoder().encode(malicious).write(to: badJSON)
         #expect(throws: (any Error).self) { try manager.importTheme(from: badJSON) }
     }
+
+    @Test("4 级级联覆写优先级与命名样式类绑定")
+    func fourLevelCascadeResolution() throws {
+        let (manager, defaults, suiteName, tempDir) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        manager.beginEditingDraft(basedOn: OneBoardThemePresets.defaultNeutral)
+        var draft = manager.effectiveTheme
+        draft.roleOverrides["button"] = OneBoardElementStyleOverride(cornerRadius: 6, borderWidth: 1.0)
+        draft.roleOverrides["primaryButton"] = OneBoardElementStyleOverride(backgroundHex: "#112233")
+        draft.pageOverrides["appearance"] = [
+            "primaryButton": OneBoardElementStyleOverride(opacity: 0.9, cornerRadius: 14)
+        ]
+        draft.styleClasses["accent-pill"] = OneBoardThemeStyleClass(
+            id: "accent-pill",
+            name: "强调胶囊",
+            override: OneBoardElementStyleOverride(cornerRadius: 20, textColorHex: "#FFFFFF")
+        )
+        draft.elementClassBindings["btn:appearance:light"] = "accent-pill"
+        draft.elementOverrides["btn:appearance:light"] = OneBoardElementStyleOverride(backgroundHex: "#445566")
+        manager.updateDraft(draft)
+
+        let resolved = manager.resolvedOverride(
+            elementID: "btn:appearance:light",
+            role: "primaryButton",
+            pageID: "appearance"
+        )
+        #expect(resolved?.borderWidth == 1.0)
+        #expect(resolved?.opacity == 0.9)
+        #expect(resolved?.cornerRadius == 20)
+        #expect(resolved?.textColorHex == "#FFFFFF")
+        #expect(resolved?.backgroundHex == "#445566")
+
+        let otherPrimary = manager.resolvedOverride(
+            elementID: "btn:other:save",
+            role: "primaryButton",
+            pageID: "general"
+        )
+        #expect(otherPrimary?.cornerRadius == 6)
+        #expect(otherPrimary?.backgroundHex == "#112233")
+
+        let jsonStr = manager.serializedEffectiveThemeJSON()
+        #expect(jsonStr?.contains("roleOverrides") == true)
+        #expect(jsonStr?.contains("styleClasses") == true)
+    }
+
+    @Test("最细颗粒度命中优先级与侧栏/页眉栏独立覆写隔离")
+    func fineGrainedPriorityAndHeaderSidebarIsolation() throws {
+        // 内层细粒度节点优先级必须高于外层容器
+        #expect(LiveCanvasElementKind.icon.hitPriority > LiveCanvasElementKind.brandHeader.hitPriority)
+        #expect(LiveCanvasElementKind.cardTitle.hitPriority > LiveCanvasElementKind.brandHeader.hitPriority)
+        #expect(LiveCanvasElementKind.brandHeader.hitPriority > LiveCanvasElementKind.sidebarContainer.hitPriority)
+        #expect(LiveCanvasElementKind.icon.hitPriority > LiveCanvasElementKind.sidebarItem.hitPriority)
+        #expect(LiveCanvasElementKind.bodyText.hitPriority > LiveCanvasElementKind.sidebarItem.hitPriority)
+        #expect(LiveCanvasElementKind.pageHeader.hitPriority > LiveCanvasElementKind.pageHeaderBar.hitPriority)
+        #expect(LiveCanvasElementKind.icon.hitPriority > LiveCanvasElementKind.pageHeaderBar.hitPriority)
+        #expect(LiveCanvasElementKind.icon.hitPriority > LiveCanvasElementKind.sidebarSearch.hitPriority)
+
+        let (manager, defaults, suiteName, tempDir) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        manager.beginEditingDraft(basedOn: OneBoardThemePresets.defaultNeutral)
+        var draft = manager.effectiveTheme
+        // L2 同类图标覆写统一生效
+        draft.roleOverrides["icon"] = OneBoardElementStyleOverride(opacity: 0.9, cornerRadius: 8)
+        // L4 页眉图标与侧栏图标独立 ID 互不干扰
+        draft.elementOverrides["pageHeader:icon:appearance"] = OneBoardElementStyleOverride(accentHex: "#EF4444")
+        draft.elementOverrides["sidebar:icon:appearance"] = OneBoardElementStyleOverride(accentHex: "#3B82F6")
+        // 页眉栏与侧栏容器各自独立覆写
+        draft.elementOverrides["pageHeader:bar:appearance"] = OneBoardElementStyleOverride(backgroundHex: "#F1F5F9")
+        draft.elementOverrides["sidebar:container"] = OneBoardElementStyleOverride(backgroundHex: "#0F172A")
+        manager.updateDraft(draft)
+
+        let headerIconOv = manager.resolvedOverride(elementID: "pageHeader:icon:appearance", role: "icon", pageID: "appearance")
+        let sidebarIconOv = manager.resolvedOverride(elementID: "sidebar:icon:appearance", role: "icon", pageID: "sidebar")
+        #expect(headerIconOv?.accentHex == "#EF4444")
+        #expect(headerIconOv?.cornerRadius == 8)
+        #expect(sidebarIconOv?.accentHex == "#3B82F6")
+        #expect(sidebarIconOv?.cornerRadius == 8)
+
+        let headerBarOv = manager.resolvedOverride(elementID: "pageHeader:bar:appearance", role: "pageHeaderBar", pageID: "appearance")
+        let sidebarContainerOv = manager.resolvedOverride(elementID: "sidebar:container", role: "sidebarContainer", pageID: "sidebar")
+        #expect(headerBarOv?.backgroundHex == "#F1F5F9")
+        #expect(sidebarContainerOv?.backgroundHex == "#0F172A")
+    }
 }

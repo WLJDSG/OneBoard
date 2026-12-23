@@ -151,7 +151,7 @@ enum QuickLaunchBindings {
         .z, .x, .c, .v, .b, .n, .m,
         .space,
     ]
-    static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
+    static let legacyNames: [KeyboardShortcuts.Name] = [.showClipboard, .captureScreenshot, .translateSelectedText, .showFileShelf, .showGatewaySwitcher, .toggleTodoPanel, .addSelectedTextToTodo]
     // 无需选区或额外参数的插件入口在此登记，列表、分组、可用性和触发共用一份定义。
     struct PluginTool {
         enum Destination: Equatable { case action(String), command(String), settings(String) }
@@ -680,7 +680,16 @@ enum QuickLaunchBindings {
     }
 
     static func finishScreenshotHandoff() {
+        let commandPaletteEnabled = UserDefaults.standard.object(forKey: "launcher.commandPaletteEnabled") as? Bool ?? true
+        let replaceSpotlight = commandPaletteEnabled
+            && UserDefaults.standard.bool(forKey: "launcher.replaceSpotlight")
         for (key, binding) in load() where binding.kind != "tool" || binding.target != "screenshot" {
+            let isDisabledTool = binding.kind == "tool" && !isToolEnabled(binding.target)
+            let shouldSkipSpace = (key == "Space" && replaceSpotlight && binding.target == "commandPalette")
+            guard !isDisabledTool, !shouldSkipSpace, !registration.inactive.contains(key) else {
+                KeyboardShortcuts.disable(name(key))
+                continue
+            }
             KeyboardShortcuts.disable(name(key))
             KeyboardShortcuts.enable(name(key))
         }
@@ -832,12 +841,7 @@ enum QuickLaunchBindings {
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
             guard isToolEnabled(binding.target) else { return }
-            let preservesCurrentOneBoardWindows = binding.target == "screenRecording"
-                || binding.target == "screenshot"
-                || binding.target == "webArchive"
-            if !preservesCurrentOneBoardWindows {
-                NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-            }
+            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             if let tool = pluginToolsByID[binding.target] {
                 tool.invoke()
                 return

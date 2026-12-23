@@ -113,7 +113,7 @@ struct ScreenshotSelectionModel {
         case resizing(handle: ScreenshotResizeHandle, originalRect: CGRect)
     }
 
-    static let minimumSize = CGSize(width: 24, height: 24)
+    static let minimumSize = CGSize(width: 1, height: 1)
     static let handleHitRadius: CGFloat = 10
 
     private(set) var rect: CGRect?
@@ -207,21 +207,27 @@ struct ScreenshotSelectionModel {
 
     func handle(at point: CGPoint, in rect: CGRect? = nil, hitRadius: CGFloat) -> ScreenshotResizeHandle? {
         guard let rect = rect ?? self.rect else { return nil }
+        let isInside = rect.contains(point)
+        let cornerRadius = isInside
+            ? min(hitRadius, min(rect.width, rect.height) * 0.25)
+            : hitRadius
         let cornerHandles: [ScreenshotResizeHandle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
         if let corner = cornerHandles.first(where: { handle in
             let center = handle.center(in: rect)
-            return hypot(point.x - center.x, point.y - center.y) <= hitRadius
+            return hypot(point.x - center.x, point.y - center.y) <= cornerRadius
         }) {
             return corner
         }
-        let edgeTolerance = min(hitRadius, 8)
-        if point.x >= rect.minX - edgeTolerance && point.x <= rect.maxX + edgeTolerance {
-            if abs(point.y - rect.maxY) <= edgeTolerance { return .top }
-            if abs(point.y - rect.minY) <= edgeTolerance { return .bottom }
+        let outerEdgeTolerance = min(hitRadius, 8)
+        let verticalInwardTolerance = min(outerEdgeTolerance, rect.height * 0.25)
+        let horizontalInwardTolerance = min(outerEdgeTolerance, rect.width * 0.25)
+        if point.x >= rect.minX - outerEdgeTolerance && point.x <= rect.maxX + outerEdgeTolerance {
+            if point.y <= rect.maxY + outerEdgeTolerance && point.y >= rect.maxY - verticalInwardTolerance { return .top }
+            if point.y >= rect.minY - outerEdgeTolerance && point.y <= rect.minY + verticalInwardTolerance { return .bottom }
         }
-        if point.y >= rect.minY - edgeTolerance && point.y <= rect.maxY + edgeTolerance {
-            if abs(point.x - rect.minX) <= edgeTolerance { return .left }
-            if abs(point.x - rect.maxX) <= edgeTolerance { return .right }
+        if point.y >= rect.minY - outerEdgeTolerance && point.y <= rect.maxY + outerEdgeTolerance {
+            if point.x >= rect.minX - outerEdgeTolerance && point.x <= rect.minX + horizontalInwardTolerance { return .left }
+            if point.x <= rect.maxX + outerEdgeTolerance && point.x >= rect.maxX - horizontalInwardTolerance { return .right }
         }
         return nil
     }

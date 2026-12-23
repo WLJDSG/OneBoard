@@ -19,10 +19,11 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
         guard LanDropServer.enabled else { return }
         LanDropServer.shared.updateDestination()
         LanDropServer.shared.start(files: files, text: text)
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
 
         if let window {
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
 
@@ -47,6 +48,7 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
         }))
         panel.center()
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = panel
     }
 

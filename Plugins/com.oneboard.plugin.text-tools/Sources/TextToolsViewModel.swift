@@ -407,8 +407,9 @@ public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
             window.center()
         }
         UserDefaults.standard.set(model.tool.rawValue, forKey: Self.lastToolKey)
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         if !imageSources.isEmpty { model.importImages(imageSources, autoRun: autoRun) }
         else if autoRun { model.run() }
     }
@@ -457,6 +458,11 @@ public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         model?.suspend()
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
     }
 }
 

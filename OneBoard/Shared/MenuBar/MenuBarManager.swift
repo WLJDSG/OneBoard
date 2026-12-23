@@ -26,6 +26,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     var mainMenuPanel: NSPanel?
     var mainMenuGlobalMouseMonitor: Any?
     var mainMenuAppDeactivateObserver: NSObjectProtocol?
+    private var mainMenuPreviousApplication: NSRunningApplication?
     private var themeObserver: NSObjectProtocol?
 
     override init() { super.init() }
@@ -67,7 +68,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @MainActor func showMenu(anchor: NSView? = nil) {
         if let mainMenuPanel, mainMenuPanel.isVisible {
-            closeMainMenuPanel()
+            closeMainMenuPanel(restoreFocus: true)
             return
         }
         showMainMenuPanel(anchor: anchor ?? statusItem?.button)
@@ -128,8 +129,16 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             FloatingWindowManager.positionAtTopRight(panel)
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            mainMenuPreviousApplication = front
+        } else {
+            mainMenuPreviousApplication = nil
+        }
+
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
 
         if mainMenuAppDeactivateObserver == nil {
             mainMenuAppDeactivateObserver = NotificationCenter.default.addObserver(
@@ -158,7 +167,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         }
     }
 
-    @MainActor func closeMainMenuPanel() {
+    @MainActor func closeMainMenuPanel(restoreFocus: Bool = false) {
+        let previous = mainMenuPreviousApplication
+        mainMenuPreviousApplication = nil
         MenuBarSubmenuCoordinator.shared.closeAll()
         mainMenuPanel?.orderOut(nil)
         if let monitor = mainMenuGlobalMouseMonitor {
@@ -168,6 +179,19 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         if let observer = mainMenuAppDeactivateObserver {
             NotificationCenter.default.removeObserver(observer)
             mainMenuAppDeactivateObserver = nil
+        }
+        NotificationCenter.default.post(
+            name: .oneBoardDidCloseAuxiliaryWindow,
+            object: nil,
+            userInfo: ["restoreFocus": restoreFocus]
+        )
+        if restoreFocus,
+           NSApp.isActive,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+           NSApp.keyWindow == nil,
+           let previous,
+           !previous.isTerminated {
+            previous.activate(options: [])
         }
     }
 

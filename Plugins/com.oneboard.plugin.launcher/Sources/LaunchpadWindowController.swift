@@ -96,10 +96,10 @@ final class LaunchpadWindowController {
         if let app = NSWorkspace.shared.frontmostApplication,
            app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApplication = app
-            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func orderOutAndRestoreFocus() {
@@ -107,6 +107,11 @@ final class LaunchpadWindowController {
         previousApplication = nil
         let ownedFocus = NSApp.isActive && window?.isKeyWindow == true
         window?.orderOut(nil)
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": ownedFocus]
+        )
         // A search result or an explicit app switch takes precedence over dismissal.
         guard ownedFocus, NSApp.isActive, let previous, !previous.isTerminated,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,

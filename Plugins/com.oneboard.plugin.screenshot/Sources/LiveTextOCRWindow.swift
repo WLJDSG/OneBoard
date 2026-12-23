@@ -97,8 +97,9 @@ final class LiveTextOCRWindowManager {
             FloatingWindowManager.centerWindow(panel)
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.panel = panel
         return currentSessionID
     }

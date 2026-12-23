@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.calendar",
   "name": "日历",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.28",
   "kind": "nativeBundle",
@@ -40,5 +40,12 @@
   ],
   "previewImages": [
     "previews/01.png"
-  ]
+  ],
+  "automation": {
+    "contractVersion": 1,
+    "actions": [
+      "weather.places",
+      "weather.forecast"
+    ]
+  }
 }

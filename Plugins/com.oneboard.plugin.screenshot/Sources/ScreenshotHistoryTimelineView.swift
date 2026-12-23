@@ -96,6 +96,7 @@ final class ScreenshotHistoryTimelineWindowManager {
     var globalMouseMonitor: Any?
     var localKeyMonitor: Any?
     var localWheelMonitor: HorizontalWheelScrollMonitor?
+    private var previousExternalApplication: NSRunningApplication?
 
     init() {}
 
@@ -103,14 +104,14 @@ final class ScreenshotHistoryTimelineWindowManager {
 
     func toggle() {
         if isVisible {
-            close()
+            close(restoreFocus: true)
         } else {
             show()
         }
     }
 
     private func openRecord(_ record: ScreenshotHistoryRecord) {
-        close()
+        close(restoreFocus: false)
         if record.isRecording {
             RecordingPreviewWindowManager.shared.show(record: record)
         } else {
@@ -173,6 +174,12 @@ final class ScreenshotHistoryTimelineWindowManager {
         panel.hasShadow = false
         panel.contentView = hostingView
 
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousExternalApplication = front
+        } else {
+            previousExternalApplication = nil
+        }
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
@@ -180,14 +187,14 @@ final class ScreenshotHistoryTimelineWindowManager {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
-                self.close()
+                self.close(restoreFocus: false)
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == 53 {
-                self.close()
+                self.close(restoreFocus: true)
                 return nil
             }
             if (event.keyCode == 123 || event.keyCode == 126) && modifiers.isEmpty {
@@ -221,7 +228,9 @@ final class ScreenshotHistoryTimelineWindowManager {
         localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel)
     }
 
-    func close() {
+    func close(restoreFocus: Bool = true) {
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         panel?.close()
         panel?.contentView = nil
         panel = nil
@@ -236,6 +245,19 @@ final class ScreenshotHistoryTimelineWindowManager {
         if let localWheelMonitor {
             localWheelMonitor.invalidate()
             self.localWheelMonitor = nil
+        }
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": restoreFocus]
+        )
+        if restoreFocus,
+           NSApp.isActive,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+           NSApp.keyWindow == nil,
+           let previous,
+           !previous.isTerminated {
+            previous.activate(options: [])
         }
     }
 }

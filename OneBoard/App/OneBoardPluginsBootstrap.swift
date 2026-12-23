@@ -480,4 +480,9 @@ final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContex
             userInfo: ["enabled": enabled]
         )
     }
+
+    @MainActor
+    func isLiveThemeCanvasSelecting() -> Bool {
+        OneBoardThemeManager.shared.isLiveCanvasSelecting
+    }
 }

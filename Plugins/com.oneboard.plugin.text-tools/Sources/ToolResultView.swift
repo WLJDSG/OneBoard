@@ -452,6 +452,7 @@ final class ToolResultWindowController: NSObject, NSWindowDelegate {
         let window = Self.makeWindow(tool: tool, output: output)
         window.delegate = self
         windows.append(window)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -474,5 +475,10 @@ final class ToolResultWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         windows.removeAll { $0 === window }
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
     }
 }

@@ -13,7 +13,8 @@ BUNDLE_DIR="$OUT_ROOT/Calendar.bundle"
 MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
 BUILD_ARCH="$(uname -m)"
 export MACOSX_DEPLOYMENT_TARGET=15.0
-SIGN_IDENTITY="${ONEBOARD_CODESIGN_IDENTITY:--}"
+source "$PLUGIN_DIR/../_SDK/resolve_codesign_identity.sh"
+SIGN_IDENTITY="$(oneboard_resolve_codesign_identity "$REPO_DIR")"
 MODULE_CACHE="${ONEBOARD_MODULE_CACHE:-$REPO_DIR/.build-work/swift-module-cache}"
 
 SDK_PATH="$(xcrun --show-sdk-path)"

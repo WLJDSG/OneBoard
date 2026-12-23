@@ -14,7 +14,7 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
 
     public func show(coordinator: AppUpdateCoordinator) {
         guard NSApp != nil else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
 
         if let window {
             window.contentView = NSHostingView(rootView: UpdatePromptView(coordinator: coordinator) {
@@ -22,6 +22,7 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
             })
             window.center()
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
 
@@ -41,6 +42,7 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
         })
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = window
     }
 

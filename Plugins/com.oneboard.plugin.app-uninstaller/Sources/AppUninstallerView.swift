@@ -12,7 +12,7 @@ public final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
     }
 
     func show(result: AppUninstallScanResult) {
-        NotificationCenter.default.post(name: Notification.Name("oneBoardWillActivateAuxiliaryWindow"), object: nil)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         close()
 
         let contentView = AppUninstallerPopupView(result: result) { [weak self] in
@@ -36,8 +36,8 @@ public final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
         window.delegate = self
         window.contentView = hosting
         window.center()
-        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.panel = window
     }
 

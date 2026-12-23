@@ -15,20 +15,20 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.4</string>
-	<key>OneBoardAutomationVersion</key>
-	<integer>1</integer>
+	<string>1.0.5</string>
+	<key>CFBundleVersion</key>
+	<string>5</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSPrincipalClass</key>
+	<string>OneBoardTodoPluginEntry</string>
 	<key>OneBoardAutomationActions</key>
 	<array>
 		<string>todo.create</string>
 		<string>todo.get</string>
 		<string>todo.set_completed</string>
 	</array>
-	<key>CFBundleVersion</key>
-	<string>4</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>15.0</string>
-	<key>NSPrincipalClass</key>
-	<string>OneBoardTodoPluginEntry</string>
+	<key>OneBoardAutomationVersion</key>
+	<integer>1</integer>
 </dict>
 </plist>

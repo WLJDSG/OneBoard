@@ -60,11 +60,17 @@ struct LiveThemeCanvasDockView: View {
     @ObservedObject var history: LiveCanvasHistoryStack
     let allPageDescriptors: [SettingsPageDescriptor]
     let liveCanvasTargets: [LiveCanvasTargetFrame]
+    let activePageID: String
+    let activePageTitle: String
     @Binding var selectedNode: LiveCanvasNode
     @Binding var selectedTarget: LiveCanvasTargetFrame?
+    @Binding var selectedTargetIDs: Set<String>
     @Binding var selectedStickerID: String?
     @Binding var editScope: LiveCanvasEditScope
+    @Binding var copiedStyleOverride: OneBoardElementStyleOverride?
+    @Binding var editingStyleClassID: String?
     let onAddStickerKind: (OneBoardCanvasSticker.Kind) -> Void
+    let onSelectAllSameKind: () -> Void
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onClose: () -> Void
@@ -85,6 +91,8 @@ struct LiveThemeCanvasDockView: View {
     @State private var statusBanner: String?
     @State private var statusIsError = false
     @State private var focusSectionID: String?
+    @State private var newStyleClassName: String = ""
+    @State private var showNewStyleClassField = false
     @Environment(\.colorScheme) private var colorScheme
 
     private struct IconTargetItem: Identifiable, Hashable {
@@ -143,11 +151,36 @@ struct LiveThemeCanvasDockView: View {
                         onSelectOverrideElement: { elementID in
                             let match = liveCanvasTargets.first(where: { $0.id == elementID })
                             selectedTarget = match ?? LiveCanvasTargetFrame(id: elementID, kind: inferredKind(for: elementID), label: elementID, rect: .zero)
+                            selectedTargetIDs = [elementID]
+                            editingStyleClassID = nil
                             editScope = .element
+                            dockTab = .properties
+                        },
+                        onSelectRoleOverride: { role in
+                            let kind = LiveCanvasElementKind(rawValue: role) ?? .settingsCard
+                            selectedTarget = LiveCanvasTargetFrame(id: "role:\(role)", kind: kind, label: kind.localizedTitle, rect: .zero)
+                            selectedTargetIDs = []
+                            editingStyleClassID = nil
+                            editScope = .role
+                            dockTab = .properties
+                        },
+                        onSelectPageRoleOverride: { pageID, role in
+                            let kind = LiveCanvasElementKind(rawValue: role) ?? .settingsCard
+                            selectedTarget = LiveCanvasTargetFrame(id: "page:\(pageID):\(role)", kind: kind, label: "\(pageID) · \(kind.localizedTitle)", rect: .zero, pageID: pageID)
+                            selectedTargetIDs = []
+                            editingStyleClassID = nil
+                            editScope = .page
+                            dockTab = .properties
+                        },
+                        onEditStyleClass: { classID in
+                            editingStyleClassID = classID
+                            selectedStickerID = nil
                             dockTab = .properties
                         },
                         onSelectTarget: { target in
                             selectedTarget = target
+                            selectedTargetIDs = [target.id]
+                            editingStyleClassID = nil
                             selectedNode = mappedNode(for: target.kind)
                             focusSectionID = mappedSectionID(for: target.kind)
                             dockTab = .properties
@@ -284,19 +317,29 @@ struct LiveThemeCanvasDockView: View {
     // MARK: - 属性面板
 
     private var propertiesPane: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let stickerID = selectedStickerID,
-                       let idx = draft.stickers.firstIndex(where: { $0.id == stickerID }) {
-                        stickerInspectorPane(index: idx)
-                    } else {
-                        if let target = selectedTarget {
-                            selectedTargetHeaderBar(target: target)
-                        }
+        VStack(spacing: 0) {
+            if selectedStickerID == nil,
+               editingStyleClassID == nil,
+               let target = selectedTarget {
+                selectedTargetHeaderBar(target: target)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                Divider().opacity(0.45)
+            }
 
-                        if editScope == .element, let target = selectedTarget {
-                            elementOverridePane(for: target)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let stickerID = selectedStickerID,
+                           let idx = draft.stickers.firstIndex(where: { $0.id == stickerID }) {
+                            stickerInspectorPane(index: idx)
+                        } else if let classID = editingStyleClassID, draft.styleClasses[classID] != nil {
+                            styleClassEditorPane(classID: classID)
+                        } else if let target = selectedTarget, target.kind == .windowBackground {
+                            backgroundNodeSection
+                        } else if editScope != .global, let target = selectedTarget {
+                            scopedOverridePane(for: target, scope: editScope)
                         } else {
                             nodeSelectorSection
 
@@ -316,14 +359,14 @@ struct LiveThemeCanvasDockView: View {
                             }
                         }
                     }
+                    .padding(12)
                 }
-                .padding(12)
-            }
-            .hideAppKitScrollIndicators()
-            .onChange(of: focusSectionID) { _, newID in
-                if let newID {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(newID, anchor: .top)
+                .hideAppKitScrollIndicators()
+                .onChange(of: focusSectionID) { _, newID in
+                    if let newID {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(newID, anchor: .top)
+                        }
                     }
                 }
             }
@@ -331,27 +374,69 @@ struct LiveThemeCanvasDockView: View {
     }
 
     private func selectedTargetHeaderBar(target: LiveCanvasTargetFrame) -> some View {
-        let hasOverride = draft.elementOverrides[target.id].map { !$0.isEmpty } ?? false
+        let isGlobalOnly = (target.kind == .windowBackground)
+        let resolvedPage = target.pageID.isEmpty ? activePageID : target.pageID
+        let roleKey = target.kind.rawValue
+        let hasElemOverride = draft.elementOverrides[target.id].map { !$0.isEmpty } ?? false
+        let hasRoleOverride = draft.roleOverrides[roleKey].map { !$0.isEmpty } ?? false
+        let hasPageOverride = draft.pageOverrides[resolvedPage]?[roleKey].map { !$0.isEmpty } ?? false
+        let hasActiveOverride = !isGlobalOnly && (
+            (editScope == .role && hasRoleOverride)
+            || (editScope == .page && hasPageOverride)
+            || (editScope == .element && hasElemOverride)
+        )
+        let activeBadgeColor = isGlobalOnly ? LiveCanvasEditScope.global.badgeColor : editScope.badgeColor
+        let sameKindCount = liveCanvasTargets.filter { $0.kind == target.kind }.count
+        let scopeHint: String = {
+            if isGlobalOnly {
+                return L10n.tr("窗口背景由 L1 全局背景令牌控制")
+            }
+            switch editScope {
+            case .global:
+                return L10n.tr("L1 全局令牌：修改将影响全应用（宿主 + 全部插件）")
+            case .role:
+                return L10n.format("L2 同类组件：将同步影响全应用所有「%@」", target.kind.localizedTitle)
+            case .page:
+                return L10n.format("L3 页面级：仅影响「%@」中的全部「%@」", activePageTitle, target.kind.localizedTitle)
+            case .element:
+                if selectedTargetIDs.count > 1 {
+                    return L10n.format("L4 批量编辑：同时修改已选中的 %@ 个元素", String(selectedTargetIDs.count))
+                }
+                return L10n.tr("L4 单元素：仅影响当前选中的单个节点")
+            }
+        }()
+
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Image(systemName: hasOverride ? "scope" : "dot.scope")
+                Image(systemName: hasActiveOverride ? "scope" : "dot.scope")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(editScope == .element ? Color.indigo : Color(red: 0.05, green: 0.60, blue: 1.0))
-                Text(target.label)
+                    .foregroundStyle(activeBadgeColor)
+                Text(selectedTargetIDs.count > 1
+                     ? L10n.format("已选 %@ 项 · %@", String(selectedTargetIDs.count), target.kind.localizedTitle)
+                     : target.label)
                     .font(.system(size: 11.5, weight: .semibold))
                     .lineLimit(1)
-                if hasOverride {
+                if selectedTargetIDs.count <= 1 && target.label != target.kind.localizedTitle {
+                    Text(target.kind.localizedTitle)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(activeBadgeColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(activeBadgeColor.opacity(0.12), in: Capsule())
+                        .lineLimit(1)
+                }
+                if hasActiveOverride {
                     Text(L10n.tr("已覆写"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color.indigo, in: Capsule())
+                        .background(activeBadgeColor, in: Capsule())
                 }
                 Spacer()
                 Button {
                     selectedTarget = nil
-                    editScope = .global
+                    selectedTargetIDs = []
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
@@ -360,169 +445,361 @@ struct LiveThemeCanvasDockView: View {
                 .buttonStyle(.plain)
             }
 
-            SettingsSegmentedPicker(
-                selection: $editScope,
-                options: LiveCanvasEditScope.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
-                compact: true
-            )
+            if !isGlobalOnly {
+                SettingsSegmentedPicker(
+                    selection: $editScope,
+                    options: LiveCanvasEditScope.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
+                    compact: true
+                )
+            }
+
+            Text(scopeHint)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            if !isGlobalOnly {
+                HStack(spacing: 6) {
+                    Button {
+                        let current = currentOverrideValue(for: target, scope: editScope)
+                        copiedStyleOverride = current.isEmpty ? nil : current
+                        showStatus(current.isEmpty ? L10n.tr("当前元素暂无可复制覆写") : L10n.tr("已复制样式 (⌥⌘C)"), isError: false)
+                    } label: {
+                        Label(L10n.tr("复制样式"), systemImage: "doc.on.doc")
+                            .font(.system(size: 10))
+                    }
+                    .controlSize(.mini)
+
+                    Button {
+                        guard let copied = copiedStyleOverride else { return }
+                        setOverrideValue(copied, for: target, scope: editScope)
+                        showStatus(L10n.tr("已粘贴样式 (⌥⌘V)"), isError: false)
+                    } label: {
+                        Label(L10n.tr("粘贴样式"), systemImage: "doc.on.clipboard")
+                            .font(.system(size: 10))
+                    }
+                    .controlSize(.mini)
+                    .disabled(copiedStyleOverride == nil)
+
+                    if sameKindCount > 1 {
+                        Button {
+                            onSelectAllSameKind()
+                        } label: {
+                            Text(L10n.format("全选同类 (%@)", String(sameKindCount)))
+                                .font(.system(size: 10))
+                        }
+                        .controlSize(.mini)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
         .padding(9)
         .background(
-            (editScope == .element ? Color.indigo : Color(red: 0.05, green: 0.60, blue: 1.0)).opacity(0.08),
+            activeBadgeColor.opacity(0.08),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
     }
 
-    // MARK: - 单元素局部覆写面板
+    private func currentOverrideValue(for target: LiveCanvasTargetFrame, scope: LiveCanvasEditScope) -> OneBoardElementStyleOverride {
+        let resolvedPage = target.pageID.isEmpty ? activePageID : target.pageID
+        let roleKey = target.kind.rawValue
+        switch scope {
+        case .global:
+            return draft.elementOverrides[target.id] ?? OneBoardElementStyleOverride()
+        case .role:
+            return draft.roleOverrides[roleKey] ?? OneBoardElementStyleOverride()
+        case .page:
+            return draft.pageOverrides[resolvedPage]?[roleKey] ?? OneBoardElementStyleOverride()
+        case .element:
+            return draft.elementOverrides[target.id] ?? OneBoardElementStyleOverride()
+        }
+    }
 
-    private func elementOverridePane(for target: LiveCanvasTargetFrame) -> some View {
-        let binding = Binding<OneBoardElementStyleOverride>(
-            get: { draft.elementOverrides[target.id] ?? OneBoardElementStyleOverride() },
-            set: { next in
-                if next.isEmpty {
-                    draft.elementOverrides.removeValue(forKey: target.id)
-                } else {
-                    draft.elementOverrides[target.id] = next
-                }
+    private func setOverrideValue(_ next: OneBoardElementStyleOverride, for target: LiveCanvasTargetFrame, scope: LiveCanvasEditScope) {
+        let resolvedPage = target.pageID.isEmpty ? activePageID : target.pageID
+        let roleKey = target.kind.rawValue
+        switch scope {
+        case .global:
+            break
+        case .role:
+            if next.isEmpty { draft.roleOverrides.removeValue(forKey: roleKey) }
+            else { draft.roleOverrides[roleKey] = next }
+        case .page:
+            var map = draft.pageOverrides[resolvedPage] ?? [:]
+            if next.isEmpty { map.removeValue(forKey: roleKey) }
+            else { map[roleKey] = next }
+            if map.isEmpty { draft.pageOverrides.removeValue(forKey: resolvedPage) }
+            else { draft.pageOverrides[resolvedPage] = map }
+        case .element:
+            let ids = selectedTargetIDs.isEmpty ? Set([target.id]) : selectedTargetIDs
+            for id in ids {
+                if next.isEmpty { draft.elementOverrides.removeValue(forKey: id) }
+                else { draft.elementOverrides[id] = next }
             }
+        }
+    }
+
+    // MARK: - 命名样式类编辑面板
+
+    private func styleClassEditorPane(classID: String) -> some View {
+        let scBinding = Binding<OneBoardThemeStyleClass>(
+            get: { draft.styleClasses[classID] ?? OneBoardThemeStyleClass(id: classID, name: classID) },
+            set: { draft.styleClasses[classID] = $0 }
+        )
+        let boundCount = draft.elementClassBindings.values.filter { $0 == classID }.count
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "tag.fill").foregroundStyle(Color.purple)
+                Text(L10n.tr("编辑复用样式类")).font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(L10n.format("%@ 处绑定", String(boundCount))).font(.system(size: 10)).foregroundStyle(.secondary)
+                Button(L10n.tr("返回")) { editingStyleClassID = nil }.controlSize(.mini)
+            }
+            .padding(8)
+            .background(Color.purple.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            HStack {
+                Text(L10n.tr("样式类名称")).font(.system(size: 11.5))
+                Spacer()
+                TextField("", text: scBinding.name).textFieldStyle(.roundedBorder).frame(width: 160)
+            }
+
+            overrideFieldsSections(binding: scBinding.override)
+        }
+    }
+
+    // MARK: - 4 级作用域通用覆写面板
+
+    private func scopedOverridePane(for target: LiveCanvasTargetFrame, scope: LiveCanvasEditScope) -> some View {
+        let binding = Binding<OneBoardElementStyleOverride>(
+            get: { currentOverrideValue(for: target, scope: scope) },
+            set: { setOverrideValue($0, for: target, scope: scope) }
         )
         let current = binding.wrappedValue
+        let boundClassID = draft.elementClassBindings[target.id]
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Button(L10n.tr("同步到全局")) {
-                    promoteOverrideToGlobal(current, kind: target.kind)
+                if scope == .element || scope == .page {
+                    Button(L10n.tr("推广至同类")) {
+                        let roleKey = target.kind.rawValue
+                        let existing = draft.roleOverrides[roleKey]
+                        draft.roleOverrides[roleKey] = current.merged(over: existing)
+                        setOverrideValue(OneBoardElementStyleOverride(), for: target, scope: scope)
+                        editScope = .role
+                        showStatus(L10n.format("已推广至全应用所有「%@」", target.kind.localizedTitle), isError: false)
+                    }
+                    .controlSize(.small)
+                    .disabled(current.isEmpty)
+                } else {
+                    Button(L10n.tr("同步到全局")) {
+                        promoteOverrideToGlobal(current, kind: target.kind)
+                    }
+                    .controlSize(.small)
+                    .disabled(current.isEmpty)
                 }
-                .controlSize(.small)
-                .disabled(current.isEmpty)
 
                 Spacer()
 
-                Button(L10n.tr("还原全局继承")) {
-                    draft.elementOverrides.removeValue(forKey: target.id)
+                Button(L10n.tr("还原继承")) {
+                    setOverrideValue(OneBoardElementStyleOverride(), for: target, scope: scope)
                 }
                 .controlSize(.small)
                 .disabled(current.isEmpty)
             }
 
-            InspectorCollapsibleSection(L10n.tr("填充、边框与圆角"), defaultExpanded: true) {
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("独立底色"),
-                    hex: binding.backgroundHex,
-                    fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
-                )
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("渐变尾色"),
-                    hex: binding.backgroundEndHex,
-                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("不透明度"),
-                    value: Binding(get: { current.opacity ?? 1.0 }, set: { var n = current; n.opacity = $0; binding.wrappedValue = n }),
-                    range: 0.1...1.0,
-                    step: 0.05,
-                    defaultValue: 1.0,
-                    format: { "\(Int(($0 * 100).rounded()))%" },
-                    displayScale: 100
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("背景模糊度"),
-                    value: Binding(get: { current.blur ?? 0.0 }, set: { var n = current; n.blur = $0; binding.wrappedValue = n }),
-                    range: 0...24,
-                    step: 1,
-                    defaultValue: 0,
-                    format: { "\(Int($0.rounded()))px" }
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("独立圆角"),
-                    value: Binding(get: { current.cornerRadius ?? Double(InterfaceMetrics.cardRadius) }, set: { var n = current; n.cornerRadius = $0; binding.wrappedValue = n }),
-                    range: 0...32,
-                    step: 1,
-                    defaultValue: Double(InterfaceMetrics.cardRadius),
-                    format: { "\(Int($0.rounded()))px" }
-                )
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("边框颜色"),
-                    hex: binding.borderColorHex,
-                    fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("边框粗细"),
-                    value: Binding(get: { current.borderWidth ?? draft.style.cardBorderWidth }, set: { var n = current; n.borderWidth = $0; binding.wrappedValue = n }),
-                    range: 0...3.0,
-                    step: 0.5,
-                    defaultValue: draft.style.cardBorderWidth,
-                    format: { String(format: "%.1fpx", $0) }
-                )
+            if scope == .element {
+                InspectorCollapsibleSection(L10n.tr("复用样式类 (Style Class)"), defaultExpanded: true) {
+                    let allClasses = draft.styleClasses.values.sorted(by: { $0.name < $1.name })
+                    HStack(spacing: 6) {
+                        Menu {
+                            Button(L10n.tr("无（不绑定样式类）")) {
+                                let ids = selectedTargetIDs.isEmpty ? Set([target.id]) : selectedTargetIDs
+                                for id in ids { draft.elementClassBindings.removeValue(forKey: id) }
+                            }
+                            if !allClasses.isEmpty {
+                                Divider()
+                                ForEach(allClasses) { sc in
+                                    Button {
+                                        let ids = selectedTargetIDs.isEmpty ? Set([target.id]) : selectedTargetIDs
+                                        for id in ids { draft.elementClassBindings[id] = sc.id }
+                                    } label: {
+                                        Label(sc.name, systemImage: boundClassID == sc.id ? "checkmark" : "tag")
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tag")
+                                Text(boundClassID.flatMap { draft.styleClasses[$0]?.name } ?? L10n.tr("绑定已有样式类…"))
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: 11))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let boundClassID, draft.styleClasses[boundClassID] != nil {
+                            Button(L10n.tr("编辑")) { editingStyleClassID = boundClassID }
+                                .controlSize(.mini)
+                        }
+                        Button(L10n.tr("存为样式类")) {
+                            showNewStyleClassField.toggle()
+                            if newStyleClassName.isEmpty {
+                                newStyleClassName = "\(target.kind.localizedTitle)样式"
+                            }
+                        }
+                        .controlSize(.mini)
+                    }
+
+                    if showNewStyleClassField {
+                        HStack(spacing: 6) {
+                            TextField(L10n.tr("输入样式类名称"), text: $newStyleClassName)
+                                .textFieldStyle(.roundedBorder)
+                            Button(L10n.tr("创建并绑定")) {
+                                let name = newStyleClassName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !name.isEmpty else { return }
+                                let classID = "cls-\(String(UUID().uuidString.prefix(6)).lowercased())"
+                                draft.styleClasses[classID] = OneBoardThemeStyleClass(id: classID, name: name, override: current)
+                                let ids = selectedTargetIDs.isEmpty ? Set([target.id]) : selectedTargetIDs
+                                for id in ids {
+                                    draft.elementClassBindings[id] = classID
+                                    draft.elementOverrides.removeValue(forKey: id)
+                                }
+                                showNewStyleClassField = false
+                                newStyleClassName = ""
+                                showStatus(L10n.format("已创建并绑定样式类「%@」", name), isError: false)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
 
-            InspectorCollapsibleSection(L10n.tr("文字、阴影与装饰"), defaultExpanded: true) {
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("文字颜色"),
-                    hex: binding.textColorHex,
-                    fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
-                )
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("强调色"),
-                    hex: binding.accentHex,
-                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("字号缩放"),
-                    value: Binding(get: { current.fontScale ?? 1.0 }, set: { var n = current; n.fontScale = $0; binding.wrappedValue = n }),
-                    range: 0.75...1.5,
-                    step: 0.05,
-                    defaultValue: 1.0,
-                    format: { "\(Int(($0 * 100).rounded()))%" },
-                    displayScale: 100
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("内边距缩放"),
-                    value: Binding(get: { current.paddingScale ?? 1.0 }, set: { var n = current; n.paddingScale = $0; binding.wrappedValue = n }),
-                    range: 0.6...1.6,
-                    step: 0.05,
-                    defaultValue: 1.0,
-                    format: { "\(Int(($0 * 100).rounded()))%" },
-                    displayScale: 100
-                )
-                OptionalPrecisionColorRow(
-                    label: L10n.tr("顶部彩条色"),
-                    hex: binding.topAccentHex,
-                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent,
-                    supportsOpacity: false
-                )
-                HStack {
-                    Text(L10n.tr("右上角标")).font(.system(size: 11.5))
-                    Spacer()
-                    TextField(L10n.tr("例如 NEW / ✨"), text: Binding(
-                        get: { current.cornerBadge ?? "" },
-                        set: { var n = current; n.cornerBadge = $0.isEmpty ? nil : $0; binding.wrappedValue = n }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 120)
-                }
-                PrecisionSliderRow(
-                    title: L10n.tr("阴影强度"),
-                    value: Binding(get: { current.shadowOpacity ?? draft.style.cardShadowOpacity }, set: { var n = current; n.shadowOpacity = $0; binding.wrappedValue = n }),
-                    range: 0...0.45,
-                    step: 0.02,
-                    defaultValue: draft.style.cardShadowOpacity,
-                    format: { "\(Int(($0 * 100).rounded()))%" },
-                    displayScale: 100
-                )
-                PrecisionSliderRow(
-                    title: L10n.tr("阴影扩散"),
-                    value: Binding(get: { current.shadowRadius ?? draft.style.cardShadowRadius }, set: { var n = current; n.shadowRadius = $0; binding.wrappedValue = n }),
-                    range: 0...28,
-                    step: 1,
-                    defaultValue: draft.style.cardShadowRadius,
-                    format: { "\(Int($0.rounded()))px" }
-                )
-                Toggle(L10n.tr("隐藏此元素"), isOn: binding.isHidden)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .font(.system(size: 11.5))
+            overrideFieldsSections(binding: binding)
+        }
+    }
+
+    @ViewBuilder
+    private func overrideFieldsSections(binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        let current = binding.wrappedValue
+        InspectorCollapsibleSection(L10n.tr("填充、边框与圆角"), defaultExpanded: true) {
+            OptionalPrecisionColorRow(
+                label: L10n.tr("独立底色"),
+                hex: binding.backgroundHex,
+                fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
+            )
+            OptionalPrecisionColorRow(
+                label: L10n.tr("渐变尾色"),
+                hex: binding.backgroundEndHex,
+                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("不透明度"),
+                value: Binding(get: { current.opacity ?? 1.0 }, set: { var n = current; n.opacity = $0; binding.wrappedValue = n }),
+                range: 0.1...1.0,
+                step: 0.05,
+                defaultValue: 1.0,
+                format: { "\(Int(($0 * 100).rounded()))%" },
+                displayScale: 100
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("背景模糊度"),
+                value: Binding(get: { current.blur ?? 0.0 }, set: { var n = current; n.blur = $0; binding.wrappedValue = n }),
+                range: 0...24,
+                step: 1,
+                defaultValue: 0,
+                format: { "\(Int($0.rounded()))px" }
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("独立圆角"),
+                value: Binding(get: { current.cornerRadius ?? Double(InterfaceMetrics.cardRadius) }, set: { var n = current; n.cornerRadius = $0; binding.wrappedValue = n }),
+                range: 0...32,
+                step: 1,
+                defaultValue: Double(InterfaceMetrics.cardRadius),
+                format: { "\(Int($0.rounded()))px" }
+            )
+            OptionalPrecisionColorRow(
+                label: L10n.tr("边框颜色"),
+                hex: binding.borderColorHex,
+                fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("边框粗细"),
+                value: Binding(get: { current.borderWidth ?? draft.style.cardBorderWidth }, set: { var n = current; n.borderWidth = $0; binding.wrappedValue = n }),
+                range: 0...3.0,
+                step: 0.5,
+                defaultValue: draft.style.cardBorderWidth,
+                format: { String(format: "%.1fpx", $0) }
+            )
+        }
+
+        InspectorCollapsibleSection(L10n.tr("文字、阴影与装饰"), defaultExpanded: true) {
+            OptionalPrecisionColorRow(
+                label: L10n.tr("文字颜色"),
+                hex: binding.textColorHex,
+                fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
+            )
+            OptionalPrecisionColorRow(
+                label: L10n.tr("强调色"),
+                hex: binding.accentHex,
+                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("字号缩放"),
+                value: Binding(get: { current.fontScale ?? 1.0 }, set: { var n = current; n.fontScale = $0; binding.wrappedValue = n }),
+                range: 0.75...1.5,
+                step: 0.05,
+                defaultValue: 1.0,
+                format: { "\(Int(($0 * 100).rounded()))%" },
+                displayScale: 100
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("内边距缩放"),
+                value: Binding(get: { current.paddingScale ?? 1.0 }, set: { var n = current; n.paddingScale = $0; binding.wrappedValue = n }),
+                range: 0.6...1.6,
+                step: 0.05,
+                defaultValue: 1.0,
+                format: { "\(Int(($0 * 100).rounded()))%" },
+                displayScale: 100
+            )
+            OptionalPrecisionColorRow(
+                label: L10n.tr("顶部彩条色"),
+                hex: binding.topAccentHex,
+                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent,
+                supportsOpacity: false
+            )
+            HStack {
+                Text(L10n.tr("右上角标")).font(.system(size: 11.5))
+                Spacer()
+                TextField(L10n.tr("例如 NEW / ✨"), text: Binding(
+                    get: { current.cornerBadge ?? "" },
+                    set: { var n = current; n.cornerBadge = $0.isEmpty ? nil : $0; binding.wrappedValue = n }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 120)
             }
+            PrecisionSliderRow(
+                title: L10n.tr("阴影强度"),
+                value: Binding(get: { current.shadowOpacity ?? draft.style.cardShadowOpacity }, set: { var n = current; n.shadowOpacity = $0; binding.wrappedValue = n }),
+                range: 0...0.45,
+                step: 0.02,
+                defaultValue: draft.style.cardShadowOpacity,
+                format: { "\(Int(($0 * 100).rounded()))%" },
+                displayScale: 100
+            )
+            PrecisionSliderRow(
+                title: L10n.tr("阴影扩散"),
+                value: Binding(get: { current.shadowRadius ?? draft.style.cardShadowRadius }, set: { var n = current; n.shadowRadius = $0; binding.wrappedValue = n }),
+                range: 0...28,
+                step: 1,
+                defaultValue: draft.style.cardShadowRadius,
+                format: { "\(Int($0.rounded()))px" }
+            )
+            Toggle(L10n.tr("隐藏此元素"), isOn: binding.isHidden)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.system(size: 11.5))
         }
     }
 
@@ -1357,7 +1634,7 @@ struct LiveThemeCanvasDockView: View {
             if let badge = ov.cornerBadge { draft.style.cardCornerBadge = badge }
             if let so = ov.shadowOpacity { draft.style.cardShadowOpacity = so }
             if let sr = ov.shadowRadius { draft.style.cardShadowRadius = sr }
-        case .button, .control:
+        case .button, .primaryButton, .secondaryButton, .iconButton, .control:
             if let r = ov.cornerRadius { draft.style.buttonCornerRadius = r }
             if let bw = ov.borderWidth { draft.style.buttonBorderWidth = bw }
             if let so = ov.shadowOpacity { draft.style.buttonShadowOpacity = so }
@@ -1407,35 +1684,53 @@ struct LiveThemeCanvasDockView: View {
 
     private func mappedNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
         switch kind {
-        case .windowBackground, .statusBadge: return .background
-        case .sidebarContainer, .sidebarSearch, .sidebarItem, .sidebarGroupHeader, .brandHeader, .pageHeaderBar: return .sidebar
-        case .settingsCard, .cardRow, .divider, .themeSwatchCard: return .card
-        case .button, .dropdown, .toggle, .input, .segmented, .control: return .controls
-        case .pageHeader, .sectionHeader, .sectionFooter, .bodyText: return .typography
+        case .windowBackground, .pluginSlot, .statusBadge: return .background
+        case .sidebarContainer, .sidebarItem, .sidebarGroupHeader, .brandHeader: return .sidebar
+        case .settingsCard, .subCard, .cardRow, .divider, .themeSwatchCard, .swatchPreview: return .card
+        case .sidebarSearch, .button, .primaryButton, .secondaryButton, .iconButton, .dropdown, .toggle, .input, .segmented, .control: return .controls
+        case .pageHeaderBar, .pageHeader, .sectionHeader, .sectionFooter, .bodyText, .cardTitle, .cardSubtitle: return .typography
         case .icon, .sticker: return .icon
         }
     }
 
     private func mappedSectionID(for kind: LiveCanvasElementKind) -> String? {
         switch kind {
-        case .windowBackground: return "bg.base"
+        case .windowBackground, .pluginSlot: return "bg.base"
         case .statusBadge: return "bg.status"
-        case .sidebarContainer, .pageHeaderBar: return "sidebar.layout"
+        case .sidebarContainer: return "sidebar.layout"
         case .sidebarItem, .sidebarGroupHeader, .brandHeader: return "sidebar.items"
         case .sidebarSearch, .input: return "controls.input"
-        case .settingsCard, .themeSwatchCard: return "card.base"
+        case .settingsCard, .subCard, .themeSwatchCard, .swatchPreview: return "card.base"
         case .cardRow, .divider: return "card.spacing"
-        case .button, .control: return "controls.button"
+        case .button, .primaryButton, .secondaryButton, .iconButton, .control: return "controls.button"
         case .dropdown, .segmented: return "controls.picker"
         case .toggle: return "controls.input"
-        case .pageHeader, .sectionHeader, .sectionFooter, .bodyText: return "type.scale"
+        case .pageHeaderBar, .pageHeader, .sectionHeader, .sectionFooter, .bodyText, .cardTitle, .cardSubtitle: return "type.scale"
         case .icon: return "icon.style"
         case .sticker: return nil
         }
     }
 
     private func inferredKind(for elementID: String) -> LiveCanvasElementKind {
-        if elementID.hasPrefix("card:") || elementID.hasPrefix("pluginCard:") || elementID.hasPrefix("pluginSlot:") { return .settingsCard }
+        if elementID.hasPrefix("pluginSlot:") { return .pluginSlot }
+        if elementID.hasPrefix("subCard:") || elementID.contains(":subCard") { return .subCard }
+        if elementID.contains(":swatch") { return .swatchPreview }
+        if elementID.hasPrefix("pageHeader:icon:")
+            || elementID.hasPrefix("sidebar:brand:icon")
+            || elementID.hasPrefix("topbar:brand:icon")
+            || elementID.hasPrefix("sidebar:icon:")
+            || elementID.hasPrefix("topbar:icon:")
+            || elementID.hasPrefix("sidebar:search:icon")
+            || elementID.hasSuffix(":chevron") { return .icon }
+        if elementID == "sidebar:brand:title" { return .cardTitle }
+        if elementID.hasPrefix("sidebar:item:title:") || elementID.hasPrefix("topbar:item:title:") { return .bodyText }
+        if elementID == "pageHeader:moreButton" { return .iconButton }
+        if elementID.contains(":title") { return .cardTitle }
+        if elementID.contains(":subtitle") || elementID.contains(":detail") { return .cardSubtitle }
+        if elementID.hasPrefix("iconBtn:") || elementID.hasPrefix("pluginIconBtn:") || elementID.contains(":export") || elementID.contains(":delete") { return .iconButton }
+        if elementID.contains("primaryButton") || elementID.contains("primaryBtn") { return .primaryButton }
+        if elementID.contains("secondaryButton") || elementID.contains("secondaryBtn") { return .secondaryButton }
+        if elementID.hasPrefix("card:") || elementID.hasPrefix("pluginCard:") { return .settingsCard }
         if elementID.hasPrefix("cardRow:") { return .cardRow }
         if elementID.hasPrefix("divider:") || elementID == "sidebar:divider" { return .divider }
         if elementID.hasPrefix("themeStudio:preset:") { return .themeSwatchCard }
@@ -1444,14 +1739,14 @@ struct LiveThemeCanvasDockView: View {
         if elementID.hasPrefix("sidebar:item:") || elementID.hasPrefix("topbar:item:") { return .sidebarItem }
         if elementID.hasPrefix("sidebar:search") { return .sidebarSearch }
         if elementID.hasPrefix("sidebar:") || elementID.hasPrefix("topbar:") { return .sidebarContainer }
-        if elementID.hasPrefix("pageHeader:bar:") { return .pageHeaderBar }
+        if elementID.hasPrefix("pageHeader:bar:") || elementID.hasPrefix("panelHeader:") { return .pageHeaderBar }
         if elementID.hasPrefix("sectionHeader:") { return .sectionHeader }
         if elementID.hasPrefix("sectionFooter:") { return .sectionFooter }
         if elementID.hasPrefix("pageHeader:") { return .pageHeader }
-        if elementID.hasPrefix("label:") { return .bodyText }
-        if elementID.hasPrefix("control:dropdown") { return .dropdown }
-        if elementID.hasPrefix("control:segmented") { return .segmented }
-        if elementID.hasPrefix("control:toggle") { return .toggle }
+        if elementID.hasPrefix("label:") || elementID.hasPrefix("pluginLabel:") { return .bodyText }
+        if elementID.hasPrefix("control:dropdown") || elementID.hasPrefix("pluginDropdown:") { return .dropdown }
+        if elementID.hasPrefix("control:segmented") || elementID.hasPrefix("pluginSegmented:") { return .segmented }
+        if elementID.hasPrefix("control:toggle") || elementID.hasPrefix("pluginToggle:") { return .toggle }
         if elementID.hasPrefix("icon:") || elementID.hasPrefix("pluginIcon:") { return .icon }
         if elementID.hasPrefix("status:") { return .statusBadge }
         return .button

@@ -18,8 +18,9 @@ final class WebArchiveReaderWindowManager {
 
         let targetWindow = ensureWindow()
         targetWindow.title = viewModel.title.isEmpty ? L10n.tr("离线阅读器") : viewModel.title
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         targetWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func ensureWindow() -> NSWindow {

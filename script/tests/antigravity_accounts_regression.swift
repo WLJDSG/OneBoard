@@ -4,6 +4,10 @@ final class InMemoryKeychainTokenStore: AntigravityKeychainTokenStoring, @unchec
     private let lock = NSLock()
     private var token: String?
     private var unified: String?
+    private var applyCalls = 0
+
+    var applyCallCount: Int { lock.withLock { applyCalls } }
+    func resetApplyCallCount() { lock.withLock { applyCalls = 0 } }
 
     func unifiedToken() throws -> String? { lock.withLock { unified } }
     func applyUnifiedToken(_ token: String?) throws { lock.withLock { unified = token } }
@@ -17,7 +21,10 @@ final class InMemoryKeychainTokenStore: AntigravityKeychainTokenStoring, @unchec
     }
 
     func applyToken(_ token: String?) throws {
-        lock.withLock { self.token = token }
+        lock.withLock {
+            applyCalls += 1
+            self.token = token
+        }
     }
 
     func email(from token: String) -> String? {
@@ -202,9 +209,19 @@ struct AntigravityAccountsRegressionMain {
             keychainTokens: keychainStore,
             executionGate: gate,
             desktopAppStorageURL: appStorageURL,
-            usageRunner: { _, _, _ in
-                let current = try? keychainStore.currentToken()
-                let currentEmail = current.flatMap { keychainStore.email(from: $0) } ?? ""
+            usageRunner: { _, homeDirectory, _ in
+                guard let homeDirectory,
+                      let fileData = AntigravityCLIService.readOAuthTokenData(homeDirectory: homeDirectory),
+                      let currentEmail = AntigravityKeychainTokenStore.email(fromRawJSONData: fileData) else {
+                    return AntigravityCLIService.UsageCommandResult(
+                        exitCode: 1,
+                        stdoutData: Data(),
+                        stderrData: Data("Please sign in to view account usage.".utf8),
+                        authRequired: true,
+                        timedOut: false,
+                        cancelled: false
+                    )
+                }
                 fetchLog.append(currentEmail)
                 if currentEmail == emailW {
                     try? await Task.sleep(nanoseconds: 80_000_000)
@@ -287,8 +304,9 @@ struct AntigravityAccountsRegressionMain {
         _ = await viewModel.switchAccount(id: idS)
         assertTrue(viewModel.activeAccountID == idS, "activeAccountID should be s before refresh tests")
 
-        // 用例 2：即使当前账号正在后台刷新中，手动刷新额度也必须完整刷新 w 和 s 两个账号，且最终钥匙串保持 s
+        // 用例 2：即使当前账号正在后台刷新中，手动刷新额度也必须完整刷新 w 和 s 两个账号，且零钥匙串修改
         fetchLog.reset()
+        keychainStore.resetApplyCallCount()
         let singleInFlight = Task { @MainActor in
             await viewModel.refreshAccountStatus(id: idS)
         }
@@ -300,14 +318,157 @@ struct AntigravityAccountsRegressionMain {
         let updatedS = viewModel.profiles.first(where: { $0.id == idS })
         assertTrue(updatedW?.status?.antigravityBuckets?.first(where: { $0.window == "5h" })?.remainingPercent == 92, "w 5h quota should refresh to 92%")
         assertTrue(updatedS?.status?.antigravityBuckets?.first(where: { $0.window == "5h" })?.remainingPercent == 81, "s 5h quota should refresh to 81%")
-        assertTrue((try? keychainStore.currentToken()) == tokenS, "keychain token must be restored to active s after batch refresh")
+        assertTrue(keychainStore.applyCallCount == 0, "quota refresh must NEVER write to system keychain, applyCount=\(keychainStore.applyCallCount)")
+        assertTrue((try? keychainStore.currentToken()) == tokenS, "keychain token must remain active s after batch refresh")
         assertTrue(viewModel.activeAccountID == idS, "activeAccountID must remain s after batch refresh")
 
-        // 用例 3：后台静默刷新仅刷当前账号，且在 60s 内刚刷新过时跳过 CLI 调用
+        // 用例 3：后台静默刷新覆盖全部账号，60s 内刚刷新过且未过重置点时跳过 CLI 调用
         fetchLog.reset()
-        await viewModel.refreshAllAccountStatuses(includeInactiveAntigravity: false, skipFreshAntigravity: true)
+        await viewModel.refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: true)
         let callsDuringBackground = fetchLog.values
         assertTrue(callsDuringBackground.isEmpty, "background refresh with fresh snapshot should not re-run CLI, got: \(callsDuringBackground)")
+
+        // 用例 3b：即使在 60s 内刷新过，只要跨过 resetAt 且 fetchedAt < resetAt，仍应触发补刷
+        let nowForReset = Date()
+        let resetBeforeNow = nowForReset.addingTimeInterval(-10)
+        let fetchedBeforeReset = nowForReset.addingTimeInterval(-30)
+        let resetProfile = GeminiAccountProfile(
+            id: UUID(),
+            title: "reset@example.com",
+            email: "reset@example.com",
+            status: GeminiAccountStatusSnapshot(
+                buckets: [],
+                tierID: nil,
+                tierName: nil,
+                projectID: nil,
+                fetchedAt: fetchedBeforeReset,
+                antigravityBuckets: [
+                    AntigravityQuotaBucket(
+                        id: "gemini-5h",
+                        groupName: "Gemini Models",
+                        windowName: "5h",
+                        window: "5h",
+                        remainingPercent: 40,
+                        resetAt: resetBeforeNow,
+                        detail: nil
+                    ),
+                ]
+            ),
+            agyHomePath: dirW.path
+        )
+        assertTrue(
+            GeminiAccountViewModel.needsQuotaRefresh(resetProfile, maxAge: 60, now: nowForReset),
+            "needsQuotaRefresh must return true when resetAt <= now && fetchedAt < resetAt"
+        )
+        assertTrue(
+            GeminiAccountViewModel.earliestPendingResetDate(in: [resetProfile]) == resetBeforeNow,
+            "earliestPendingResetDate should return overdue resetAt"
+        )
+        assertTrue(
+            GeminiAccountViewModel.earliestPendingResetDate(in: [resetProfile], triggeredMarks: [resetProfile.id: resetBeforeNow]) == nil,
+            "earliestPendingResetDate should skip already-triggered resetAt"
+        )
+
+        // 用例 3c：非当前账号超过 60s 未更新时，refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: true) 必须自动刷新它
+        var staleW = updatedW!
+        staleW.status = GeminiAccountStatusSnapshot(
+            buckets: [],
+            tierID: nil,
+            tierName: nil,
+            projectID: nil,
+            fetchedAt: Date().addingTimeInterval(-120),
+            antigravityBuckets: staleW.status?.antigravityBuckets
+        )
+        store.update(staleW)
+        viewModel.refreshState()
+        fetchLog.reset()
+        keychainStore.resetApplyCallCount()
+        await viewModel.refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: true)
+        assertTrue(fetchLog.values == [emailW], "stale inactive account W must be auto-refreshed while fresh S is skipped, got: \(fetchLog.values)")
+        assertTrue(keychainStore.applyCallCount == 0, "auto-refreshing inactive account must not touch keychain")
+
+        // 用例 3d：凭据失效时保留上一次成功快照并提示重新登录，禁止回退到共享钥匙串
+        let idC = UUID()
+        let emailC = "c1317548922@gmail.com"
+        let dirC = try! AntigravityCLIService.prepareAccountDirectory(accountID: idC, customRoot: accountsRoot)
+        let lastCSnapshot = GeminiAccountStatusSnapshot(
+            buckets: [],
+            tierID: nil,
+            tierName: nil,
+            projectID: nil,
+            fetchedAt: Date().addingTimeInterval(-3600),
+            antigravityBuckets: [
+                AntigravityQuotaBucket(
+                    id: "gemini-5h",
+                    groupName: "Gemini Models",
+                    windowName: "5h",
+                    window: "5h",
+                    remainingPercent: 77,
+                    resetAt: nil,
+                    detail: nil
+                ),
+            ]
+        )
+        store.add(GeminiAccountProfile(id: idC, title: emailC, email: emailC, status: lastCSnapshot, agyHomePath: dirC.path))
+        viewModel.refreshState()
+        fetchLog.reset()
+        keychainStore.resetApplyCallCount()
+        await viewModel.refreshAccountStatus(id: idC)
+        let failedC = viewModel.profiles.first(where: { $0.id == idC })
+        assertTrue(fetchLog.values.isEmpty, "missing isolated credential must not invoke agy or fallback to keychain")
+        assertTrue(keychainStore.applyCallCount == 0, "missing isolated credential must not touch keychain")
+        assertTrue(failedC?.status == lastCSnapshot, "failed refresh must preserve previous quota snapshot")
+        assertTrue(failedC?.statusError?.contains("重新登录") == true, "failed refresh must prompt relogin")
+        store.delete(id: idC)
+        viewModel.refreshState()
+
+        // 用例 3e：真实子进程必须注入 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 与隔离 HOME，并把续期后的文件 token 回写到 keychain-token
+        let envCheckBin = tempRoot.appendingPathComponent("bin/agy-env-check")
+        let idEnv = UUID()
+        let emailEnv = "envtest@example.com"
+        let dirEnv = try! AntigravityCLIService.prepareAccountDirectory(accountID: idEnv, customRoot: accountsRoot)
+        let tokenEnv = makeEncodedKeychainToken(email: emailEnv, accessToken: "old-env-token")
+        try! AntigravityCLIService.writeKeychainToken(tokenEnv, homeDirectory: dirEnv.path)
+        let envScript = """
+        #!/bin/sh
+        if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ]; then
+          echo "MISSING_FORCE_FILE_STORAGE" >&2
+          exit 21
+        fi
+        if [ "$HOME" != "\(dirEnv.path)" ]; then
+          echo "WRONG_HOME=$HOME" >&2
+          exit 22
+        fi
+        TOKEN_FILE="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+        if [ ! -f "$TOKEN_FILE" ]; then
+          echo "MISSING_TOKEN_FILE" >&2
+          exit 23
+        fi
+        /usr/bin/python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["token"]["access_token"]="renewed-env-token"; json.dump(d,open(p,"w"))' "$TOKEN_FILE"
+        cat <<'EOF'
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.88}]}]}}}
+        EOF
+        """
+        try! envScript.write(to: envCheckBin, atomically: true, encoding: .utf8)
+        try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: envCheckBin.path)
+        let envCLI = AntigravityCLIService(fileManager: fm, extraSearchPaths: [envCheckBin.path], keychainTokens: keychainStore)
+        keychainStore.resetApplyCallCount()
+        let envSnap = try! await envCLI.fetchUsage(homeDirectory: dirEnv.path, expectedEmail: emailEnv)
+        assertTrue(envSnap.buckets.first?.remainingPercent == 88, "env-checked agy usage should parse 88%")
+        assertTrue(envSnap.accountEmail == emailEnv, "env-checked snapshot should return matching email")
+        assertTrue(keychainStore.applyCallCount == 0, "env-checked usage must not touch keychain")
+        let syncedKC = AntigravityCLIService.readKeychainToken(homeDirectory: dirEnv.path)!
+        assertTrue(AntigravityKeychainTokenStore.accessToken(from: syncedKC) == "renewed-env-token", "refreshed file token must sync back to keychain-token")
+
+        // 污染邮箱时拒绝回写 keychain-token
+        let pollutedJSON: [String: Any] = [
+            "id_token_email": "other@example.com",
+            "token": ["access_token": "polluted-token", "token_type": "Bearer"],
+        ]
+        try! AntigravityCLIService.writeOAuthTokenData(JSONSerialization.data(withJSONObject: pollutedJSON), homeDirectory: dirEnv.path)
+        _ = envCLI.syncRefreshedFileTokenToKeychainStore(homeDirectory: dirEnv.path, expectedEmail: emailEnv)
+        let stillCleanKC = AntigravityCLIService.readKeychainToken(homeDirectory: dirEnv.path)!
+        assertTrue(AntigravityKeychainTokenStore.accessToken(from: stillCleanKC) == "renewed-env-token", "mismatched email must not overwrite keychain-token")
 
         // 用例 4：包内子孙进程树解析（覆盖 Electron 主进程 + language_server + 孙子 Helper，不误杀包外进程）
         let psSample = """
@@ -508,6 +669,187 @@ struct AntigravityAccountsRegressionMain {
         assertTrue(authModel.antigravityAuthRequired, "separate subsequent usage failure")
         assertTrue(authModel.activeProfile?.status == updatedS?.status, "preserve last quota")
         browser.onOpen = nil
+
+        // 用例 5：瞬时网络/超时/TLS 误差分类与 cli.log 新鲜度校验
+        let timeoutMsg = AntigravityCLIService.classifyTransientAuthRefreshError(
+            fromLogText: "W1223 18:54:22 keyring.go:71] keyringAuth: timed out after 15s, skipping keyring auth"
+        )
+        assertTrue(timeoutMsg?.contains("超时") == true, "classify keyringAuth timeout, got: \(timeoutMsg ?? "nil")")
+        let tlsMsg = AntigravityCLIService.classifyTransientAuthRefreshError(
+            fromLogText: "W1223 18:54:22 browser.go:402] token refresh failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+        )
+        assertTrue(tlsMsg?.contains("TLS") == true, "classify TLS certificate error, got: \(tlsMsg ?? "nil")")
+        let revokedMsg = AntigravityCLIService.classifyTransientAuthRefreshError(
+            fromLogText: "W1223 18:54:22 browser.go:402] token refresh failed: oauth2: \"invalid_grant\""
+        )
+        assertTrue(revokedMsg == nil, "hard invalid_grant must not be classified as transient")
+
+        // 用例 5b：agy 在 stderr 输出 Please sign in，但新写入的 cli.log 显示网络错误时，不得误判为凭据失效且后续自动恢复
+        let idNet = UUID()
+        let emailNet = "nettest@example.com"
+        let dirNet = try! AntigravityCLIService.prepareAccountDirectory(accountID: idNet, customRoot: accountsRoot)
+        let tokenNet = makeEncodedKeychainToken(email: emailNet, accessToken: "net-token")
+        try! AntigravityCLIService.writeKeychainToken(tokenNet, homeDirectory: dirNet.path)
+        let netFlag = tempRoot.appendingPathComponent("net-recover-flag")
+        let netBin = tempRoot.appendingPathComponent("bin/agy-net-check")
+        let netScript = """
+        #!/bin/sh
+        LOG_DIR="$HOME/.gemini/antigravity-cli/log"
+        mkdir -p "$LOG_DIR"
+        if [ -f "\(netFlag.path)" ]; then
+          cat <<'EOF'
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.77}]}]}}}
+        EOF
+          exit 0
+        fi
+        LOG_FILE="$LOG_DIR/cli-test.log"
+        cat <<'EOF' > "$LOG_FILE"
+        W1223 19:26:57.141137 228 browser.go:402] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host
+        W1223 19:26:57.141177 228 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host
+        EOF
+        ln -sf "log/cli-test.log" "$HOME/.gemini/antigravity-cli/cli.log"
+        echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2
+        exit 1
+        """
+        try! netScript.write(to: netBin, atomically: true, encoding: .utf8)
+        try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: netBin.path)
+        let netCLI = AntigravityCLIService(fileManager: fm, extraSearchPaths: [netBin.path], keychainTokens: keychainStore)
+        do {
+            _ = try await netCLI.fetchUsage(homeDirectory: dirNet.path, expectedEmail: emailNet)
+            assertTrue(false, "network error during token refresh must throw commandFailed")
+        } catch let err as AntigravityCLIError {
+            if case .commandFailed(let detail) = err {
+                assertTrue(detail.contains("网络异常"), "expected network error message, got: \(detail)")
+            } else {
+                assertTrue(false, "expected commandFailed for transient network error, got: \(err)")
+            }
+        } catch {
+            assertTrue(false, "unexpected error: \(error)")
+        }
+
+        // 用例 5c：陈旧未更新的 cli.log（虽含历史网络错误）在本次未变动时必须忽略，仍判为 authenticationRequired
+        let staleBin = tempRoot.appendingPathComponent("bin/agy-stale-log")
+        let staleScript = """
+        #!/bin/sh
+        echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2
+        exit 1
+        """
+        try! staleScript.write(to: staleBin, atomically: true, encoding: .utf8)
+        try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staleBin.path)
+        let staleCLI = AntigravityCLIService(fileManager: fm, extraSearchPaths: [staleBin.path], keychainTokens: keychainStore)
+        do {
+            _ = try await staleCLI.fetchUsage(homeDirectory: dirNet.path, expectedEmail: emailNet)
+            assertTrue(false, "stale cli.log must not mask authenticationRequired")
+        } catch {
+            assertTrue(error as? AntigravityCLIError == .authenticationRequired, "stale untouched cli.log should return authenticationRequired, got: \(error)")
+        }
+
+        // 用例 5d：通过 ViewModel 确认瞬时网络错误保留旧快照、不设 antigravityAuthRequired、不拉黑且网络恢复后自动重刷成功
+        let netSuite = "com.oneboard.test.agy.net.\(UUID().uuidString)"
+        let netDefaults = UserDefaults(suiteName: netSuite)!
+        defer { netDefaults.removePersistentDomain(forName: netSuite) }
+        let netStore = GeminiAccountStore(defaults: netDefaults)
+        let netService = GeminiAccountService(
+            store: netStore,
+            vault: MockGeminiVault(),
+            antigravityTokenVault: MockAntigravityTokenVault(),
+            cliFile: MockGeminiCLICredentialFile(),
+            statusProvider: MockGeminiStatusProvider(),
+            modelConfigWriter: AIModelConfigurationWriter(
+                codexConfigURL: tempRoot.appendingPathComponent("net-codex.toml"),
+                claudeSettingsURL: tempRoot.appendingPathComponent("net-claude.json"),
+                antigravitySettingsURL: tempRoot.appendingPathComponent("net-agy.json")
+            ),
+            antigravityLifecycle: MockAntigravityLifecycleController(isRunning: false),
+            antigravityCLI: netCLI
+        )
+        let lastNetSnapshot = GeminiAccountStatusSnapshot(
+            buckets: [],
+            tierID: nil,
+            tierName: nil,
+            projectID: nil,
+            fetchedAt: Date(),
+            antigravityBuckets: [
+                AntigravityQuotaBucket(
+                    id: "gemini-5h",
+                    groupName: "Gemini Models",
+                    windowName: "5h",
+                    window: "5h",
+                    remainingPercent: 64,
+                    resetAt: nil,
+                    detail: nil
+                ),
+            ]
+        )
+        netStore.profiles = [
+            GeminiAccountProfile(id: idNet, title: emailNet, email: emailNet, status: lastNetSnapshot, agyHomePath: dirNet.path),
+        ]
+        netStore.activeAccountID = idNet
+        let netVM = GeminiAccountViewModel(
+            service: netService,
+            antigravityCLI: netCLI,
+            store: netStore,
+            antigravityAccountsRoot: { accountsRoot },
+            startsAutomaticStatusRefresh: false
+        )
+        await netVM.refreshAccountStatus(id: idNet)
+        let afterNetFail = netVM.profiles.first(where: { $0.id == idNet })
+        assertTrue(!netVM.antigravityAuthRequired, "transient network failure must not set antigravityAuthRequired")
+        assertTrue(afterNetFail?.status == lastNetSnapshot, "transient network failure must preserve last quota snapshot")
+        assertTrue(afterNetFail?.statusError?.contains("网络异常") == true, "statusError should explain transient network failure")
+
+        try! "ok".write(to: netFlag, atomically: true, encoding: .utf8)
+        await netVM.refreshAllAccountStatuses(includeInactiveAntigravity: true, skipFreshAntigravity: true)
+        let afterNetRecover = netVM.profiles.first(where: { $0.id == idNet })
+        assertTrue(afterNetRecover?.statusError == nil, "auto-refresh must retry and clear transient network error after recovery")
+        assertTrue(afterNetRecover?.status?.antigravityBuckets?.first?.remainingPercent == 77, "auto-refresh must update quota to 77% after recovery")
+
+        // 用例 6：兼容 antigravity-oauth-token-unified 选择、回写与旧文件清理
+        let idUni = UUID()
+        let emailUni = "unitest@example.com"
+        let dirUni = try! AntigravityCLIService.prepareAccountDirectory(accountID: idUni, customRoot: accountsRoot)
+        let olderLegacy: [String: Any] = [
+            "id_token_email": emailUni,
+            "auth_method": "consumer",
+            "token": [
+                "access_token": "legacy-old",
+                "refresh_token": "refresh-uni",
+                "token_type": "Bearer",
+                "expiry": "2026-12-23T10:00:00+08:00",
+            ],
+        ]
+        let newerUnified: [String: Any] = [
+            "id_token_email": emailUni,
+            "auth_method": "consumer",
+            "unified": true,
+            "token": [
+                "access_token": "unified-renewed",
+                "refresh_token": "refresh-uni",
+                "token_type": "Bearer",
+                "expiry": "2026-12-23T22:00:00+08:00",
+            ],
+        ]
+        let legacyData = try! JSONSerialization.data(withJSONObject: olderLegacy)
+        let unifiedData = try! JSONSerialization.data(withJSONObject: newerUnified)
+        try! AntigravityCLIService.writeOAuthTokenData(legacyData, homeDirectory: dirUni.path)
+        try! AntigravityCLIService.writeUnifiedOAuthTokenData(unifiedData, homeDirectory: dirUni.path)
+
+        let picked = try! envCLI.prepareIsolatedFileToken(homeDirectory: dirUni.path, expectedEmail: emailUni)
+        let pickedJSON = try! JSONSerialization.jsonObject(with: picked) as! [String: Any]
+        assertTrue(((pickedJSON["token"] as? [String: Any])?["access_token"] as? String) == "unified-renewed", "prepareIsolatedFileToken must prefer newer unified token")
+        let diskUnified = AntigravityCLIService.readUnifiedOAuthTokenData(homeDirectory: dirUni.path)!
+        assertTrue(diskUnified == unifiedData, "prepareIsolatedFileToken must preserve unified token file")
+
+        _ = envCLI.syncRefreshedFileTokenToKeychainStore(homeDirectory: dirUni.path, expectedEmail: emailUni)
+        let uniKC = AntigravityCLIService.readKeychainToken(homeDirectory: dirUni.path)!
+        assertTrue(AntigravityKeychainTokenStore.accessToken(from: uniKC) == "unified-renewed", "syncRefreshedFileTokenToKeychainStore must sync newer unified token to keychain-token")
+
+        let freshNonUnified = makeEncodedKeychainToken(email: emailUni, accessToken: "non-unified-fresh")
+        try! AntigravityCLIService.writeKeychainToken(freshNonUnified, homeDirectory: dirUni.path)
+        assertTrue(
+            !fm.fileExists(atPath: AntigravityCLIService.unifiedOAuthTokenFileURL(homeDirectory: dirUni.path).path),
+            "writeKeychainToken with non-unified token must remove stale antigravity-oauth-token-unified"
+        )
 
         print("ALL ANTIGRAVITY REGRESSION TESTS PASSED")
     }

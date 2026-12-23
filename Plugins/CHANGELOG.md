@@ -2,6 +2,33 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.25] - 2026-12-23
+
+### AI 模型与账号中心（`com.oneboard.plugin.ai-hub` v1.0.11）
+
+- Antigravity 额度查询全量切换为官方 `agy` 独立文件凭据模式（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`），不再在查额度时临时覆写或回退系统钥匙串；凭据续期后自动回写账号隔离凭据，凭据失效时保留上次额度并提示重新登录，切换账号仍沿用钥匙串机制。
+- 修复 Antigravity 额度刷新遭遇网络波动、代理重连或 15 秒超时时，因 `agy` 仅输出 `Please sign in` 被误判为凭据失效并停止自动重试的问题；同时兼容 `antigravity-oauth-token-unified` 文件凭据的读取与回写同步。
+- AI 中心「Agent 客户端」与「供应商 → 总览」接入页面可见期自动刷新（进入、切换子标签、窗口重新激活及前台每 60 秒按需轮询）、后台每 15 分钟全量刷新与额度重置点到期自动补刷一次；Antigravity 支持并发刷新全部超过 60 秒未更新的账号。
+- 「Agent 客户端」各官方账号分节新增「全部刷新」按钮；「更新于」改为自动推进的相对/跨天时间格式，已过重置时间不再误展示过去日期。
+
+### 截图与标注（`com.oneboard.plugin.screenshot` v1.0.21）
+
+- 自由框选支持任意非空范围（`>= 1 × 1 pt`），不再因小于 `24 × 24 pt` 被作废并吸附回底层完整窗口；零面积拖拽作废时保留放大镜，小选区自动精简控制点并收窄内侧边缘命中区以保持内部可拖动。
+- 重构长截图拼接引擎与交互体验：支持多帧固定页头/页脚/左右侧栏（如文档目录栏）识别与单次保留、多区域与原分辨率像素级对齐、结构化重复表格兼容与相似卡片防误拼、避开文字和圆环的内容感知接缝、自然上下滚动与回滚自动恢复、橡皮筋回弹与局部动画抗干扰；改用精确 `windowID` 排除与选区外四角标记消除边角残留；控制栏与实时预览新增状态引导、新增区域高亮、暂停位置标记、接缝放大检查、尾帧及时刷新预览及按段撤销，并改为条带化低内存存储与增量预览。
+
+### 日历（`com.oneboard.plugin.calendar` v1.0.11）
+
+- 新增窗口无关的异步天气自动化服务与签名 MCP 动作 `weather.places`、`weather.forecast`（支持不透明 `cityRef`、并发合并、本地日历日期与位置许可边界，不返回坐标也不修改城市偏好）。
+
+### 主题工坊（`com.oneboard.plugin.theme-studio` v1.0.4）
+
+- `OneBoardPluginSDK` 补齐 4 级级联覆写解析、主动同步画布选择态与滚动坐标刷新，全量覆盖卡片/行/标题/按钮/下拉/分段/开关/图标等组件；`theme-studio` 拆细画布工坊标题说明与主题预设卡内部色块、标题、描述与操作按钮的独立选中与覆写消费。
+
+### 剪贴板、文件暂存、本地智能及全量官方插件 SDK 升级
+
+- 剪贴板（`com.oneboard.plugin.clipboard` v1.0.11）`openBrowser` 与切换行为解耦，搜索过滤密码管理器来源并返回脱敏错误；文件暂存（`com.oneboard.plugin.file-staging` v1.0.12）`stageFiles` 返回逐项 `added`/`duplicate`/`failed` 回执；本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `com.oneboard.plugin.screen-memory` v1.2.3）检索失败改为返回结构化 `STORAGE_ERROR`。
+- 统一官方插件 SDK 与剪贴板（v1.0.11）、网关（v1.0.5）、启动器（v1.0.23）、待办（v1.0.5）、截图与标注（v1.0.21）、文本与密码工具（v1.0.9）、本地智能与屏幕记忆（v1.2.3）、网络抓包（v1.0.7）、文件处理（v1.0.7）、应用卸载（v1.0.15）、文件暂存（v1.0.12）、Mac 状态（v1.0.5）、访达增强（v1.0.10）、鼠标滚动（v1.0.5）、远程桌面（v0.1.1）等全量官方插件的 `OneBoardWillActivateAuxiliaryWindow` / `OneBoardDidCloseAuxiliaryWindow` 通知顺序与前序外部应用焦点恢复，防止打开或关闭浮窗时唤醒后台设置窗口。
+
 ## [1.0.24] - 2026-12-23
 
 ### 文本与密码工具（`com.oneboard.plugin.text-tools` v1.0.8）

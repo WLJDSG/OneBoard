@@ -172,10 +172,42 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
             return "{\"ok\":true}"
         case "stageFiles":
             let paths = dict["paths"] as? [String] ?? []
+            var results: [[String: Any]] = []
+            var anyAdded = false
+            var allOK = true
+            let fm = FileManager.default
             for path in paths {
-                FileStagingViewModel.shared.addFile(url: URL(fileURLWithPath: path))
+                let url = URL(fileURLWithPath: path).standardizedFileURL
+                guard fm.fileExists(atPath: url.path) else {
+                    results.append(["path": url.lastPathComponent, "status": "failed"])
+                    allOK = false
+                    continue
+                }
+                let beforeCount = FileStagingViewModel.shared.stagedFiles.count
+                let alreadyExists = FileStagingViewModel.shared.stagedFiles.contains {
+                    $0.url.standardizedFileURL.path == url.path
+                }
+                if alreadyExists {
+                    results.append(["path": url.lastPathComponent, "status": "duplicate"])
+                    continue
+                }
+                FileStagingViewModel.shared.addFile(url: url)
+                let afterExists = FileStagingViewModel.shared.stagedFiles.count > beforeCount ||
+                    FileStagingViewModel.shared.stagedFiles.contains { $0.url.standardizedFileURL.path == url.path }
+                if afterExists {
+                    results.append(["path": url.lastPathComponent, "status": "added"])
+                    anyAdded = true
+                } else {
+                    results.append(["path": url.lastPathComponent, "status": "failed"])
+                    allOK = false
+                }
             }
-            return "{\"ok\":true}"
+            let payload: [String: Any] = ["ok": paths.isEmpty ? true : (anyAdded || allOK), "results": results]
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let json = String(data: data, encoding: .utf8) {
+                return json
+            }
+            return #"{"ok":false,"results":[]}"#
         default:
             return nil
         }

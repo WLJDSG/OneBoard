@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.finder-enhancements",
   "name": "访达增强",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.33",
   "kind": "nativeBundle",

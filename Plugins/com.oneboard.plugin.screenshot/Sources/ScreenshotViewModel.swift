@@ -353,8 +353,9 @@ final class ScreenshotViewModel: ObservableObject {
             x: min(max(imageOrigin.x, visibleFrame.minX), visibleFrame.maxX - imageWinWidth),
             y: min(max(imageOrigin.y, visibleFrame.minY), visibleFrame.maxY - imageWinHeight)
         ))
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         imageWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
 
         self.annotationWindow = imageWindow
 
@@ -552,6 +553,7 @@ final class ScreenshotViewModel: ObservableObject {
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = "截图_\(Date().shortDateString).png"
         panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 3)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         return panel.runModal() == .OK ? panel.url : nil
     }
@@ -715,6 +717,7 @@ final class ScreenshotViewModel: ObservableObject {
             AppLogger.screenshot.warning("[ScreenshotViewModel] 无法读取图片文件: \(url.path)")
             return
         }
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         if translate {
             Task { [weak self] in

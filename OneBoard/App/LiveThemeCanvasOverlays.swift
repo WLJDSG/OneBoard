@@ -7,6 +7,7 @@ import SwiftUI
 struct LiveCanvasSidebarSelectionOverlay: View {
     let sidebarPosition: OneBoardSidebarPosition
     let width: Double
+    var showsSelectionFrame: Bool = true
     let onWidthChange: (Double) -> Void
     let onDragDockChanged: (CGPoint) -> Void
     let onDragDockEnded: (CGPoint) -> Void
@@ -17,54 +18,44 @@ struct LiveCanvasSidebarSelectionOverlay: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius, style: .continuous)
-                .strokeBorder(figmaBlue, lineWidth: 1.5)
+            if showsSelectionFrame {
+                RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius, style: .continuous)
+                    .strokeBorder(figmaBlue, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+
+                VStack {
+                    HStack {
+                        anchorDot.offset(x: -3, y: -3)
+                        Spacer()
+                        anchorDot.offset(x: 3, y: -3)
+                    }
+                    Spacer()
+                    HStack {
+                        anchorDot.offset(x: -3, y: 3)
+                        Spacer()
+                        anchorDot.offset(x: 3, y: 3)
+                    }
+                }
                 .allowsHitTesting(false)
 
-            VStack {
-                HStack {
-                    anchorDot.offset(x: -3, y: -3)
-                    Spacer()
-                    anchorDot.offset(x: 3, y: -3)
-                }
-                Spacer()
-                HStack {
-                    anchorDot.offset(x: -3, y: 3)
-                    Spacer()
-                    anchorDot.offset(x: 3, y: 3)
-                }
-            }
-            .allowsHitTesting(false)
-
-            VStack {
-                HStack {
-                    HStack(spacing: 4) {
-                        Image(systemName: "line.3.horizontal")
-                            .font(.system(size: 8.5, weight: .bold))
-                        Text(L10n.format("侧栏 · %@px · 拖动换位", String(Int(width.rounded()))))
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                VStack {
+                    HStack {
+                        dragPill(
+                            text: L10n.format("侧栏 · %@px · 拖动换位", String(Int(width.rounded())))
+                        )
+                        .offset(x: 8, y: -12)
+                        Spacer()
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(figmaBlue, in: Capsule())
-                    .shadow(color: figmaBlue.opacity(0.35), radius: 4, y: 1)
-                    .contentShape(Capsule())
-                    .modifier(CursorHoverModifier(cursor: .openHand))
-                    .gesture(
-                        DragGesture(minimumDistance: 4, coordinateSpace: .named("LiveCanvasRoot"))
-                            .onChanged { value in
-                                onSelectSidebar()
-                                onDragDockChanged(value.location)
-                            }
-                            .onEnded { value in
-                                onDragDockEnded(value.location)
-                            }
-                    )
-                    .offset(x: 8, y: -12)
                     Spacer()
                 }
-                Spacer()
+            } else {
+                VStack {
+                    Spacer()
+                    dragPill(
+                        text: L10n.format("拖动换位 · %@px", String(Int(width.rounded())))
+                    )
+                    .padding(.bottom, 6)
+                }
             }
 
             if sidebarPosition != .top {
@@ -76,6 +67,32 @@ struct LiveCanvasSidebarSelectionOverlay: View {
                 }
             }
         }
+    }
+
+    private func dragPill(text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 8.5, weight: .bold))
+            Text(text)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(figmaBlue, in: Capsule())
+        .shadow(color: figmaBlue.opacity(0.35), radius: 4, y: 1)
+        .contentShape(Capsule())
+        .modifier(CursorHoverModifier(cursor: .openHand))
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named("LiveCanvasRoot"))
+                .onChanged { value in
+                    onSelectSidebar()
+                    onDragDockChanged(value.location)
+                }
+                .onEnded { value in
+                    onDragDockEnded(value.location)
+                }
+        )
     }
 
     private var resizeHandle: some View {
@@ -114,6 +131,7 @@ struct LiveCanvasSidebarSelectionOverlay: View {
 
 /// 顶部导航模式下的侧栏节点选中外框，支持拖回左侧或右侧。
 struct LiveCanvasTopBarSelectionOverlay: View {
+    var showsSelectionFrame: Bool = true
     let onDragDockChanged: (CGPoint) -> Void
     let onDragDockEnded: (CGPoint) -> Void
     let onSelectSidebar: () -> Void
@@ -122,35 +140,48 @@ struct LiveCanvasTopBarSelectionOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius, style: .continuous)
-                .strokeBorder(figmaBlue, lineWidth: 1.5)
-                .allowsHitTesting(false)
+            if showsSelectionFrame {
+                RoundedRectangle(cornerRadius: InterfaceMetrics.cardRadius, style: .continuous)
+                    .strokeBorder(figmaBlue, lineWidth: 1.5)
+                    .allowsHitTesting(false)
 
-            HStack(spacing: 4) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 8.5, weight: .bold))
-                Text(L10n.tr("顶部导航 · 拖动换位"))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                dragPill
+                    .offset(x: 10, y: -12)
+            } else {
+                HStack {
+                    Spacer()
+                    dragPill
+                        .padding(.trailing, 10)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(figmaBlue, in: Capsule())
-            .shadow(color: figmaBlue.opacity(0.35), radius: 4, y: 1)
-            .contentShape(Capsule())
-            .modifier(CursorHoverModifier(cursor: .openHand))
-            .gesture(
-                DragGesture(minimumDistance: 4, coordinateSpace: .named("LiveCanvasRoot"))
-                    .onChanged { value in
-                        onSelectSidebar()
-                        onDragDockChanged(value.location)
-                    }
-                    .onEnded { value in
-                        onDragDockEnded(value.location)
-                    }
-            )
-            .offset(x: 10, y: -12)
         }
+    }
+
+    private var dragPill: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 8.5, weight: .bold))
+            Text(L10n.tr("顶部导航 · 拖动换位"))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(figmaBlue, in: Capsule())
+        .shadow(color: figmaBlue.opacity(0.35), radius: 4, y: 1)
+        .contentShape(Capsule())
+        .modifier(CursorHoverModifier(cursor: .openHand))
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named("LiveCanvasRoot"))
+                .onChanged { value in
+                    onSelectSidebar()
+                    onDragDockChanged(value.location)
+                }
+                .onEnded { value in
+                    onDragDockEnded(value.location)
+                }
+        )
     }
 }
 
@@ -245,14 +276,16 @@ struct LiveCanvasWindowSelectionOverlay: View {
     }
 }
 
-/// 全窗口选择模式拦截器：拦截左/右键点击、悬停采样、滚轮透传及画布快捷键（空格临时交互、⌘Z/⌘⇧Z、方向键微调、Delete、Esc）。
+/// 全窗口选择模式拦截器：拦截左/右键点击、悬停采样、滚轮透传及画布快捷键（空格临时交互、⌘Z/⌘⇧Z、⌥⌘C/⌥⌘V、方向键微调、Delete、Esc）。
 struct LiveCanvasHitInterceptorView: NSViewRepresentable {
     let rootOrigin: CGPoint
     let onHoverPoint: (CGPoint?, [LiveCanvasTargetFrame]) -> Void
-    let onClickPoint: (CGPoint, NSEvent.ModifierFlags, [LiveCanvasTargetFrame]) -> Void
+    let onClickPoint: (CGPoint, NSEvent.ModifierFlags, Int, [LiveCanvasTargetFrame]) -> Void
     var onSpaceHeldChanged: ((Bool) -> Void)? = nil
     var onUndo: (() -> Void)? = nil
     var onRedo: (() -> Void)? = nil
+    var onCopyStyle: (() -> Void)? = nil
+    var onPasteStyle: (() -> Void)? = nil
     var onDeleteKey: (() -> Void)? = nil
     var onNudge: ((CGSize) -> Void)? = nil
     var onEscape: (() -> Void)? = nil
@@ -279,6 +312,8 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
         view.onSpaceHeldChanged = onSpaceHeldChanged
         view.onUndo = onUndo
         view.onRedo = onRedo
+        view.onCopyStyle = onCopyStyle
+        view.onPasteStyle = onPasteStyle
         view.onDeleteKey = onDeleteKey
         view.onNudge = onNudge
         view.onEscape = onEscape
@@ -287,10 +322,12 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
     final class InterceptorNSView: NSView {
         var rootOrigin: CGPoint = .zero
         var onHoverPoint: ((CGPoint?, [LiveCanvasTargetFrame]) -> Void)?
-        var onClickPoint: ((CGPoint, NSEvent.ModifierFlags, [LiveCanvasTargetFrame]) -> Void)?
+        var onClickPoint: ((CGPoint, NSEvent.ModifierFlags, Int, [LiveCanvasTargetFrame]) -> Void)?
         var onSpaceHeldChanged: ((Bool) -> Void)?
         var onUndo: (() -> Void)?
         var onRedo: (() -> Void)?
+        var onCopyStyle: (() -> Void)?
+        var onPasteStyle: (() -> Void)?
         var onDeleteKey: (() -> Void)?
         var onNudge: ((CGSize) -> Void)?
         var onEscape: (() -> Void)?
@@ -333,6 +370,17 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
                         self.onUndo?()
                     }
                     return nil
+                }
+                // ⌥⌘C / ⌥⌘V 复制粘贴样式
+                if flags.contains(.command), flags.contains(.option) {
+                    if event.charactersIgnoringModifiers?.lowercased() == "c" {
+                        self.onCopyStyle?()
+                        return nil
+                    }
+                    if event.charactersIgnoringModifiers?.lowercased() == "v" {
+                        self.onPasteStyle?()
+                        return nil
+                    }
                 }
                 switch event.keyCode {
                 case 49: // Space
@@ -401,7 +449,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             let fallback = discoverPluginTargets(at: event.locationInWindow)
             let rootPoint = CGPoint(x: rootOrigin.x + point.x, y: rootOrigin.y + point.y)
-            onClickPoint?(rootPoint, event.modifierFlags, fallback)
+            onClickPoint?(rootPoint, event.modifierFlags, event.clickCount, fallback)
         }
 
         override func mouseUp(with event: NSEvent) {}
@@ -410,7 +458,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             let fallback = discoverPluginTargets(at: event.locationInWindow)
             let rootPoint = CGPoint(x: rootOrigin.x + point.x, y: rootOrigin.y + point.y)
-            onClickPoint?(rootPoint, event.modifierFlags, fallback)
+            onClickPoint?(rootPoint, event.modifierFlags, 1, fallback)
         }
 
         override func mouseMoved(with event: NSEvent) {
@@ -439,11 +487,20 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
                 return []
             }
             let screenPoint = window.convertPoint(toScreen: windowPoint)
-            guard let hitElement = slotView.accessibilityHitTest(screenPoint) as? NSAccessibilityElement else {
+            guard let hitElement = slotView.accessibilityHitTest(screenPoint) as AnyObject? else {
                 return []
             }
             let slotID = slotView.identifier?.rawValue ?? "OneBoardPluginSlot"
             let slotBoundsWidth = slotView.bounds.width
+            let slotWinRect = slotView.convert(slotView.bounds, to: nil)
+            let slotLocalRect = convert(slotWinRect, from: nil)
+            let slotRootRect = CGRect(
+                x: rootOrigin.x + slotLocalRect.minX,
+                y: rootOrigin.y + slotLocalRect.minY,
+                width: slotLocalRect.width,
+                height: slotLocalRect.height
+            )
+            let allowedSlotRect = slotRootRect.insetBy(dx: -8, dy: -8)
             var discovered: [LiveCanvasTargetFrame] = []
             var seenFrames: [CGRect] = []
             var cursor: AnyObject? = hitElement
@@ -465,7 +522,9 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
                             height: localRect.height
                         )
                         let role = ax.accessibilityRole()?.rawValue ?? ""
-                        if let kind = mapAXRole(role, rect: rootRect, slotWidth: slotBoundsWidth) {
+                        if let kind = mapAXRole(role, rect: rootRect, slotWidth: slotBoundsWidth),
+                           allowedSlotRect.contains(rootRect),
+                           (kind != .icon || (rootRect.width <= 160 && rootRect.height <= 160)) {
                             let isDup = seenFrames.contains {
                                 abs($0.minX - rootRect.minX) < 3 &&
                                 abs($0.minY - rootRect.minY) < 3 &&
@@ -560,24 +619,50 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
     }
 }
 
-/// 细粒度 UI 单元的悬停虚线框（带 W×H 像素标注）与选中实线框叠加层（带快捷作用域与重置）。
+/// 细粒度 UI 单元的悬停虚线框、同类联动虚线高亮、多选靛蓝实线框与选中标签胶囊。
 struct LiveCanvasFineSelectionOverlay: View {
     let hoveredTarget: LiveCanvasTargetFrame?
     let selectedTarget: LiveCanvasTargetFrame?
-    let parentCardTarget: LiveCanvasTargetFrame?
+    let affectedSiblingTargets: [LiveCanvasTargetFrame]
+    let multiSelectedTargets: [LiveCanvasTargetFrame]
+    let parentTarget: LiveCanvasTargetFrame?
     let editScope: LiveCanvasEditScope
     let hasOverride: Bool
-    let onToggleScope: (LiveCanvasEditScope) -> Void
-    let onSelectParentCard: (() -> Void)?
+    let onCycleScope: () -> Void
+    let onSelectParent: (() -> Void)?
     let onClearOverride: () -> Void
 
     private let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
 
     var body: some View {
+        let isGlobalOnlyTarget = (selectedTarget?.kind == .windowBackground)
+        let scopeColor = isGlobalOnlyTarget ? LiveCanvasEditScope.global.badgeColor : editScope.badgeColor
         ZStack(alignment: .topLeading) {
+            // 同类联动高亮（L1/L2/L3 作用域下同步标出受影响的同类节点）
+            ForEach(affectedSiblingTargets, id: \.id) { sibling in
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(scopeColor.opacity(0.05))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(scopeColor.opacity(0.5), style: StrokeStyle(lineWidth: 1.0, dash: [4, 3]))
+                    )
+                    .frame(width: max(8, sibling.rect.width), height: max(8, sibling.rect.height))
+                    .position(x: sibling.rect.midX, y: sibling.rect.midY)
+                    .allowsHitTesting(false)
+            }
+
+            // 多选高亮框（Shift+点选）
+            ForEach(multiSelectedTargets.filter { $0.id != selectedTarget?.id }, id: \.id) { extra in
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.indigo.opacity(0.85), lineWidth: 1.4)
+                    .frame(width: max(8, extra.rect.width), height: max(8, extra.rect.height))
+                    .position(x: extra.rect.midX, y: extra.rect.midY)
+                    .allowsHitTesting(false)
+            }
+
             if let hovered = hoveredTarget, hovered.id != selectedTarget?.id {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(figmaBlue.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    .strokeBorder(figmaBlue.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                     .frame(width: max(8, hovered.rect.width), height: max(8, hovered.rect.height))
                     .position(x: hovered.rect.midX, y: hovered.rect.midY)
                     .allowsHitTesting(false)
@@ -587,26 +672,26 @@ struct LiveCanvasFineSelectionOverlay: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(figmaBlue.opacity(0.88), in: Capsule())
-                    .position(x: max(56, hovered.rect.minX + 56), y: max(14, hovered.rect.minY - 11))
+                    .background(figmaBlue.opacity(0.9), in: Capsule())
+                    .position(x: max(60, hovered.rect.minX + 60), y: max(14, hovered.rect.minY - 11))
                     .allowsHitTesting(false)
             }
 
             if let selected = selectedTarget {
                 ZStack {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(figmaBlue, lineWidth: 1.6)
+                        .strokeBorder(scopeColor, lineWidth: 1.6)
                     VStack {
                         HStack {
-                            dot.offset(x: -3, y: -3)
+                            dot(color: scopeColor).offset(x: -3, y: -3)
                             Spacer()
-                            dot.offset(x: 3, y: -3)
+                            dot(color: scopeColor).offset(x: 3, y: -3)
                         }
                         Spacer()
                         HStack {
-                            dot.offset(x: -3, y: 3)
+                            dot(color: scopeColor).offset(x: -3, y: 3)
                             Spacer()
-                            dot.offset(x: 3, y: 3)
+                            dot(color: scopeColor).offset(x: 3, y: 3)
                         }
                     }
                 }
@@ -616,32 +701,40 @@ struct LiveCanvasFineSelectionOverlay: View {
 
                 // 快捷作用域条
                 HStack(spacing: 5) {
-                    Text(selected.label)
+                    Text(multiSelectedTargets.count > 1
+                         ? L10n.format("已选 %@ 项", String(multiSelectedTargets.count))
+                         : selected.label)
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white)
                     Divider().frame(height: 10).overlay(Color.white.opacity(0.4))
-                    Button(editScope == .element ? L10n.tr("仅此项") : L10n.tr("全局")) {
-                        onToggleScope(editScope == .element ? .global : .element)
+                    if isGlobalOnlyTarget {
+                        Text(L10n.tr("全局"))
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                    } else {
+                        Button(editScope.shortLabel) {
+                            onCycleScope()
+                        }
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(editScope == .global ? Color.white.opacity(0.92) : Color.yellow)
+                        .buttonStyle(.plain)
+                        .help(L10n.tr("点击切换作用域（全局 / 同类 / 本页 / 单项）"))
                     }
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(editScope == .element ? Color.yellow : Color.white.opacity(0.92))
-                    .buttonStyle(.plain)
 
-                    if parentCardTarget != nil, let onSelectParentCard {
+                    if let parentTarget, let onSelectParent {
                         Divider().frame(height: 10).overlay(Color.white.opacity(0.4))
-                        Button(action: onSelectParentCard) {
-                            Text(L10n.tr("↑ 选卡片"))
+                        Button(action: onSelectParent) {
+                            Text("↑ \(parentTarget.label)")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.95))
+                                .lineLimit(1)
                         }
                         .buttonStyle(.plain)
-                        .help(L10n.tr("选中所属外层卡片"))
+                        .help(L10n.tr("选中上一层父容器"))
                     }
 
                     if hasOverride {
-                        Button {
-                            onClearOverride()
-                        } label: {
+                        Button(action: onClearOverride) {
                             Image(systemName: "arrow.counterclockwise")
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.9))
@@ -652,20 +745,20 @@ struct LiveCanvasFineSelectionOverlay: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(editScope == .element ? Color.indigo : figmaBlue, in: Capsule())
+                .background(scopeColor, in: Capsule())
                 .shadow(color: Color.black.opacity(0.18), radius: 4, y: 1)
                 .position(
-                    x: max(76, selected.rect.minX + 76),
+                    x: max(84, selected.rect.minX + 84),
                     y: max(14, selected.rect.minY - 14)
                 )
             }
         }
     }
 
-    private var dot: some View {
+    private func dot(color: Color) -> some View {
         Rectangle()
             .fill(Color.white)
-            .overlay(Rectangle().strokeBorder(figmaBlue, lineWidth: 1.2))
+            .overlay(Rectangle().strokeBorder(color, lineWidth: 1.2))
             .frame(width: 6, height: 6)
     }
 }
@@ -911,126 +1004,146 @@ struct LiveCanvasStickerTransformOverlay: View {
     }
 }
 
-/// 画布顶部悬浮控制条：模式切换、样本墙切换、撤销/重做、添加贴纸菜单与选中元素面包屑。
-struct LiveCanvasTopToolbarPill: View {
+/// 方案 A：画布顶部独立固定细栏（非悬浮，零遮挡），左侧避让 macOS 红黄绿窗口按钮。
+struct LiveCanvasTopBar: View {
     @Binding var isInteractiveMode: Bool
     @Binding var isShowingShowcase: Bool
     let isSpaceHeld: Bool
-    let canUndo: Bool
-    let canRedo: Bool
+    let activePage: SettingsPageDescriptor
+    let allPages: [SettingsPageDescriptor]
     let breadcrumbs: [LiveCanvasTargetFrame]
     let selectedElementID: String?
-    let onUndo: () -> Void
-    let onRedo: () -> Void
+    let onSwitchPage: (String) -> Void
     let onAddStickerKind: (OneBoardCanvasSticker.Kind) -> Void
     let onSelectBreadcrumb: (LiveCanvasTargetFrame) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     private let figmaBlue = Color(red: 0.05, green: 0.60, blue: 1.0)
 
     var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 7) {
-                HStack(spacing: 2) {
-                    modeButton(title: L10n.tr("选择"), icon: "cursorarrow", active: !isInteractiveMode && !isSpaceHeld, activeColor: figmaBlue) {
-                        isInteractiveMode = false
-                    }
-                    modeButton(title: isSpaceHeld ? L10n.tr("临时交互中") : L10n.tr("交互"), icon: "hand.tap", active: isInteractiveMode || isSpaceHeld, activeColor: .orange) {
-                        isInteractiveMode = true
-                    }
+        HStack(spacing: 8) {
+            // 1. 选择 / 交互模式
+            HStack(spacing: 2) {
+                modeButton(title: L10n.tr("选择"), icon: "cursorarrow", active: !isInteractiveMode && !isSpaceHeld, activeColor: figmaBlue) {
+                    isInteractiveMode = false
                 }
-                .padding(2)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-
-                Divider().frame(height: 14)
-
-                HStack(spacing: 2) {
-                    modeButton(title: L10n.tr("真实页"), icon: "macwindow", active: !isShowingShowcase, activeColor: figmaBlue) {
-                        isShowingShowcase = false
-                    }
-                    modeButton(title: L10n.tr("样本墙"), icon: "square.grid.2x2", active: isShowingShowcase, activeColor: .indigo) {
-                        isShowingShowcase = true
-                    }
+                modeButton(title: isSpaceHeld ? L10n.tr("交互中") : L10n.tr("交互"), icon: "hand.tap", active: isInteractiveMode || isSpaceHeld, activeColor: .orange) {
+                    isInteractiveMode = true
                 }
-                .padding(2)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-
-                Divider().frame(height: 14)
-
-                HStack(spacing: 4) {
-                    Button(action: onUndo) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canUndo)
-                    .opacity(canUndo ? 1 : 0.35)
-                    .help(L10n.tr("撤销 (⌘Z)"))
-
-                    Button(action: onRedo) {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canRedo)
-                    .opacity(canRedo ? 1 : 0.35)
-                    .help(L10n.tr("重做 (⌘⇧Z)"))
-                }
-
-                Divider().frame(height: 14)
-
-                Menu {
-                    Button(L10n.tr("上传图片贴纸…")) { onAddStickerKind(.image) }
-                    Button(L10n.tr("添加 Emoji 贴纸")) { onAddStickerKind(.emoji) }
-                    Button(L10n.tr("添加图标符号贴纸")) { onAddStickerKind(.sfSymbol) }
-                    Button(L10n.tr("添加文字标签")) { onAddStickerKind(.text) }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus.circle.fill").font(.system(size: 11))
-                        Text(L10n.tr("贴纸")).font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(figmaBlue)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder((isInteractiveMode || isSpaceHeld) ? Color.orange.opacity(0.55) : figmaBlue.opacity(0.38), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.12), radius: 10, y: 3)
+            .padding(2)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-            if !breadcrumbs.isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(Array(breadcrumbs.enumerated()), id: \.element.id) { index, crumb in
-                        if index > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.tertiary)
+            Divider().frame(height: 16)
+
+            // 2. 真实页 / 样本墙
+            HStack(spacing: 2) {
+                modeButton(title: L10n.tr("真实页"), icon: "macwindow", active: !isShowingShowcase, activeColor: figmaBlue) {
+                    isShowingShowcase = false
+                }
+                modeButton(title: L10n.tr("样本墙"), icon: "square.grid.2x2", active: isShowingShowcase, activeColor: .indigo) {
+                    isShowingShowcase = true
+                }
+            }
+            .padding(2)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            Divider().frame(height: 16)
+
+            // 3. 快速切页器（无需退出选择模式）
+            Menu {
+                ForEach(allPages) { page in
+                    Button {
+                        isShowingShowcase = false
+                        onSwitchPage(page.id)
+                    } label: {
+                        if page.id == activePage.id {
+                            Label(page.title, systemImage: "checkmark")
+                        } else {
+                            Label(page.title, systemImage: page.systemImage)
                         }
-                        let isCurrent = crumb.id == selectedElementID
-                        Button {
-                            onSelectBreadcrumb(crumb)
-                        } label: {
-                            Text(crumb.label)
-                                .font(.system(size: 10, weight: isCurrent ? .semibold : .medium))
-                                .foregroundStyle(isCurrent ? figmaBlue : .secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(isCurrent ? figmaBlue.opacity(0.12) : Color.clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
                     }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: activePage.systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(figmaBlue)
+                    Text(activePage.title)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(SettingsPalette.border.opacity(0.7), lineWidth: 0.75))
+                .padding(.vertical, 3.5)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L10n.tr("快速切换设置页面"))
+
+            // 4. 可滚动面包屑
+            if !breadcrumbs.isEmpty {
+                Divider().frame(height: 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(Array(breadcrumbs.enumerated()), id: \.element.id) { index, crumb in
+                            if index > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            let isCurrent = crumb.id == selectedElementID
+                            Button {
+                                onSelectBreadcrumb(crumb)
+                            } label: {
+                                Text(crumb.label)
+                                    .font(.system(size: 10.5, weight: isCurrent ? .semibold : .medium))
+                                    .foregroundStyle(isCurrent ? figmaBlue : .secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(isCurrent ? figmaBlue.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 4)
+            }
+
+            // 5. 添加贴纸
+            Menu {
+                Button(L10n.tr("上传图片贴纸…")) { onAddStickerKind(.image) }
+                Button(L10n.tr("添加 Emoji 贴纸")) { onAddStickerKind(.emoji) }
+                Button(L10n.tr("添加图标符号贴纸")) { onAddStickerKind(.sfSymbol) }
+                Button(L10n.tr("添加文字标签")) { onAddStickerKind(.text) }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "plus.circle.fill").font(.system(size: 11))
+                    Text(L10n.tr("贴纸")).font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(figmaBlue)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(figmaBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.leading, 78)
+        .padding(.trailing, 12)
+        .frame(height: 38)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) {
+            SettingsPalette.resolved(\.border, colorScheme: colorScheme, fallback: .separatorColor)
+                .frame(height: 1)
         }
     }
 
@@ -1045,7 +1158,7 @@ struct LiveCanvasTopToolbarPill: View {
             .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(active ? activeColor : Color.clear, in: Capsule())
+            .background(active ? activeColor : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)
     }

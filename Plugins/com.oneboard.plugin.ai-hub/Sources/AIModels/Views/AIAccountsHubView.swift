@@ -171,6 +171,14 @@ struct AIAccountsHubView: View {
         .onAppear {
             usageViewModel.loadLocal(aiModels.profiles)
             Task { await deepseek.syncFromAIModelsIfNeeded() }
+            codex.refreshStatusesInBackground(skipFreshSeconds: 60)
+            gemini.refreshStatusesInBackground()
+            Task { await workbuddy.refreshStatusesIfStale(maxAge: 300) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            codex.refreshStatusesInBackground(skipFreshSeconds: 60)
+            gemini.refreshStatusesInBackground()
+            Task { await workbuddy.refreshStatusesIfStale(maxAge: 300) }
         }
         .task {
             await usageViewModel.refresh(aiModels.profiles)

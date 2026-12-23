@@ -2,7 +2,7 @@ import OneBoardCore
 import OneBoardDesignSystem
 import SwiftUI
 
-/// 右侧检查器「图层」面板：管理自由装饰贴纸图层、局部覆写清单与当前画布元素树。
+/// 右侧检查器「图层」面板：管理自由装饰贴纸图层、复用样式类、组件类/页面覆写、局部覆写清单与画布元素树。
 struct LiveThemeCanvasLayersPane: View {
     @Binding var draft: OneBoardThemeDefinition
     @Binding var selectedStickerID: String?
@@ -10,6 +10,9 @@ struct LiveThemeCanvasLayersPane: View {
     let selectedElementID: String?
     let onAddStickerKind: (OneBoardCanvasSticker.Kind) -> Void
     let onSelectOverrideElement: (String) -> Void
+    let onSelectRoleOverride: (String) -> Void
+    let onSelectPageRoleOverride: (String, String) -> Void
+    let onEditStyleClass: (String) -> Void
     let onSelectTarget: (LiveCanvasTargetFrame) -> Void
     let onConvertLegacyMascot: () -> Void
 
@@ -17,6 +20,8 @@ struct LiveThemeCanvasLayersPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 stickersSection
+                styleClassesSection
+                roleAndPageOverridesSection
                 overridesSection
                 canvasTreeSection
             }
@@ -136,6 +141,125 @@ struct LiveThemeCanvasLayersPane: View {
         }
     }
 
+    private var styleClassesSection: some View {
+        let sorted = draft.styleClasses.values.sorted(by: { $0.name < $1.name })
+        return InspectorCollapsibleSection(L10n.format("复用样式类 (%@)", String(sorted.count)), defaultExpanded: !sorted.isEmpty) {
+            if sorted.isEmpty {
+                Text(L10n.tr("暂无命名样式类。在属性面板将调好的样式「存为样式类」，即可跨页一键复用。"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(sorted) { sc in
+                        let boundCount = draft.elementClassBindings.values.filter { $0 == sc.id }.count
+                        HStack(spacing: 6) {
+                            Image(systemName: "tag.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.purple)
+                            Text(sc.name)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(L10n.format("%@ 处绑定", String(boundCount)))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                draft.styleClasses.removeValue(forKey: sc.id)
+                                draft.elementClassBindings = draft.elementClassBindings.filter { $0.value != sc.id }
+                            } label: {
+                                Image(systemName: "trash").font(.system(size: 9.5)).foregroundStyle(.red.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.purple.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            onEditStyleClass(sc.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var roleAndPageOverridesSection: some View {
+        let roles = draft.roleOverrides.filter { !$0.value.isEmpty }.sorted(by: { $0.key < $1.key })
+        var pageItems: [(pageID: String, role: String, ov: OneBoardElementStyleOverride)] = []
+        for pageID in draft.pageOverrides.keys.sorted() {
+            if let map = draft.pageOverrides[pageID] {
+                for role in map.keys.sorted() {
+                    if let ov = map[role], !ov.isEmpty {
+                        pageItems.append((pageID, role, ov))
+                    }
+                }
+            }
+        }
+        let totalCount = roles.count + pageItems.count
+        return InspectorCollapsibleSection(L10n.format("组件类与页面覆写 (%@)", String(totalCount)), defaultExpanded: totalCount > 0) {
+            if totalCount == 0 {
+                Text(L10n.tr("暂无同类组件或页面级覆写。在画布切换作用域至「同类组件」或「仅当前页」即可批量调整。"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(roles, id: \.key) { role, ov in
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.teal).frame(width: 6, height: 6)
+                            Text(LiveCanvasElementKind(rawValue: role)?.localizedTitle ?? role)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(L10n.tr("全局同类"))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.teal)
+                            Spacer()
+                            Text(L10n.format("%@ 项", String(ov.propertyCount)))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                draft.roleOverrides.removeValue(forKey: role)
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise").font(.system(size: 9.5)).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture { onSelectRoleOverride(role) }
+                    }
+                    ForEach(Array(pageItems.enumerated()), id: \.offset) { _, item in
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                            Text("\(item.pageID) · \(LiveCanvasElementKind(rawValue: item.role)?.localizedTitle ?? item.role)")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(L10n.format("%@ 项", String(item.ov.propertyCount)))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                draft.pageOverrides[item.pageID]?.removeValue(forKey: item.role)
+                                if draft.pageOverrides[item.pageID]?.isEmpty == true {
+                                    draft.pageOverrides.removeValue(forKey: item.pageID)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise").font(.system(size: 9.5)).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture { onSelectPageRoleOverride(item.pageID, item.role) }
+                    }
+                }
+            }
+        }
+    }
+
     private var overridesSection: some View {
         let nonEmpty = draft.elementOverrides.filter { !$0.value.isEmpty }.sorted(by: { $0.key < $1.key })
         return InspectorCollapsibleSection(L10n.format("局部覆写 (%@)", String(nonEmpty.count)), defaultExpanded: true) {
@@ -194,9 +318,9 @@ struct LiveThemeCanvasLayersPane: View {
     private var canvasTreeSection: some View {
         let grouped = Dictionary(grouping: liveCanvasTargets.filter { $0.kind != .sticker }) { $0.kind }
         let orderedKinds: [LiveCanvasElementKind] = [
-            .windowBackground, .sidebarContainer, .brandHeader, .sidebarGroupHeader, .sidebarSearch, .sidebarItem,
-            .pageHeaderBar, .pageHeader, .sectionHeader, .settingsCard, .themeSwatchCard, .cardRow, .divider, .sectionFooter,
-            .bodyText, .button, .dropdown, .segmented, .toggle, .input, .statusBadge, .icon,
+            .windowBackground, .pluginSlot, .sidebarContainer, .brandHeader, .sidebarGroupHeader, .sidebarSearch, .sidebarItem,
+            .pageHeaderBar, .pageHeader, .sectionHeader, .settingsCard, .subCard, .themeSwatchCard, .swatchPreview, .cardRow, .divider, .sectionFooter,
+            .cardTitle, .cardSubtitle, .bodyText, .primaryButton, .secondaryButton, .button, .iconButton, .dropdown, .segmented, .toggle, .input, .statusBadge, .icon,
         ]
         return InspectorCollapsibleSection(L10n.tr("画布元素树"), defaultExpanded: false) {
             if grouped.isEmpty {
@@ -211,7 +335,7 @@ struct LiveThemeCanvasLayersPane: View {
                                 Text("\(kind.localizedTitle) (\(items.count))")
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.tertiary)
-                                ForEach(items.prefix(10), id: \.id) { target in
+                                ForEach(items, id: \.id) { target in
                                     let isSelected = selectedElementID == target.id
                                     Button {
                                         selectedStickerID = nil
@@ -362,6 +486,60 @@ struct LiveThemeCanvasShowcaseView: View {
                 Toggle(L10n.tr("关闭开关示例"), isOn: $sampleToggleB)
             } header: {
                 Text(L10n.tr("按钮与交互控件"))
+            }
+
+            Section {
+                HStack(spacing: 12) {
+                    SettingsCard(elementID: "showcase:subCard", canvasLabel: L10n.tr("内嵌子卡片"), kind: .subCard) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(SettingsPalette.accent.opacity(0.22))
+                                    .frame(width: 28, height: 22)
+                                    .liveCanvasTarget(id: "showcase:swatchPreview", kind: .swatchPreview, label: L10n.tr("色块预览"))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(L10n.tr("主题预设子卡"))
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .liveCanvasTarget(id: "showcase:cardTitle", kind: .cardTitle, label: L10n.tr("卡片标题"))
+                                    Text(L10n.tr("嵌套子卡与说明文字对照"))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .liveCanvasTarget(id: "showcase:cardSubtitle", kind: .cardSubtitle, label: L10n.tr("说明文字"))
+                                }
+                                Spacer()
+                                FeaturePanelIconButton(icon: "square.and.arrow.up", title: L10n.tr("导出")) {}
+                            }
+                        }
+                        .padding(10)
+                    }
+                    SettingsCard(elementID: "showcase:themeSwatch", canvasLabel: L10n.tr("主题预设卡片"), kind: .themeSwatchCard) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(LinearGradient(colors: [SettingsPalette.accent.opacity(0.35), SettingsPalette.accent.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(height: 22)
+                                .liveCanvasTarget(id: "showcase:swatchPreview2", kind: .swatchPreview, label: L10n.tr("色块预览"))
+                            Text(L10n.tr("预设卡片样本"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .liveCanvasTarget(id: "showcase:swatchTitle", kind: .cardTitle, label: L10n.tr("卡片标题"))
+                        }
+                        .padding(10)
+                    }
+                }
+            } header: {
+                Text(L10n.tr("嵌套卡片与预设子卡对照"))
+            }
+
+            Section {
+                VStack(spacing: 0) {
+                    FeaturePanelHeader(title: L10n.tr("浮窗工具面板"), subtitle: L10n.tr("统一预览工具面板页眉、图标按钮与空状态"), icon: "sparkles") {
+                        OneBoardPinButton(isPinned: false) {}
+                        OneBoardCloseButton {}
+                    }
+                    Divider().opacity(0.45)
+                    FeatureEmptyState(title: L10n.tr("空状态标题示例"), subtitle: L10n.tr("用于检验浮窗与列表空态的字体对比度"), icon: "tray")
+                }
+            } header: {
+                Text(L10n.tr("工具浮窗外壳对照"))
             }
 
             Section {

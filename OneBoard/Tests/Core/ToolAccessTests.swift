@@ -133,4 +133,14 @@ final class ToolAccessTests: XCTestCase {
         lease.authorizeWrite()
         XCTAssertFalse(lease.beginCommit())
     }
+
+    func testHostWriteApprovalDoesNotRequireRemindersForNonTodoTools() {
+        let now = Date().addingTimeInterval(60)
+        let approval = AutomationApproval(connection: UUID(), request: UUID(), subject: UUID(),
+                                          domain: UUID(), runtime: UUID(), action: "host.set_appearance",
+                                          digest: "abc")
+        let pending = ToolAccessController.PendingApproval(approval: approval, reminders: nil, expires: now)
+        XCTAssertNil(pending.reminders)
+        XCTAssertEqual(pending.approval.action, "host.set_appearance")
+    }
 }

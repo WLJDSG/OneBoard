@@ -662,6 +662,29 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         return count
     }
 
+    public func merged(over base: OneBoardElementStyleOverride?) -> OneBoardElementStyleOverride {
+        guard let base else { return self }
+        return OneBoardElementStyleOverride(
+            backgroundHex: backgroundHex ?? base.backgroundHex,
+            backgroundEndHex: backgroundEndHex ?? base.backgroundEndHex,
+            opacity: opacity ?? base.opacity,
+            blur: blur ?? base.blur,
+            cornerRadius: cornerRadius ?? base.cornerRadius,
+            borderColorHex: borderColorHex ?? base.borderColorHex,
+            borderWidth: borderWidth ?? base.borderWidth,
+            textColorHex: textColorHex ?? base.textColorHex,
+            fontScale: fontScale ?? base.fontScale,
+            shadowOpacity: shadowOpacity ?? base.shadowOpacity,
+            shadowRadius: shadowRadius ?? base.shadowRadius,
+            shadowColorHex: shadowColorHex ?? base.shadowColorHex,
+            paddingScale: paddingScale ?? base.paddingScale,
+            topAccentHex: topAccentHex ?? base.topAccentHex,
+            cornerBadge: cornerBadge ?? base.cornerBadge,
+            accentHex: accentHex ?? base.accentHex,
+            isHidden: isHidden || base.isHidden
+        )
+    }
+
     private static func normalizedOptional(_ value: String?) -> String? {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
@@ -693,6 +716,19 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         self.cornerBadge = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .cornerBadge))
         self.accentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .accentHex))
         self.isHidden = (try? c.decodeIfPresent(Bool.self, forKey: .isHidden)) ?? false
+    }
+}
+
+/// 可跨页、跨组件复用的命名样式类（类似 CSS Class / Figma Style）。
+public struct OneBoardThemeStyleClass: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var override: OneBoardElementStyleOverride
+
+    public init(id: String, name: String, override: OneBoardElementStyleOverride = OneBoardElementStyleOverride()) {
+        self.id = id
+        self.name = name
+        self.override = override
     }
 }
 
@@ -1532,6 +1568,14 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
     public var customIcons: [String: OneBoardCustomIconSpec]
     public var stickers: [OneBoardCanvasSticker]
     public var elementOverrides: [String: OneBoardElementStyleOverride]
+    /// L2 同类组件覆写（key = LiveCanvasElementKind.rawValue，例如 settingsCard / primaryButton / cardTitle）。
+    public var roleOverrides: [String: OneBoardElementStyleOverride]
+    /// L3 页面/插件级组件覆写（pageID -> role -> override）。
+    public var pageOverrides: [String: [String: OneBoardElementStyleOverride]]
+    /// 可跨页复用的命名样式类定义（classID -> styleClass）。
+    public var styleClasses: [String: OneBoardThemeStyleClass]
+    /// 元素绑定的样式类（elementID -> classID）。
+    public var elementClassBindings: [String: String]
 
     public init(
         schemaVersion: Int = OneBoardThemeDefinition.currentSchemaVersion,
@@ -1548,7 +1592,11 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         sidebar: OneBoardSidebarThemeTokens = OneBoardSidebarThemeTokens(),
         customIcons: [String: OneBoardCustomIconSpec] = [:],
         stickers: [OneBoardCanvasSticker] = [],
-        elementOverrides: [String: OneBoardElementStyleOverride] = [:]
+        elementOverrides: [String: OneBoardElementStyleOverride] = [:],
+        roleOverrides: [String: OneBoardElementStyleOverride] = [:],
+        pageOverrides: [String: [String: OneBoardElementStyleOverride]] = [:],
+        styleClasses: [String: OneBoardThemeStyleClass] = [:],
+        elementClassBindings: [String: String] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -1565,11 +1613,16 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         self.customIcons = customIcons
         self.stickers = stickers
         self.elementOverrides = elementOverrides
+        self.roleOverrides = roleOverrides
+        self.pageOverrides = pageOverrides
+        self.styleClasses = styleClasses
+        self.elementClassBindings = elementClassBindings
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, summary, isBuiltin, light, dark, style
         case background, layout, sidebar, customIcons, stickers, elementOverrides
+        case roleOverrides, pageOverrides, styleClasses, elementClassBindings
     }
 
     public init(from decoder: Decoder) throws {
@@ -1594,6 +1647,10 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         self.customIcons = (try? c.decodeIfPresent([String: OneBoardCustomIconSpec].self, forKey: .customIcons)) ?? [:]
         self.stickers = (try? c.decodeIfPresent([OneBoardCanvasSticker].self, forKey: .stickers)) ?? []
         self.elementOverrides = (try? c.decodeIfPresent([String: OneBoardElementStyleOverride].self, forKey: .elementOverrides)) ?? [:]
+        self.roleOverrides = (try? c.decodeIfPresent([String: OneBoardElementStyleOverride].self, forKey: .roleOverrides)) ?? [:]
+        self.pageOverrides = (try? c.decodeIfPresent([String: [String: OneBoardElementStyleOverride]].self, forKey: .pageOverrides)) ?? [:]
+        self.styleClasses = (try? c.decodeIfPresent([String: OneBoardThemeStyleClass].self, forKey: .styleClasses)) ?? [:]
+        self.elementClassBindings = (try? c.decodeIfPresent([String: String].self, forKey: .elementClassBindings)) ?? [:]
     }
 }
 

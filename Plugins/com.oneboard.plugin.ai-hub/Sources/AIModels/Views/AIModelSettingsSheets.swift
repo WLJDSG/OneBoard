@@ -227,15 +227,14 @@ struct AntigravityOfficialAccountCard: View {
         return error
     }
 
-    private var subtitleText: String? {
+    private func subtitleText(now: Date) -> String? {
         var parts: [String] = []
         if !account.email.isEmpty,
            account.email.caseInsensitiveCompare(account.primaryDisplayTitle) != .orderedSame {
             parts.append(account.email)
         }
         if let fetchedAt = account.status?.fetchedAt {
-            let prefix = visibleError == nil ? L10n.tr("更新于") : L10n.tr("上次成功")
-            parts.append("\(prefix) \(fetchedAt.formatted(date: .omitted, time: .shortened))")
+            parts.append(AIQuotaTimeFormatter.updatedText(fetchedAt: fetchedAt, now: now, isFallback: visibleError != nil))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -271,11 +270,13 @@ struct AntigravityOfficialAccountCard: View {
                                     .background(SettingsPalette.teal.opacity(0.12), in: Capsule())
                             }
                         }
-                        if let subtitleText {
-                            Text(subtitleText)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            if let text = subtitleText(now: context.date) {
+                                Text(text)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
 

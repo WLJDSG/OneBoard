@@ -1503,6 +1503,28 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
     }
 
     @MainActor
+    func testPluginSlotHostViewFallbackLayoutForInactiveNativePlugin() {
+        XCTAssertFalse(InstalledPluginStore.shared.hasActiveNativeRuntime("com.test.nonexistent.native"))
+
+        let embedded = NSHostingView(
+            rootView: ScrollView {
+                PluginSlotHostView(pluginID: "com.test.nonexistent.native", slot: "settings.test", fillsViewport: false)
+                    .padding(16)
+            }
+        )
+        embedded.frame = NSRect(x: 0, y: 0, width: 720, height: 480)
+        embedded.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(embedded.frame.width, 0)
+
+        let fullViewport = NSHostingView(
+            rootView: PluginSlotHostView(pluginID: "com.test.nonexistent.native", slot: "settings.test", fillsViewport: true)
+        )
+        fullViewport.frame = NSRect(x: 0, y: 0, width: 720, height: 480)
+        fullViewport.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(fullViewport.frame.height, 0)
+    }
+
+    @MainActor
     func testPluginVersionComparisonAndAvailableUpdates() throws {
         XCTAssertTrue(InstalledPluginStore.isVersion("1.0.1", newerThan: "1.0.0"))
         XCTAssertTrue(InstalledPluginStore.isVersion("1.10.0", newerThan: "1.2.0"))

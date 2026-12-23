@@ -26,6 +26,8 @@ public struct FeaturePanelHeader<Actions: View>: View {
     public let subtitle: String
     public let icon: String
     @ViewBuilder public var actions: Actions
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.liveCanvasPageID) private var envPageID
 
     public init(title: String, subtitle: String, icon: String, @ViewBuilder actions: () -> Actions) {
         self.title = title
@@ -35,21 +37,86 @@ public struct FeaturePanelHeader<Actions: View>: View {
     }
 
     public var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let barID = "panelHeader:\(envPageID)"
+        let titleID = "panelHeader:title:\(envPageID)"
+        let subtitleID = "panelHeader:subtitle:\(envPageID)"
+        let iconID = "panelHeader:icon:\(envPageID)"
+        let barOv = themeManager.resolvedOverride(elementID: barID, role: "pageHeaderBar", pageID: envPageID)
+        let titleOv = themeManager.resolvedOverride(elementID: titleID, role: "cardTitle", pageID: envPageID)
+        let subOv = themeManager.resolvedOverride(elementID: subtitleID, role: "cardSubtitle", pageID: envPageID)
+        let iconOv = themeManager.resolvedOverride(elementID: iconID, role: "icon", pageID: envPageID)
+
+        let barRadius = CGFloat(barOv?.cornerRadius ?? 0)
+        let barBlur = min(24.0, max(0.0, barOv?.blur ?? 0.0))
+        let barMaterial: Material = barBlur >= 16 ? .regularMaterial : (barBlur >= 8 ? .thinMaterial : .ultraThinMaterial)
+        let barBorderColor = barOv?.borderColorHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .separatorColor))
+        }
+        let barBorderWidth = CGFloat(barOv?.borderWidth ?? (barBorderColor != nil ? 1.0 : 0.0))
+        let barShadowOpacity = min(0.45, max(0.0, barOv?.shadowOpacity ?? 0.0))
+        let barShadowRadius = CGFloat(min(28.0, max(0.0, barOv?.shadowRadius ?? (barShadowOpacity > 0.005 ? 8 : 0))))
+        let barShadowColor = barOv?.shadowColorHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .black))
+        } ?? Color.black
+
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(FeaturePalette.accent)
+                .font(.system(size: 19 * CGFloat(iconOv?.fontScale ?? 1.0), weight: .medium))
+                .foregroundStyle((iconOv?.accentHex ?? iconOv?.textColorHex).flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue)) } ?? FeaturePalette.accent)
                 .frame(width: 24, height: 24)
+                .opacity(iconOv?.isHidden == true ? 0.25 : (iconOv?.opacity ?? 1.0))
+                .liveCanvasTarget(id: iconID, kind: .icon, label: L10n.tr("图标"))
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.tr(title)).font(.system(size: 15, weight: .semibold))
+                Text(L10n.tr(title))
+                    .font(OneBoardFontResolver.font(size: 15 * style.fontScale * (titleOv?.fontScale ?? 1.0), weight: .semibold, style: style))
+                    .foregroundStyle(titleOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? Color.primary)
+                    .opacity(titleOv?.isHidden == true ? 0.25 : (titleOv?.opacity ?? 1.0))
+                    .liveCanvasTarget(id: titleID, kind: .cardTitle, label: L10n.tr("卡片标题"))
                 if !subtitle.isEmpty {
-                    Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(L10n.tr(subtitle))
+                        .font(OneBoardFontResolver.font(size: 12 * style.fontScale * (subOv?.fontScale ?? 1.0), style: style))
+                        .foregroundStyle(subOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor)) } ?? .secondary)
+                        .lineLimit(2)
+                        .opacity(subOv?.isHidden == true ? 0.25 : (subOv?.opacity ?? 1.0))
+                        .liveCanvasTarget(id: subtitleID, kind: .cardSubtitle, label: L10n.tr("说明文字"))
                 }
             }
             Spacer(minLength: 8)
             actions
         }
-        .padding(InterfaceMetrics.panelInset)
+        .padding(InterfaceMetrics.panelInset * CGFloat(barOv?.paddingScale ?? 1.0))
+        .background {
+            let barShape = RoundedRectangle(cornerRadius: barRadius, style: .continuous)
+            ZStack {
+                if barBlur > 0.5 {
+                    barShape.fill(barMaterial)
+                }
+                if let bgHex = barOv?.backgroundHex, !bgHex.isEmpty {
+                    let startC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear))
+                    if let endHex = barOv?.backgroundEndHex, !endHex.isEmpty {
+                        let endC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: endHex, fallback: .clear))
+                        barShape.fill(LinearGradient(colors: [startC, endC], startPoint: .leading, endPoint: .trailing))
+                    } else {
+                        barShape.fill(startC)
+                    }
+                }
+            }
+        }
+        .overlay {
+            if let barBorderColor, barBorderWidth > 0 {
+                RoundedRectangle(cornerRadius: barRadius, style: .continuous)
+                    .strokeBorder(barBorderColor, lineWidth: barBorderWidth)
+            }
+        }
+        .shadow(
+            color: barShadowColor.opacity(barShadowOpacity),
+            radius: barShadowOpacity > 0.005 ? barShadowRadius : 0,
+            y: barShadowOpacity > 0.005 ? 2 : 0
+        )
+        .opacity(barOv?.isHidden == true ? 0.25 : (barOv?.opacity ?? 1.0))
+        .liveCanvasTarget(id: barID, kind: .pageHeaderBar, label: L10n.tr("页眉栏"))
     }
 }
 
@@ -58,6 +125,8 @@ public struct FeaturePanelIconButton: View {
     public let title: String
     public var selected = false
     public let action: () -> Void
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.liveCanvasPageID) private var envPageID
 
     public init(icon: String, title: String, selected: Bool = false, action: @escaping () -> Void) {
         self.icon = icon
@@ -67,12 +136,27 @@ public struct FeaturePanelIconButton: View {
     }
 
     public var body: some View {
+        let _ = themeManager.revision
+        let targetID = "iconBtn:\(envPageID):\(icon)"
+        let ov = themeManager.resolvedOverride(elementID: targetID, role: "iconButton", pageID: envPageID)
+        let accentOverride = ov?.accentHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue)) }
+        let cornerOverride = ov?.cornerRadius.map { CGFloat($0) }
+        let fgOverride = ov?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) }
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12 * CGFloat(ov?.fontScale ?? 1.0), weight: .medium))
+                .foregroundStyle(fgOverride ?? (selected ? (accentOverride ?? FeaturePalette.accent) : FeaturePalette.text))
                 .frame(width: InterfaceMetrics.controlHeight, height: InterfaceMetrics.controlHeight)
         }
-        .buttonStyle(FeatureSelectionStyle(selected: selected, horizontalPadding: 0))
+        .buttonStyle(FeatureSelectionStyle(selected: selected, horizontalPadding: 0, accentOverride: accentOverride, cornerRadiusOverride: cornerOverride))
+        .background {
+            if let bgHex = ov?.backgroundHex, !bgHex.isEmpty {
+                RoundedRectangle(cornerRadius: cornerOverride ?? InterfaceMetrics.controlRadius, style: .continuous)
+                    .fill(Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear)))
+            }
+        }
+        .opacity(ov?.isHidden == true ? 0.25 : (ov?.opacity ?? 1.0))
+        .liveCanvasTarget(id: targetID, kind: .iconButton, label: L10n.tr("图标按钮"))
         .help(title)
         .accessibilityLabel(title)
     }
@@ -161,6 +245,8 @@ public struct FeatureEmptyState: View {
     public let title: String
     public let subtitle: String
     public let icon: String
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.liveCanvasPageID) private var envPageID
 
     public init(title: String, subtitle: String, icon: String) {
         self.title = title
@@ -169,13 +255,33 @@ public struct FeatureEmptyState: View {
     }
 
     public var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let iconID = "emptyState:icon:\(envPageID)"
+        let titleID = "emptyState:title:\(envPageID)"
+        let subID = "emptyState:subtitle:\(envPageID)"
+        let iconOv = themeManager.resolvedOverride(elementID: iconID, role: "icon", pageID: envPageID)
+        let titleOv = themeManager.resolvedOverride(elementID: titleID, role: "cardTitle", pageID: envPageID)
+        let subOv = themeManager.resolvedOverride(elementID: subID, role: "cardSubtitle", pageID: envPageID)
+
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 28, weight: .regular))
-                .foregroundStyle(FeaturePalette.accent)
-            Text(L10n.tr(title)).font(.system(size: 13, weight: .medium))
+            Image(systemName: icon)
+                .font(.system(size: 28 * CGFloat(iconOv?.fontScale ?? 1.0), weight: .regular))
+                .foregroundStyle((iconOv?.accentHex ?? iconOv?.textColorHex).flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue)) } ?? FeaturePalette.accent)
+                .opacity(iconOv?.isHidden == true ? 0.25 : (iconOv?.opacity ?? 1.0))
+                .liveCanvasTarget(id: iconID, kind: .icon, label: L10n.tr("图标"))
+            Text(L10n.tr(title))
+                .font(OneBoardFontResolver.font(size: 13 * style.fontScale * (titleOv?.fontScale ?? 1.0), weight: .medium, style: style))
+                .foregroundStyle(titleOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? Color.primary)
+                .opacity(titleOv?.isHidden == true ? 0.25 : (titleOv?.opacity ?? 1.0))
+                .liveCanvasTarget(id: titleID, kind: .cardTitle, label: L10n.tr("卡片标题"))
             if !subtitle.isEmpty {
-                Text(L10n.tr(subtitle)).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(L10n.tr(subtitle))
+                    .font(OneBoardFontResolver.font(size: 12 * style.fontScale * (subOv?.fontScale ?? 1.0), style: style))
+                    .foregroundStyle(subOv?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .secondaryLabelColor)) } ?? .secondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .opacity(subOv?.isHidden == true ? 0.25 : (subOv?.opacity ?? 1.0))
+                    .liveCanvasTarget(id: subID, kind: .cardSubtitle, label: L10n.tr("说明文字"))
             }
         }
         .frame(maxWidth: .infinity)
@@ -185,14 +291,16 @@ public struct FeatureEmptyState: View {
 
 private struct FeatureCardModifier: ViewModifier {
     var elementID: String? = nil
+    var role: String = "settingsCard"
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isLiveThemeCanvasSelecting) private var isSelecting
+    @Environment(\.liveCanvasPageID) private var envPageID
 
     func body(content: Content) -> some View {
         let _ = themeManager.revision
         let style = themeManager.resolvedStyle
-        let ov = themeManager.elementOverride(for: elementID)
+        let ov = themeManager.resolvedOverride(elementID: elementID, role: role, pageID: envPageID)
         let isHidden = ov?.isHidden ?? false
         let cardStyle = style.cardStyle
         let borderWidth = CGFloat(min(3.0, max(0.0, ov?.borderWidth ?? style.cardBorderWidth)))
@@ -453,7 +561,7 @@ private struct SidebarSurfaceModifier: ViewModifier {
         let _ = themeManager.revision
         let effective = themeManager.effectiveTheme
         let sidebar = effective.sidebar
-        let ov = themeManager.elementOverride(for: elementID)
+        let ov = themeManager.resolvedOverride(elementID: elementID, role: "sidebarContainer", pageID: "sidebar")
         let radius = CGFloat(ov?.cornerRadius ?? sidebar.cornerRadius ?? Double(InterfaceMetrics.cardRadius))
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
@@ -535,6 +643,6 @@ public struct FeaturePanelModifier: ViewModifier {
 
 public extension View {
     func featurePanelStyle() -> some View { modifier(FeaturePanelModifier()) }
-    func featureCardStyle(elementID: String? = nil) -> some View { modifier(FeatureCardModifier(elementID: elementID)) }
+    func featureCardStyle(elementID: String? = nil, role: String = "settingsCard") -> some View { modifier(FeatureCardModifier(elementID: elementID, role: role)) }
     func sidebarSurfaceStyle(elementID: String? = "sidebar:container") -> some View { modifier(SidebarSurfaceModifier(elementID: elementID)) }
 }

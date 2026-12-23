@@ -99,7 +99,11 @@ extension ToolAccessController {
             let clientID = link.client.id
             link.session = try broker.connect(grant: grant, approve: { [weak self] check in
                 guard let self, let pending = self.approval.removeValue(forKey: check.request) else { return false }
-                return pending.approval == check && pending.expires > .now && pending.reminders == self.reminders()
+                guard pending.approval == check && pending.expires > .now else { return false }
+                if let expectedReminders = pending.reminders {
+                    return expectedReminders == self.reminders()
+                }
+                return true
             }, changed: { [weak self] in
                 self?.disconnect(clientID, reason: .pluginDisabled)
                 self?.notice = L10n.tr("插件状态已改变，请重新连接。")

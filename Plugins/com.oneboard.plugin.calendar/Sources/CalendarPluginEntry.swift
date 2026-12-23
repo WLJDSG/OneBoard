@@ -123,6 +123,7 @@ final class CalendarMenuBarController {
 @objc(OneBoardCalendarPluginEntry)
 public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEntryPoint {
     private var todoObserver: NSObjectProtocol?
+    private let automation = PluginAutomationTasks()
 
     public override init() {
         super.init()
@@ -150,12 +151,24 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
     }
 
     public func deactivate() {
+        automation.cancelAll()
         if let todoObserver { NotificationCenter.default.removeObserver(todoObserver) }
         todoObserver = nil
         AppleCalendarSyncService.shared.stopObserving()
         CalendarMenuBarController.shared.stop()
         HolidayStore.shared.stop()
         PluginHostBridge.log(level: "info", "Calendar native plugin deactivated")
+    }
+
+    public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                                  completion: @escaping @Sendable (String) -> Void) {
+        automation.start(id, completion: completion) {
+            try await WeatherAutomationService.shared.perform(requestJSON)
+        }
+    }
+
+    public func cancelAutomation(_ id: String) {
+        automation.cancel(id)
     }
 
     public func makeSettingsViewController(forSlot slot: String) -> NSViewController? {

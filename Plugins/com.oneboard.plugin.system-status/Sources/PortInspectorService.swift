@@ -278,6 +278,7 @@ enum PortInspectorService {
         }
         alert.addButton(withTitle: L10n.tr("取消"))
 
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
         let clickedIndex = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue

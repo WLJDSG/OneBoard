@@ -58,6 +58,7 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
             window.center()
             self.window = window
         }
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         guard !working else { return }

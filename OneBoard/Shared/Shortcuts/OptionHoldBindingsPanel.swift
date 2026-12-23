@@ -299,6 +299,13 @@ final class OptionHoldBindingsPanel: ObservableObject {
             panel.close()
         }
         panel = nil
+        if NSApp != nil, NSApp.isActive {
+            NotificationCenter.default.post(
+                name: .oneBoardDidCloseAuxiliaryWindow,
+                object: nil,
+                userInfo: ["restoreFocus": true]
+            )
+        }
     }
 
     /// 速启绑定弹窗本身以 sheet 挂在 `panel` 上；若继续把 `NSOpenPanel` 挂在 `panel`，
@@ -321,8 +328,9 @@ final class OptionHoldBindingsPanel: ObservableObject {
         }
         let hostWindow = Self.activeSheetHost(startingFrom: panel)
         filePanel = picker
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         hostWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         picker.beginSheetModal(for: hostWindow) { [weak self] response in
             MainActor.assumeIsolated {
                 guard let self, self.panel != nil else { return }

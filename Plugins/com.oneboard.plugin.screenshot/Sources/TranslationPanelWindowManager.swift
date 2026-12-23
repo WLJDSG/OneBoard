@@ -47,6 +47,7 @@ final class TranslationPanelWindowManager {
     private var activeViewModel: TranslationPanelViewModel?
     private var panel: NSPanel?
     private var translationTask: Task<Void, Never>?
+    private var previousExternalApplication: NSRunningApplication?
 
     private init() {}
 
@@ -55,7 +56,7 @@ final class TranslationPanelWindowManager {
     }
 
     func show(viewModel: TranslationPanelViewModel, relativeTo sourceFrame: NSRect? = nil, automaticallyTranslate: Bool = true) {
-        closePanel()
+        closePanel(restoreFocus: false)
         activeViewModel = viewModel
         let hostingView = NSHostingView(
             rootView: TranslationPanelView(
@@ -101,13 +102,20 @@ final class TranslationPanelWindowManager {
         panel.isMovableByWindowBackground = false
 
         position(panel, relativeTo: sourceFrame)
-        NSApp.activate(ignoringOtherApps: true)
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousExternalApplication = front
+        } else {
+            previousExternalApplication = nil
+        }
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         panel.animationBehavior = .none
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let finalOrigin = panel.frame.origin
         if !reduceMotion { panel.setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y - 8)) }
         panel.alphaValue = reduceMotion ? 1 : 0
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: reduceMotion)
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
@@ -120,13 +128,31 @@ final class TranslationPanelWindowManager {
         if automaticallyTranslate { startTranslation(for: viewModel) }
     }
 
-    func closePanel() {
+    func closePanel(restoreFocus: Bool = true) {
+        let hadPanel = panel != nil
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         activeViewModel?.cancelTranslation()
         activeViewModel = nil
         translationTask?.cancel()
         translationTask = nil
         panel?.close()
         panel = nil
+        if hadPanel {
+            NotificationCenter.default.post(
+                name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+                object: nil,
+                userInfo: ["restoreFocus": restoreFocus]
+            )
+            if restoreFocus,
+               NSApp.isActive,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+               NSApp.keyWindow == nil,
+               let previous,
+               !previous.isTerminated {
+                previous.activate(options: [])
+            }
+        }
     }
 
     private func startTranslation(for viewModel: TranslationPanelViewModel) {

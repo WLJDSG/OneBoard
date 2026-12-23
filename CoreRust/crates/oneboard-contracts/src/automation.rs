@@ -101,10 +101,17 @@ pub fn conforms(value: &Value, schema: &Value) -> bool {
                 && !s.contains('\0')
                 && s.len() <= schema["x-maxBytes"].as_u64().unwrap_or(0) as usize
         }),
-        Some("integer") => value.as_u64().is_some_and(|n| {
-            n >= schema["minimum"].as_u64().unwrap_or(1)
-                && n <= schema["maximum"].as_u64().unwrap_or(0)
-        }),
+        Some("integer") => {
+            if let Some(min_i64) = schema.get("minimum").and_then(Value::as_i64).filter(|&m| m < 0) {
+                let max_i64 = schema.get("maximum").and_then(Value::as_i64).unwrap_or(0);
+                value.as_i64().is_some_and(|n| n >= min_i64 && n <= max_i64)
+            } else {
+                value.as_u64().is_some_and(|n| {
+                    n >= schema["minimum"].as_u64().unwrap_or(1)
+                        && n <= schema["maximum"].as_u64().unwrap_or(0)
+                })
+            }
+        }
         Some("boolean") => value.is_boolean(),
         _ => false,
     }
@@ -172,6 +179,30 @@ fn host_entry(
     }
 }
 
+fn host_write_entry(
+    action_id: &'static str,
+    name: &'static str,
+    scope: &'static str,
+    description: &'static str,
+    risk: &'static str,
+    required_plugin: Option<&'static str>,
+    input_schema: Value,
+    output_schema: Value,
+) -> EntrySpec {
+    EntrySpec {
+        action_id,
+        name,
+        provider_id: "host",
+        scope,
+        description,
+        risk,
+        required_plugin,
+        write: true,
+        input_schema,
+        output_schema,
+    }
+}
+
 pub fn descriptors() -> Vec<ActionDescriptor> {
     let id = string(128);
     let path_str = string(1024);
@@ -200,7 +231,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
     let empty_in = object(json!({}), &[]);
 
     let entries: Vec<EntrySpec> = vec![
-        // --- Host (4) ---
+        // --- Host (11) ---
         host_entry(
             "plugin.list",
             "oneboard_plugin_list",
@@ -252,7 +283,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             opened.clone(),
         ),
-        host_entry(
+        host_write_entry(
             "host.set_appearance",
             "oneboard_host_set_appearance",
             "host.ui",
@@ -268,7 +299,209 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 &["applied", "mode"],
             ),
         ),
-        // --- text-tools (3) ---
+        host_entry(
+            "access.self",
+            "oneboard_access_self",
+            "access.read",
+            "Read the calling client's own granted scopes and session status without viewing other clients or modifying permissions.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "scopes":{"type":"array","maxItems":100,"items":string(64)},
+                    "paused":boolean,
+                    "expiresInSeconds":{"type":"integer","minimum":0,"maximum":86400}
+                }),
+                &["scopes", "paused", "expiresInSeconds"],
+            ),
+        ),
+        host_entry(
+            "host.settings_pages",
+            "oneboard_settings_pages",
+            "host.read",
+            "List visible OneBoard settings pages and their availability.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "pages":{"type":"array","maxItems":64,"items":object(
+                        json!({"id":string(128),"title":string(128),"visible":boolean}),
+                        &["id", "title", "visible"],
+                    )}
+                }),
+                &["pages"],
+            ),
+        ),
+        host_entry(
+            "host.shortcuts_list",
+            "oneboard_shortcuts_list",
+            "host.read",
+            "List registered quick-launch shortcut slots without synthesizing keyboard events or changing bindings.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "shortcuts":{"type":"array","maxItems":64,"items":object(
+                        json!({"id":string(64),"provider":string(64),"enabled":boolean}),
+                        &["id", "provider", "enabled"],
+                    )}
+                }),
+                &["shortcuts"],
+            ),
+        ),
+        host_entry(
+            "host.menu_layout",
+            "oneboard_menu_layout",
+            "host.read",
+            "Read the current menu bar panel entry IDs and visibility.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "entries":{"type":"array","maxItems":32,"items":object(
+                        json!({"id":string(64),"visible":boolean}),
+                        &["id", "visible"],
+                    )}
+                }),
+                &["entries"],
+            ),
+        ),
+        host_entry(
+            "host.services_health",
+            "oneboard_services_health",
+            "host.read",
+            "Read non-sensitive health status of authorized host services and memory pressure.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "memoryPressure":string_enum(&["normal", "warning", "critical"]),
+                    "enabledPluginCount":{"type":"integer","minimum":0,"maximum":100},
+                    "pendingRestartCount":{"type":"integer","minimum":0,"maximum":100},
+                    "safeMode":boolean
+                }),
+                &["memoryPressure", "enabledPluginCount", "pendingRestartCount", "safeMode"],
+            ),
+        ),
+        host_entry(
+            "host.storage_summary",
+            "oneboard_storage_summary",
+            "host.read",
+            "Read storage category summary without exposing raw database contents, backups, or deleting files.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "appSupportExists":boolean,
+                    "diskFreeGB":{"type":"integer","minimum":0,"maximum":1000000},
+                    "note":string(256)
+                }),
+                &["appSupportExists", "diskFreeGB", "note"],
+            ),
+        ),
+        host_entry(
+            "host.updates_state",
+            "oneboard_updates_state",
+            "host.read",
+            "Read installed app version and update verification state without claiming offline cache is latest.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "currentVersion":string(64),
+                    "currentBuild":string(64),
+                    "checkStatus":string_enum(&["unchecked", "offline", "cached"])
+                }),
+                &["currentVersion", "currentBuild", "checkStatus"],
+            ),
+        ),
+        host_entry(
+            "host.sync_state",
+            "oneboard_sync_state",
+            "host.read",
+            "Read read-only cloud sync state summary without exposing record contents or triggering sync.",
+            "safe",
+            None,
+            empty_in.clone(),
+            object(
+                json!({
+                    "enabled":boolean,
+                    "queueCount":{"type":"integer","minimum":0,"maximum":100000},
+                    "errorCategory":string(64)
+                }),
+                &["enabled", "queueCount", "errorCategory"],
+            ),
+        ),
+        host_entry(
+            "host.plugin_detail",
+            "oneboard_plugin_detail",
+            "plugins.read",
+            "Read version, enabled state, restart status, and restriction summary for a single plugin ID.",
+            "safe",
+            None,
+            object(json!({"id":id}), &["id"]),
+            object(
+                json!({
+                    "id":id,
+                    "installed":boolean,
+                    "version":string(64),
+                    "enabled":boolean,
+                    "pendingRestart":boolean,
+                    "restriction":string(128)
+                }),
+                &["id", "installed", "version", "enabled", "pendingRestart", "restriction"],
+            ),
+        ),
+        host_entry(
+            "host.shortcut_check",
+            "oneboard_shortcut_check",
+            "host.read",
+            "Check whether a quick-launch shortcut ID is registered without synthesizing keyboard events.",
+            "safe",
+            None,
+            object(json!({"shortcutId":string(64)}), &["shortcutId"]),
+            object(
+                json!({"shortcutId":string(64),"registered":boolean,"provider":string(64),"enabled":boolean}),
+                &["shortcutId", "registered", "provider", "enabled"],
+            ),
+        ),
+        host_entry(
+            "job.status",
+            "oneboard_job_status",
+            "jobs.read",
+            "Read the status and progress of a subject-bound long-running automation job.",
+            "safe",
+            None,
+            object(json!({"jobRef":id}), &["jobRef"]),
+            object(
+                json!({
+                    "jobRef":id,
+                    "kind":string(64),
+                    "state":string_enum(&["queued", "running", "waitingForUser", "succeeded", "failed", "cancelled", "expired"]),
+                    "progress":{"type":"integer","minimum":0,"maximum":100},
+                    "message":opt_string(256)
+                }),
+                &["jobRef", "kind", "state", "progress", "message"],
+            ),
+        ),
+        host_write_entry(
+            "job.cancel",
+            "oneboard_job_cancel",
+            "jobs.write",
+            "Cancel a subject-bound long-running automation job and release temporary resources.",
+            "confirm",
+            None,
+            object(json!({"jobRef":id}), &["jobRef"]),
+            object(json!({"jobRef":id,"cancelled":boolean}), &["jobRef", "cancelled"]),
+        ),
+        // --- text-tools (4) ---
         EntrySpec {
             action_id: "text.format_json",
             name: "oneboard_text_format_json",
@@ -295,8 +528,9 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 json!({
                     "op":string_enum(&[
                         "base64_encode", "base64_decode", "url_encode", "url_decode",
-                        "sha256", "uuid", "timestamp_now", "redact", "markdown_table",
-                        "word_count", "regex_test", "diff_lines"
+                        "sha256", "uuid", "ulid", "timestamp_now", "timestamp_convert",
+                        "redact", "markdown_table", "table_convert", "word_count", "regex_test",
+                        "diff_lines", "xml_format", "xml_validate", "cron_parse"
                     ]),
                     "text":opt_text,
                     "secondary":opt_text
@@ -314,6 +548,35 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             Some(text_tools),
             object(json!({"tool":opt_string(64)}), &["tool"]),
             opened.clone(),
+        ),
+        host_entry(
+            "text.capabilities",
+            "oneboard_text_capabilities",
+            "text.format",
+            "List supported local text transformation operations and limits.",
+            "safe",
+            Some(text_tools),
+            empty_in.clone(),
+            object(
+                json!({
+                    "operations":{"type":"array","maxItems":50,"items":string(64)},
+                    "maxInputBytes":{"type":"integer","minimum":1,"maximum":1048576}
+                }),
+                &["operations", "maxInputBytes"],
+            ),
+        ),
+        host_entry(
+            "text.qr",
+            "oneboard_text_qr",
+            "text.read",
+            "Decode QR codes from a user-selected local image file without automatically opening URLs.",
+            "confirm",
+            Some(text_tools),
+            object(json!({"path":path_str}), &["path"]),
+            object(
+                json!({"payloads":{"type":"array","maxItems":20,"items":string(2048)}}),
+                &["payloads"],
+            ),
         ),
         // --- todo (4) ---
         EntrySpec {
@@ -377,7 +640,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             output_schema: record,
         },
-        // --- calendar (2) ---
+        // --- calendar (2 host + 2 signed weather) ---
         host_entry(
             "calendar.info",
             "oneboard_calendar_info",
@@ -401,6 +664,94 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
+        EntrySpec {
+            action_id: "weather.places",
+            name: "oneboard_weather_places",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "weather.places",
+            description: "Search weather cities by name without returning coordinates.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: false,
+            input_schema: object(
+                json!({
+                    "query":string(128),
+                    "region":string(128),
+                    "limit":{"type":"integer","minimum":1,"maximum":10,"default":5}
+                }),
+                &["query"],
+            ),
+            output_schema: object(
+                json!({
+                    "places":{"type":"array","maxItems":10,"items":object(
+                        json!({
+                            "cityRef":string(128),
+                            "name":string(128),
+                            "region":string(128),
+                            "country":string(64),
+                            "zone":string(64)
+                        }),
+                        &["cityRef", "name", "zone"],
+                    )}
+                }),
+                &["places"],
+            ),
+        },
+        EntrySpec {
+            action_id: "weather.forecast",
+            name: "oneboard_weather_forecast",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "weather.read",
+            description: "Read daily and optional hourly weather forecast for a city without changing settings or exposing coordinates.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: false,
+            input_schema: object(
+                json!({
+                    "cityRef":string(128),
+                    "day":string_enum(&["today", "tomorrow"]),
+                    "start":string(10),
+                    "days":{"type":"integer","minimum":1,"maximum":7,"default":1},
+                    "hourly":{"type":"boolean","default":false},
+                    "allowLocation":{"type":"boolean","default":false},
+                    "allowStale":{"type":"boolean","default":false},
+                    "cacheOnly":{"type":"boolean","default":false}
+                }),
+                &[],
+            ),
+            output_schema: object(
+                json!({
+                    "city":string(128),
+                    "zone":string(64),
+                    "source":string(64),
+                    "fetchedAt":string(64),
+                    "stale":boolean,
+                    "days":{"type":"array","maxItems":7,"items":object(
+                        json!({
+                            "date":string(10),
+                            "condition":string(64),
+                            "lowC":{"type":"integer","minimum":-100,"maximum":100},
+                            "highC":{"type":"integer","minimum":-100,"maximum":100},
+                            "precipProbabilityMaxPct":{"type":"integer","minimum":0,"maximum":100},
+                            "precipTenthsMm":{"type":"integer","minimum":0,"maximum":100000},
+                            "precipMissing":boolean,
+                            "hours":{"type":"array","maxItems":24,"items":object(
+                                json!({
+                                    "time":string(16),
+                                    "condition":string(64),
+                                    "tempC":{"type":"integer","minimum":-100,"maximum":100},
+                                    "precipProbabilityPct":{"type":"integer","minimum":0,"maximum":100},
+                                    "night":boolean
+                                }),
+                                &["time", "condition", "tempC", "night"],
+                            )}
+                        }),
+                        &["date", "condition", "lowC", "highC"],
+                    )}
+                }),
+                &["city", "zone", "source", "fetchedAt", "stale", "days"],
+            ),
+        },
         // --- clipboard (2) ---
         host_entry(
             "clipboard.search",
@@ -486,7 +837,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
-        // --- file-staging (2) ---
+        // --- file-staging (4) ---
         host_entry(
             "staging.open",
             "oneboard_staging_open",
@@ -500,6 +851,27 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             opened.clone(),
         ),
+        host_write_entry(
+            "staging.add",
+            "oneboard_staging_add",
+            "staging.write",
+            "Stage local files on the shelf and report per-item added/duplicate/failed status.",
+            "confirm",
+            Some("com.oneboard.plugin.file-staging"),
+            object(
+                json!({"paths":{"type":"array","maxItems":20,"items":path_str}}),
+                &["paths"],
+            ),
+            object(
+                json!({
+                    "results":{"type":"array","maxItems":20,"items":object(
+                        json!({"path":string(256),"status":string_enum(&["added", "duplicate", "failed"])}),
+                        &["path", "status"],
+                    )}
+                }),
+                &["results"],
+            ),
+        ),
         host_entry(
             "transfer.open",
             "oneboard_transfer_open",
@@ -509,6 +881,16 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             Some("com.oneboard.plugin.file-staging"),
             empty_in.clone(),
             opened.clone(),
+        ),
+        host_entry(
+            "transfer.status",
+            "oneboard_transfer_status",
+            "staging.read",
+            "Read LAN file transfer plugin state without exposing network identifiers or tokens.",
+            "safe",
+            Some("com.oneboard.plugin.file-staging"),
+            empty_in.clone(),
+            summary_out.clone(),
         ),
         // --- finder-enhancements (1) ---
         host_entry(
@@ -593,6 +975,24 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             summary_out.clone(),
         ),
         host_entry(
+            "screen_memory.state",
+            "oneboard_screen_memory_state",
+            "memory.read",
+            "Read screen memory running/paused/permission state without reading frames or triggering capture.",
+            "safe",
+            Some("com.oneboard.plugin.screen-memory"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "pluginEnabled":boolean,
+                    "captureAuthorized":boolean,
+                    "searchAllowed":boolean,
+                    "reason":string(128)
+                }),
+                &["pluginEnabled", "captureAuthorized", "searchAllowed", "reason"],
+            ),
+        ),
+        host_entry(
             "screen_memory.open",
             "oneboard_screen_memory_open",
             "memory.ui",
@@ -626,7 +1026,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             opened.clone(),
         ),
-        // --- system-status (1) ---
+        // --- system-status (2) ---
         host_entry(
             "system.status",
             "oneboard_system_status",
@@ -644,6 +1044,40 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 }),
                 &["cpuCount", "memoryGB", "uptimeMinutes", "diskFreeGB"],
             ),
+        ),
+        host_entry(
+            "system.metrics",
+            "oneboard_system_metrics",
+            "system.read",
+            "Read one-shot system metrics snapshot (CPU, memory, disk, uptime) without network IPs, ports, or process lists.",
+            "safe",
+            Some("com.oneboard.plugin.system-status"),
+            object(
+                json!({"groups":{"type":"array","maxItems":5,"items":string_enum(&["cpu", "memory", "disk", "uptime", "battery"])}}),
+                &[],
+            ),
+            object(
+                json!({
+                    "sampledAt":string(64),
+                    "cpuCount":{"type":"integer","minimum":1,"maximum":1024},
+                    "memoryTotalGB":{"type":"integer","minimum":1,"maximum":4096},
+                    "diskFreeGB":{"type":"integer","minimum":0,"maximum":1000000},
+                    "uptimeMinutes":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "hasBattery":boolean,
+                    "batteryPct":{"type":"integer","minimum":0,"maximum":100}
+                }),
+                &["sampledAt", "cpuCount", "memoryTotalGB", "diskFreeGB", "uptimeMinutes", "hasBattery"],
+            ),
+        ),
+        host_entry(
+            "system.panel",
+            "oneboard_system_panel",
+            "system.ui",
+            "Open the Mac system status panel.",
+            "confirm",
+            Some("com.oneboard.plugin.system-status"),
+            empty_in.clone(),
+            opened.clone(),
         ),
         // --- theme-studio (2) ---
         host_entry(
@@ -708,6 +1142,19 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             summary_out.clone(),
         ),
         host_entry(
+            "gateway.health",
+            "oneboard_gateway_health",
+            "gateway.read",
+            "Read redacted gateway helper health without listing profiles or modifying routes.",
+            "safe",
+            Some("com.oneboard.plugin.gateway"),
+            empty_in.clone(),
+            object(
+                json!({"pluginEnabled":boolean,"helperAvailable":boolean,"state":string(64)}),
+                &["pluginEnabled", "helperAvailable", "state"],
+            ),
+        ),
+        host_entry(
             "gateway.open",
             "oneboard_gateway_open",
             "gateway.ui",
@@ -727,6 +1174,19 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             Some("com.oneboard.plugin.network-capture"),
             empty_in.clone(),
             summary_out.clone(),
+        ),
+        host_entry(
+            "capture.state",
+            "oneboard_capture_state",
+            "capture.read",
+            "Read network capture active flag without starting interception, installing certs, or exposing headers/bodies.",
+            "safe",
+            Some("com.oneboard.plugin.network-capture"),
+            empty_in.clone(),
+            object(
+                json!({"pluginEnabled":boolean,"isActive":boolean}),
+                &["pluginEnabled", "isActive"],
+            ),
         ),
         host_entry(
             "capture.open",
@@ -750,6 +1210,19 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             summary_out.clone(),
         ),
         host_entry(
+            "remote.state",
+            "oneboard_remote_state",
+            "remote.read",
+            "Read remote desktop pairing/session phase summary without exposing pairing codes, device IDs, input, or frames.",
+            "safe",
+            Some("com.oneboard.plugin.remote-desktop"),
+            empty_in.clone(),
+            object(
+                json!({"pluginEnabled":boolean,"controlAllowed":boolean,"phase":string(64)}),
+                &["pluginEnabled", "controlAllowed", "phase"],
+            ),
+        ),
+        host_entry(
             "remote.open",
             "oneboard_remote_open",
             "remote.ui",
@@ -770,7 +1243,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             summary_out,
         ),
-        host_entry(
+        host_write_entry(
             "scrolling.set_enabled",
             "oneboard_scrolling_set_enabled",
             "scrolling.write",
@@ -803,6 +1276,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                     "host" => "1.0.34",
                     "com.oneboard.plugin.text-tools" => "1.0.7",
                     "com.oneboard.plugin.todo" => "1.0.4",
+                    "com.oneboard.plugin.calendar" => "1.0.11",
                     _ => unreachable!(),
                 },
                 timeout_ms: 10_000,
@@ -825,7 +1299,7 @@ mod tests {
     #[test]
     fn strict_inputs_and_outputs() {
         let tools = descriptors();
-        assert_eq!(tools.len(), 44);
+        assert_eq!(tools.len(), 68);
         for tool in &tools {
             assert!(matches!(tool.risk, "safe" | "confirm" | "high"));
             assert!(!conforms(&json!({"source":"host"}), &tool.input_schema));
@@ -847,6 +1321,61 @@ mod tests {
         assert!(!conforms(&json!({"id":"x","completed":true,"revision":1,"text":"private"}), &create.output_schema));
         assert!(conforms(&json!({"op":"sha256","text":"abc"}), &transform.input_schema));
         assert!(!conforms(&json!({"op":"eval_js","text":"abc"}), &transform.input_schema));
+        let set_appearance = tools.iter().find(|t| t.action_id == "host.set_appearance").unwrap();
+        let set_scrolling = tools.iter().find(|t| t.action_id == "scrolling.set_enabled").unwrap();
+        assert!(set_appearance.write, "host.set_appearance mutates state and must require write lease");
+        assert!(set_scrolling.write, "scrolling.set_enabled mutates state and must require write lease");
+        let weather = tools.iter().find(|t| t.action_id == "weather.forecast").unwrap();
+        let sample_weather = json!({
+            "city": "示例市",
+            "zone": "Asia/Shanghai",
+            "source": "fixture",
+            "fetchedAt": "2026-12-23T20:00:00+08:00",
+            "stale": false,
+            "days": [{
+                "date": "2026-12-24",
+                "condition": "雨夹雪",
+                "lowC": -2,
+                "highC": 4,
+                "precipProbabilityMaxPct": 70,
+                "precipTenthsMm": 13
+            }]
+        });
+        assert!(conforms(&sample_weather, &weather.output_schema), "negative temp and precip must conform");
+        let zero_precip = json!({
+            "city": "示例市",
+            "zone": "Asia/Shanghai",
+            "source": "fixture",
+            "fetchedAt": "2026-12-23T20:00:00+08:00",
+            "stale": false,
+            "days": [{
+                "date": "2026-12-24",
+                "condition": "晴",
+                "lowC": -10,
+                "highC": 0,
+                "precipProbabilityMaxPct": 0,
+                "precipTenthsMm": 0
+            }]
+        });
+        assert!(conforms(&zero_precip, &weather.output_schema), "zero precip probability must conform");
+        let bad_temp = json!({
+            "city": "示例市",
+            "zone": "Asia/Shanghai",
+            "source": "fixture",
+            "fetchedAt": "2026-12-23T20:00:00+08:00",
+            "stale": false,
+            "days": [{"date": "2026-12-24", "condition": "晴", "lowC": -101, "highC": 0}]
+        });
+        assert!(!conforms(&bad_temp, &weather.output_schema), "out-of-range signed int must be rejected");
+        let float_temp = json!({
+            "city": "示例市",
+            "zone": "Asia/Shanghai",
+            "source": "fixture",
+            "fetchedAt": "2026-12-23T20:00:00+08:00",
+            "stale": false,
+            "days": [{"date": "2026-12-24", "condition": "晴", "lowC": -2.5, "highC": 4}]
+        });
+        assert!(!conforms(&float_temp, &weather.output_schema), "float must be rejected for integer field");
         assert_eq!(json!(ActionError::InvalidInput), "INVALID_INPUT");
     }
 }

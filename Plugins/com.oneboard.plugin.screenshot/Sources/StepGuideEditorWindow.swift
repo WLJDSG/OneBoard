@@ -29,8 +29,9 @@ final class StepGuideEditorWindowManager {
         window.minSize = NSSize(width: 820, height: 560)
         window.contentView = NSHostingView(rootView: rootView)
         window.center()
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = window
     }
 

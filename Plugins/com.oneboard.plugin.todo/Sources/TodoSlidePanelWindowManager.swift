@@ -19,6 +19,7 @@ final class TodoSlidePanelWindowManager: NSObject {
     private var isEditing: Bool = false
     private var isPinned: Bool = false
     private var retractSuppressUntil: Date = .distantPast
+    private var previousExternalApplication: NSRunningApplication?
     var shouldSuppressRetract: Bool = false
 
     /// 是否正在显示
@@ -81,8 +82,15 @@ final class TodoSlidePanelWindowManager: NSObject {
         let startX = finalOrigin.x + (reduceMotion ? 0 : 12)
         panel.setFrameOrigin(NSPoint(x: startX, y: finalOrigin.y))
 
-        NSApp.activate(ignoringOtherApps: true)
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousExternalApplication = front
+        } else {
+            previousExternalApplication = nil
+        }
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: reduceMotion)
@@ -95,7 +103,7 @@ final class TodoSlidePanelWindowManager: NSObject {
         retractTimer = nil
     }
 
-    func hide() {
+    func hide(restoreFocus: Bool = true) {
         guard let panel = slidePanel else { return }
         retractTimer?.invalidate()
         retractTimer = nil
@@ -108,6 +116,8 @@ final class TodoSlidePanelWindowManager: NSObject {
             panel.animator().setFrameOrigin(NSPoint(x: finalX, y: panel.frame.origin.y))
         }) { [weak self] in
             Task { @MainActor in
+                let previous = self?.previousExternalApplication
+                self?.previousExternalApplication = nil
                 panel.close()
                 self?.slidePanel = nil
                 self?.slidePanelTrackingView = nil
@@ -115,6 +125,19 @@ final class TodoSlidePanelWindowManager: NSObject {
                 self?.isEditing = false
                 self?.retractSuppressUntil = .distantPast
                 self?.shouldSuppressRetract = false
+                NotificationCenter.default.post(
+                    name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+                    object: nil,
+                    userInfo: ["restoreFocus": restoreFocus]
+                )
+                if restoreFocus,
+                   NSApp.isActive,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+                   NSApp.keyWindow == nil,
+                   let previous,
+                   !previous.isTerminated {
+                    previous.activate(options: [])
+                }
             }
         }
     }
@@ -170,8 +193,9 @@ final class TodoSlidePanelWindowManager: NSObject {
     func focusForEditing() {
         retractTimer?.invalidate()
         retractTimer = nil
-        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         slidePanel?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 

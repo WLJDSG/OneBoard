@@ -1,4 +1,5 @@
 import AppKit
+import OneBoardDesignSystem
 import XCTest
 @testable import OneBoardKit
 
@@ -7,10 +8,40 @@ final class SettingsWindowManagerTests: XCTestCase {
     private final class SettingsPanel: NSPanel {
         var minimized = false
         var hideCount = 0
+        var orderBackCount = 0
         override var isVisible: Bool { !minimized && hideCount == 0 }
         override var isMiniaturized: Bool { minimized }
         override var isKeyWindow: Bool { false }
         override func orderOut(_ sender: Any?) { hideCount += 1 }
+        override func orderBack(_ sender: Any?) { orderBackCount += 1 }
+    }
+
+    func testAuxiliaryActivationOrdersBackgroundSettingsBackWithoutHiding() {
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        let panel = SettingsPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        let center = NotificationCenter()
+        let manager = SettingsWindowManager(window: panel, notifications: center)
+
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertEqual(panel.hideCount, 0)
+        XCTAssertEqual(panel.orderBackCount, 1)
+        XCTAssertTrue(manager.isWindowVisible)
+
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(panel.hideCount, 0)
+        XCTAssertGreaterThanOrEqual(panel.orderBackCount, 2)
+        XCTAssertTrue(manager.isWindowVisible)
+        XCTAssertEqual(app.activationPolicy(), policy)
+
+        center.post(name: Notification.Name("com.oneboard.willActivateAuxiliaryWindow"), object: nil)
+        XCTAssertGreaterThanOrEqual(panel.orderBackCount, 3)
+        XCTAssertEqual(panel.hideCount, 0)
+
+        manager.bringToFrontIfVisible()
+        let countAfterBringToFront = panel.orderBackCount
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(panel.orderBackCount, countAfterBringToFront)
     }
 
     func testRepeatedAuxiliaryActivationPreservesNonKeySettings() {
@@ -68,5 +99,282 @@ final class SettingsWindowManagerTests: XCTestCase {
         center.post(name: event, object: nil)
         XCTAssertFalse(manager.isWindowVisible)
         XCTAssertEqual(app.activationPolicy(), policy)
+    }
+
+    func testAuxiliaryCloseKeepsSettingsSuppressedAndRestoresExternalFocus() {
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let externalApp = NSRunningApplication.current
+        var restoredPIDs: [pid_t] = []
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            restoreFocusHandler: { restoredPIDs.append($0.processIdentifier) },
+            frontmostExternalAppProvider: { externalApp },
+            hasVisibleAuxiliaryWindowProvider: { false },
+            canRestoreFocusProvider: { true }
+        )
+        settings.orderBack(nil)
+        XCTAssertTrue(manager.isWindowVisible)
+        XCTAssertTrue(settings.canBecomeKey)
+        XCTAssertTrue(settings.canBecomeMain)
+
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+        XCTAssertFalse(settings.canBecomeMain)
+
+        // Closing with restoreFocus=false keeps Settings suppressed and does not call restoreFocus.
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": false]
+        )
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+        XCTAssertTrue(restoredPIDs.isEmpty)
+
+        // Closing with restoreFocus=true invokes restoreFocusHandler while keeping Settings non-key.
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
+        XCTAssertFalse(settings.canBecomeKey)
+        XCTAssertEqual(restoredPIDs, [externalApp.processIdentifier])
+
+        // Explicit resign active clears the session hold and re-enables Settings key/main.
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        XCTAssertFalse(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertTrue(settings.canBecomeKey)
+        XCTAssertTrue(settings.canBecomeMain)
+
+        // Re-entering and explicitly calling bringToFrontIfVisible also clears the hold.
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertFalse(settings.canBecomeKey)
+        manager.bringToFrontIfVisible()
+        XCTAssertFalse(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertTrue(settings.canBecomeKey)
+        XCTAssertTrue(settings.canBecomeMain)
+        XCTAssertEqual(app.activationPolicy(), policy)
+    }
+
+    func testSettingsWindowMouseDownClearsAuxiliarySuppressionBeforeDispatch() throws {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 120, height: 80),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let manager = SettingsWindowManager(window: settings, notifications: center)
+        settings.orderBack(nil)
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 10, y: 10),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: settings.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        settings.sendEvent(click)
+        XCTAssertFalse(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertTrue(settings.canBecomeKey)
+        XCTAssertTrue(settings.canBecomeMain)
+    }
+
+    func testLiveCanvasSidebarAndPageHeaderDecoupling() {
+        XCTAssertEqual(SettingsView.mappedCanvasNode(for: .pageHeaderBar), .typography)
+        XCTAssertNotEqual(SettingsView.mappedCanvasNode(for: .pageHeaderBar), .sidebar)
+        XCTAssertEqual(SettingsView.mappedCanvasNode(for: .sidebarSearch), .controls)
+        XCTAssertEqual(SettingsView.mappedCanvasNode(for: .sidebarContainer), .sidebar)
+
+        XCTAssertFalse(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: nil,
+            selectedNode: .typography,
+            selectedTargetKind: .pageHeaderBar
+        ))
+        XCTAssertFalse(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: nil,
+            selectedNode: .sidebar,
+            selectedTargetKind: .sidebarItem
+        ))
+        XCTAssertFalse(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: nil,
+            selectedNode: .sidebar,
+            selectedTargetKind: .brandHeader
+        ))
+        XCTAssertTrue(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: nil,
+            selectedNode: .sidebar,
+            selectedTargetKind: .sidebarContainer
+        ))
+        XCTAssertTrue(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: nil,
+            selectedNode: .sidebar,
+            selectedTargetKind: nil
+        ))
+        XCTAssertFalse(SettingsView.shouldShowSidebarOverlay(
+            isCanvasActive: true,
+            selectedStickerID: "stk-1",
+            selectedNode: .sidebar,
+            selectedTargetKind: nil
+        ))
+    }
+
+    func testLiveCanvasSelectableStackKeepsPluginSlotOverWindowBackground() {
+        let pluginSlot = LiveCanvasTargetFrame(
+            id: "pluginSlot:com.oneboard.plugin.theme-studio:settings.themeStudio",
+            kind: .pluginSlot,
+            label: "插件容器",
+            rect: CGRect(x: 240, y: 200, width: 552, height: 536)
+        )
+        let windowBg = LiveCanvasTargetFrame(
+            id: "window:background",
+            kind: .windowBackground,
+            label: "窗口背景",
+            rect: CGRect(x: 0, y: 0, width: 900, height: 740)
+        )
+        let card = LiveCanvasTargetFrame(
+            id: "pluginCard:themeStudio:0",
+            kind: .settingsCard,
+            label: "设置卡片",
+            rect: CGRect(x: 260, y: 220, width: 500, height: 120)
+        )
+
+        let slotAndBg = SettingsView.resolvedSelectableStack(from: [pluginSlot, windowBg])
+        XCTAssertEqual(slotAndBg.first?.id, pluginSlot.id)
+        XCTAssertEqual(slotAndBg.map(\.id), [pluginSlot.id, windowBg.id])
+
+        let cardSlotBg = SettingsView.resolvedSelectableStack(from: [card, pluginSlot, windowBg])
+        XCTAssertEqual(cardSlotBg.first?.id, card.id)
+        XCTAssertEqual(cardSlotBg.map(\.id), [card.id, windowBg.id])
+    }
+
+    func testLiveCanvasNextSelectedTargetSelectsInnerChildAndCyclesOnlyAtSamePoint() {
+        let child = LiveCanvasTargetFrame(
+            id: "themeStudio:preset:default:title",
+            kind: .cardTitle,
+            label: "卡片标题",
+            rect: CGRect(x: 280, y: 400, width: 100, height: 24)
+        )
+        let card = LiveCanvasTargetFrame(
+            id: "themeStudio:preset:default",
+            kind: .themeSwatchCard,
+            label: "默认中性",
+            rect: CGRect(x: 260, y: 340, width: 220, height: 120)
+        )
+        let windowBg = LiveCanvasTargetFrame(
+            id: "window:background",
+            kind: .windowBackground,
+            label: "窗口背景",
+            rect: CGRect(x: 0, y: 0, width: 900, height: 740)
+        )
+        let stack = [child, card, windowBg]
+
+        // Clicking a child inside a currently selected ancestor at a new point selects the child.
+        let pickedChild = SettingsView.nextSelectedTarget(
+            in: stack,
+            currentTargetID: card.id,
+            clickPoint: CGPoint(x: 310, y: 412),
+            lastClickPoint: CGPoint(x: 270, y: 350),
+            isCommand: false
+        )
+        XCTAssertEqual(pickedChild?.id, child.id)
+
+        // Repeated click at the same point (<= 4pt) cycles to the next outer layer.
+        let cycledToCard = SettingsView.nextSelectedTarget(
+            in: stack,
+            currentTargetID: child.id,
+            clickPoint: CGPoint(x: 311, y: 413),
+            lastClickPoint: CGPoint(x: 310, y: 412),
+            isCommand: false
+        )
+        XCTAssertEqual(cycledToCard?.id, card.id)
+
+        // Command-click always selects the innermost target even at the same point.
+        let cmdDeepest = SettingsView.nextSelectedTarget(
+            in: stack,
+            currentTargetID: child.id,
+            clickPoint: CGPoint(x: 310, y: 412),
+            lastClickPoint: CGPoint(x: 310, y: 412),
+            isCommand: true
+        )
+        XCTAssertEqual(cmdDeepest?.id, child.id)
+    }
+
+    func testLiveCanvasRejectsUnclippedFullWindowPluginTargets() {
+        let canvasSize = CGSize(width: 780, height: 720)
+        let slotRect = CGRect(x: 240, y: 200, width: 552, height: 536)
+
+        // Full-window unclipped visibleRect reported with negative top offset
+        XCTAssertFalse(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 0, y: -38, width: 1160, height: 760),
+            kind: .icon,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+        XCTAssertFalse(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 0, y: -38, width: 1160, height: 760),
+            kind: .primaryButton,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+
+        // Nearly full canvas rect
+        XCTAssertFalse(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 4, y: 4, width: 774, height: 712),
+            kind: .primaryButton,
+            canvasSize: canvasSize,
+            slotRects: []
+        ))
+
+        // Absurdly huge icon rect inside slot
+        XCTAssertFalse(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 240, y: 200, width: 300, height: 300),
+            kind: .icon,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+
+        // Valid target leaking outside the plugin slot
+        XCTAssertFalse(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 40, y: 220, width: 18, height: 18),
+            kind: .icon,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+
+        // Genuine in-slot icon and button
+        XCTAssertTrue(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 410, y: 420, width: 15, height: 15),
+            kind: .icon,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+        XCTAssertTrue(SettingsView.isPlausiblePluginTargetRect(
+            CGRect(x: 550, y: 270, width: 96, height: 30),
+            kind: .primaryButton,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
     }
 }

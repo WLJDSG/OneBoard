@@ -136,6 +136,7 @@ public enum Constants {
         public static let configurationDidSync = "OneBoardConfigurationDidSync"
         public static let privateConfigurationDidChange = "OneBoardPrivateConfigurationDidChange"
         public static let willActivateAuxiliaryWindow = "OneBoardWillActivateAuxiliaryWindow"
+        public static let didCloseAuxiliaryWindow = "OneBoardDidCloseAuxiliaryWindow"
     }
 }
 
@@ -143,6 +144,7 @@ public extension Notification.Name {
     static let oneBoardConfigurationDidSync = Notification.Name(Constants.NotificationNames.configurationDidSync)
     static let oneBoardPrivateConfigurationDidChange = Notification.Name(Constants.NotificationNames.privateConfigurationDidChange)
     static let oneBoardWillActivateAuxiliaryWindow = Notification.Name(Constants.NotificationNames.willActivateAuxiliaryWindow)
+    static let oneBoardDidCloseAuxiliaryWindow = Notification.Name(Constants.NotificationNames.didCloseAuxiliaryWindow)
 }
 
 /// OneBoard 本机数据与缓存路径单一注册表（按 macOS 规范分为持久层、缓存层与扩展共享层）。
