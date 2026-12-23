@@ -114,6 +114,7 @@ struct FinderMenuPolicy: Equatable {
     var hidden: [String: Set<String>] = [:]
 
     static let excludedInTrash: Set<String> = ["移到废纸篓", "新建文件夹", "粘贴项目", "精确粘贴项目"]
+    static let excludedForEjectableVolume: Set<String> = ["移到废纸篓", "剪切"]
     private static func trashKey(_ scene: FinderScene) -> String {
         scene == .background ? "trash.background" : "trash.item"
     }
@@ -199,7 +200,7 @@ struct FinderMenuPolicy: Equatable {
         ("剪切", ["Cut"]), ("拷贝", ["Copy", "将路径名拷贝到剪贴板"]), ("标签", ["Tags", "标记", "标签"]),
         ("服务", ["Services"]), ("共享", ["Share"]), ("快速操作", ["Quick Actions"]),
         ("打开方式", ["Open With"]), ("现在下载", ["Download Now"]), ("移除下载项", ["移除下载", "Remove Download"]),
-        ("保留下载", ["Keep Downloaded"]), ("分组方式", ["Group By"])
+        ("保留下载", ["Keep Downloaded"]), ("分组方式", ["Group By"]), ("推出", ["Eject"])
     ]
 
     static func category(_ title: String) -> String? {
@@ -208,7 +209,7 @@ struct FinderMenuPolicy: Equatable {
         for (key, alternatives) in categories {
             for label in [key] + alternatives {
                 if name == label { return key }
-                guard ["压缩","快速查看","重新命名","拷贝","制作替身","粘贴项目"].contains(key),
+                guard ["压缩","快速查看","重新命名","拷贝","制作替身","粘贴项目","推出"].contains(key),
                       name.hasPrefix(label) else { continue }
                 let suffix = name.dropFirst(label.count).drop(while: { $0.isWhitespace })
                 if let first = suffix.first, first.isNumber || "“「\"".contains(first) { return key }

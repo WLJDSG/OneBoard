@@ -32,6 +32,7 @@ enum FinderMenuSymbols {
         case "查看显示选项": "slider.horizontal.3"
         case "从 iPhone 或 iPad 导入": "iphone.and.arrow.forward"
         case "移到废纸篓": "trash"
+        case "推出": "eject"
         case "重新命名", "重命名": "pencil"
         case "压缩": "doc.zipper"
         case "制作副本", "精确复制": "plus.square.on.square"

@@ -119,6 +119,11 @@ extension ScreenshotOverlayContentView {
         hideSelectionToolbar()
         if selectionRect == nil { snappedRect = nil; requestOutline(for: nil) }
         selectionModel.begin(at: point, bounds: selectionBounds)
+        if snappedRect != nil && selectionRect != snappedRect {
+            snappedRect = nil
+            snappedPoint = nil
+            requestOutline(for: nil)
+        }
         needsDisplay = true
         updateSelectionCursor(at: point)
         onPointerRefresh?()
@@ -139,6 +144,11 @@ extension ScreenshotOverlayContentView {
             selectionModel.begin(at: anchor, bounds: selectionBounds)
         }
         selectionModel.update(to: point, bounds: selectionBounds)
+        if snappedRect != nil && selectionRect != snappedRect {
+            snappedRect = nil
+            snappedPoint = nil
+            requestOutline(for: nil)
+        }
         updateSelectionCursor(at: point)
         needsDisplay = true
     }
@@ -154,8 +164,10 @@ extension ScreenshotOverlayContentView {
         let point = convert(event.locationInWindow, from: nil)
         if let anchor = windowClickAnchor, let rect = pendingWindowRect {
             if hypot(point.x - anchor.x, point.y - anchor.y) <= 4 {
-                selectionModel = ScreenshotSelectionModel(rect: rect)
-                snappedRect = rect
+                let activeOutline = (rect == outlineRect) ? windowOutline : nil
+                let effective = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
+                selectionModel = ScreenshotSelectionModel(rect: effective)
+                snappedRect = effective
                 snappedPoint = anchor
             } else {
                 snappedRect = nil
@@ -233,15 +245,18 @@ extension ScreenshotOverlayContentView {
            rect.width >= ScreenshotSelectionModel.minimumSize.width,
            rect.height >= ScreenshotSelectionModel.minimumSize.height {
 
+            let activeOutline = outline(for: rect)
+            let displayRect = ScreenshotWindowOutline.tightSelectionRect(for: rect, outline: activeOutline)
+
             OneBoardColors.nsAccent.setStroke()
             ctx.setStrokeColor(OneBoardColors.nsAccent.cgColor)
             ctx.setLineWidth(2)
-            ctx.addPath(outline(for: rect) ?? CGPath(rect: rect, transform: nil))
+            ctx.addPath(activeOutline ?? CGPath(rect: rect, transform: nil))
             ctx.strokePath()
 
             if !isAnnotationLocked, annotationViewModel?.inlineOCR == nil {
-                if selectionRect != nil { drawResizeHandles(for: rect) }
-                drawSizeLabel(for: rect)
+                if selectionRect != nil { drawResizeHandles(for: displayRect) }
+                drawSizeLabel(for: displayRect)
             }
         } else if !suppressesHint {
             drawHint()

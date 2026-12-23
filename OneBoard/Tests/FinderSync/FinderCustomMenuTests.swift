@@ -891,4 +891,71 @@ extension FinderCustomMenuTests {
         XCTAssertTrue(registry.isActive(id))
         XCTAssertEqual(registry.registeredPluginIDs, [id])
     }
+
+    @MainActor func testEjectCategorySymbolAndMenuPlacement() throws {
+        for title in ["推出", "Eject", "推出“AstrBot”", "Eject \"AstrBot\"", "推出 2 个磁盘", "Eject 2 Disks"] {
+            XCTAssertEqual(FinderMenuPolicy.category(title), "推出", title)
+        }
+        XCTAssertEqual(FinderMenuSymbols.symbol("推出"), "eject")
+        XCTAssertNotNil(NSImage(systemSymbolName: "eject", accessibilityDescription: nil))
+
+        let owner = FinderAX(AXUIElementCreateApplication(getpid()))
+        let controller = FinderMenuController()
+        let entries = FinderNativeEntry.templates(.folder, owner: owner)
+        let single = [FinderAX.EjectableVolume(url: URL(fileURLWithPath: "/Volumes/AstrBot", isDirectory: true), name: "AstrBot")]
+
+        let singleMenu = NSMenu()
+        _ = controller.populate(singleMenu, entries: entries, tools: nil, scene: .folder, policy: .init(), ejectableVolumes: single)
+        let expectedSingleTitle = L10n.format("推出“%@”", "AstrBot")
+        let ejectIndex = try XCTUnwrap(singleMenu.items.firstIndex { $0.title == expectedSingleTitle })
+        let ejectItem = singleMenu.items[ejectIndex]
+        XCTAssertEqual(ejectItem.action.map(NSStringFromSelector), "ejectSelection:")
+        XCTAssertNotNil(ejectItem.image)
+        XCTAssertTrue(ejectIndex > 0 && singleMenu.items[ejectIndex - 1].isSeparatorItem)
+        XCTAssertTrue(ejectIndex + 1 < singleMenu.items.count && singleMenu.items[ejectIndex + 1].isSeparatorItem)
+        let openIndex = try XCTUnwrap(singleMenu.items.firstIndex { $0.title == L10n.tr("在新标签页中打开") })
+        XCTAssertGreaterThan(ejectIndex, openIndex)
+        XCTAssertNil(singleMenu.item(withTitle: L10n.tr("移到废纸篓")))
+        XCTAssertNil(singleMenu.item(withTitle: L10n.tr("剪切")))
+
+        let multiple = single + [FinderAX.EjectableVolume(url: URL(fileURLWithPath: "/Volumes/USB", isDirectory: true), name: "USB")]
+        let multiMenu = NSMenu()
+        _ = controller.populate(multiMenu, entries: entries, tools: nil, scene: .folder, policy: .init(), ejectableVolumes: multiple)
+        XCTAssertNotNil(multiMenu.item(withTitle: L10n.format("推出 %@ 个磁盘", "2")))
+
+        var hideOpenPolicy = FinderMenuPolicy()
+        hideOpenPolicy.set("在新标签页中打开", in: .folder, shown: false)
+        let topMenu = NSMenu()
+        _ = controller.populate(topMenu, entries: entries, tools: nil, scene: .folder, policy: hideOpenPolicy, ejectableVolumes: single)
+        XCTAssertEqual(topMenu.items.first?.title, expectedSingleTitle)
+
+        let normalMenu = NSMenu()
+        _ = controller.populate(normalMenu, entries: entries, tools: nil, scene: .folder, policy: .init(), ejectableVolumes: [])
+        XCTAssertNil(normalMenu.item(withTitle: expectedSingleTitle))
+        XCTAssertNotNil(normalMenu.item(withTitle: L10n.tr("移到废纸篓")))
+        XCTAssertNotNil(normalMenu.item(withTitle: L10n.tr("剪切")))
+    }
+
+    @MainActor func testCanEjectAndVolumeDetectionRejectInvalidTargets() throws {
+        let vol = URL(fileURLWithPath: "/Volumes/AstrBot", isDirectory: true)
+        let other = URL(fileURLWithPath: "/Volumes/Other", isDirectory: true)
+        let root = URL(fileURLWithPath: "/", isDirectory: true)
+        let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash/AstrBot", isDirectory: true)
+        XCTAssertTrue(FinderMenuController.canEject([vol], current: [vol]))
+        XCTAssertFalse(FinderMenuController.canEject([], current: []))
+        XCTAssertFalse(FinderMenuController.canEject([vol], current: [other]))
+        XCTAssertFalse(FinderMenuController.canEject([vol], current: [nil]))
+        XCTAssertFalse(FinderMenuController.canEject([root], current: [root]))
+        XCTAssertFalse(FinderMenuController.canEject([trash], current: [trash]))
+
+        XCTAssertNil(FinderAX.ejectableVolume(at: root))
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        XCTAssertNil(FinderAX.ejectableVolume(at: tempDir))
+        let link = tempDir.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: root)
+        XCTAssertNil(FinderAX.ejectableVolume(at: link))
+    }
 }

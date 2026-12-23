@@ -33,6 +33,7 @@ final class FinderMenuController: NSObject {
     private var remainingItems = 0
     private let sortQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
     private let cutQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
+    private let ejectQueue = ResourceManager.BoundedTaskScheduler(capacity: 1)
     private var pendingCut: FinderMenuCut?
     private var policy = FinderMenuPolicy()
     private static let finderID = "com.apple.finder"
@@ -50,6 +51,7 @@ final class FinderMenuController: NSObject {
         var recovered: [Int: URL] = [:]
         var context: FinderMenuContext?
         var backgroundTitle: String?
+        var ejectableVolumes: [FinderAX.EjectableVolume] = []
     }
     private struct Replay {
         let snapshot: Snapshot
@@ -308,6 +310,13 @@ final class FinderMenuController: NSObject {
         let scene = FinderScene(target.context)
         let trash = scene == .background ? target.window.isTrashWindow :
             target.context.selectedItemURLs.contains(where: FinderAX.inTrash) || target.window.isTrashWindow
+        let selectedURLs = target.context.selectedItemURLs
+        let ejectableVolumes: [FinderAX.EjectableVolume] = !trash && !selectedURLs.isEmpty
+            ? await Task.detached(priority: .userInitiated) { FinderAX.ejectableVolumes(for: selectedURLs) }.value
+            : []
+        guard session == generation, revision == clickRevision,
+              active == nil, replay == nil, policy.enabled,
+              target.window.isDesktopArea || finder?.isActive == true else { return }
         if scene == .background {
             AppLogger.app.debug("[FinderMenu] background directory resolved=\(target.context.directoryURL != nil, privacy: .public)")
         }
@@ -332,7 +341,8 @@ final class FinderMenuController: NSObject {
         let popup = NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
         let snapshot = Snapshot(point: point, popup: popup,
                                 entries: entries, background: scene == .background, trash: trash, window: target.window,
-                                owner: target.owner, selection: target.rows, recovered: target.recovered)
+                                owner: target.owner, selection: target.rows, recovered: target.recovered,
+                                ejectableVolumes: ejectableVolumes)
         if !target.window.isDesktopArea, !target.rows.isEmpty, let requests = root.selectedServices(),
            target.owner.stillSelects(target.rows), let globals = Self.globalServices() {
             let services = Self.serviceChoices(requests, excluding: globals)
@@ -501,7 +511,8 @@ final class FinderMenuController: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let choices = populate(menu, entries: snapshot.entries, tools: tools, scene: scene,
-                               policy: policy, visibility: visibilityItems(context, policy: policy), trash: snapshot.trash)
+                               policy: policy, visibility: visibilityItems(context, policy: policy), trash: snapshot.trash,
+                               ejectableVolumes: snapshot.ejectableVolumes)
         if !snapshot.trash { FinderMenuCatalog.shared.record(choices, scene: scene) }
         let nested = menu.items.first { $0.title == L10n.tr("更多访达操作") }?.submenu
         if let item = (menu.items + (nested?.items ?? [])).first(where: { $0.title == L10n.tr("打开方式") }),
@@ -714,11 +725,18 @@ final class FinderMenuController: NSObject {
 
     func populate(_ menu: NSMenu, entries: [FinderNativeEntry], tools: NSMenu?,
                   scene: FinderScene, policy: FinderMenuPolicy, visibility: [String: NSMenuItem] = [:],
-                  trash: Bool = false) -> [FinderMenuChoice] {
+                  trash: Bool = false, ejectableVolumes: [FinderAX.EjectableVolume] = []) -> [FinderMenuChoice] {
         remainingItems = 384
         paths.removeAll()
         if entries.first?.descriptor.role == "FinderTemplate" {
-            let applicable = trash ? entries.filter { !FinderMenuPolicy.excludedInTrash.contains($0.choice.id) } : entries
+            let applicable: [FinderNativeEntry]
+            if trash {
+                applicable = entries.filter { !FinderMenuPolicy.excludedInTrash.contains($0.choice.id) }
+            } else if !ejectableVolumes.isEmpty {
+                applicable = entries.filter { !FinderMenuPolicy.excludedForEjectableVolume.contains($0.choice.id) }
+            } else {
+                applicable = entries
+            }
             if trash {
                 let commands = TrashCommand.commands(for: scene)
                 for command in commands {
@@ -729,7 +747,11 @@ final class FinderMenuController: NSObject {
                 }
                 separate(menu)
             }
-            return populateTemplates(menu, entries: applicable, scene: scene, policy: policy, visibility: visibility)
+            let result = populateTemplates(menu, entries: applicable, scene: scene, policy: policy, visibility: visibility)
+            if !trash && !ejectableVolumes.isEmpty && policy.shows("推出", in: scene) {
+                insertEjectItem(for: ejectableVolumes, into: menu)
+            }
+            return result
         }
         var choices = [FinderMenuChoice]()
         for entry in entries {
@@ -1059,6 +1081,91 @@ final class FinderMenuController: NSObject {
             let replay = Replay(snapshot: snapshot, path: path, until: self.now + 0.85)
             self.replay = replay
             self.reopen(replay, app: app, finder: finder)
+        }
+    }
+
+    static func ejectTitle(for volumes: [FinderAX.EjectableVolume]) -> String {
+        volumes.count == 1
+            ? L10n.format("推出“%@”", volumes[0].name)
+            : L10n.format("推出 %@ 个磁盘", String(volumes.count))
+    }
+
+    static func canEject(_ volumes: [URL], current: [URL?]) -> Bool {
+        guard !volumes.isEmpty, volumes.count == current.count else { return false }
+        return zip(volumes, current).allSatisfy { volume, selected in
+            volume.isFileURL && volume.path != "/" && volume == selected?.standardizedFileURL &&
+                !FinderAX.inTrash(volume)
+        }
+    }
+
+    private func insertEjectItem(for volumes: [FinderAX.EjectableVolume], into menu: NSMenu) {
+        let ejectItem = NSMenuItem(title: Self.ejectTitle(for: volumes), action: #selector(ejectSelection(_:)), keyEquivalent: "")
+        ejectItem.target = self
+        ejectItem.image = FinderMenuSymbols.image("推出")
+        ejectItem.representedObject = volumes
+        let openTitles = [L10n.tr("在新标签页中打开"), L10n.tr("打开")]
+        if let openIndex = menu.items.firstIndex(where: { openTitles.contains($0.title) }) {
+            var insertIndex = openIndex + 1
+            while insertIndex < menu.items.count && menu.items[insertIndex].isAlternate {
+                insertIndex += 1
+            }
+            if insertIndex > 0 && !menu.items[insertIndex - 1].isSeparatorItem {
+                menu.insertItem(.separator(), at: insertIndex)
+                insertIndex += 1
+            }
+            menu.insertItem(ejectItem, at: insertIndex)
+            let afterIndex = insertIndex + 1
+            if afterIndex < menu.items.count && !menu.items[afterIndex].isSeparatorItem {
+                menu.insertItem(.separator(), at: afterIndex)
+            }
+        } else {
+            menu.insertItem(ejectItem, at: 0)
+            if menu.numberOfItems > 1 && !menu.items[1].isSeparatorItem {
+                menu.insertItem(.separator(), at: 1)
+            }
+        }
+    }
+
+    @objc private func ejectSelection(_ sender: NSMenuItem) {
+        guard let presenting, !presenting.ejectableVolumes.isEmpty,
+              let window = presenting.window, let app = application,
+              app.ownsDesktop(window) || app.element("AXFocusedWindow")?.matches(window) == true,
+              Self.canEject(presenting.ejectableVolumes.map(\.url), current: presenting.selection.enumerated().map { index, row in
+                  if let url = row.fileURL { return url }
+                  guard let url = presenting.recovered[index], row.filename == url.lastPathComponent,
+                        let owner = presenting.owner,
+                        app.selection(background: true, owner: owner)?.directoryURL?.path == url.deletingLastPathComponent().path
+                  else { return nil }
+                  return url
+              }),
+              presenting.owner?.stillSelects(presenting.selection) == true,
+              ejectQueue.tryEnqueue(taskId: "finder.eject") else {
+            NSSound.beep()
+            return
+        }
+        let volumes = presenting.ejectableVolumes
+        Task { [ejectQueue] in
+            defer { _ = ejectQueue.dequeue() }
+            let failures = await Task.detached(priority: .userInitiated) { () -> [(FinderAX.EjectableVolume, Error)] in
+                var errors: [(FinderAX.EjectableVolume, Error)] = []
+                for volume in volumes {
+                    do {
+                        try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
+                    } catch {
+                        errors.append((volume, error))
+                    }
+                }
+                return errors
+            }.value
+            if !failures.isEmpty {
+                AppLogger.app.warning("[FinderMenu] eject failed count=\(failures.count, privacy: .public)")
+                let alert = NSAlert()
+                alert.messageText = failures.count == 1
+                    ? L10n.format("无法推出“%@”", failures[0].0.name)
+                    : L10n.format("有 %@ 个磁盘无法推出", String(failures.count))
+                alert.informativeText = failures[0].1.localizedDescription
+                alert.runModal()
+            }
         }
     }
 

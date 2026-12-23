@@ -288,7 +288,7 @@ struct FinderNativeEntry {
         choice.id == "新建文件夹" || choice.id == "查看显示选项" || descriptor.identifier == "cmdNewFolder:"
     }
     var isSelectionMarker: Bool {
-        ["打开","在新窗口中打开","在新标签页中打开","移到废纸篓","重新命名","制作替身","压缩","快速查看","拷贝"].contains(choice.id)
+        ["打开","在新窗口中打开","在新标签页中打开","移到废纸篓","重新命名","制作替身","压缩","快速查看","拷贝","推出"].contains(choice.id)
     }
     var isService: Bool {
         descriptor.title == "OneBoard 文件操作…" || descriptor.title == "OneBoard File Actions…"
@@ -314,6 +314,46 @@ extension FinderAX {
         let volumeTrash = [".Trashes", String(getuid())]
         return parts.starts(with: ["/"] + volumeTrash) ||
             (parts.starts(with: ["/", "Volumes"]) && parts.dropFirst(3).starts(with: volumeTrash))
+    }
+
+    struct EjectableVolume: Equatable, Sendable {
+        let url: URL
+        let name: String
+    }
+
+    static func ejectableVolume(at url: URL) -> EjectableVolume? {
+        guard url.isFileURL else { return nil }
+        let standardized = url.standardizedFileURL
+        guard standardized.path != "/" else { return nil }
+        let keys: Set<URLResourceKey> = [
+            .isVolumeKey, .isSymbolicLinkKey, .isAliasFileKey,
+            .volumeIsRootFileSystemKey, .volumeIsEjectableKey,
+            .volumeIsRemovableKey, .volumeIsLocalKey, .volumeIsInternalKey,
+            .volumeNameKey
+        ]
+        guard let values = try? standardized.resourceValues(forKeys: keys),
+              values.isVolume == true,
+              values.isSymbolicLink != true,
+              values.isAliasFile != true,
+              values.volumeIsRootFileSystem != true else { return nil }
+        let ejectable = values.volumeIsEjectable == true
+            || values.volumeIsRemovable == true
+            || values.volumeIsLocal == false
+            || values.volumeIsInternal == false
+        guard ejectable else { return nil }
+        let name = (values.volumeName?.isEmpty == false ? values.volumeName : nil) ?? standardized.lastPathComponent
+        return EjectableVolume(url: standardized, name: name)
+    }
+
+    static func ejectableVolumes(for urls: [URL]) -> [EjectableVolume] {
+        guard !urls.isEmpty else { return [] }
+        var result: [EjectableVolume] = []
+        result.reserveCapacity(urls.count)
+        for url in urls {
+            guard let volume = ejectableVolume(at: url) else { return [] }
+            result.append(volume)
+        }
+        return result
     }
 
     // Finder's aggregate Trash often has no AXDocument. A title alone could be

@@ -147,6 +147,16 @@ final class ScreenshotOverlayContentView: NSView {
     var snappedRect: CGRect?
     var waitingForOutline = false
 
+    func tightenSnappedSelectionIfNeeded() {
+        guard !isAnnotationLocked, !isPointerPressed,
+              let snapped = snappedRect, selectionRect == snapped,
+              let path = windowOutline else { return }
+        let tight = ScreenshotWindowOutline.tightSelectionRect(for: snapped, outline: path)
+        guard tight != snapped else { return }
+        snappedRect = tight
+        selectionModel = ScreenshotSelectionModel(rect: tight)
+    }
+
     func requestOutline(for target: ScreenshotWindowTarget?) {
         guard target != outlineTarget else { return }
         outlineTarget = target
@@ -155,7 +165,11 @@ final class ScreenshotOverlayContentView: NSView {
         outlineTask = nil
         outlineRect = rect; windowOutline = nil
         guard let target, !target.isScreenFallback, !target.blocksOcclusion else { return }
-        if let cached = resolvedOutlines[target.windowID] { windowOutline = cached; return }
+        if let cached = resolvedOutlines[target.windowID] {
+            windowOutline = cached
+            tightenSnappedSelectionIfNeeded()
+            return
+        }
         guard let outlineProvider else { return }
         outlineTask = Task { [weak self] in
             // A passing hover or the start of a drag should not capture a window.
@@ -182,23 +196,31 @@ final class ScreenshotOverlayContentView: NSView {
                         if self.windowClickAnchor != nil { self.pendingWindowRect = next?.rect }
                     }
                     self.requestOutline(for: next)
+                } else {
+                    self.tightenSnappedSelectionIfNeeded()
                 }
             }
             self.needsDisplay = true
-            if self.snappedRect != nil && !self.isAnnotationLocked { self.showSelectionToolbarIfNeeded() }
+            if self.snappedRect != nil && !self.isAnnotationLocked {
+                self.showSelectionToolbarIfNeeded()
+                if let window = self.window {
+                    self.updateSelectionCursor(at: self.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+                }
+            }
         }
     }
 
     /// 快速点击工具栏时也必须等待同一选区的轮廓，取消或改变选区后不执行旧动作。
     func deferUntilOutlineReady(_ action: @escaping () -> Void) -> Bool {
         guard let rect = snappedRect, rect == selectionRect, let task = outlineTask else { return false }
+        let expectedTarget = outlineTarget
         if !waitingForOutline {
             waitingForOutline = true
             Task { [weak self] in
                 await task.value
                 guard let self else { return }
                 self.waitingForOutline = false
-                guard !self.hasFinished, self.selectionRect == rect, self.snappedRect == rect else { return }
+                guard !self.hasFinished, let snapped = self.snappedRect, self.selectionRect == snapped, self.outlineTarget == expectedTarget else { return }
                 action()
             }
         }
@@ -206,7 +228,11 @@ final class ScreenshotOverlayContentView: NSView {
     }
 
     func outline(for rect: CGRect) -> CGPath? {
-        guard rect == outlineRect, (selectionRect == nil || snappedRect == rect) else { return nil }
+        if let selectionRect {
+            guard rect == selectionRect, rect == snappedRect, outlineTarget != nil else { return nil }
+            return windowOutline
+        }
+        guard rect == outlineRect else { return nil }
         return windowOutline
     }
 
