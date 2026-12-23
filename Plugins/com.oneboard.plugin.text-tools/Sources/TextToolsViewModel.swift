@@ -21,6 +21,7 @@ final class TextToolsViewModel: ObservableObject {
     private var imageGeneration = 0
     @Published var output = ""
     @Published var error: String?
+    @Published var errorRange: NSRange?
     @Published var busy = false
     @Published var providerID: String { didSet { invalidate() } }
     @Published var unit = TimestampUnit.seconds { didSet { invalidate() } }
@@ -83,6 +84,7 @@ final class TextToolsViewModel: ObservableObject {
         var iv: String = ""
         var output: String = ""
         var error: String? = nil
+        var errorRange: NSRange? = nil
         var images: [AIImageAttachment] = []
         var cryptoOptions: CryptoOptions = CryptoOptions()
         var cryptoOperation: CryptoOperation = .urlEncode
@@ -95,7 +97,7 @@ final class TextToolsViewModel: ObservableObject {
         var rsaBits: Int = 2048
     }
     private var snapshot: Draft {
-        Draft(input: input, key: key, iv: iv, output: output, error: error, images: images, cryptoOptions: cryptoOptions, cryptoOperation: cryptoOperation, unit: unit, useUTC: useUTC, jwtMode: jwtMode, jwtKeyFormat: jwtKeyFormat, jwtAlgorithm: jwtAlgorithm, keyBits: keyBits, rsaBits: rsaBits)
+        Draft(input: input, key: key, iv: iv, output: output, error: error, errorRange: errorRange, images: images, cryptoOptions: cryptoOptions, cryptoOperation: cryptoOperation, unit: unit, useUTC: useUTC, jwtMode: jwtMode, jwtKeyFormat: jwtKeyFormat, jwtAlgorithm: jwtAlgorithm, keyBits: keyBits, rsaBits: rsaBits)
     }
     private func restore(_ draft: Draft) {
         restoring = true
@@ -114,6 +116,7 @@ final class TextToolsViewModel: ObservableObject {
         cryptoOptions = draft.cryptoOptions
         output = draft.output
         error = draft.error
+        errorRange = draft.errorRange
         restoring = false
     }
 
@@ -127,6 +130,7 @@ final class TextToolsViewModel: ObservableObject {
         busy = false
         if clearOutput && !preservingCryptoResult { output = "" }
         error = nil
+        errorRange = nil
     }
 
     var cryptoAlgorithm: CryptoAlgorithm { CryptoAlgorithm.containing(cryptoOperation) }
@@ -194,6 +198,7 @@ final class TextToolsViewModel: ObservableObject {
                     result = try await Task.detached(priority: .userInitiated) {
                         switch tool {
                         case .json: return try TextToolService.formatJSON(text)
+                        case .xml: return try TextToolService.formatXML(text)
                         case .timestamp: return try TextToolService.convertTimestamp(text, unit: unit, timeZone: timeZone)
                         case .crypto: return try CryptoWorkbenchService.run(text, operation: operation, options: options)
                         case .jwt:
@@ -212,6 +217,7 @@ final class TextToolsViewModel: ObservableObject {
                 guard let self, !Task.isCancelled, self.generation == token else { return }
                 if tool == .crypto { self.output = "" }
                 self.error = error.localizedDescription
+                self.errorRange = (error as? TextToolError)?.highlightRange
                 self.busy = false
             }
         }
@@ -349,6 +355,7 @@ final class TextToolsViewModel: ObservableObject {
                 guard let self, self.imageGeneration == token else { return }
                 self.loadingImages = false
                 self.error = error.localizedDescription
+                self.errorRange = nil
             }
         }
     }

@@ -202,7 +202,7 @@ private struct LiveTextOCRView: View {
                     let text = resolvedText
                     onClose()
                     if !text.isEmpty {
-                        TranslationPanelWindowManager.shared.show(sourceText: text)
+                        TranslationPanelWindowManager.shared.show(sourceText: OCRTextReflow.normalizeForTranslation(text))
                     }
                 } label: {
                     HStack(spacing: 5) {

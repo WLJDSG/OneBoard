@@ -852,6 +852,7 @@
       "openExplainError": "text-tools",
       "localIP": "text-tools",
       "json": "text-tools",
+      "xml": "text-tools",
       "jwt": "text-tools",
       "timestamp": "text-tools",
       "crypto": "text-tools",
@@ -1045,7 +1046,7 @@
       ]
     },
     "file-staging": {
-      "version": "1.0.10",
+      "version": "1.0.11",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1171,7 +1172,7 @@
       ]
     },
     "local-intelligence": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -1271,7 +1272,7 @@
       "capabilities": []
     },
     "screen-memory": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -1297,7 +1298,7 @@
       "capabilities": []
     },
     "screenshot": {
-      "version": "1.0.19",
+      "version": "1.0.20",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1375,7 +1376,7 @@
       "capabilities": []
     },
     "text-tools": {
-      "version": "1.0.7",
+      "version": "1.0.8",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -1403,7 +1404,7 @@
       "capabilities": []
     },
     "theme-studio": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "minHost": "1.0.22",
       "api": 2,
       "entry": [

@@ -145,7 +145,7 @@ private struct ThemeStudioSettingsView: View {
 
     var body: some View {
         let _ = themeObserver.revision
-        PluginSettingsForm {
+        PluginSettingsForm(formID: "themeStudio") {
             Section {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -244,6 +244,10 @@ private struct ThemeStudioSettingsView: View {
     private func themeCard(_ theme: StudioThemeSummary) -> some View {
         let selected = vm.activeThemeID == theme.id
         let isCustom = theme.isBuiltin != true
+        let presetID = "themeStudio:preset:\(theme.id)"
+        let customBg = pluginElementOverrideBackgroundHex(for: presetID).map { Color(nsColor: parseHex($0, fallback: .controlBackgroundColor)) }
+        let customRadius = pluginElementOverrideCornerRadius(for: presetID) ?? 10
+        let customBorder = pluginElementOverrideBorderHex(for: presetID).map { Color(nsColor: parseHex($0, fallback: .separatorColor)) }
 
         return Button {
             vm.selectTheme(theme.id)
@@ -292,15 +296,16 @@ private struct ThemeStudioSettingsView: View {
             }
             .padding(10)
             .background(
-                selected ? PluginPalette.accent.opacity(0.08) : PluginPalette.hover.opacity(0.55),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                customBg ?? (selected ? PluginPalette.accent.opacity(0.08) : PluginPalette.hover.opacity(0.55)),
+                in: RoundedRectangle(cornerRadius: customRadius, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? PluginPalette.accent : PluginPalette.border, lineWidth: selected ? 1.5 : 1)
+                RoundedRectangle(cornerRadius: customRadius, style: .continuous)
+                    .strokeBorder(customBorder ?? (selected ? PluginPalette.accent : PluginPalette.border), lineWidth: selected ? 1.5 : 1)
             )
         }
         .buttonStyle(.plain)
+        .pluginCanvasTarget(id: presetID, kind: "themeSwatchCard", label: PluginHostBridge.localize(theme.name))
     }
 
     private func swatch(canvasHex: String, surfaceHex: String, accentHex: String) -> some View {

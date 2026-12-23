@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.theme-studio",
   "name": "外观与主题工坊",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.22",
   "kind": "nativeBundle",

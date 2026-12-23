@@ -774,7 +774,10 @@ final class ScreenshotViewModel: ObservableObject {
 
         let text: String
         do {
-            text = try await recognizeText(in: image)
+            let language = UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.ocrLanguage) ?? "zh-Hans"
+            let ocrService = OCRServiceFactory.create()
+            text = try await ocrService.recognizeTextForTranslation(in: image, language: language)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             ocrResult = text.isEmpty ? "未识别到文字" : text
         } catch {
             ocrResult = "OCR 识别失败: \(error.localizedDescription)"

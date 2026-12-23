@@ -471,12 +471,40 @@ private struct PluginThemeSnapshot: Sendable {
         let textSecondary: String?
     }
 
+    struct ElementOverride: Codable, Sendable {
+        let backgroundHex: String?
+        let backgroundEndHex: String?
+        let opacity: Double?
+        let blur: Double?
+        let cornerRadius: Double?
+        let borderColorHex: String?
+        let borderWidth: Double?
+        let textColorHex: String?
+        let fontScale: Double?
+        let shadowOpacity: Double?
+        let shadowRadius: Double?
+        let shadowColorHex: String?
+        let paddingScale: Double?
+        let topAccentHex: String?
+        let cornerBadge: String?
+        let accentHex: String?
+        let isHidden: Bool?
+    }
+
     struct Style: Codable, Sendable {
         let density: String?
         let cornerStyle: String?
         let cardStyle: String?
         let buttonStyle: String?
         let cardBorderWidth: Double?
+        let cardBorderColorHex: String?
+        let cardGradientEndHex: String?
+        let cardTopAccentHex: String?
+        let cardTopAccentHeight: Double?
+        let cardCornerBadge: String?
+        let cardInnerHighlightOpacity: Double?
+        let cardDividerOpacity: Double?
+        let cardSpacingScale: Double?
         let cardOpacity: Double?
         let cardBlur: Double?
         let buttonShape: String?
@@ -487,6 +515,7 @@ private struct PluginThemeSnapshot: Sendable {
         let cardShadowHex: String?
         let cardPaddingScale: Double?
         let fontDesign: String?
+        let customFontFamily: String?
         let fontScale: Double?
         let toggleAccentHex: String?
     }
@@ -500,6 +529,7 @@ private struct PluginThemeSnapshot: Sendable {
         let dark: Palette
         let style: Style?
         let layout: Layout?
+        let elementOverrides: [String: ElementOverride]?
     }
 
     let lightAccent: NSColor
@@ -539,6 +569,16 @@ private struct PluginThemeSnapshot: Sendable {
     let fontDesign: Font.Design
     let fontScale: Double
     let toggleAccentColor: NSColor?
+    let cardBorderColor: NSColor?
+    let cardGradientEndColor: NSColor?
+    let cardTopAccentColor: NSColor?
+    let cardTopAccentHeight: CGFloat
+    let cardCornerBadge: String?
+    let cardInnerHighlightOpacity: Double
+    let cardDividerOpacity: Double
+    let cardSpacingScale: Double
+    let customFontFamily: String?
+    let elementOverrides: [String: ElementOverride]
 
     static let `default` = PluginThemeSnapshot(
         lightAccent: NSColor(red: 0.22, green: 0.36, blue: 0.88, alpha: 1),
@@ -577,7 +617,17 @@ private struct PluginThemeSnapshot: Sendable {
         cardShadowColor: nil,
         fontDesign: .default,
         fontScale: 1.0,
-        toggleAccentColor: nil
+        toggleAccentColor: nil,
+        cardBorderColor: nil,
+        cardGradientEndColor: nil,
+        cardTopAccentColor: nil,
+        cardTopAccentHeight: 3,
+        cardCornerBadge: nil,
+        cardInnerHighlightOpacity: 0,
+        cardDividerOpacity: 0.45,
+        cardSpacingScale: 1.0,
+        customFontFamily: nil,
+        elementOverrides: [:]
     )
 
     static func parse(json: String) -> PluginThemeSnapshot? {
@@ -655,7 +705,17 @@ private struct PluginThemeSnapshot: Sendable {
             cardShadowColor: shadowColor,
             fontDesign: fontDesign,
             fontScale: min(1.15, max(0.90, payload.style?.fontScale ?? 1.0)),
-            toggleAccentColor: toggleColor
+            toggleAccentColor: toggleColor,
+            cardBorderColor: payload.style?.cardBorderColorHex.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .separatorColor) },
+            cardGradientEndColor: payload.style?.cardGradientEndHex.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .windowBackgroundColor) },
+            cardTopAccentColor: payload.style?.cardTopAccentHex.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .systemBlue) },
+            cardTopAccentHeight: CGFloat(min(8.0, max(2.0, payload.style?.cardTopAccentHeight ?? 3.0))),
+            cardCornerBadge: payload.style?.cardCornerBadge.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            cardInnerHighlightOpacity: min(0.6, max(0.0, payload.style?.cardInnerHighlightOpacity ?? 0.0)),
+            cardDividerOpacity: min(1.0, max(0.0, payload.style?.cardDividerOpacity ?? 0.45)),
+            cardSpacingScale: min(1.5, max(0.6, payload.style?.cardSpacingScale ?? 1.0)),
+            customFontFamily: payload.style?.customFontFamily.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            elementOverrides: payload.elementOverrides ?? [:]
         )
     }
 
@@ -729,6 +789,150 @@ public final class PluginThemeObserver: ObservableObject {
     }
 }
 
+/// 跨插件 Bundle 边界同步宿主实时主题画布「选择模式」并上报元素矩形。
+@MainActor
+public final class PluginLiveCanvasState: ObservableObject {
+    public static let shared = PluginLiveCanvasState()
+    @Published public private(set) var isSelecting = false
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name("OneBoardLiveCanvasSelectionState"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let next = (notification.userInfo?["selecting"] as? Bool) ?? false
+            MainActor.assumeIsolated {
+                self?.isSelecting = next
+            }
+        }
+    }
+}
+
+private struct PluginCanvasTargetReporterView: NSViewRepresentable {
+    let targetID: String
+    let kind: String
+    let label: String
+
+    func makeNSView(context: Context) -> ReporterNSView {
+        let v = ReporterNSView()
+        v.targetID = targetID
+        v.kind = kind
+        v.label = label
+        return v
+    }
+
+    func updateNSView(_ nsView: ReporterNSView, context: Context) {
+        nsView.targetID = targetID
+        nsView.kind = kind
+        nsView.label = label
+        nsView.scheduleReport()
+    }
+
+    static func dismantleNSView(_ nsView: ReporterNSView, coordinator: ()) {
+        nsView.clearReport()
+    }
+
+    final class ReporterNSView: NSView {
+        var targetID = ""
+        var kind = ""
+        var label = ""
+        private var lastReported: CGRect = .zero
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleReport()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleReport()
+        }
+
+        func scheduleReport() {
+            DispatchQueue.main.async { [weak self] in
+                self?.reportNow()
+            }
+        }
+
+        private func reportNow() {
+            guard let window, let contentView = window.contentView else { return }
+            let winRect = convert(bounds, to: nil)
+            guard winRect.width > 1, winRect.height > 1 else { return }
+            let flippedY = contentView.bounds.height - winRect.maxY
+            let rect = CGRect(x: winRect.minX, y: flippedY, width: winRect.width, height: winRect.height)
+            guard abs(rect.minX - lastReported.minX) > 0.5 ||
+                    abs(rect.minY - lastReported.minY) > 0.5 ||
+                    abs(rect.width - lastReported.width) > 0.5 ||
+                    abs(rect.height - lastReported.height) > 0.5 else { return }
+            lastReported = rect
+            NotificationCenter.default.post(
+                name: Notification.Name("OneBoardLiveCanvasPluginTargetReport"),
+                object: nil,
+                userInfo: [
+                    "source": targetID,
+                    "targets": [[
+                        "id": targetID,
+                        "kind": kind,
+                        "label": label,
+                        "x": Double(rect.minX),
+                        "y": Double(rect.minY),
+                        "w": Double(rect.width),
+                        "h": Double(rect.height),
+                    ]],
+                ]
+            )
+        }
+
+        func clearReport() {
+            NotificationCenter.default.post(
+                name: Notification.Name("OneBoardLiveCanvasPluginTargetReport"),
+                object: nil,
+                userInfo: [
+                    "source": targetID,
+                    "targets": [[String: Any]](),
+                ]
+            )
+        }
+    }
+}
+
+public struct PluginCanvasTargetModifier: ViewModifier {
+    let id: String
+    let kind: String
+    let label: String
+    @ObservedObject private var state = PluginLiveCanvasState.shared
+
+    public func body(content: Content) -> some View {
+        if state.isSelecting {
+            content.background {
+                PluginCanvasTargetReporterView(targetID: id, kind: kind, label: label)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+public extension View {
+    func pluginCanvasTarget(id: String, kind: String, label: String) -> some View {
+        modifier(PluginCanvasTargetModifier(id: id, kind: kind, label: label))
+    }
+}
+
+public func pluginElementOverrideBackgroundHex(for elementID: String) -> String? {
+    PluginThemeBridge.shared.current().elementOverrides[elementID]?.backgroundHex
+}
+
+public func pluginElementOverrideCornerRadius(for elementID: String) -> CGFloat? {
+    PluginThemeBridge.shared.current().elementOverrides[elementID]?.cornerRadius.map { CGFloat($0) }
+}
+
+public func pluginElementOverrideBorderHex(for elementID: String) -> String? {
+    PluginThemeBridge.shared.current().elementOverrides[elementID]?.borderColorHex
+}
+
 public enum PluginPalette {
     private static func dynamic(_ light: @escaping @Sendable (PluginThemeSnapshot) -> NSColor, _ dark: @escaping @Sendable (PluginThemeSnapshot) -> NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -790,29 +994,51 @@ public struct PluginFieldStyle: LabeledContentStyle {
 public typealias SettingsFieldStyle = PluginFieldStyle
 
 public struct PluginSettingsCard<Content: View>: View {
+    public var elementID: String?
+    public var canvasLabel: String?
     private let content: () -> Content
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @ObservedObject private var canvasState = PluginLiveCanvasState.shared
+    @State private var autoID = String(UUID().uuidString.prefix(8)).lowercased()
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(@ViewBuilder content: @escaping () -> Content) {
+    public init(
+        elementID: String? = nil,
+        canvasLabel: String? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.elementID = elementID
+        self.canvasLabel = canvasLabel
         self.content = content
     }
 
     public var body: some View {
         let _ = themeObserver.revision
         let snap = PluginThemeBridge.shared.current()
+        let resolvedID = elementID ?? "pluginCard:\(autoID)"
+        let ov = snap.elementOverrides[resolvedID]
+        let isHidden = ov?.isHidden ?? false
         let cardStyle = snap.cardStyle
-        let radius = snap.cardRadius
-        let borderWidth = min(2.5, max(0.0, snap.cardBorderWidth))
-        let cardOpacity = min(1.0, max(0.2, snap.cardOpacity))
-        let cardBlur = min(24.0, max(0.0, snap.cardBlur))
-        let surfaceColor = PluginPalette.resolved(colorScheme == .dark ? \.darkSurface : \.lightSurface, colorScheme: colorScheme)
-        let borderColor = PluginPalette.resolved(colorScheme == .dark ? \.darkBorder : \.lightBorder, colorScheme: colorScheme)
+        let radius = ov?.cornerRadius.map { CGFloat($0) } ?? snap.cardRadius
+        let borderWidth = CGFloat(min(3.0, max(0.0, ov?.borderWidth ?? Double(snap.cardBorderWidth))))
+        let cardOpacity = min(1.0, max(0.1, ov?.opacity ?? snap.cardOpacity))
+        let cardBlur = min(24.0, max(0.0, ov?.blur ?? snap.cardBlur))
+        let defaultSurface = PluginPalette.resolved(colorScheme == .dark ? \.darkSurface : \.lightSurface, colorScheme: colorScheme)
+        let surfaceColor = ov?.backgroundHex.flatMap { $0.isEmpty ? nil : Color(nsColor: Self.parseColor($0, fallback: .windowBackgroundColor)) } ?? defaultSurface
+        let gradientEnd = ov?.backgroundEndHex.flatMap { $0.isEmpty ? nil : Color(nsColor: Self.parseColor($0, fallback: .windowBackgroundColor)) }
+            ?? snap.cardGradientEndColor.map { Color(nsColor: $0) }
+        let borderColor = ov?.borderColorHex.flatMap { $0.isEmpty ? nil : Color(nsColor: Self.parseColor($0, fallback: .separatorColor)) }
+            ?? snap.cardBorderColor.map { Color(nsColor: $0) }
+            ?? PluginPalette.resolved(colorScheme == .dark ? \.darkBorder : \.lightBorder, colorScheme: colorScheme)
         let accentColor = PluginPalette.resolved(colorScheme == .dark ? \.darkAccent : \.lightAccent, colorScheme: colorScheme)
+        let topAccentColor = ov?.topAccentHex.flatMap { $0.isEmpty ? nil : Color(nsColor: Self.parseColor($0, fallback: .systemBlue)) }
+            ?? snap.cardTopAccentColor.map { Color(nsColor: $0) }
+        let cornerBadge = (ov?.cornerBadge ?? snap.cardCornerBadge)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let shadowOpacity = snap.cardShadowOpacity
-        let shadowRadius = snap.cardShadowRadius
+        let shadowOpacity = ov?.shadowOpacity ?? snap.cardShadowOpacity
+        let shadowRadius = ov?.shadowRadius.map { CGFloat($0) } ?? snap.cardShadowRadius
         let shadowColor: Color = {
+            if let hex = ov?.shadowColorHex, !hex.isEmpty { return Color(nsColor: Self.parseColor(hex, fallback: .black)) }
             if let ns = snap.cardShadowColor { return Color(nsColor: ns) }
             return colorScheme == .dark ? Color.black : Color(red: 0.05, green: 0.16, blue: 0.28)
         }()
@@ -825,79 +1051,102 @@ public struct PluginSettingsCard<Content: View>: View {
         let base = content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .fontDesign(snap.fontDesign)
+            .foregroundStyle(ov?.textColorHex.flatMap { $0.isEmpty ? nil : Color(nsColor: Self.parseColor($0, fallback: .labelColor)) } ?? Color.primary)
             .labeledContentStyle(PluginFieldStyle())
             .toggleStyle(SettingsToggleStyle())
             .controlSize(.regular)
             .tint(accentColor)
 
-        switch cardStyle {
-        case "flat":
-            base.background {
-                let flatOpacity = cardOpacity * (colorScheme == .dark ? 0.90 : 0.96)
-                if cardBlur > 0.5 {
-                    shape.fill(effectiveMaterial)
-                        .overlay(shape.fill(surfaceColor.opacity(flatOpacity)))
+        let styled = base
+            .background {
+                if cardStyle == "glass" {
+                    shape.fill(cardBlur >= 14 ? .thinMaterial : .ultraThinMaterial)
+                        .overlay(Self.fill(shape: shape, start: surfaceColor, end: gradientEnd, opacity: min(0.85, cardOpacity * (colorScheme == .dark ? 0.24 : 0.36))))
                 } else {
-                    shape.fill(surfaceColor.opacity(flatOpacity))
+                    let op = cardStyle == "flat" ? cardOpacity * (colorScheme == .dark ? 0.90 : 0.96) : cardOpacity
+                    if cardBlur > 0.5 {
+                        shape.fill(effectiveMaterial)
+                            .overlay(Self.fill(shape: shape, start: surfaceColor, end: gradientEnd, opacity: op))
+                    } else {
+                        Self.fill(shape: shape, start: surfaceColor, end: gradientEnd, opacity: op)
+                    }
                 }
             }
-        case "elevated":
-            base
-                .background {
-                    if cardBlur > 0.5 {
-                        shape.fill(effectiveMaterial)
-                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
-                    } else {
-                        shape.fill(surfaceColor.opacity(cardOpacity))
-                    }
+            .overlay(alignment: .top) {
+                if let topAccentColor {
+                    topAccentColor.frame(height: snap.cardTopAccentHeight).frame(maxWidth: .infinity).allowsHitTesting(false)
                 }
-                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor.opacity(0.75) : .clear, lineWidth: borderWidth))
-                .shadow(
-                    color: shadowColor.opacity(colorScheme == .dark ? min(0.55, shadowOpacity * 2.5) : shadowOpacity),
-                    radius: shadowRadius,
-                    x: 0,
-                    y: max(1, shadowRadius * 0.35)
-                )
-                .shadow(
-                    color: shadowColor.opacity(shadowOpacity * 0.45),
-                    radius: 2,
-                    x: 0,
-                    y: 1
-                )
-        case "glass":
-            base
-                .background(cardBlur >= 14 ? .thinMaterial : .ultraThinMaterial, in: shape)
-                .background(surfaceColor.opacity(min(0.85, cardOpacity * (colorScheme == .dark ? 0.24 : 0.36))), in: shape)
-                .overlay(
+            }
+            .overlay(alignment: .top) {
+                if snap.cardInnerHighlightOpacity > 0.01 {
+                    LinearGradient(colors: [Color.white.opacity(snap.cardInnerHighlightOpacity), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 18).allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if cardStyle == "flat" {
+                    EmptyView()
+                } else if cardStyle == "glass" {
                     shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.26 : 0.68),
-                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
+                        LinearGradient(colors: [Color.white.opacity(colorScheme == .dark ? 0.26 : 0.68), Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing),
                         lineWidth: max(0.5, borderWidth)
                     )
-                )
-                .shadow(
-                    color: shadowColor.opacity(colorScheme == .dark ? min(0.45, shadowOpacity * 2.0) : shadowOpacity * 0.8),
-                    radius: max(4, shadowRadius * 0.7),
-                    x: 0,
-                    y: 3
-                )
-        default:
-            base
-                .background {
-                    if cardBlur > 0.5 {
-                        shape.fill(effectiveMaterial)
-                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
-                    } else {
-                        shape.fill(surfaceColor.opacity(cardOpacity))
-                    }
+                } else {
+                    shape.strokeBorder(borderWidth > 0 ? borderColor.opacity(cardStyle == "elevated" ? 0.75 : 1.0) : .clear, lineWidth: borderWidth)
                 }
-                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth))
+            }
+            .overlay(alignment: .topTrailing) {
+                if let badge = cornerBadge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .background(topAccentColor ?? accentColor, in: Capsule())
+                        .padding(.top, 7).padding(.trailing, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(
+                color: cardStyle == "elevated" || cardStyle == "glass" || shadowOpacity > 0.005
+                    ? shadowColor.opacity(colorScheme == .dark ? min(0.55, shadowOpacity * 2.0) : shadowOpacity)
+                    : .clear,
+                radius: cardStyle == "elevated" ? shadowRadius : max(0, shadowRadius * 0.65),
+                y: cardStyle == "elevated" ? max(1, shadowRadius * 0.35) : 2
+            )
+            .pluginCanvasTarget(id: resolvedID, kind: "settingsCard", label: canvasLabel ?? PluginHostBridge.localize("设置卡片"))
+
+        if isHidden {
+            if canvasState.isSelecting {
+                styled.opacity(0.28)
+            } else {
+                styled.hidden().frame(height: 0).clipped()
+            }
+        } else {
+            styled
+        }
+    }
+
+    @ViewBuilder
+    private static func fill(shape: RoundedRectangle, start: Color, end: Color?, opacity: Double) -> some View {
+        if let end {
+            shape.fill(LinearGradient(colors: [start.opacity(opacity), end.opacity(opacity)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        } else {
+            shape.fill(start.opacity(opacity))
+        }
+    }
+
+    private static func parseColor(_ hex: String, fallback: NSColor) -> NSColor {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        var raw: UInt64 = 0
+        guard !cleaned.isEmpty, Scanner(string: cleaned).scanHexInt64(&raw) else { return fallback }
+        switch cleaned.count {
+        case 6:
+            return NSColor(srgbRed: CGFloat((raw & 0xFF0000) >> 16) / 255.0, green: CGFloat((raw & 0x00FF00) >> 8) / 255.0, blue: CGFloat(raw & 0x0000FF) / 255.0, alpha: 1)
+        case 8:
+            return NSColor(srgbRed: CGFloat((raw & 0xFF000000) >> 24) / 255.0, green: CGFloat((raw & 0x00FF0000) >> 16) / 255.0, blue: CGFloat((raw & 0x0000FF00) >> 8) / 255.0, alpha: CGFloat(raw & 0x000000FF) / 255.0)
+        default:
+            return fallback
         }
     }
 }
@@ -923,6 +1172,7 @@ public struct PluginBadgeIcon: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+        .pluginCanvasTarget(id: "pluginIcon:\(symbol)", kind: "icon", label: PluginHostBridge.localize("图标"))
     }
 }
 
@@ -943,6 +1193,7 @@ public struct PluginActionStyle: ButtonStyle {
         let prominent: Bool
         let enabled: Bool
         @State private var hovered = false
+        @State private var autoID = String(UUID().uuidString.prefix(6)).lowercased()
         @ObservedObject private var themeObserver = PluginThemeObserver.shared
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.colorScheme) private var colorScheme
@@ -1006,6 +1257,11 @@ public struct PluginActionStyle: ButtonStyle {
                 .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
                 .animation(reduceMotion ? nil : PluginMotion.feedback, value: hovered)
                 .onHover { hovered = $0 }
+                .pluginCanvasTarget(
+                    id: prominent ? "pluginBtn:primary:\(autoID)" : "pluginBtn:secondary:\(autoID)",
+                    kind: "button",
+                    label: prominent ? PluginHostBridge.localize("主要按钮") : PluginHostBridge.localize("次要按钮")
+                )
         }
     }
 }
@@ -1333,16 +1589,20 @@ public struct PluginBackdrop: View {
 public struct PluginSettingsForm<Content: View>: View {
     public var inset: CGFloat?
     public var scrollable: Bool
+    public var formID: String?
     private let content: () -> Content
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @State private var autoFormID = String(UUID().uuidString.prefix(6)).lowercased()
 
     public init(
         inset: CGFloat? = nil,
         scrollable: Bool = true,
+        formID: String? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.inset = inset
         self.scrollable = scrollable
+        self.formID = formID
         self.content = content
     }
 
@@ -1375,46 +1635,63 @@ public struct PluginSettingsForm<Content: View>: View {
 
     @ViewBuilder
     private func formStack(snap: PluginThemeSnapshot) -> some View {
-        if snap.contentLayout == "twoColumn" {
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 18, alignment: .top),
-                    GridItem(.flexible(), spacing: 18, alignment: .top),
-                ],
-                alignment: .leading,
-                spacing: snap.sectionSpacing
-            ) {
-                ForEach(sections: content()) { section in
-                    sectionBlock(section, rowPadding: snap.rowVerticalPadding)
+        let baseID = formID ?? autoFormID
+        Group(sections: content()) { sections in
+            let indexed = Array(sections.enumerated())
+            if snap.contentLayout == "twoColumn" {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 18, alignment: .top),
+                        GridItem(.flexible(), spacing: 18, alignment: .top),
+                    ],
+                    alignment: .leading,
+                    spacing: snap.sectionSpacing * CGFloat(snap.cardSpacingScale)
+                ) {
+                    ForEach(indexed, id: \.element.id) { idx, section in
+                        sectionBlock(section, formBaseID: baseID, index: idx, snap: snap)
+                    }
                 }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: snap.sectionSpacing) {
-                ForEach(sections: content()) { section in
-                    sectionBlock(section, rowPadding: snap.rowVerticalPadding)
+            } else {
+                VStack(alignment: .leading, spacing: snap.sectionSpacing * CGFloat(snap.cardSpacingScale)) {
+                    ForEach(indexed, id: \.element.id) { idx, section in
+                        sectionBlock(section, formBaseID: baseID, index: idx, snap: snap)
+                    }
                 }
             }
         }
     }
 
-    private func sectionBlock(_ section: SectionConfiguration, rowPadding: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func sectionBlock(_ section: SectionConfiguration, formBaseID: String, index: Int, snap: PluginThemeSnapshot) -> some View {
+        let cardID = "pluginCard:\(formBaseID):\(index)"
+        let indexedRows = Array(section.content.enumerated())
+        return VStack(alignment: .leading, spacing: 10) {
             if !section.header.isEmpty {
                 VStack(alignment: .leading, spacing: 6) { ForEach(section.header) { $0 } }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
+                    .pluginCanvasTarget(id: "sectionHeader:\(formBaseID):\(index)", kind: "sectionHeader", label: PluginHostBridge.localize("分组标题"))
             }
-            PluginSettingsCard {
+            PluginSettingsCard(
+                elementID: cardID,
+                canvasLabel: PluginHostBridge.format("设置卡片 #%@", String(index + 1))
+            ) {
                 VStack(spacing: 0) {
-                    ForEach(section.content) { row in
-                        if row.id != section.content.first?.id {
-                            Divider().opacity(0.45).padding(.horizontal, 20)
+                    ForEach(indexedRows, id: \.element.id) { rowIndex, row in
+                        if rowIndex > 0 {
+                            Divider()
+                                .opacity(snap.cardDividerOpacity)
+                                .padding(.horizontal, 20)
+                                .overlay {
+                                    Color.clear.frame(height: 8)
+                                        .pluginCanvasTarget(id: "divider:\(formBaseID):\(index):\(rowIndex)", kind: "divider", label: PluginHostBridge.localize("卡片分割线"))
+                                }
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 20)
-                            .padding(.vertical, rowPadding)
+                            .padding(.vertical, snap.rowVerticalPadding)
+                            .pluginCanvasTarget(id: "cardRow:\(formBaseID):\(index):\(rowIndex)", kind: "cardRow", label: PluginHostBridge.format("设置行 #%@", String(rowIndex + 1)))
                     }
                 }
             }
@@ -1424,6 +1701,7 @@ public struct PluginSettingsForm<Content: View>: View {
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
                     .padding(.horizontal, 4)
+                    .pluginCanvasTarget(id: "sectionFooter:\(formBaseID):\(index)", kind: "sectionFooter", label: PluginHostBridge.localize("辅助说明"))
             }
         }
     }

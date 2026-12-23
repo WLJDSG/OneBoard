@@ -56,6 +56,7 @@ public final class OneBoardTextToolsPluginEntry: NSObject, OneBoardNativePluginE
         if let direct = TextTool(rawValue: raw) { return direct }
         switch raw {
         case "json": return .json
+        case "xml": return .xml
         case "polish": return .polish
         case "summarize": return .summarize
         case "explainError": return .explainError

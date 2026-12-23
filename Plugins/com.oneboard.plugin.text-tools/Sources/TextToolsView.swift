@@ -38,7 +38,7 @@ struct TextToolsView: View {
                                 Button(L10n.tr("取消")) { model.invalidate() }.buttonStyle(.borderless)
                             }
                             Button { model.run() } label: {
-                                Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
+                                Label(model.busy ? L10n.tr("处理中…") : model.tool == .jwt ? L10n.tr(model.jwtMode.actionTitle) : model.tool == .json || model.tool == .xml ? L10n.tr("格式化") : L10n.tr("开始处理"), systemImage: "play.fill")
                             }.buttonStyle(SettingsActionStyle(prominent: true)).disabled(model.busy || model.loadingImages || (model.input.isEmpty && model.images.isEmpty) || (model.tool.usesAI && !OneBoardModuleHooks.isAISelectionAvailable(model.providerID)))
                                 .keyboardShortcut(.return, modifiers: .command)
                         }
@@ -50,7 +50,7 @@ struct TextToolsView: View {
                             CryptoOptionsView(model: model).font(.system(size: 12)).controlSize(.small)
                         } else if model.tool == .jwt {
                             JWTOptionsView(model: model)
-                        } else if model.tool != .json {
+                        } else if model.tool != .json && model.tool != .xml {
                             VStack(alignment: .leading, spacing: 8) { options }
                                 .font(.system(size: 12)).controlSize(.small)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,7 +193,7 @@ struct TextToolsView: View {
             Divider()
             if !model.images.isEmpty { attachmentPreviews }
             ToolTextEditor(text: $model.input, focused: $inputFocused, imageTargeted: $imageTargeted, allowsImages: model.tool == .explainError,
-                           monospaced: !model.tool.usesAI, importImages: { model.importImages($0) })
+                           monospaced: !model.tool.usesAI, highlightRange: model.errorRange, importImages: { model.importImages($0) })
                 .padding(10).id(model.tool).accessibilityLabel(L10n.tr("工具输入"))
             if imageTargeted { Label(L10n.tr("松开以添加报错截图"), systemImage: "photo.badge.plus").font(.caption).foregroundStyle(FeaturePalette.accent).padding(8) }
             if model.tool == .explainError { attachments }
@@ -255,7 +255,7 @@ struct TextToolsView: View {
             HStack(spacing: 8) {
                 Text(L10n.tr("结果")).font(.system(size: 12, weight: .semibold))
                 Spacer()
-                if model.tool.usesAI || model.tool == .json { Toggle(L10n.tr("原文"), isOn: $showSource).toggleStyle(.checkbox).controlSize(.small) }
+                if model.tool.usesAI || model.tool == .json || model.tool == .xml { Toggle(L10n.tr("原文"), isOn: $showSource).toggleStyle(.checkbox).controlSize(.small) }
                 Button {
                     ToolResultWindowController.shared.open(tool: model.tool, output: model.output)
                 } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 30, height: 30) }
@@ -292,7 +292,7 @@ struct TextToolsView: View {
             }
             Divider()
             HStack {
-                Text(L10n.tr(model.tool == .crypto && model.cryptoOperation.isEncoding ? "\(model.cryptoAlgorithm.title) · UTF-8" : !showSource && model.tool == .json ? "JSON · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本")).foregroundStyle(.secondary)
+                Text(L10n.tr(model.tool == .crypto && model.cryptoOperation.isEncoding ? "\(model.cryptoAlgorithm.title) · UTF-8" : !showSource && model.tool == .json ? "JSON · 可折叠" : !showSource && model.tool == .xml ? "XML · 可折叠" : model.tool.usesAI && !showSource ? "Markdown" : "纯文本")).foregroundStyle(.secondary)
                 Spacer()
                 Button(L10n.tr("用作输入")) { model.input = model.output; inputFocused = true }
                     .buttonStyle(.borderless).disabled(model.output.isEmpty)
@@ -342,6 +342,7 @@ struct TextToolsView: View {
         case .explainError: return .orange
         case .jwt: return .green
         case .json: return .cyan
+        case .xml: return .teal
         case .timestamp: return .orange
         case .crypto: return .purple
         case .diff: return .blue
@@ -362,6 +363,7 @@ struct TextToolsView: View {
         case .explainError: return "exclamationmark.bubble"
         case .jwt: return "checkmark.shield"
         case .json: return "curlybraces"
+        case .xml: return "chevron.left.forwardslash.chevron.right"
         case .timestamp: return "clock"
         case .crypto: return "lock"
         case .diff: return "arrow.left.arrow.right.square"

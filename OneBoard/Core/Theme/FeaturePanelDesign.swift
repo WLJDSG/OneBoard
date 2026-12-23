@@ -83,16 +83,34 @@ public struct FeatureSelectionStyle: ButtonStyle {
     public let selected: Bool
     public var horizontalPadding: CGFloat = 10
     public var accentOverride: Color? = nil
+    public var selectedTextColorOverride: Color? = nil
+    public var cornerRadiusOverride: CGFloat? = nil
     @Environment(\.isEnabled) private var enabled
 
-    public init(selected: Bool, horizontalPadding: CGFloat = 10, accentOverride: Color? = nil) {
+    public init(
+        selected: Bool,
+        horizontalPadding: CGFloat = 10,
+        accentOverride: Color? = nil,
+        selectedTextColorOverride: Color? = nil,
+        cornerRadiusOverride: CGFloat? = nil
+    ) {
         self.selected = selected
         self.horizontalPadding = horizontalPadding
         self.accentOverride = accentOverride
+        self.selectedTextColorOverride = selectedTextColorOverride
+        self.cornerRadiusOverride = cornerRadiusOverride
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        Selection(configuration: configuration, selected: selected, horizontalPadding: horizontalPadding, accentOverride: accentOverride, enabled: enabled)
+        Selection(
+            configuration: configuration,
+            selected: selected,
+            horizontalPadding: horizontalPadding,
+            accentOverride: accentOverride,
+            selectedTextColorOverride: selectedTextColorOverride,
+            cornerRadiusOverride: cornerRadiusOverride,
+            enabled: enabled
+        )
     }
 
     private struct Selection: View {
@@ -100,6 +118,8 @@ public struct FeatureSelectionStyle: ButtonStyle {
         let selected: Bool
         let horizontalPadding: CGFloat
         let accentOverride: Color?
+        let selectedTextColorOverride: Color?
+        let cornerRadiusOverride: CGFloat?
         let enabled: Bool
         @State private var hovered = false
         @ObservedObject private var themeManager = OneBoardThemeManager.shared
@@ -118,16 +138,18 @@ public struct FeatureSelectionStyle: ButtonStyle {
                 colorScheme: colorScheme,
                 fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.055)
             )
+            let radius = cornerRadiusOverride ?? InterfaceMetrics.controlRadius
+            let selectedFg = selectedTextColorOverride ?? accentColor
             configuration.label
-                .font(.system(size: 12, weight: .medium))
+                .font(OneBoardFontResolver.font(size: 12, weight: selected ? .semibold : .medium))
                 .padding(.horizontal, horizontalPadding)
                 .frame(minHeight: InterfaceMetrics.controlHeight)
-                .foregroundStyle(selected ? accentColor : FeaturePalette.text)
-                .background(selected ? accentColor.opacity(0.12) : hovered && enabled ? hoverColor : .clear,
-                            in: RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
-                .overlay(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius)
-                    .strokeBorder(selected ? accentColor.opacity(0.24) : .clear))
-                .contentShape(RoundedRectangle(cornerRadius: InterfaceMetrics.controlRadius))
+                .foregroundStyle(selected ? selectedFg : FeaturePalette.text)
+                .background(selected ? accentColor.opacity(0.14) : hovered && enabled ? hoverColor : .clear,
+                            in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(selected ? accentColor.opacity(0.28) : .clear))
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.4)
                 .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
                 .onHover { hovered = $0 }
@@ -162,37 +184,66 @@ public struct FeatureEmptyState: View {
 }
 
 private struct FeatureCardModifier: ViewModifier {
+    var elementID: String? = nil
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isLiveThemeCanvasSelecting) private var isSelecting
 
     func body(content: Content) -> some View {
         let _ = themeManager.revision
         let style = themeManager.resolvedStyle
+        let ov = themeManager.elementOverride(for: elementID)
+        let isHidden = ov?.isHidden ?? false
         let cardStyle = style.cardStyle
-        let borderWidth = CGFloat(min(2.5, max(0.0, style.cardBorderWidth)))
-        let cardOpacity = min(1.0, max(0.2, style.cardOpacity))
-        let cardBlur = min(24.0, max(0.0, style.cardBlur))
-        let shadowOpacity = min(0.45, max(0.0, style.cardShadowOpacity))
-        let shadowRadius = CGFloat(min(28.0, max(0.0, style.cardShadowRadius)))
+        let borderWidth = CGFloat(min(3.0, max(0.0, ov?.borderWidth ?? style.cardBorderWidth)))
+        let cardOpacity = min(1.0, max(0.1, ov?.opacity ?? style.cardOpacity))
+        let cardBlur = min(24.0, max(0.0, ov?.blur ?? style.cardBlur))
+        let shadowOpacity = min(0.45, max(0.0, ov?.shadowOpacity ?? style.cardShadowOpacity))
+        let shadowRadius = CGFloat(min(28.0, max(0.0, ov?.shadowRadius ?? style.cardShadowRadius)))
+        let shadowHex = ov?.shadowColorHex ?? style.cardShadowHex
         let shadowColor: Color = {
-            if let hex = style.cardShadowHex, !hex.isEmpty {
+            if let hex = shadowHex, !hex.isEmpty {
                 return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .black))
             }
             return colorScheme == .dark
                 ? Color.black
                 : Color(red: 0.05, green: 0.16, blue: 0.28)
         }()
-        let radius = InterfaceMetrics.cardRadius
-        let surfaceColor = SettingsPalette.resolved(
+        let radius = CGFloat(ov?.cornerRadius ?? Double(InterfaceMetrics.cardRadius))
+        let baseSurface = SettingsPalette.resolved(
             \.surface,
             colorScheme: colorScheme,
             fallback: colorScheme == .dark ? NSColor(white: 0.18, alpha: 1) : .white
         )
-        let borderColor = SettingsPalette.resolved(
-            \.border,
-            colorScheme: colorScheme,
-            fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09)
-        )
+        let surfaceColor: Color = {
+            if let hex = ov?.backgroundHex, !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .windowBackgroundColor))
+            }
+            return baseSurface
+        }()
+        let gradientEndHex = ov?.backgroundEndHex ?? style.cardGradientEndHex
+        let gradientEndColor: Color? = gradientEndHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .windowBackgroundColor))
+        }
+        let borderColor: Color = {
+            if let hex = ov?.borderColorHex, !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .separatorColor))
+            }
+            if let hex = style.cardBorderColorHex, !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .separatorColor))
+            }
+            return SettingsPalette.resolved(
+                \.border,
+                colorScheme: colorScheme,
+                fallback: colorScheme == .dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09)
+            )
+        }()
+        let topAccentHex = ov?.topAccentHex ?? style.cardTopAccentHex
+        let topAccentColor: Color? = topAccentHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue))
+        }
+        let cornerBadge = (ov?.cornerBadge ?? style.cardCornerBadge)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let innerHighlight = min(0.6, max(0.0, style.cardInnerHighlightOpacity))
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let effectiveMaterial: Material = {
             if cardBlur >= 16 { return .regularMaterial }
@@ -200,40 +251,175 @@ private struct FeatureCardModifier: ViewModifier {
             return .ultraThinMaterial
         }()
 
-        switch cardStyle {
-        case .bordered:
-            content
-                .background {
+        let styled = cardBody(
+            content: content,
+            cardStyle: cardStyle,
+            shape: shape,
+            surfaceColor: surfaceColor,
+            gradientEndColor: gradientEndColor,
+            borderColor: borderColor,
+            borderWidth: borderWidth,
+            cardOpacity: cardOpacity,
+            cardBlur: cardBlur,
+            effectiveMaterial: effectiveMaterial,
+            shadowColor: shadowColor,
+            shadowOpacity: shadowOpacity,
+            shadowRadius: shadowRadius,
+            innerHighlight: innerHighlight,
+            topAccentColor: topAccentColor,
+            topAccentHeight: CGFloat(style.cardTopAccentHeight),
+            cornerBadge: cornerBadge
+        )
+        .foregroundStyle(ov?.textColorHex.flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? Color.primary)
+
+        if isHidden {
+            if isSelecting {
+                styled
+                    .opacity(0.28)
+                    .overlay(
+                        shape.strokeBorder(Color.secondary.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    )
+            } else {
+                styled.hidden().frame(height: 0).clipped()
+            }
+        } else {
+            styled
+        }
+    }
+
+    @ViewBuilder
+    private func cardFill(shape: RoundedRectangle, surfaceColor: Color, gradientEndColor: Color?, opacity: Double) -> some View {
+        if let endColor = gradientEndColor {
+            shape.fill(
+                LinearGradient(
+                    colors: [surfaceColor.opacity(opacity), endColor.opacity(opacity)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        } else {
+            shape.fill(surfaceColor.opacity(opacity))
+        }
+    }
+
+    @ViewBuilder
+    private func cardBody(
+        content: Content,
+        cardStyle: OneBoardCardStyle,
+        shape: RoundedRectangle,
+        surfaceColor: Color,
+        gradientEndColor: Color?,
+        borderColor: Color,
+        borderWidth: CGFloat,
+        cardOpacity: Double,
+        cardBlur: Double,
+        effectiveMaterial: Material,
+        shadowColor: Color,
+        shadowOpacity: Double,
+        shadowRadius: CGFloat,
+        innerHighlight: Double,
+        topAccentColor: Color?,
+        topAccentHeight: CGFloat,
+        cornerBadge: String?
+    ) -> some View {
+        let baseContent = content
+            .background {
+                switch cardStyle {
+                case .bordered, .elevated:
                     if cardBlur > 0.5 {
                         shape.fill(effectiveMaterial)
-                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
+                            .overlay(cardFill(shape: shape, surfaceColor: surfaceColor, gradientEndColor: gradientEndColor, opacity: cardOpacity))
                     } else {
-                        shape.fill(surfaceColor.opacity(cardOpacity))
+                        cardFill(shape: shape, surfaceColor: surfaceColor, gradientEndColor: gradientEndColor, opacity: cardOpacity)
                     }
-                }
-                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth))
-        case .flat:
-            content
-                .background {
+                case .flat:
                     let flatOpacity = cardOpacity * (colorScheme == .dark ? 0.90 : 0.96)
                     if cardBlur > 0.5 {
                         shape.fill(effectiveMaterial)
-                            .overlay(shape.fill(surfaceColor.opacity(flatOpacity)))
+                            .overlay(cardFill(shape: shape, surfaceColor: surfaceColor, gradientEndColor: gradientEndColor, opacity: flatOpacity))
                     } else {
-                        shape.fill(surfaceColor.opacity(flatOpacity))
+                        cardFill(shape: shape, surfaceColor: surfaceColor, gradientEndColor: gradientEndColor, opacity: flatOpacity)
                     }
+                case .glass:
+                    shape.fill(cardBlur >= 14 ? .thinMaterial : .ultraThinMaterial)
+                        .overlay(cardFill(
+                            shape: shape,
+                            surfaceColor: surfaceColor,
+                            gradientEndColor: gradientEndColor,
+                            opacity: min(0.85, cardOpacity * (colorScheme == .dark ? 0.24 : 0.36))
+                        ))
                 }
+            }
+            .overlay(alignment: .top) {
+                if let topAccentColor {
+                    topAccentColor
+                        .frame(height: max(2, topAccentHeight))
+                        .frame(maxWidth: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .top) {
+                if innerHighlight > 0.01 {
+                    LinearGradient(
+                        colors: [Color.white.opacity(innerHighlight), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                switch cardStyle {
+                case .bordered:
+                    shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth)
+                case .flat:
+                    EmptyView()
+                case .elevated:
+                    shape.strokeBorder(borderWidth > 0 ? borderColor.opacity(0.75) : .clear, lineWidth: borderWidth)
+                case .glass:
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.26 : 0.68),
+                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: max(0.5, borderWidth)
+                    )
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let badge = cornerBadge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.onAccent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(topAccentColor ?? SettingsPalette.accent, in: Capsule())
+                        .padding(.top, 7)
+                        .padding(.trailing, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+
+        switch cardStyle {
+        case .bordered, .flat:
+            if shadowOpacity > 0.005 {
+                baseContent.shadow(
+                    color: shadowColor.opacity(shadowOpacity),
+                    radius: shadowRadius * 0.6,
+                    x: 0,
+                    y: max(1, shadowRadius * 0.2)
+                )
+            } else {
+                baseContent
+            }
         case .elevated:
-            content
-                .background {
-                    if cardBlur > 0.5 {
-                        shape.fill(effectiveMaterial)
-                            .overlay(shape.fill(surfaceColor.opacity(cardOpacity)))
-                    } else {
-                        shape.fill(surfaceColor.opacity(cardOpacity))
-                    }
-                }
-                .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor.opacity(0.75) : .clear, lineWidth: borderWidth))
+            baseContent
                 .shadow(
                     color: shadowColor.opacity(colorScheme == .dark ? min(0.55, shadowOpacity * 2.5) : shadowOpacity),
                     radius: shadowRadius,
@@ -247,22 +433,7 @@ private struct FeatureCardModifier: ViewModifier {
                     y: 1
                 )
         case .glass:
-            content
-                .background(cardBlur >= 14 ? .thinMaterial : .ultraThinMaterial, in: shape)
-                .background(surfaceColor.opacity(min(0.85, cardOpacity * (colorScheme == .dark ? 0.24 : 0.36))), in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.26 : 0.68),
-                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: max(0.5, borderWidth)
-                    )
-                )
+            baseContent
                 .shadow(
                     color: shadowColor.opacity(colorScheme == .dark ? min(0.45, shadowOpacity * 2.0) : shadowOpacity * 0.8),
                     radius: max(4, shadowRadius * 0.7),
@@ -274,6 +445,7 @@ private struct FeatureCardModifier: ViewModifier {
 }
 
 private struct SidebarSurfaceModifier: ViewModifier {
+    var elementID: String? = "sidebar:container"
     @ObservedObject private var themeManager = OneBoardThemeManager.shared
     @Environment(\.colorScheme) private var colorScheme
 
@@ -281,19 +453,34 @@ private struct SidebarSurfaceModifier: ViewModifier {
         let _ = themeManager.revision
         let effective = themeManager.effectiveTheme
         let sidebar = effective.sidebar
-        let radius = InterfaceMetrics.cardRadius
+        let ov = themeManager.elementOverride(for: elementID)
+        let radius = CGFloat(ov?.cornerRadius ?? sidebar.cornerRadius ?? Double(InterfaceMetrics.cardRadius))
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
-        if !sidebar.useIndependentStyle {
-            content.featureCardStyle()
+        if !sidebar.useIndependentStyle && ov == nil && sidebar.cornerRadius == nil {
+            content.featureCardStyle(elementID: elementID)
+        } else if !sidebar.useIndependentStyle && ov == nil {
+            content.featureCardStyle(elementID: elementID)
+                .clipShape(shape)
         } else {
-            let startHex = (colorScheme == .dark ? sidebar.darkBackgroundHex : sidebar.lightBackgroundHex)
-                ?? (colorScheme == .dark ? effective.dark.accent : effective.light.accent)
-            let endHex = colorScheme == .dark ? sidebar.darkGradientEndHex : sidebar.lightGradientEndHex
+            let startHex = ov?.backgroundHex
+                ?? (colorScheme == .dark ? sidebar.darkBackgroundHex : sidebar.lightBackgroundHex)
+                ?? (colorScheme == .dark ? effective.dark.surface : effective.light.surface)
+            let endHex = ov?.backgroundEndHex
+                ?? (colorScheme == .dark ? sidebar.darkGradientEndHex : sidebar.lightGradientEndHex)
             let startColor = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: startHex, fallback: .systemBlue))
             let endColor = endHex.flatMap { $0.isEmpty ? nil : Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .systemBlue)) }
-            let opacity = min(1.0, max(0.2, sidebar.opacity))
-            let blur = min(24.0, max(0.0, sidebar.blur))
+            let opacity = min(1.0, max(0.1, ov?.opacity ?? sidebar.opacity))
+            let blur = min(24.0, max(0.0, ov?.blur ?? sidebar.blur))
+            let borderWidth = CGFloat(min(2.5, max(0.0, ov?.borderWidth ?? sidebar.borderWidth)))
+            let borderColor: Color = {
+                if let hex = ov?.borderColorHex ?? (colorScheme == .dark ? sidebar.darkBorderHex : sidebar.lightBorderHex), !hex.isEmpty {
+                    return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .separatorColor))
+                }
+                return Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28)
+            }()
+            let shadowOpacity = min(0.45, max(0.0, ov?.shadowOpacity ?? sidebar.shadowOpacity))
+            let shadowRadius = CGFloat(min(28.0, max(0.0, ov?.shadowRadius ?? sidebar.shadowRadius)))
             let material: Material = blur >= 14 ? .regularMaterial : (blur >= 6 ? .thinMaterial : .ultraThinMaterial)
 
             content
@@ -316,11 +503,11 @@ private struct SidebarSurfaceModifier: ViewModifier {
                     }
                 }
                 .overlay(
-                    shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28), lineWidth: 1)
+                    shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth)
                 )
                 .shadow(
-                    color: startColor.opacity(colorScheme == .dark ? 0.30 : 0.18),
-                    radius: 14,
+                    color: startColor.opacity(colorScheme == .dark ? min(0.5, shadowOpacity * 1.6) : shadowOpacity),
+                    radius: shadowRadius,
                     x: 0,
                     y: 5
                 )
@@ -337,7 +524,7 @@ public struct FeaturePanelModifier: ViewModifier {
         content
             .environment(\.locale, Locale(identifier: L10n.language))
             .foregroundStyle(FeaturePalette.text)
-            .font(.system(size: 13))
+            .font(OneBoardFontResolver.font(size: 13))
             .tint(FeaturePalette.accent)
             .buttonStyle(SettingsActionStyle())
             .background(SettingsBackdrop())
@@ -348,6 +535,6 @@ public struct FeaturePanelModifier: ViewModifier {
 
 public extension View {
     func featurePanelStyle() -> some View { modifier(FeaturePanelModifier()) }
-    func featureCardStyle() -> some View { modifier(FeatureCardModifier()) }
-    func sidebarSurfaceStyle() -> some View { modifier(SidebarSurfaceModifier()) }
+    func featureCardStyle(elementID: String? = nil) -> some View { modifier(FeatureCardModifier(elementID: elementID)) }
+    func sidebarSurfaceStyle(elementID: String? = "sidebar:container") -> some View { modifier(SidebarSurfaceModifier(elementID: elementID)) }
 }

@@ -12,6 +12,9 @@ import Foundation
         let sample = #" { "z" : 1.000, "a" : [true, null, "☃"] } "#
         try c.require(try TextToolService.formatJSON(sample, compact: true) == #"{"z":1.000,"a":[true,null,"☃"]}"#, "json_precision")
         try c.require((try? TextToolService.formatJSON("{")) == nil, "json_invalid")
+        try c.require(try TextToolService.formatJSON(#""{\"k\":1}""#, compact: true) == #"{"k":1}"#, "json_unescape")
+        try c.require(try TextToolService.formatXML("&lt;root&gt;&lt;a&gt;1&lt;/a&gt;&lt;/root&gt;", compact: true) == "<root><a>1</a></root>", "xml_unescape")
+        try c.require((try? TextToolService.formatXML("<root><a></root>")) == nil, "xml_invalid")
         try c.require((try? TextToolService.validate(String(repeating: "界", count: 333334))) == nil, "input_bytes")
         try c.require((try? TextToolService.validate(String(repeating: "a", count: 1_000_000))) != nil, "input_limit")
         let delta = TextDiffService.diff(original: "甲\nA\n\nB", modified: "甲\na\nC", ignoreCase: true, ignoreBlankLines: true)

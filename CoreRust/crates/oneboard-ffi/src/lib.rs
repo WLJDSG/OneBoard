@@ -9,7 +9,7 @@ use oneboard_contracts::{
 use oneboard_data_core::score_search_match;
 use oneboard_sync_core::{decrypt_obbackup, encrypt_obbackup};
 use oneboard_text_core::{
-    format_json, redact_privacy_text, to_markdown_table, RedactionOptions,
+    format_json, format_xml, redact_privacy_text, to_markdown_table, RedactionOptions,
 };
 use std::ffi::{c_char, CString};
 use std::slice;
@@ -121,6 +121,31 @@ pub unsafe extern "C" fn oneboard_ffi_format_json(
         return ErrorCode::SerializationError as i32;
     };
     match format_json(text, compact) {
+        Ok(formatted) => unsafe { write_owned_bytes(formatted.into_bytes(), out_ptr, out_len) },
+        Err(err) => err.code as i32,
+    }
+}
+
+/// 校验并格式化或压缩 XML 文本（支持自动去转义）；输出缓冲须由 `oneboard_ffi_free_bytes` 释放。
+///
+/// # Safety
+/// `xml_ptr` 须指向有效可读 UTF-8 字节，`out_ptr` / `out_len` 须为有效可写指针。
+#[no_mangle]
+pub unsafe extern "C" fn oneboard_ffi_format_xml(
+    xml_ptr: *const u8,
+    xml_len: usize,
+    compact: bool,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if xml_ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
+        return ErrorCode::InvalidArgument as i32;
+    }
+    let bytes = unsafe { slice::from_raw_parts(xml_ptr, xml_len) };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return ErrorCode::SerializationError as i32;
+    };
+    match format_xml(text, compact) {
         Ok(formatted) => unsafe { write_owned_bytes(formatted.into_bytes(), out_ptr, out_len) },
         Err(err) => err.code as i32,
     }
@@ -352,6 +377,16 @@ mod tests {
         let formatted = unsafe { std::str::from_utf8(slice::from_raw_parts(out_ptr, out_len)).unwrap().to_owned() };
         unsafe { oneboard_ffi_free_bytes(out_ptr, out_len) };
         assert!(formatted.contains("\"b\": 1"));
+
+        let raw_xml = br#"<root><a>1</a></root>"#;
+        let xml_code = unsafe {
+            oneboard_ffi_format_xml(raw_xml.as_ptr(), raw_xml.len(), false, &mut out_ptr, &mut out_len)
+        };
+        assert_eq!(xml_code, ErrorCode::Ok as i32);
+        let formatted_xml =
+            unsafe { std::str::from_utf8(slice::from_raw_parts(out_ptr, out_len)).unwrap().to_owned() };
+        unsafe { oneboard_ffi_free_bytes(out_ptr, out_len) };
+        assert!(formatted_xml.contains("  <a>1</a>"));
 
         let sample = "电话 13812345678 邮箱 bob@example.com".as_bytes();
         let redact_code = unsafe {

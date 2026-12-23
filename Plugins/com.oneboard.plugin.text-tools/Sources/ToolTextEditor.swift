@@ -14,6 +14,7 @@ struct ToolTextEditor: NSViewRepresentable {
     @Binding var imageTargeted: Bool
     let allowsImages: Bool
     let monospaced: Bool
+    var highlightRange: NSRange? = nil
     let importImages: ([ToolImageSource]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -23,6 +24,8 @@ struct ToolTextEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         let editor = Editor()
+        // 提前触发 TextKit 1 布局管理器，确保临时属性高亮稳定生效
+        _ = editor.layoutManager
         editor.isRichText = false
         editor.drawsBackground = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
@@ -45,11 +48,42 @@ struct ToolTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let editor = scroll.documentView as? Editor else { return }
         if editor.string != text { editor.string = text }
-        editor.font = monospaced ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 13)
-        editor.textColor = .labelColor
+        let desiredFont: NSFont = monospaced ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 13)
+        if editor.font != desiredFont { editor.font = desiredFont }
+        if editor.textColor != .labelColor { editor.textColor = .labelColor }
         editor.allowsImages = allowsImages
         editor.importImages = importImages
         editor.onImageTargeted = { imageTargeted = $0 }
+        let fullLength = (editor.string as NSString).length
+        let prevRange = context.coordinator.lastHighlightRange
+        if let layoutManager = editor.layoutManager {
+            if fullLength > 0 {
+                let fullRange = NSRange(location: 0, length: fullLength)
+                layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
+                layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: fullRange)
+                layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: fullRange)
+                layoutManager.removeTemporaryAttribute(.underlineColor, forCharacterRange: fullRange)
+            }
+            if let highlightRange, fullLength > 0 {
+                let safeLoc = max(0, min(highlightRange.location, fullLength - 1))
+                let safeLen = max(1, min(highlightRange.length, fullLength - safeLoc))
+                let safeRange = NSRange(location: safeLoc, length: safeLen)
+                layoutManager.addTemporaryAttributes([
+                    .backgroundColor: NSColor.systemRed.withAlphaComponent(0.24),
+                    .foregroundColor: NSColor.systemRed,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .underlineColor: NSColor.systemRed,
+                ], forCharacterRange: safeRange)
+                layoutManager.ensureLayout(forCharacterRange: safeRange)
+                if prevRange != safeRange {
+                    context.coordinator.lastHighlightRange = safeRange
+                    editor.scrollRangeToVisible(safeRange)
+                }
+                editor.needsDisplay = true
+            } else {
+                context.coordinator.lastHighlightRange = nil
+            }
+        }
         if focused && editor.window?.firstResponder !== editor {
             DispatchQueue.main.async { [weak editor] in
                 guard let editor, context.coordinator.isAttached, context.coordinator.parent.focused else { return }
@@ -77,6 +111,7 @@ struct ToolTextEditor: NSViewRepresentable {
     }
     final class Coordinator: NSObject, NSTextViewDelegate {
         var isAttached = true
+        var lastHighlightRange: NSRange?
         var parent: ToolTextEditor
         init(_ parent: ToolTextEditor) { self.parent = parent }
         func textDidChange(_ notification: Notification) {

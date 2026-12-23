@@ -73,6 +73,7 @@ public final class CoreRustBridge: @unchecked Sendable {
     private let fnValidateManifest: FnValidateManifest?
     private let fnHashBytes: FnHashBytes?
     private let fnFormatJson: FnFormatJson?
+    private let fnFormatXml: FnFormatJson?
     private let fnRedactText: FnRedactText?
     private let fnAutomation: FnBytesTransform?
     private let fnToMarkdownTable: FnBytesTransform?
@@ -123,6 +124,7 @@ public final class CoreRustBridge: @unchecked Sendable {
         self.fnValidateManifest = load("oneboard_ffi_validate_manifest_json", as: FnValidateManifest.self)
         self.fnHashBytes = load("oneboard_ffi_hash_bytes", as: FnHashBytes.self)
         self.fnFormatJson = load("oneboard_ffi_format_json", as: FnFormatJson.self)
+        self.fnFormatXml = load("oneboard_ffi_format_xml", as: FnFormatJson.self)
         self.fnRedactText = load("oneboard_ffi_redact_text", as: FnRedactText.self)
         self.fnAutomation = load("oneboard_ffi_automation", as: FnBytesTransform.self)
         self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnBytesTransform.self)
@@ -202,6 +204,25 @@ public final class CoreRustBridge: @unchecked Sendable {
         guard isAvailable else { throw BridgeError.libraryUnavailable }
         guard let fn = fnFormatJson, let freeBytes = fnFreeBytes else {
             throw BridgeError.symbolMissing("oneboard_ffi_format_json")
+        }
+        let data = Data(input.utf8)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: Int = 0
+        let code = data.withUnsafeBytes { raw in
+            fn(raw.bindMemory(to: UInt8.self).baseAddress, data.count, compact, &outPtr, &outLen)
+        }
+        guard code == 0 else { throw BridgeError.rustError(code) }
+        defer { freeBytes(outPtr, outLen) }
+        guard let outPtr else { return "" }
+        let outputData = Data(bytes: outPtr, count: outLen)
+        guard let text = String(data: outputData, encoding: .utf8) else { throw BridgeError.invalidUTF8 }
+        return text
+    }
+
+    public func formatXML(_ input: String, compact: Bool = false) throws -> String {
+        guard isAvailable else { throw BridgeError.libraryUnavailable }
+        guard let fn = fnFormatXml, let freeBytes = fnFreeBytes else {
+            throw BridgeError.symbolMissing("oneboard_ffi_format_xml")
         }
         let data = Data(input.utf8)
         var outPtr: UnsafeMutablePointer<UInt8>?

@@ -29,6 +29,7 @@ public struct PluginSlotHostView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: fillsViewport ? .infinity : nil, alignment: .topLeading)
             .id("\(pluginID):\(slot):\(store.installedPlugins.count)")
+            .liveCanvasTarget(id: "pluginSlot:\(pluginID):\(slot)", kind: .settingsCard, label: L10n.tr("插件卡片容器"))
         }
     }
 }
@@ -41,6 +42,7 @@ private struct PluginViewControllerContainer: NSViewControllerRepresentable {
 
     func makeNSViewController(context: Context) -> PluginSlotContainerController {
         PluginSlotContainerController(
+            slotIdentifier: "OneBoardPluginSlot:\(pluginID):\(slot)",
             fillsViewport: fillsViewport,
             makeChild: { [pluginID, slot] in
                 InstalledPluginStore.shared.makeSettingsViewController(forPluginID: pluginID, slot: slot)
@@ -83,6 +85,7 @@ private struct PluginViewControllerContainer: NSViewControllerRepresentable {
 
 /// 隔离宿主 `NSViewController` 生命周期与异步高度测量，避免在 SwiftUI `sizeThatFits` 中触发重入布局。
 internal final class PluginSlotContainerController: NSViewController {
+    private let slotIdentifier: String
     private let fillsViewport: Bool
     private let makeChild: () -> NSViewController?
     private let onHeightMeasured: (CGFloat) -> Void
@@ -95,10 +98,12 @@ internal final class PluginSlotContainerController: NSViewController {
     private var frameObserver: NSObjectProtocol?
 
     init(
+        slotIdentifier: String = "OneBoardPluginSlot",
         fillsViewport: Bool = false,
         makeChild: @escaping () -> NSViewController?,
         onHeightMeasured: @escaping (CGFloat) -> Void
     ) {
+        self.slotIdentifier = slotIdentifier
         self.fillsViewport = fillsViewport
         self.isUnconstrainedHeight = !fillsViewport
         self.makeChild = makeChild
@@ -118,7 +123,9 @@ internal final class PluginSlotContainerController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView()
+        let container = NSView()
+        container.identifier = NSUserInterfaceItemIdentifier(slotIdentifier)
+        view = container
     }
 
     override func viewDidLoad() {

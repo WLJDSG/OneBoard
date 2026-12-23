@@ -203,27 +203,30 @@ struct DeveloperToolsWorkbenchView: View {
     // MARK: 统一视图
 
     private func unifiedDiff(_ rows: [DiffRow]) -> some View {
-        ScrollView([.vertical, .horizontal]) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { row in
-                    switch row.kind {
-                    case .fold:
-                        foldRow(row)
-                    case .hunk:
-                        Text(row.text)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 7)
-                            .padding(.bottom, 3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SettingsPalette.canvas.opacity(0.75))
-                    default:
-                        unifiedRow(row)
+        GeometryReader { viewport in
+            ScrollView([.vertical, .horizontal]) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        switch row.kind {
+                        case .fold:
+                            foldRow(row)
+                        case .hunk:
+                            Text(row.text)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 7)
+                                .padding(.bottom, 3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(SettingsPalette.canvas.opacity(0.75))
+                        default:
+                            unifiedRow(row)
+                        }
                     }
                 }
+                .padding(.bottom, 6)
+                .frame(minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading)
             }
-            .padding(.bottom, 6)
         }
     }
 
@@ -262,16 +265,20 @@ struct DeveloperToolsWorkbenchView: View {
 
     private func splitDiff(_ rows: [DiffRow]) -> some View {
         let body = rows.filter { $0.kind != .hunk && $0.kind != .fold }
-        return ScrollView([.vertical, .horizontal]) {
-            HStack(alignment: .top, spacing: 0) {
-                splitColumn(title: L10n.tr("原始"), rows: body, isLeft: true)
-                Rectangle().fill(SettingsPalette.border).frame(width: 1)
-                splitColumn(title: L10n.tr("修改后"), rows: body, isLeft: false)
+        return GeometryReader { viewport in
+            let columnWidth = max(240, (viewport.size.width - 1) / 2)
+            ScrollView([.vertical, .horizontal]) {
+                HStack(alignment: .top, spacing: 0) {
+                    splitColumn(title: L10n.tr("原始"), rows: body, isLeft: true, minWidth: columnWidth)
+                    Rectangle().fill(SettingsPalette.border).frame(width: 1)
+                    splitColumn(title: L10n.tr("修改后"), rows: body, isLeft: false, minWidth: columnWidth)
+                }
+                .frame(minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading)
             }
         }
     }
 
-    private func splitColumn(title: String, rows: [DiffRow], isLeft: Bool) -> some View {
+    private func splitColumn(title: String, rows: [DiffRow], isLeft: Bool, minWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
@@ -284,7 +291,7 @@ struct DeveloperToolsWorkbenchView: View {
                 splitRow(row, isLeft: isLeft)
             }
         }
-        .frame(width: 300, alignment: .leading)
+        .frame(minWidth: minWidth, alignment: .leading)
     }
 
     private func splitRow(_ row: DiffRow, isLeft: Bool) -> some View {
@@ -474,60 +481,214 @@ struct DeveloperToolsWorkbenchView: View {
             .featureCardStyle()
 
             HSplitView {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr("测试文本")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-                    TextEditor(text: $regexSample)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(6)
-                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                }
-                .padding(10)
-                .featureCardStyle()
+                regexInputPane
+                    .frame(minWidth: 240, idealWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, 8)
+                regexResultPane(evaluation: evaluation)
+                    .frame(minWidth: 280, idealWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, 8)
+            }
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    switch evaluation {
-                    case .failure(let err):
-                        Label(err.localizedDescription, systemImage: "exclamationmark.triangle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.red)
-                    case .success(let res):
-                        Text(L10n.format("命中 %@ 处匹配", String(res.matches.count)))
-                            .font(.system(size: 12, weight: .semibold))
+    private var regexInputPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L10n.tr("测试文本"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(L10n.format("%@ 字符", String(regexSample.count)))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Button {
+                    regexSample = NSPasteboard.general.string(forType: .string) ?? ""
+                } label: {
+                    Label(L10n.tr("粘贴"), systemImage: "doc.on.clipboard")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.borderless)
+                Button {
+                    regexSample = ""
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.tr("清空"))
+                .accessibilityLabel(L10n.tr("清空"))
+                .disabled(regexSample.isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            Divider().opacity(0.45)
+            TextEditor(text: $regexSample)
+                .font(.system(size: 12.5, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(10)
+        }
+        .featureCardStyle()
+    }
+
+    private func regexResultPane(evaluation: Result<RegexTestResult, Error>) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                switch evaluation {
+                case .failure:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.red)
+                    Text(L10n.format("命中 %@ 处匹配", "0"))
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                case .success(let res):
+                    Image(systemName: res.matches.isEmpty ? "magnifyingglass" : "checkmark.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(res.matches.isEmpty ? Color.secondary : SettingsPalette.accent)
+                    Text(L10n.format("命中 %@ 处匹配", String(res.matches.count)))
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    if !res.matches.isEmpty {
+                        Button {
+                            copyText(res.matches.map(\.fullMatch).joined(separator: "\n"))
+                        } label: {
+                            Label(L10n.tr("复制全部"), systemImage: "doc.on.doc")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            Divider().opacity(0.45)
+            Group {
+                switch evaluation {
+                case .failure(let err):
+                    VStack(alignment: .leading) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.red)
+                            Text(err.localizedDescription)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.red)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(10)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.red.opacity(0.22)))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                case .success(let res):
+                    if res.matches.isEmpty && res.replacedText == nil {
+                        VStack(spacing: 6) {
+                            Image(systemName: "text.magnifyingglass")
+                                .font(.system(size: 22, weight: .light))
+                                .foregroundStyle(.tertiary)
+                            Text(regexSample.isEmpty ? L10n.tr("粘贴或输入文本") : L10n.tr("未找到匹配项"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 ForEach(res.matches) { match in
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("#\(match.id + 1)  \(match.fullMatch)")
-                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                            .textSelection(.enabled)
-                                        if !match.groups.isEmpty {
-                                            Text("Groups: \(match.groups.joined(separator: " | "))")
-                                                .font(.system(size: 11, design: .monospaced))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(8)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 6))
+                                    regexMatchCard(match)
                                 }
                                 if let replaced = res.replacedText {
-                                    Divider()
-                                    Text(L10n.tr("替换结果")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                                    if !res.matches.isEmpty {
+                                        Divider().opacity(0.35).padding(.vertical, 2)
+                                    }
+                                    HStack {
+                                        Text(L10n.tr("替换结果"))
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Button(L10n.tr("复制")) {
+                                            copyText(replaced)
+                                        }
+                                        .font(.system(size: 11))
+                                        .buttonStyle(.borderless)
+                                    }
                                     Text(replaced)
                                         .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(SettingsPalette.ink)
                                         .textSelection(.enabled)
-                                        .padding(8)
+                                        .padding(10)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 6))
+                                        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsPalette.border.opacity(0.7)))
                                 }
                             }
+                            .padding(12)
+                        }
+                        .hideAppKitScrollIndicators()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .featureCardStyle()
+    }
+
+    private func regexMatchCard(_ match: RegexMatchItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("#\(match.id + 1)")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SettingsPalette.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SettingsPalette.accent.opacity(0.12), in: Capsule())
+                Text("\(match.range.location)–\(match.range.location + match.range.length)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 4)
+                Button {
+                    copyText(match.fullMatch)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.tr("复制"))
+                .accessibilityLabel(L10n.tr("复制"))
+            }
+            Text(match.fullMatch)
+                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(SettingsPalette.ink)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !match.groups.isEmpty {
+                Divider().opacity(0.35)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(match.groups.enumerated()), id: \.offset) { idx, group in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("$\(idx + 1)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(SettingsPalette.border.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
+                            Text(group)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(SettingsPalette.ink)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
-                .padding(10)
-                .featureCardStyle()
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsPalette.canvas, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsPalette.border.opacity(0.7)))
     }
 
     // MARK: - 3. Cron 表达式解析

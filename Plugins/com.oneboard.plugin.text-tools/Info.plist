@@ -15,18 +15,18 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.7</string>
-	<key>OneBoardAutomationVersion</key>
-	<integer>1</integer>
-	<key>OneBoardAutomationActions</key>
-	<array>
-		<string>text.format_json</string>
-	</array>
+	<string>1.0.8</string>
 	<key>CFBundleVersion</key>
 	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>
 	<string>OneBoardTextToolsPluginEntry</string>
+	<key>OneBoardAutomationActions</key>
+	<array>
+		<string>text.format_json</string>
+	</array>
+	<key>OneBoardAutomationVersion</key>
+	<integer>1</integer>
 </dict>
 </plist>

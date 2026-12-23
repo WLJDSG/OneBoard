@@ -23,7 +23,10 @@
 - [FileSettingsView.swift](FileSettingsView.swift) — 访达右键菜单与文件工具设置
 - [ScheduleSettingsView.swift](ScheduleSettingsView.swift) — 日历与待办合并后的统一设置页
 - [AppPreferencesView.swift](AppPreferencesView.swift) — 外观、语言与开机自启偏好页，切换语言后提示重启
-- [LiveThemeCanvasDockView.swift](LiveThemeCanvasDockView.swift) — 真实窗口 Figma 实时画布选中外框与右侧停靠属性/CSS 覆写面板
+- [LiveThemeCanvasDockView.swift](LiveThemeCanvasDockView.swift) — 真实窗口 Figma 实时画布右侧可调宽三栏检查器（属性/图层/CSS 覆写）
+- [LiveThemeCanvasOverlays.swift](LiveThemeCanvasOverlays.swift) — 全窗口拦截器、快捷键、悬停尺寸标注、圆角直拖、贴纸变换框与顶部悬浮工具条
+- [LiveThemeCanvasInspectorControls.swift](LiveThemeCanvasInspectorControls.swift) — 画布撤销/重做历史栈、可键入数值滑块、Hex 颜色行与本机字体选择器
+- [LiveThemeCanvasLayersAndShowcase.swift](LiveThemeCanvasLayersAndShowcase.swift) — 自由贴纸图层面板、局部覆写清单、元素树与组件样本墙
 - [PluginSchemaSettingsView.swift](PluginSchemaSettingsView.swift) — JS 插件声明式 `settingsPages.fields` 自动渲染设置表单
 - [SettingsSearch.swift](SettingsSearch.swift) — 设置搜索关键词、插件页面标识和 AI 中心分段路由
 - [SettingsNavigationItem.swift](SettingsNavigationItem.swift) — 设置侧边栏导航项封装

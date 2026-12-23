@@ -332,6 +332,7 @@ enum QuickLaunchBindings {
         ("openSummarize", L10n.tr("摘要"), "text.quote"),
         ("openExplainError", L10n.tr("解释报错"), "ladybug.fill"),
         ("json", L10n.tr("JSON 格式化"), "curlybraces"),
+        ("xml", L10n.tr("XML 格式化"), "chevron.left.forwardslash.chevron.right"),
         ("jwt", "JWT", "key.fill"),
         ("timestamp", L10n.tr("时间戳转换"), "clock.fill"),
         ("crypto", L10n.tr("加解密与编码"), "lock.fill"),
@@ -349,7 +350,7 @@ enum QuickLaunchBindings {
 
     static let captureAndHistoryIDs: [String] = ["screenshot", "screenshotHistory", "screenRecording", "clipboard", "screenMemory", "knowledgeBase", "fileIndex", "webArchive"]
     static var efficiencyAndSystemIDs: [String] { ["commandPalette", "launchpad"] + pluginTools.map(\.id) + ["translate", "todo", "addTodo", "fileProcessing", "networkCapture", "status", "gateway"] }
-    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
+    static let aiAndDevIDs: [String] = ["textTools", "polish", "summarize", "explainError", "json", "xml", "jwt", "timestamp", "crypto", "diff", "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean", "localIP"]
     static let hiddenAliasIDs: Set<String> = ["openPolish", "openSummarize", "openExplainError", "calendar"]
 
     static var toolCategories: [(title: String, ids: [String])] { [
@@ -370,7 +371,7 @@ enum QuickLaunchBindings {
         case "translate": return OneBoardPluginID.translation
         case "textTools", "polish", "summarize", "explainError",
              "openPolish", "openSummarize", "openExplainError",
-             "localIP", "json", "jwt", "timestamp", "crypto", "diff",
+             "localIP", "json", "xml", "jwt", "timestamp", "crypto", "diff",
              "regex", "cron", "uuidUlid", "qrGen", "qrScan", "privacyClean":
             return OneBoardPluginID.textTools
         case "gateway": return OneBoardPluginID.gateway
@@ -418,6 +419,7 @@ enum QuickLaunchBindings {
         case "openExplainError": return ("exclamationmark.bubble.fill", .orange)
         case "localIP": return ("wifi", .teal)
         case "json": return ("curlybraces", .blue)
+        case "xml": return ("chevron.left.forwardslash.chevron.right", .teal)
         case "jwt": return ("key.fill", .purple)
         case "timestamp": return ("clock.fill", .cyan)
         case "crypto": return ("lock.fill", .gray)
@@ -436,6 +438,7 @@ enum QuickLaunchBindings {
     static func textToolTarget(_ target: String) -> String? {
         switch target {
         case "textTools", "json": return "json"
+        case "xml": return "xml"
         case "openPolish": return "polish"
         case "openSummarize": return "summarize"
         case "openExplainError": return "explainError"

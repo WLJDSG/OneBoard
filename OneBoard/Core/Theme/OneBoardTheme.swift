@@ -370,7 +370,333 @@ public enum OneBoardFontDesign: String, Codable, CaseIterable, Identifiable, Sen
     }
 }
 
-/// 侧栏独立外观令牌（支持蓝底白字、独立渐变、模糊与选中条风格）。
+/// 背景渐变模式。
+public enum OneBoardGradientMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case linear
+    case radial
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .linear: return L10n.tr("线性渐变")
+        case .radial: return L10n.tr("径向渐变")
+        }
+    }
+}
+
+/// 壁纸填充模式。
+public enum OneBoardWallpaperContentMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fill
+    case fit
+    case tile
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .fill: return L10n.tr("铺满裁剪")
+        case .fit: return L10n.tr("完整适应")
+        case .tile: return L10n.tr("平铺重复")
+        }
+    }
+}
+
+/// 背景叠加纹理类型。
+public enum OneBoardBackgroundPattern: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none
+    case dots
+    case grid
+    case noise
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .none: return L10n.tr("无纹理")
+        case .dots: return L10n.tr("细点阵")
+        case .grid: return L10n.tr("细网格")
+        case .noise: return L10n.tr("微噪点")
+        }
+    }
+}
+
+/// 正文字重选项。
+public enum OneBoardFontWeightOption: String, Codable, CaseIterable, Identifiable, Sendable {
+    case regular
+    case medium
+    case semibold
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .regular: return L10n.tr("常规")
+        case .medium: return L10n.tr("中等")
+        case .semibold: return L10n.tr("半粗")
+        }
+    }
+
+    public var swiftUIWeight: Font.Weight {
+        switch self {
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        }
+    }
+}
+
+/// 自由装饰贴纸/挂件图层（支持图片、Emoji、SF Symbol、文字标签）。
+public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
+        case image
+        case emoji
+        case sfSymbol
+        case text
+
+        public var id: String { rawValue }
+
+        public var localizedTitle: String {
+            switch self {
+            case .image: return L10n.tr("图片")
+            case .emoji: return "Emoji"
+            case .sfSymbol: return L10n.tr("符号")
+            case .text: return L10n.tr("文字")
+            }
+        }
+    }
+
+    public enum Layer: String, Codable, CaseIterable, Identifiable, Sendable {
+        case behindContent
+        case aboveContent
+
+        public var id: String { rawValue }
+
+        public var localizedTitle: String {
+            switch self {
+            case .behindContent: return L10n.tr("底层背景")
+            case .aboveContent: return L10n.tr("前景透传")
+            }
+        }
+    }
+
+    public var id: String
+    public var name: String
+    public var kind: Kind
+    public var value: String
+    public var xRatio: Double
+    public var yRatio: Double
+    public var width: Double
+    public var rotation: Double
+    public var opacity: Double
+    public var flipHorizontal: Bool
+    public var flipVertical: Bool
+    public var colorHex: String?
+    public var backgroundHex: String?
+    public var cornerRadius: Double
+    public var shadowRadius: Double
+    public var layer: Layer
+    public var isVisible: Bool
+    public var isLocked: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        kind: Kind,
+        value: String,
+        xRatio: Double = 0.85,
+        yRatio: Double = 0.82,
+        width: Double = 120,
+        rotation: Double = 0,
+        opacity: Double = 0.95,
+        flipHorizontal: Bool = false,
+        flipVertical: Bool = false,
+        colorHex: String? = nil,
+        backgroundHex: String? = nil,
+        cornerRadius: Double = 0,
+        shadowRadius: Double = 0,
+        layer: Layer = .aboveContent,
+        isVisible: Bool = true,
+        isLocked: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.value = value
+        self.xRatio = min(1.0, max(0.0, xRatio))
+        self.yRatio = min(1.0, max(0.0, yRatio))
+        self.width = min(360.0, max(24.0, width))
+        self.rotation = min(180.0, max(-180.0, rotation))
+        self.opacity = min(1.0, max(0.05, opacity))
+        self.flipHorizontal = flipHorizontal
+        self.flipVertical = flipVertical
+        self.colorHex = Self.normalizedOptionalHex(colorHex)
+        self.backgroundHex = Self.normalizedOptionalHex(backgroundHex)
+        self.cornerRadius = min(40.0, max(0.0, cornerRadius))
+        self.shadowRadius = min(24.0, max(0.0, shadowRadius))
+        self.layer = layer
+        self.isVisible = isVisible
+        self.isLocked = isLocked
+    }
+
+    private static func normalizedOptionalHex(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, value, xRatio, yRatio, width, rotation, opacity
+        case flipHorizontal, flipVertical, colorHex, backgroundHex, cornerRadius, shadowRadius
+        case layer, isVisible, isLocked
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? L10n.tr("贴纸")
+        self.kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .emoji
+        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? "✨"
+        self.xRatio = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .xRatio)) ?? 0.85))
+        self.yRatio = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .yRatio)) ?? 0.82))
+        self.width = min(360.0, max(24.0, (try? c.decodeIfPresent(Double.self, forKey: .width)) ?? 120))
+        self.rotation = min(180.0, max(-180.0, (try? c.decodeIfPresent(Double.self, forKey: .rotation)) ?? 0))
+        self.opacity = min(1.0, max(0.05, (try? c.decodeIfPresent(Double.self, forKey: .opacity)) ?? 0.95))
+        self.flipHorizontal = (try? c.decodeIfPresent(Bool.self, forKey: .flipHorizontal)) ?? false
+        self.flipVertical = (try? c.decodeIfPresent(Bool.self, forKey: .flipVertical)) ?? false
+        self.colorHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .colorHex))
+        self.backgroundHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .backgroundHex))
+        self.cornerRadius = min(40.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .cornerRadius)) ?? 0))
+        self.shadowRadius = min(24.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .shadowRadius)) ?? 0))
+        self.layer = (try? c.decodeIfPresent(Layer.self, forKey: .layer)) ?? .aboveContent
+        self.isVisible = (try? c.decodeIfPresent(Bool.self, forKey: .isVisible)) ?? true
+        self.isLocked = (try? c.decodeIfPresent(Bool.self, forKey: .isLocked)) ?? false
+    }
+}
+
+/// 单个界面元素的局部样式覆写（通过 data-id 精准绑定）。
+public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
+    public var backgroundHex: String?
+    public var backgroundEndHex: String?
+    public var opacity: Double?
+    public var blur: Double?
+    public var cornerRadius: Double?
+    public var borderColorHex: String?
+    public var borderWidth: Double?
+    public var textColorHex: String?
+    public var fontScale: Double?
+    public var shadowOpacity: Double?
+    public var shadowRadius: Double?
+    public var shadowColorHex: String?
+    public var paddingScale: Double?
+    public var topAccentHex: String?
+    public var cornerBadge: String?
+    public var accentHex: String?
+    public var isHidden: Bool
+
+    public init(
+        backgroundHex: String? = nil,
+        backgroundEndHex: String? = nil,
+        opacity: Double? = nil,
+        blur: Double? = nil,
+        cornerRadius: Double? = nil,
+        borderColorHex: String? = nil,
+        borderWidth: Double? = nil,
+        textColorHex: String? = nil,
+        fontScale: Double? = nil,
+        shadowOpacity: Double? = nil,
+        shadowRadius: Double? = nil,
+        shadowColorHex: String? = nil,
+        paddingScale: Double? = nil,
+        topAccentHex: String? = nil,
+        cornerBadge: String? = nil,
+        accentHex: String? = nil,
+        isHidden: Bool = false
+    ) {
+        self.backgroundHex = Self.normalizedOptional(backgroundHex)
+        self.backgroundEndHex = Self.normalizedOptional(backgroundEndHex)
+        self.opacity = opacity.map { min(1.0, max(0.1, $0)) }
+        self.blur = blur.map { min(24.0, max(0.0, $0)) }
+        self.cornerRadius = cornerRadius.map { min(32.0, max(0.0, $0)) }
+        self.borderColorHex = Self.normalizedOptional(borderColorHex)
+        self.borderWidth = borderWidth.map { min(3.0, max(0.0, $0)) }
+        self.textColorHex = Self.normalizedOptional(textColorHex)
+        self.fontScale = fontScale.map { min(1.5, max(0.75, $0)) }
+        self.shadowOpacity = shadowOpacity.map { min(0.45, max(0.0, $0)) }
+        self.shadowRadius = shadowRadius.map { min(28.0, max(0.0, $0)) }
+        self.shadowColorHex = Self.normalizedOptional(shadowColorHex)
+        self.paddingScale = paddingScale.map { min(1.6, max(0.6, $0)) }
+        self.topAccentHex = Self.normalizedOptional(topAccentHex)
+        self.cornerBadge = Self.normalizedOptional(cornerBadge)
+        self.accentHex = Self.normalizedOptional(accentHex)
+        self.isHidden = isHidden
+    }
+
+    public var isEmpty: Bool {
+        backgroundHex == nil && backgroundEndHex == nil && opacity == nil && blur == nil
+            && cornerRadius == nil && borderColorHex == nil && borderWidth == nil
+            && textColorHex == nil && fontScale == nil && shadowOpacity == nil
+            && shadowRadius == nil && shadowColorHex == nil && paddingScale == nil
+            && topAccentHex == nil && cornerBadge == nil && accentHex == nil
+            && !isHidden
+    }
+
+    public var propertyCount: Int {
+        var count = 0
+        if backgroundHex != nil { count += 1 }
+        if backgroundEndHex != nil { count += 1 }
+        if opacity != nil { count += 1 }
+        if blur != nil { count += 1 }
+        if cornerRadius != nil { count += 1 }
+        if borderColorHex != nil { count += 1 }
+        if borderWidth != nil { count += 1 }
+        if textColorHex != nil { count += 1 }
+        if fontScale != nil { count += 1 }
+        if shadowOpacity != nil { count += 1 }
+        if shadowRadius != nil { count += 1 }
+        if shadowColorHex != nil { count += 1 }
+        if paddingScale != nil { count += 1 }
+        if topAccentHex != nil { count += 1 }
+        if cornerBadge != nil { count += 1 }
+        if accentHex != nil { count += 1 }
+        if isHidden { count += 1 }
+        return count
+    }
+
+    private static func normalizedOptional(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case backgroundHex, backgroundEndHex, opacity, blur, cornerRadius
+        case borderColorHex, borderWidth, textColorHex, fontScale
+        case shadowOpacity, shadowRadius, shadowColorHex, paddingScale
+        case topAccentHex, cornerBadge, accentHex, isHidden
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.backgroundHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .backgroundHex))
+        self.backgroundEndHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .backgroundEndHex))
+        self.opacity = (try? c.decodeIfPresent(Double.self, forKey: .opacity)).map { min(1.0, max(0.1, $0)) }
+        self.blur = (try? c.decodeIfPresent(Double.self, forKey: .blur)).map { min(24.0, max(0.0, $0)) }
+        self.cornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .cornerRadius)).map { min(32.0, max(0.0, $0)) }
+        self.borderColorHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .borderColorHex))
+        self.borderWidth = (try? c.decodeIfPresent(Double.self, forKey: .borderWidth)).map { min(3.0, max(0.0, $0)) }
+        self.textColorHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .textColorHex))
+        self.fontScale = (try? c.decodeIfPresent(Double.self, forKey: .fontScale)).map { min(1.5, max(0.75, $0)) }
+        self.shadowOpacity = (try? c.decodeIfPresent(Double.self, forKey: .shadowOpacity)).map { min(0.45, max(0.0, $0)) }
+        self.shadowRadius = (try? c.decodeIfPresent(Double.self, forKey: .shadowRadius)).map { min(28.0, max(0.0, $0)) }
+        self.shadowColorHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .shadowColorHex))
+        self.paddingScale = (try? c.decodeIfPresent(Double.self, forKey: .paddingScale)).map { min(1.6, max(0.6, $0)) }
+        self.topAccentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .topAccentHex))
+        self.cornerBadge = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .cornerBadge))
+        self.accentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .accentHex))
+        self.isHidden = (try? c.decodeIfPresent(Bool.self, forKey: .isHidden)) ?? false
+    }
+}
+
+/// 侧栏独立外观令牌（支持蓝底白字、独立渐变、模糊、圆角边距、导航项与品牌精调）。
 public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
     public var useIndependentStyle: Bool
     public var lightBackgroundHex: String?
@@ -384,6 +710,22 @@ public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
     public var activeItemStyle: OneBoardSidebarActiveStyle
     public var lightActiveAccentHex: String?
     public var darkActiveAccentHex: String?
+    public var cornerRadius: Double?
+    public var outerMargin: Double
+    public var innerPadding: Double
+    public var borderWidth: Double
+    public var lightBorderHex: String?
+    public var darkBorderHex: String?
+    public var shadowOpacity: Double
+    public var shadowRadius: Double
+    public var itemCornerRadius: Double
+    public var itemVerticalPadding: Double
+    public var itemSpacing: Double
+    public var itemIconSize: Double
+    public var itemFontSize: Double
+    public var brandTitle: String?
+    public var showBrandHeader: Bool
+    public var brandIconSize: Double
 
     public init(
         useIndependentStyle: Bool = false,
@@ -397,7 +739,23 @@ public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
         darkTextHex: String? = nil,
         activeItemStyle: OneBoardSidebarActiveStyle = .softPill,
         lightActiveAccentHex: String? = nil,
-        darkActiveAccentHex: String? = nil
+        darkActiveAccentHex: String? = nil,
+        cornerRadius: Double? = nil,
+        outerMargin: Double = 16.0,
+        innerPadding: Double = 14.0,
+        borderWidth: Double = 1.0,
+        lightBorderHex: String? = nil,
+        darkBorderHex: String? = nil,
+        shadowOpacity: Double = 0.18,
+        shadowRadius: Double = 14.0,
+        itemCornerRadius: Double = 12.0,
+        itemVerticalPadding: Double = 8.0,
+        itemSpacing: Double = 2.0,
+        itemIconSize: Double = 22.0,
+        itemFontSize: Double = 13.0,
+        brandTitle: String? = nil,
+        showBrandHeader: Bool = true,
+        brandIconSize: Double = 42.0
     ) {
         self.useIndependentStyle = useIndependentStyle
         self.lightBackgroundHex = lightBackgroundHex
@@ -411,6 +769,25 @@ public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
         self.activeItemStyle = activeItemStyle
         self.lightActiveAccentHex = lightActiveAccentHex
         self.darkActiveAccentHex = darkActiveAccentHex
+        self.cornerRadius = cornerRadius.map { min(28.0, max(0.0, $0)) }
+        self.outerMargin = min(28.0, max(0.0, outerMargin))
+        self.innerPadding = min(24.0, max(6.0, innerPadding))
+        self.borderWidth = min(2.5, max(0.0, borderWidth))
+        let trimmedLightBorder = lightBorderHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.lightBorderHex = trimmedLightBorder.isEmpty ? nil : trimmedLightBorder
+        let trimmedDarkBorder = darkBorderHex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.darkBorderHex = trimmedDarkBorder.isEmpty ? nil : trimmedDarkBorder
+        self.shadowOpacity = min(0.45, max(0.0, shadowOpacity))
+        self.shadowRadius = min(28.0, max(0.0, shadowRadius))
+        self.itemCornerRadius = min(20.0, max(4.0, itemCornerRadius))
+        self.itemVerticalPadding = min(14.0, max(4.0, itemVerticalPadding))
+        self.itemSpacing = min(12.0, max(0.0, itemSpacing))
+        self.itemIconSize = min(28.0, max(16.0, itemIconSize))
+        self.itemFontSize = min(16.0, max(11.0, itemFontSize))
+        let trimmedTitle = brandTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.brandTitle = trimmedTitle.isEmpty ? nil : trimmedTitle
+        self.showBrandHeader = showBrandHeader
+        self.brandIconSize = min(56.0, max(28.0, brandIconSize))
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -421,6 +798,10 @@ public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
         case lightTextHex, darkTextHex
         case activeItemStyle
         case lightActiveAccentHex, darkActiveAccentHex
+        case cornerRadius, outerMargin, innerPadding, borderWidth
+        case lightBorderHex, darkBorderHex, shadowOpacity, shadowRadius
+        case itemCornerRadius, itemVerticalPadding, itemSpacing, itemIconSize, itemFontSize
+        case brandTitle, showBrandHeader, brandIconSize
     }
 
     public init(from decoder: Decoder) throws {
@@ -439,6 +820,25 @@ public struct OneBoardSidebarThemeTokens: Codable, Hashable, Sendable {
         self.activeItemStyle = (try? c.decodeIfPresent(OneBoardSidebarActiveStyle.self, forKey: .activeItemStyle)) ?? .softPill
         self.lightActiveAccentHex = try c.decodeIfPresent(String.self, forKey: .lightActiveAccentHex)
         self.darkActiveAccentHex = try c.decodeIfPresent(String.self, forKey: .darkActiveAccentHex)
+        self.cornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .cornerRadius)).map { min(28.0, max(0.0, $0)) }
+        self.outerMargin = min(28.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .outerMargin)) ?? 16.0))
+        self.innerPadding = min(24.0, max(6.0, (try? c.decodeIfPresent(Double.self, forKey: .innerPadding)) ?? 14.0))
+        self.borderWidth = min(2.5, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .borderWidth)) ?? 1.0))
+        let decodedLightBorder = (try? c.decodeIfPresent(String.self, forKey: .lightBorderHex))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.lightBorderHex = decodedLightBorder.isEmpty ? nil : decodedLightBorder
+        let decodedDarkBorder = (try? c.decodeIfPresent(String.self, forKey: .darkBorderHex))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.darkBorderHex = decodedDarkBorder.isEmpty ? nil : decodedDarkBorder
+        self.shadowOpacity = min(0.45, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .shadowOpacity)) ?? 0.18))
+        self.shadowRadius = min(28.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .shadowRadius)) ?? 14.0))
+        self.itemCornerRadius = min(20.0, max(4.0, (try? c.decodeIfPresent(Double.self, forKey: .itemCornerRadius)) ?? 12.0))
+        self.itemVerticalPadding = min(14.0, max(4.0, (try? c.decodeIfPresent(Double.self, forKey: .itemVerticalPadding)) ?? 8.0))
+        self.itemSpacing = min(12.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .itemSpacing)) ?? 2.0))
+        self.itemIconSize = min(28.0, max(16.0, (try? c.decodeIfPresent(Double.self, forKey: .itemIconSize)) ?? 22.0))
+        self.itemFontSize = min(16.0, max(11.0, (try? c.decodeIfPresent(Double.self, forKey: .itemFontSize)) ?? 13.0))
+        let decodedTitle = (try? c.decodeIfPresent(String.self, forKey: .brandTitle))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.brandTitle = decodedTitle.isEmpty ? nil : decodedTitle
+        self.showBrandHeader = (try? c.decodeIfPresent(Bool.self, forKey: .showBrandHeader)) ?? true
+        self.brandIconSize = min(56.0, max(28.0, (try? c.decodeIfPresent(Double.self, forKey: .brandIconSize)) ?? 42.0))
     }
 }
 
@@ -461,17 +861,33 @@ public enum OneBoardBackgroundKind: String, Codable, CaseIterable, Identifiable,
     }
 }
 
-/// 窗口背景配置（纯色 / 渐变 / 系统磨砂 / 本地壁纸）。
+/// 窗口背景配置（纯色 / 多色线性或径向渐变 / 系统磨砂 / 浅深独立壁纸 / 纹理叠加）。
 public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
     public var kind: OneBoardBackgroundKind
+    public var gradientMode: OneBoardGradientMode
     public var lightGradientStartHex: String?
+    public var lightGradientMidHex: String?
+    public var lightGradientExtraHex: String?
     public var lightGradientEndHex: String?
     public var darkGradientStartHex: String?
+    public var darkGradientMidHex: String?
+    public var darkGradientExtraHex: String?
     public var darkGradientEndHex: String?
     public var gradientAngle: Double
     public var wallpaperRelativePath: String?
+    public var darkWallpaperRelativePath: String?
+    public var wallpaperContentMode: OneBoardWallpaperContentMode
+    public var wallpaperScale: Double
+    public var wallpaperOffsetX: Double
+    public var wallpaperOffsetY: Double
+    public var wallpaperBrightness: Double
+    public var wallpaperSaturation: Double
     public var wallpaperBlur: Double
     public var wallpaperDimOpacity: Double
+    public var patternKind: OneBoardBackgroundPattern
+    public var patternOpacity: Double
+    public var patternSpacing: Double
+    public var patternColorHex: String?
     public var mascotRelativePath: String?
     public var mascotPlacement: OneBoardMascotPlacement
     public var mascotSize: Double
@@ -481,14 +897,30 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
 
     public init(
         kind: OneBoardBackgroundKind = .solid,
+        gradientMode: OneBoardGradientMode = .linear,
         lightGradientStartHex: String? = "#EBF2FA",
+        lightGradientMidHex: String? = nil,
+        lightGradientExtraHex: String? = nil,
         lightGradientEndHex: String? = "#F5EEFA",
         darkGradientStartHex: String? = "#1A222E",
+        darkGradientMidHex: String? = nil,
+        darkGradientExtraHex: String? = nil,
         darkGradientEndHex: String? = "#221D2E",
         gradientAngle: Double = 135,
         wallpaperRelativePath: String? = nil,
+        darkWallpaperRelativePath: String? = nil,
+        wallpaperContentMode: OneBoardWallpaperContentMode = .fill,
+        wallpaperScale: Double = 1.0,
+        wallpaperOffsetX: Double = 0.0,
+        wallpaperOffsetY: Double = 0.0,
+        wallpaperBrightness: Double = 0.0,
+        wallpaperSaturation: Double = 1.0,
         wallpaperBlur: Double = 16,
         wallpaperDimOpacity: Double = 0.22,
+        patternKind: OneBoardBackgroundPattern = .none,
+        patternOpacity: Double = 0.08,
+        patternSpacing: Double = 20.0,
+        patternColorHex: String? = nil,
         mascotRelativePath: String? = nil,
         mascotPlacement: OneBoardMascotPlacement = .bottomRight,
         mascotSize: Double = 140,
@@ -497,14 +929,30 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
         mascotOffsetY: Double = 12
     ) {
         self.kind = kind
+        self.gradientMode = gradientMode
         self.lightGradientStartHex = lightGradientStartHex
+        self.lightGradientMidHex = Self.normalizedOptionalHex(lightGradientMidHex)
+        self.lightGradientExtraHex = Self.normalizedOptionalHex(lightGradientExtraHex)
         self.lightGradientEndHex = lightGradientEndHex
         self.darkGradientStartHex = darkGradientStartHex
+        self.darkGradientMidHex = Self.normalizedOptionalHex(darkGradientMidHex)
+        self.darkGradientExtraHex = Self.normalizedOptionalHex(darkGradientExtraHex)
         self.darkGradientEndHex = darkGradientEndHex
         self.gradientAngle = gradientAngle
         self.wallpaperRelativePath = wallpaperRelativePath
+        self.darkWallpaperRelativePath = Self.normalizedOptionalHex(darkWallpaperRelativePath)
+        self.wallpaperContentMode = wallpaperContentMode
+        self.wallpaperScale = min(2.5, max(0.5, wallpaperScale))
+        self.wallpaperOffsetX = min(0.5, max(-0.5, wallpaperOffsetX))
+        self.wallpaperOffsetY = min(0.5, max(-0.5, wallpaperOffsetY))
+        self.wallpaperBrightness = min(0.4, max(-0.4, wallpaperBrightness))
+        self.wallpaperSaturation = min(2.0, max(0.0, wallpaperSaturation))
         self.wallpaperBlur = wallpaperBlur
         self.wallpaperDimOpacity = wallpaperDimOpacity
+        self.patternKind = patternKind
+        self.patternOpacity = min(0.45, max(0.0, patternOpacity))
+        self.patternSpacing = min(48.0, max(8.0, patternSpacing))
+        self.patternColorHex = Self.normalizedOptionalHex(patternColorHex)
         self.mascotRelativePath = mascotRelativePath
         self.mascotPlacement = mascotPlacement
         self.mascotSize = min(280, max(60, mascotSize))
@@ -513,23 +961,49 @@ public struct OneBoardBackgroundConfig: Codable, Hashable, Sendable {
         self.mascotOffsetY = mascotOffsetY
     }
 
+    private static func normalizedOptionalHex(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case kind, lightGradientStartHex, lightGradientEndHex, darkGradientStartHex, darkGradientEndHex
-        case gradientAngle, wallpaperRelativePath, wallpaperBlur, wallpaperDimOpacity
+        case kind, gradientMode
+        case lightGradientStartHex, lightGradientMidHex, lightGradientExtraHex, lightGradientEndHex
+        case darkGradientStartHex, darkGradientMidHex, darkGradientExtraHex, darkGradientEndHex
+        case gradientAngle, wallpaperRelativePath, darkWallpaperRelativePath
+        case wallpaperContentMode, wallpaperScale, wallpaperOffsetX, wallpaperOffsetY
+        case wallpaperBrightness, wallpaperSaturation, wallpaperBlur, wallpaperDimOpacity
+        case patternKind, patternOpacity, patternSpacing, patternColorHex
         case mascotRelativePath, mascotPlacement, mascotSize, mascotOpacity, mascotOffsetX, mascotOffsetY
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.kind = (try? c.decodeIfPresent(OneBoardBackgroundKind.self, forKey: .kind)) ?? .solid
+        self.gradientMode = (try? c.decodeIfPresent(OneBoardGradientMode.self, forKey: .gradientMode)) ?? .linear
         self.lightGradientStartHex = try c.decodeIfPresent(String.self, forKey: .lightGradientStartHex)
+        self.lightGradientMidHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .lightGradientMidHex))
+        self.lightGradientExtraHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .lightGradientExtraHex))
         self.lightGradientEndHex = try c.decodeIfPresent(String.self, forKey: .lightGradientEndHex)
         self.darkGradientStartHex = try c.decodeIfPresent(String.self, forKey: .darkGradientStartHex)
+        self.darkGradientMidHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .darkGradientMidHex))
+        self.darkGradientExtraHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .darkGradientExtraHex))
         self.darkGradientEndHex = try c.decodeIfPresent(String.self, forKey: .darkGradientEndHex)
         self.gradientAngle = (try? c.decodeIfPresent(Double.self, forKey: .gradientAngle)) ?? 135
         self.wallpaperRelativePath = try c.decodeIfPresent(String.self, forKey: .wallpaperRelativePath)
+        self.darkWallpaperRelativePath = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .darkWallpaperRelativePath))
+        self.wallpaperContentMode = (try? c.decodeIfPresent(OneBoardWallpaperContentMode.self, forKey: .wallpaperContentMode)) ?? .fill
+        self.wallpaperScale = min(2.5, max(0.5, (try? c.decodeIfPresent(Double.self, forKey: .wallpaperScale)) ?? 1.0))
+        self.wallpaperOffsetX = min(0.5, max(-0.5, (try? c.decodeIfPresent(Double.self, forKey: .wallpaperOffsetX)) ?? 0.0))
+        self.wallpaperOffsetY = min(0.5, max(-0.5, (try? c.decodeIfPresent(Double.self, forKey: .wallpaperOffsetY)) ?? 0.0))
+        self.wallpaperBrightness = min(0.4, max(-0.4, (try? c.decodeIfPresent(Double.self, forKey: .wallpaperBrightness)) ?? 0.0))
+        self.wallpaperSaturation = min(2.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .wallpaperSaturation)) ?? 1.0))
         self.wallpaperBlur = (try? c.decodeIfPresent(Double.self, forKey: .wallpaperBlur)) ?? 16
         self.wallpaperDimOpacity = (try? c.decodeIfPresent(Double.self, forKey: .wallpaperDimOpacity)) ?? 0.22
+        self.patternKind = (try? c.decodeIfPresent(OneBoardBackgroundPattern.self, forKey: .patternKind)) ?? .none
+        self.patternOpacity = min(0.45, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .patternOpacity)) ?? 0.08))
+        self.patternSpacing = min(48.0, max(8.0, (try? c.decodeIfPresent(Double.self, forKey: .patternSpacing)) ?? 20.0))
+        self.patternColorHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .patternColorHex))
         self.mascotRelativePath = try c.decodeIfPresent(String.self, forKey: .mascotRelativePath)
         self.mascotPlacement = (try? c.decodeIfPresent(OneBoardMascotPlacement.self, forKey: .mascotPlacement)) ?? .bottomRight
         let rawSize = (try? c.decodeIfPresent(Double.self, forKey: .mascotSize)) ?? 140
@@ -666,6 +1140,33 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
     public var sectionHeaderScale: Double
     public var captionScale: Double
     public var headingWeightBold: Bool
+    public var customFontFamily: String?
+    public var bodyFontWeight: OneBoardFontWeightOption
+    public var letterSpacing: Double
+    public var lineSpacing: Double
+    public var buttonFontSizeOffset: Double
+    public var cardBorderColorHex: String?
+    public var cardGradientEndHex: String?
+    public var cardTopAccentHeight: Double
+    public var cardInnerHighlightOpacity: Double
+    public var cardRowHorizontalPadding: Double
+    public var cardRowVerticalPaddingScale: Double
+    public var buttonCornerRadius: Double?
+    public var buttonBorderWidth: Double
+    public var buttonShadowOpacity: Double
+    public var buttonFontWeightBold: Bool
+    public var dropdownBgHex: String?
+    public var dropdownBorderHex: String?
+    public var dropdownCornerRadius: Double?
+    public var segmentedTrackBgHex: String?
+    public var segmentedCornerRadius: Double?
+    public var segmentedSelectedTextHex: String?
+    public var inputBorderHex: String?
+    public var inputCornerRadius: Double?
+    public var inputHeight: Double
+    public var toggleScale: Double
+    public var iconCornerRatio: Double
+    public var iconShadowOpacity: Double
 
     public init(
         density: OneBoardInterfaceDensity = .standard,
@@ -701,7 +1202,34 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         pageTitleScale: Double = 1.0,
         sectionHeaderScale: Double = 1.0,
         captionScale: Double = 1.0,
-        headingWeightBold: Bool = false
+        headingWeightBold: Bool = false,
+        customFontFamily: String? = nil,
+        bodyFontWeight: OneBoardFontWeightOption = .regular,
+        letterSpacing: Double = 0.0,
+        lineSpacing: Double = 2.0,
+        buttonFontSizeOffset: Double = 0.0,
+        cardBorderColorHex: String? = nil,
+        cardGradientEndHex: String? = nil,
+        cardTopAccentHeight: Double = 3.0,
+        cardInnerHighlightOpacity: Double = 0.0,
+        cardRowHorizontalPadding: Double = 20.0,
+        cardRowVerticalPaddingScale: Double = 1.0,
+        buttonCornerRadius: Double? = nil,
+        buttonBorderWidth: Double = 1.0,
+        buttonShadowOpacity: Double = 0.0,
+        buttonFontWeightBold: Bool = false,
+        dropdownBgHex: String? = nil,
+        dropdownBorderHex: String? = nil,
+        dropdownCornerRadius: Double? = nil,
+        segmentedTrackBgHex: String? = nil,
+        segmentedCornerRadius: Double? = nil,
+        segmentedSelectedTextHex: String? = nil,
+        inputBorderHex: String? = nil,
+        inputCornerRadius: Double? = nil,
+        inputHeight: Double = 30.0,
+        toggleScale: Double = 1.0,
+        iconCornerRatio: Double = 0.27,
+        iconShadowOpacity: Double = 0.0
     ) {
         self.density = density
         self.cornerStyle = cornerStyle
@@ -741,6 +1269,33 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         self.sectionHeaderScale = min(1.30, max(0.85, sectionHeaderScale))
         self.captionScale = min(1.25, max(0.85, captionScale))
         self.headingWeightBold = headingWeightBold
+        self.customFontFamily = Self.normalizedOptionalHex(customFontFamily)
+        self.bodyFontWeight = bodyFontWeight
+        self.letterSpacing = min(2.5, max(-0.5, letterSpacing))
+        self.lineSpacing = min(10.0, max(0.0, lineSpacing))
+        self.buttonFontSizeOffset = min(4.0, max(-2.0, buttonFontSizeOffset))
+        self.cardBorderColorHex = Self.normalizedOptionalHex(cardBorderColorHex)
+        self.cardGradientEndHex = Self.normalizedOptionalHex(cardGradientEndHex)
+        self.cardTopAccentHeight = min(8.0, max(2.0, cardTopAccentHeight))
+        self.cardInnerHighlightOpacity = min(0.6, max(0.0, cardInnerHighlightOpacity))
+        self.cardRowHorizontalPadding = min(32.0, max(10.0, cardRowHorizontalPadding))
+        self.cardRowVerticalPaddingScale = min(1.6, max(0.6, cardRowVerticalPaddingScale))
+        self.buttonCornerRadius = buttonCornerRadius.map { min(24.0, max(0.0, $0)) }
+        self.buttonBorderWidth = min(2.5, max(0.0, buttonBorderWidth))
+        self.buttonShadowOpacity = min(0.35, max(0.0, buttonShadowOpacity))
+        self.buttonFontWeightBold = buttonFontWeightBold
+        self.dropdownBgHex = Self.normalizedOptionalHex(dropdownBgHex)
+        self.dropdownBorderHex = Self.normalizedOptionalHex(dropdownBorderHex)
+        self.dropdownCornerRadius = dropdownCornerRadius.map { min(20.0, max(0.0, $0)) }
+        self.segmentedTrackBgHex = Self.normalizedOptionalHex(segmentedTrackBgHex)
+        self.segmentedCornerRadius = segmentedCornerRadius.map { min(20.0, max(0.0, $0)) }
+        self.segmentedSelectedTextHex = Self.normalizedOptionalHex(segmentedSelectedTextHex)
+        self.inputBorderHex = Self.normalizedOptionalHex(inputBorderHex)
+        self.inputCornerRadius = inputCornerRadius.map { min(20.0, max(0.0, $0)) }
+        self.inputHeight = min(38.0, max(24.0, inputHeight))
+        self.toggleScale = min(1.2, max(0.8, toggleScale))
+        self.iconCornerRatio = min(0.5, max(0.0, iconCornerRatio))
+        self.iconShadowOpacity = min(0.4, max(0.0, iconShadowOpacity))
     }
 
     private static func normalizedOptionalHex(_ value: String?) -> String? {
@@ -759,6 +1314,14 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         case secondaryButtonBgHex, secondaryButtonBorderHex, segmentedAccentHex
         case inputBgHex, inputFocusBorderHex
         case pageTitleScale, sectionHeaderScale, captionScale, headingWeightBold
+        case customFontFamily, bodyFontWeight, letterSpacing, lineSpacing, buttonFontSizeOffset
+        case cardBorderColorHex, cardGradientEndHex, cardTopAccentHeight, cardInnerHighlightOpacity
+        case cardRowHorizontalPadding, cardRowVerticalPaddingScale
+        case buttonCornerRadius, buttonBorderWidth, buttonShadowOpacity, buttonFontWeightBold
+        case dropdownBgHex, dropdownBorderHex, dropdownCornerRadius
+        case segmentedTrackBgHex, segmentedCornerRadius, segmentedSelectedTextHex
+        case inputBorderHex, inputCornerRadius, inputHeight, toggleScale
+        case iconCornerRatio, iconShadowOpacity
     }
 
     public init(from decoder: Decoder) throws {
@@ -824,6 +1387,33 @@ public struct OneBoardThemeStyleTokens: Codable, Hashable, Sendable {
         let rawCaptionScale = (try? c.decodeIfPresent(Double.self, forKey: .captionScale)) ?? 1.0
         self.captionScale = min(1.25, max(0.85, rawCaptionScale))
         self.headingWeightBold = (try? c.decodeIfPresent(Bool.self, forKey: .headingWeightBold)) ?? false
+        self.customFontFamily = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .customFontFamily))
+        self.bodyFontWeight = (try? c.decodeIfPresent(OneBoardFontWeightOption.self, forKey: .bodyFontWeight)) ?? .regular
+        self.letterSpacing = min(2.5, max(-0.5, (try? c.decodeIfPresent(Double.self, forKey: .letterSpacing)) ?? 0.0))
+        self.lineSpacing = min(10.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .lineSpacing)) ?? 2.0))
+        self.buttonFontSizeOffset = min(4.0, max(-2.0, (try? c.decodeIfPresent(Double.self, forKey: .buttonFontSizeOffset)) ?? 0.0))
+        self.cardBorderColorHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .cardBorderColorHex))
+        self.cardGradientEndHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .cardGradientEndHex))
+        self.cardTopAccentHeight = min(8.0, max(2.0, (try? c.decodeIfPresent(Double.self, forKey: .cardTopAccentHeight)) ?? 3.0))
+        self.cardInnerHighlightOpacity = min(0.6, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .cardInnerHighlightOpacity)) ?? 0.0))
+        self.cardRowHorizontalPadding = min(32.0, max(10.0, (try? c.decodeIfPresent(Double.self, forKey: .cardRowHorizontalPadding)) ?? 20.0))
+        self.cardRowVerticalPaddingScale = min(1.6, max(0.6, (try? c.decodeIfPresent(Double.self, forKey: .cardRowVerticalPaddingScale)) ?? 1.0))
+        self.buttonCornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .buttonCornerRadius)).map { min(24.0, max(0.0, $0)) }
+        self.buttonBorderWidth = min(2.5, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .buttonBorderWidth)) ?? 1.0))
+        self.buttonShadowOpacity = min(0.35, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .buttonShadowOpacity)) ?? 0.0))
+        self.buttonFontWeightBold = (try? c.decodeIfPresent(Bool.self, forKey: .buttonFontWeightBold)) ?? false
+        self.dropdownBgHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .dropdownBgHex))
+        self.dropdownBorderHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .dropdownBorderHex))
+        self.dropdownCornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .dropdownCornerRadius)).map { min(20.0, max(0.0, $0)) }
+        self.segmentedTrackBgHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .segmentedTrackBgHex))
+        self.segmentedCornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .segmentedCornerRadius)).map { min(20.0, max(0.0, $0)) }
+        self.segmentedSelectedTextHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .segmentedSelectedTextHex))
+        self.inputBorderHex = Self.normalizedOptionalHex(try? c.decodeIfPresent(String.self, forKey: .inputBorderHex))
+        self.inputCornerRadius = (try? c.decodeIfPresent(Double.self, forKey: .inputCornerRadius)).map { min(20.0, max(0.0, $0)) }
+        self.inputHeight = min(38.0, max(24.0, (try? c.decodeIfPresent(Double.self, forKey: .inputHeight)) ?? 30.0))
+        self.toggleScale = min(1.2, max(0.8, (try? c.decodeIfPresent(Double.self, forKey: .toggleScale)) ?? 1.0))
+        self.iconCornerRatio = min(0.5, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .iconCornerRatio)) ?? 0.27))
+        self.iconShadowOpacity = min(0.4, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .iconShadowOpacity)) ?? 0.0))
     }
 }
 
@@ -894,33 +1484,24 @@ public struct OneBoardThemeStyleOverrides: Codable, Hashable, Sendable {
     }
 
     public func applying(to base: OneBoardThemeStyleTokens) -> OneBoardThemeStyleTokens {
+        var result = base
         let resolvedTint = iconTintMode ?? (sidebarIconStyle.map { $0 == .monochrome ? .monochrome : .multiColor } ?? base.iconTintMode)
-        let resolvedLegacyIcon: OneBoardSidebarIconStyle = resolvedTint == .monochrome ? .monochrome : .colorfulBadge
-        return OneBoardThemeStyleTokens(
-            density: density ?? base.density,
-            cornerStyle: cornerStyle ?? base.cornerStyle,
-            surfaceMaterial: surfaceMaterial ?? base.surfaceMaterial,
-            sidebarIconStyle: resolvedLegacyIcon,
-            cardStyle: cardStyle ?? base.cardStyle,
-            buttonStyle: buttonStyle ?? base.buttonStyle,
-            iconShape: iconShape ?? base.iconShape,
-            iconTintMode: resolvedTint,
-            cardBorderWidth: cardBorderWidth ?? base.cardBorderWidth,
-            cardTopAccentHex: cardTopAccentHex ?? base.cardTopAccentHex,
-            cardCornerBadge: cardCornerBadge ?? base.cardCornerBadge,
-            cardOpacity: cardOpacity ?? base.cardOpacity,
-            cardBlur: cardBlur ?? base.cardBlur,
-            buttonShape: buttonShape ?? base.buttonShape,
-            buttonSize: buttonSize ?? base.buttonSize,
-            cardCornerRadius: base.cardCornerRadius,
-            cardShadowOpacity: base.cardShadowOpacity,
-            cardShadowRadius: base.cardShadowRadius,
-            cardShadowHex: base.cardShadowHex,
-            cardPaddingScale: base.cardPaddingScale,
-            fontDesign: base.fontDesign,
-            fontScale: base.fontScale,
-            toggleAccentHex: base.toggleAccentHex
-        )
+        result.density = density ?? base.density
+        result.cornerStyle = cornerStyle ?? base.cornerStyle
+        result.surfaceMaterial = surfaceMaterial ?? base.surfaceMaterial
+        result.sidebarIconStyle = resolvedTint == .monochrome ? .monochrome : .colorfulBadge
+        result.cardStyle = cardStyle ?? base.cardStyle
+        result.buttonStyle = buttonStyle ?? base.buttonStyle
+        result.iconShape = iconShape ?? base.iconShape
+        result.iconTintMode = resolvedTint
+        if let cardBorderWidth { result.cardBorderWidth = min(3.0, max(0.0, cardBorderWidth)) }
+        if let cardTopAccentHex { result.cardTopAccentHex = cardTopAccentHex }
+        if let cardCornerBadge { result.cardCornerBadge = cardCornerBadge }
+        if let cardOpacity { result.cardOpacity = min(1.0, max(0.2, cardOpacity)) }
+        if let cardBlur { result.cardBlur = min(24.0, max(0.0, cardBlur)) }
+        result.buttonShape = buttonShape ?? base.buttonShape
+        result.buttonSize = buttonSize ?? base.buttonSize
+        return result
     }
 
     public func applying(to base: OneBoardLayoutTokens) -> OneBoardLayoutTokens {
@@ -949,6 +1530,8 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
     public var layout: OneBoardLayoutTokens
     public var sidebar: OneBoardSidebarThemeTokens
     public var customIcons: [String: OneBoardCustomIconSpec]
+    public var stickers: [OneBoardCanvasSticker]
+    public var elementOverrides: [String: OneBoardElementStyleOverride]
 
     public init(
         schemaVersion: Int = OneBoardThemeDefinition.currentSchemaVersion,
@@ -963,7 +1546,9 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         background: OneBoardBackgroundConfig = OneBoardBackgroundConfig(),
         layout: OneBoardLayoutTokens = OneBoardLayoutTokens(),
         sidebar: OneBoardSidebarThemeTokens = OneBoardSidebarThemeTokens(),
-        customIcons: [String: OneBoardCustomIconSpec] = [:]
+        customIcons: [String: OneBoardCustomIconSpec] = [:],
+        stickers: [OneBoardCanvasSticker] = [],
+        elementOverrides: [String: OneBoardElementStyleOverride] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -978,11 +1563,13 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         self.layout = layout
         self.sidebar = sidebar
         self.customIcons = customIcons
+        self.stickers = stickers
+        self.elementOverrides = elementOverrides
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, summary, isBuiltin, light, dark, style
-        case background, layout, sidebar, customIcons
+        case background, layout, sidebar, customIcons, stickers, elementOverrides
     }
 
     public init(from decoder: Decoder) throws {
@@ -1005,6 +1592,8 @@ public struct OneBoardThemeDefinition: Codable, Identifiable, Hashable, Sendable
         self.layout = (try? c.decodeIfPresent(OneBoardLayoutTokens.self, forKey: .layout)) ?? OneBoardLayoutTokens()
         self.sidebar = (try? c.decodeIfPresent(OneBoardSidebarThemeTokens.self, forKey: .sidebar)) ?? OneBoardSidebarThemeTokens()
         self.customIcons = (try? c.decodeIfPresent([String: OneBoardCustomIconSpec].self, forKey: .customIcons)) ?? [:]
+        self.stickers = (try? c.decodeIfPresent([OneBoardCanvasSticker].self, forKey: .stickers)) ?? []
+        self.elementOverrides = (try? c.decodeIfPresent([String: OneBoardElementStyleOverride].self, forKey: .elementOverrides)) ?? [:]
     }
 }
 

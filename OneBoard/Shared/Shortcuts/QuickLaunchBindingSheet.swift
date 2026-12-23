@@ -690,6 +690,7 @@ struct QuickLaunchBindingSheet: View {
         case "openSummarize": return L10n.tr("打开文本摘要工具页")
         case "openExplainError": return L10n.tr("打开报错解释工具页")
         case "json": return L10n.tr("格式化与校验 JSON")
+        case "xml": return L10n.tr("格式化与校验 XML")
         case "jwt": return L10n.tr("解码与验证 JWT 令牌")
         case "timestamp": return L10n.tr("日期与 Unix 时间戳互转")
         case "crypto": return L10n.tr("哈希、编解码与对称/非对称加密")

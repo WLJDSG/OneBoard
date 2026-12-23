@@ -331,7 +331,7 @@ struct AnnotationToolbarView: View {
                 if let text = viewModel.inlineOCR?.textForAction, !text.isEmpty {
                     viewModel.endInlineOCR()
                     onClose()
-                    DispatchQueue.main.async { TranslationPanelWindowManager.shared.show(sourceText: text) }
+                    DispatchQueue.main.async { TranslationPanelWindowManager.shared.show(sourceText: OCRTextReflow.normalizeForTranslation(text)) }
                     return
                 }
                 viewModel.commitPendingTextInput()

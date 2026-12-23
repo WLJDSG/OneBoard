@@ -2,6 +2,21 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.24] - 2026-12-23
+
+### 文本与密码工具（`com.oneboard.plugin.text-tools` v1.0.8）
+
+- 新增 XML 格式化与可折叠结果视图；JSON 与 XML 格式化均支持自动去除转义（引号字符串、反斜杠转义、XML 实体），无法格式化时提示具体行号、列号与错误原因，并在输入框内标红高亮出错位置。
+- 重做「正则实时测试」左右分栏与右侧匹配结果面板样式：修复右侧被挤压断行问题，统一头部栏与空/错误状态，支持单条与全部复制、字符范围与 `$1`/`$2` 捕获组分行展示。
+
+### 截图与标注（`com.oneboard.plugin.screenshot` v1.0.20）
+
+- 识图翻译自动合并软换行并压缩译文中的多余空行，避免截图换行导致翻译结果出现大量空行。
+
+### 主题工坊（`com.oneboard.plugin.theme-studio` v1.0.3）
+
+- 适配实时主题画布元素靶点与单元素局部覆写，支持在画布中直接选中与调整预设主题卡片样式。
+
 ## [1.0.23] - 2026-12-23
 
 ### 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `screen-memory` v1.2.2）

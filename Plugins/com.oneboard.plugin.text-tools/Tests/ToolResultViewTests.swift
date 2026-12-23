@@ -27,6 +27,20 @@ final class ToolResultViewTests: XCTestCase {
         XCTAssertFalse(document.lines.filter { $0.text.contains("{}") || $0.text.contains("[]") }.contains { $0.closingLine != nil })
     }
 
+    func testFoldNestedXMLDocument() throws {
+        let formatted = try TextToolService.formatXML(#"<root><items><item>1</item></items><empty/></root>"#)
+        let document = FoldableXMLDocument(formattedText: formatted)
+        XCTAssertEqual(document.foldableIDs.count, 2)
+        XCTAssertEqual(document.visibleLines(collapsed: [0]).count, 1)
+        XCTAssertEqual(document.displayText(for: document.lines[0], collapsed: [0]), "<root> … </root>")
+
+        let longLine = String(repeating: "a", count: 250)
+        let longXML = FoldableXMLDocument(formattedText: "<root>\n  <ext>\(longLine)</ext>\n</root>")
+        XCTAssertGreaterThan(longXML.contentWidth, 1400)
+        let longJSON = FoldableJSONDocument(formattedText: "{\n  \"ext\": \"\(longLine)\"\n}")
+        XCTAssertGreaterThan(longJSON.contentWidth, 1400)
+    }
+
     @MainActor
     func testLargeResultWindowRetainsSnapshotAndSupportsFullScreen() async throws {
         _ = NSApplication.shared

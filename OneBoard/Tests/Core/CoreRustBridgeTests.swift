@@ -15,6 +15,15 @@ final class CoreRustBridgeTests: XCTestCase {
         let formatted = try bridge.formatJSON(#"{"z":1.000,"a":[1,2]}"#, compact: false)
         XCTAssertTrue(formatted.contains("\"z\": 1.000"))
 
+        let unescapedJSON = try bridge.formatJSON(#""{\"a\":1,\"b\":2}""#, compact: true)
+        XCTAssertEqual(unescapedJSON, #"{"a":1,"b":2}"#)
+
+        let formattedXML = try bridge.formatXML(#"<root><a>1</a></root>"#, compact: false)
+        XCTAssertTrue(formattedXML.contains("  <a>1</a>"))
+
+        let unescapedXML = try bridge.formatXML("&lt;root&gt;&lt;x&gt;ok&lt;/x&gt;&lt;/root&gt;", compact: true)
+        XCTAssertEqual(unescapedXML, "<root><x>ok</x></root>")
+
         let redacted = try bridge.redactPrivacyText("手机 13812345678 邮箱 dev@oneboard.app")
         XCTAssertTrue(redacted.output.contains("138****5678"))
         XCTAssertTrue(redacted.output.contains("d***@oneboard.app"))

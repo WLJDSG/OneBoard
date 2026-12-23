@@ -136,4 +136,107 @@ struct ThemeCSSCompilerTests {
         #expect(result.theme.style.iconTintMode == .monochrome)
         #expect(result.diagnostics.count == 2)
     }
+
+    @Test("深度自定义令牌、深色覆写、单元素 [data-id] 与自由贴纸往返编译")
+    func deepTokensOverridesAndStickersRoundTrip() {
+        var theme = OneBoardThemePresets.defaultNeutral
+        theme.light.success = "#16A34A"
+        theme.dark.warning = "#F59E0B"
+        theme.dark.textPrimary = "#F8FAFC"
+        theme.background.kind = .gradient
+        theme.background.gradientMode = .radial
+        theme.background.lightGradientMidHex = "#DCEBFF"
+        theme.background.lightGradientExtraHex = "#F0E2FB"
+        theme.background.patternKind = .dots
+        theme.background.patternOpacity = 0.12
+        theme.background.patternSpacing = 18
+        theme.sidebar.useIndependentStyle = true
+        theme.sidebar.cornerRadius = 18
+        theme.sidebar.outerMargin = 12
+        theme.sidebar.itemCornerRadius = 10
+        theme.sidebar.itemIconSize = 20
+        theme.sidebar.itemFontSize = 12.5
+        theme.sidebar.brandTitle = "Studio"
+        theme.sidebar.showBrandHeader = false
+        theme.sidebar.darkBackgroundHex = "#0F172A"
+        theme.sidebar.darkBorderHex = "#334155"
+        theme.style.customFontFamily = "Menlo"
+        theme.style.bodyFontWeight = .medium
+        theme.style.letterSpacing = 0.4
+        theme.style.lineSpacing = 4.0
+        theme.style.cardBorderColorHex = "#3B82F6"
+        theme.style.cardGradientEndHex = "#EEF2FF"
+        theme.style.cardTopAccentHeight = 4.0
+        theme.style.cardInnerHighlightOpacity = 0.16
+        theme.style.cardRowHorizontalPadding = 24
+        theme.style.cardRowVerticalPaddingScale = 1.2
+        theme.style.buttonCornerRadius = 10
+        theme.style.buttonBorderWidth = 1.5
+        theme.style.buttonShadowOpacity = 0.14
+        theme.style.buttonFontWeightBold = true
+        theme.style.buttonFontSizeOffset = 1.0
+        theme.style.dropdownBgHex = "#F1F5F9"
+        theme.style.dropdownCornerRadius = 9
+        theme.style.segmentedTrackBgHex = "#E2E8F0"
+        theme.style.segmentedSelectedTextHex = "#0F172A"
+        theme.style.inputCornerRadius = 10
+        theme.style.inputHeight = 34
+        theme.style.toggleScale = 1.1
+        theme.style.iconCornerRatio = 0.35
+        theme.style.iconShadowOpacity = 0.18
+        theme.elementOverrides["card:appearance:0"] = OneBoardElementStyleOverride(
+            backgroundHex: "#1E293B",
+            cornerRadius: 20,
+            textColorHex: "#FFFFFF",
+            topAccentHex: "#38BDF8",
+            cornerBadge: "HOT",
+            isHidden: false
+        )
+        theme.stickers.append(
+            OneBoardCanvasSticker(
+                id: "stk-1",
+                name: "Corner Tag",
+                kind: .text,
+                value: "ONEBOARD",
+                xRatio: 0.72,
+                yRatio: 0.85,
+                width: 140,
+                rotation: -12.5,
+                opacity: 0.9,
+                flipHorizontal: true,
+                colorHex: "#FFFFFF",
+                backgroundHex: "#009FE8",
+                cornerRadius: 8,
+                shadowRadius: 6,
+                layer: .aboveContent,
+                isVisible: true,
+                isLocked: true
+            )
+        )
+
+        let css = OneBoardCSSCompiler.serialize(theme)
+        let parsed = OneBoardCSSCompiler.parse(css, onto: OneBoardThemePresets.defaultNeutral)
+        #expect(parsed.diagnostics.isEmpty)
+        #expect(parsed.theme.light.success == "#16A34A")
+        #expect(parsed.theme.dark.warning == "#F59E0B")
+        #expect(parsed.theme.dark.textPrimary == "#F8FAFC")
+        #expect(parsed.theme.background.gradientMode == .radial)
+        #expect(parsed.theme.background.lightGradientMidHex == "#DCEBFF")
+        #expect(parsed.theme.background.patternKind == .dots)
+        #expect(parsed.theme.sidebar.brandTitle == "Studio")
+        #expect(parsed.theme.sidebar.showBrandHeader == false)
+        #expect(parsed.theme.sidebar.darkBackgroundHex == "#0F172A")
+        #expect(parsed.theme.style.customFontFamily == "Menlo")
+        #expect(parsed.theme.style.bodyFontWeight == .medium)
+        #expect(parsed.theme.style.buttonCornerRadius == 10)
+        #expect(parsed.theme.style.dropdownCornerRadius == 9)
+        #expect(parsed.theme.style.inputHeight == 34)
+        #expect(parsed.theme.elementOverrides["card:appearance:0"]?.backgroundHex == "#1E293B")
+        #expect(parsed.theme.elementOverrides["card:appearance:0"]?.cornerBadge == "HOT")
+        #expect(parsed.theme.stickers.count == 1)
+        #expect(parsed.theme.stickers[0].id == "stk-1")
+        #expect(parsed.theme.stickers[0].rotation == -12.5)
+        #expect(parsed.theme.stickers[0].flipHorizontal == true)
+        #expect(parsed.theme.stickers[0].isLocked == true)
+    }
 }

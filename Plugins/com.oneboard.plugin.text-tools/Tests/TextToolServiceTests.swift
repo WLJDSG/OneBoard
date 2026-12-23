@@ -15,6 +15,67 @@ final class TextToolServiceTests: XCTestCase {
         XCTAssertThrowsError(try TextToolService.formatJSON("{broken}"))
     }
 
+    func testJSONAutoUnescapeAndErrorDiagnostics() throws {
+        XCTAssertEqual(try TextToolService.formatJSON(#""{\"a\":1,\"b\":2}""#, compact: true), #"{"a":1,"b":2}"#)
+        XCTAssertEqual(try TextToolService.formatJSON(#"{\"a\":1,\"msg\":\"ok\"}"#, compact: true), #"{"a":1,"msg":"ok"}"#)
+        XCTAssertEqual(try TextToolService.formatJSON(#""hello""#, compact: false), #""hello""#)
+
+        XCTAssertThrowsError(try TextToolService.formatJSON("{\n  \"a\" 1\n}")) { error in
+            let msg = error.localizedDescription
+            XCTAssertTrue(msg.contains("第 2 行"))
+            XCTAssertTrue(msg.contains("冒号"))
+        }
+
+        let escapedBroken = #"{\"poolType\":\"03\",\"depositAmount\":\"500000\",\"lowConsumption\":\"29800\",\"agreementPeriod\":\"240\",\"returnDesc\":\"按月还返金额0元\",\"marketingPolicy\":\"19"031709\"}"#
+        XCTAssertThrowsError(try TextToolService.formatJSON(escapedBroken)) { error in
+            let toolErr = error as? TextToolError
+            XCTAssertNotNil(toolErr?.highlightRange)
+            XCTAssertTrue(error.localizedDescription.contains("已自动去转义"))
+            XCTAssertFalse(error.localizedDescription.contains("第 2 列"))
+            if let range = toolErr?.highlightRange {
+                let highlighted = (escapedBroken as NSString).substring(with: range)
+                XCTAssertTrue(highlighted.contains("\"031709"), "unexpected highlight: \(highlighted)")
+            }
+        }
+    }
+
+    func testXMLFormatAutoUnescapeAndErrorDiagnostics() throws {
+        let raw = #"<root id="1"><item>hello</item><empty/><mixed>Hi <b>world</b>!</mixed></root>"#
+        let pretty = try TextToolService.formatXML(raw)
+        XCTAssertTrue(pretty.contains("  <item>hello</item>"))
+        XCTAssertTrue(pretty.contains("  <empty/>"))
+        XCTAssertTrue(pretty.contains("  <mixed>Hi <b>world</b>!</mixed>"))
+        XCTAssertEqual(try TextToolService.formatXML(pretty, compact: true), raw)
+
+        XCTAssertEqual(try TextToolService.formatXML(#""<root><a id=\"1\">ok</a></root>""#, compact: true), #"<root><a id="1">ok</a></root>"#)
+        XCTAssertEqual(try TextToolService.formatXML("&lt;root&gt;&lt;x&gt;a &amp;amp; b&lt;/x&gt;&lt;/root&gt;", compact: true), "<root><x>a &amp; b</x></root>")
+
+        XCTAssertThrowsError(try TextToolService.formatXML("<root>\n  <a>text</b>\n</root>")) { error in
+            let msg = error.localizedDescription
+            XCTAssertTrue(msg.contains("第 2 行"))
+            XCTAssertTrue(msg.contains("标签不匹配"))
+        }
+        XCTAssertThrowsError(try TextToolService.formatXML("<root>\n  <open>")) { error in
+            let msg = error.localizedDescription
+            XCTAssertTrue(msg.contains("第 2 行"))
+            XCTAssertTrue(msg.contains("未闭合"))
+        }
+
+        let unclosedWithAncestor = #"<?xml version=\"1.0\" encoding=\"GBK\"?><operation_in><operator_id>9991558operator_id><verify_code>123</verify_code></operation_in>"#
+        XCTAssertThrowsError(try TextToolService.formatXML(unclosedWithAncestor)) { error in
+            let toolErr = error as? TextToolError
+            let msg = error.localizedDescription
+            XCTAssertTrue(msg.contains("未闭合"), "unexpected message: \(msg)")
+            XCTAssertTrue(msg.contains("<operator_id>"), "unexpected message: \(msg)")
+            if let range = toolErr?.highlightRange {
+                let highlighted = (unclosedWithAncestor as NSString).substring(with: range)
+                XCTAssertEqual(highlighted, "<operator_id>", "unexpected highlight: \(highlighted)")
+            } else {
+                XCTFail("Expected highlightRange for unclosed tag")
+            }
+        }
+    }
+
     func testTimestampUnitsEpochNegativeAndInvalidDate() throws {
         let zone = TimeZone(secondsFromGMT: 0)!
         XCTAssertTrue(try TextToolService.convertTimestamp("0", unit: .seconds, timeZone: zone).contains("1970-01-01"))

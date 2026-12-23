@@ -390,10 +390,19 @@ struct SettingsView: View {
     @State private var isEditingSidebar = false
     @State private var isLiveThemeCanvasActive = false
     @State private var isLiveCanvasInteractiveMode = false
+    @State private var isSpaceHeldInteractive = false
+    @State private var isShowingCanvasShowcase = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
+    @State private var liveCanvasEditScope: LiveCanvasEditScope = .global
     @State private var liveCanvasTargets: [LiveCanvasTargetFrame] = []
+    @State private var pluginCanvasTargetsBySource: [String: [LiveCanvasTargetFrame]] = [:]
+    @State private var canvasRootWindowOrigin: CGPoint = .zero
+    @State private var canvasRootWindowHeight: CGFloat = 0
     @State private var hoveredCanvasTarget: LiveCanvasTargetFrame? = nil
     @State private var selectedCanvasTarget: LiveCanvasTargetFrame? = nil
+    @State private var selectionBreadcrumbTargets: [LiveCanvasTargetFrame] = []
+    @State private var selectedStickerID: String? = nil
+    @StateObject private var liveCanvasHistory = LiveCanvasHistoryStack()
     @State private var isDraggingSidebarDock = false
     @State private var hoveredDockZone: OneBoardSidebarPosition? = nil
     @State private var liveCanvasSize: CGSize = .zero
@@ -413,17 +422,24 @@ struct SettingsView: View {
         let resolvedGroups = layoutStore.resolvedGroups(from: descriptors, includeHidden: isEditingSidebar)
         let activePage = resolveSelectedPage(in: descriptors)
         let layoutTokens = themeManager.resolvedLayout
+        let sidebarTokens = themeManager.effectiveTheme.sidebar
+        let effectiveInteractive = isLiveCanvasInteractiveMode || isSpaceHeldInteractive
+        let isSelectingNow = isLiveThemeCanvasActive && !effectiveInteractive
 
         HStack(spacing: 0) {
             GeometryReader { canvasGeo in
                 ZStack {
+                    SettingsBackdrop()
+
+                    SettingsStickerLayerOverlay(layer: .behindContent, canvasSize: canvasGeo.size)
+
                     Group {
                         switch layoutTokens.sidebarPosition {
                         case .left:
                             HStack(spacing: 0) {
                                 verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
-                                    .padding(.leading, 18)
-                                    .padding(.vertical, 16)
+                                    .padding(.leading, CGFloat(sidebarTokens.outerMargin))
+                                    .padding(.vertical, CGFloat(sidebarTokens.outerMargin))
                                 mainContentPane(activePage: activePage, descriptors: descriptors)
                                     .padding(.trailing, 10)
                             }
@@ -432,32 +448,195 @@ struct SettingsView: View {
                                 mainContentPane(activePage: activePage, descriptors: descriptors)
                                     .padding(.leading, 10)
                                 verticalSidebar(resolvedGroups: resolvedGroups, descriptors: descriptors, width: layoutTokens.sidebarWidth)
-                                    .padding(.trailing, 18)
-                                    .padding(.vertical, 16)
+                                    .padding(.trailing, CGFloat(sidebarTokens.outerMargin))
+                                    .padding(.vertical, CGFloat(sidebarTokens.outerMargin))
                             }
                         case .top:
                             VStack(spacing: 0) {
                                 topNavigationBar(resolvedGroups: resolvedGroups, descriptors: descriptors, activePage: activePage)
-                                    .padding(.horizontal, 18)
-                                    .padding(.top, 14)
+                                    .padding(.horizontal, CGFloat(sidebarTokens.outerMargin))
+                                    .padding(.top, max(8, CGFloat(sidebarTokens.outerMargin) - 2))
                                 mainContentPane(activePage: activePage, descriptors: descriptors)
                                     .padding(.horizontal, 6)
                             }
                         }
                     }
-                    .background(SettingsBackdrop())
                     .overlay {
                         SettingsMascotOverlay(targetPlacement: nil)
                     }
 
-                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .background {
+                    SettingsStickerLayerOverlay(layer: .aboveContent, canvasSize: canvasGeo.size)
+
+                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .background && selectedCanvasTarget == nil && selectedStickerID == nil {
                         LiveCanvasWindowSelectionOverlay()
                     }
 
-                    if isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode {
+                    // 全窗口拦截层：使用 GeometryReader 对齐 LiveCanvasRoot 原点，透传滚轮与快捷键
+                    if isSelectingNow {
+                        GeometryReader { hitGeo in
+                            let hitOrigin = hitGeo.frame(in: .named("LiveCanvasRoot")).origin
+                            LiveCanvasHitInterceptorView(
+                                rootOrigin: hitOrigin,
+                                onHoverPoint: { rootPoint, fallbackTargets in
+                                    guard let rootPoint else {
+                                        hoveredCanvasTarget = nil
+                                        return
+                                    }
+                                    hoveredCanvasTarget = hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets).first
+                                },
+                                onClickPoint: { rootPoint, _, fallbackTargets in
+                                    handleCanvasClick(at: rootPoint, fallbackTargets: fallbackTargets)
+                                },
+                                onSpaceHeldChanged: { held in
+                                    isSpaceHeldInteractive = held
+                                },
+                                onUndo: performLiveCanvasUndo,
+                                onRedo: performLiveCanvasRedo,
+                                onDeleteKey: deleteSelectedSticker,
+                                onNudge: { delta in
+                                    nudgeSelectedSticker(by: delta)
+                                },
+                                onEscape: {
+                                    selectedStickerID = nil
+                                    selectedCanvasTarget = nil
+                                    selectionBreadcrumbTargets = []
+                                    liveCanvasEditScope = .global
+                                }
+                            )
+                        }
+                    }
+
+                    // 将侧栏 / 顶栏选中拖拽层上移到拦截器之上，确保换位与调宽把手始终可拖
+                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar && selectedStickerID == nil {
+                        if layoutTokens.sidebarPosition == .top,
+                           let barRect = liveCanvasTargets.first(where: { $0.id == "topbar:container" })?.rect {
+                            LiveCanvasTopBarSelectionOverlay(
+                                onDragDockChanged: { location in
+                                    isDraggingSidebarDock = true
+                                    hoveredDockZone = resolvedDockZone(for: location)
+                                },
+                                onDragDockEnded: { location in
+                                    let target = resolvedDockZone(for: location)
+                                    if let target, var draft = themeManager.draftTheme {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                                            draft.layout.sidebarPosition = target
+                                            themeManager.updateDraft(draft)
+                                        }
+                                    }
+                                    isDraggingSidebarDock = false
+                                    hoveredDockZone = nil
+                                },
+                                onSelectSidebar: {
+                                    liveCanvasSelectedNode = .sidebar
+                                }
+                            )
+                            .frame(width: barRect.width, height: barRect.height)
+                            .position(x: barRect.midX, y: barRect.midY)
+                        } else if let sideRect = liveCanvasTargets.first(where: { $0.id == "sidebar:container" })?.rect {
+                            LiveCanvasSidebarSelectionOverlay(
+                                sidebarPosition: layoutTokens.sidebarPosition,
+                                width: layoutTokens.sidebarWidth,
+                                onWidthChange: { nextWidth in
+                                    if var draft = themeManager.draftTheme {
+                                        draft.layout.sidebarWidth = nextWidth
+                                        themeManager.updateDraft(draft)
+                                    }
+                                },
+                                onDragDockChanged: { location in
+                                    isDraggingSidebarDock = true
+                                    hoveredDockZone = resolvedDockZone(for: location)
+                                },
+                                onDragDockEnded: { location in
+                                    let target = resolvedDockZone(for: location)
+                                    if let target, var draft = themeManager.draftTheme {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                                            draft.layout.sidebarPosition = target
+                                            themeManager.updateDraft(draft)
+                                        }
+                                    }
+                                    isDraggingSidebarDock = false
+                                    hoveredDockZone = nil
+                                },
+                                onSelectSidebar: {
+                                    liveCanvasSelectedNode = .sidebar
+                                }
+                            )
+                            .frame(width: sideRect.width, height: sideRect.height)
+                            .position(x: sideRect.midX, y: sideRect.midY)
+                        }
+                    }
+
+                    if isSelectingNow && selectedStickerID == nil {
+                        let parentCard: LiveCanvasTargetFrame? = {
+                            guard let current = selectedCanvasTarget, current.kind != .settingsCard else { return nil }
+                            return selectionBreadcrumbTargets.last(where: { $0.kind == .settingsCard && $0.id != current.id })
+                        }()
                         LiveCanvasFineSelectionOverlay(
                             hoveredTarget: hoveredCanvasTarget,
-                            selectedTarget: selectedCanvasTarget
+                            selectedTarget: selectedCanvasTarget,
+                            parentCardTarget: parentCard,
+                            editScope: liveCanvasEditScope,
+                            hasOverride: selectedCanvasTarget.flatMap { themeManager.effectiveTheme.elementOverrides[$0.id] }.map { !$0.isEmpty } ?? false,
+                            onToggleScope: { next in
+                                liveCanvasEditScope = next
+                            },
+                            onSelectParentCard: {
+                                if let parentCard {
+                                    selectedCanvasTarget = parentCard
+                                    liveCanvasSelectedNode = .card
+                                }
+                            },
+                            onClearOverride: {
+                                if let id = selectedCanvasTarget?.id, var draft = themeManager.draftTheme {
+                                    draft.elementOverrides.removeValue(forKey: id)
+                                    themeManager.updateDraft(draft)
+                                }
+                            }
+                        )
+                    }
+
+                    // 选中卡片时的 Figma 圆角直拖把手
+                    if isSelectingNow, selectedStickerID == nil,
+                       let target = selectedCanvasTarget, target.kind == .settingsCard, target.rect.width > 40 {
+                        let currentRadius: Double = {
+                            if liveCanvasEditScope == .element,
+                               let r = themeManager.effectiveTheme.elementOverrides[target.id]?.cornerRadius {
+                                return r
+                            }
+                            return Double(InterfaceMetrics.cardRadius)
+                        }()
+                        LiveCanvasCardCornerHandleOverlay(cardRect: target.rect, currentRadius: currentRadius) { nextR in
+                            guard var draft = themeManager.draftTheme else { return }
+                            if liveCanvasEditScope == .element {
+                                var ov = draft.elementOverrides[target.id] ?? OneBoardElementStyleOverride()
+                                ov.cornerRadius = nextR
+                                draft.elementOverrides[target.id] = ov
+                            } else {
+                                draft.style.cardCornerRadius = nextR
+                            }
+                            themeManager.updateDraft(draft)
+                        }
+                    }
+
+                    // 选中自由贴纸时的变换框（拖拽定位 + 50% 吸附线 + 缩放 + 旋转）
+                    if isLiveThemeCanvasActive, let stickerID = selectedStickerID,
+                       let idx = themeManager.effectiveTheme.stickers.firstIndex(where: { $0.id == stickerID }) {
+                        let sticker = themeManager.effectiveTheme.stickers[idx]
+                        LiveCanvasStickerTransformOverlay(
+                            sticker: sticker,
+                            canvasSize: canvasGeo.size,
+                            onUpdate: { updated in
+                                guard var draft = themeManager.draftTheme,
+                                      let dIdx = draft.stickers.firstIndex(where: { $0.id == stickerID }) else { return }
+                                draft.stickers[dIdx] = updated
+                                themeManager.updateDraft(draft)
+                            },
+                            onDuplicate: {
+                                duplicateSticker(id: stickerID)
+                            },
+                            onDelete: {
+                                deleteSelectedSticker()
+                            }
                         )
                     }
 
@@ -469,7 +648,20 @@ struct SettingsView: View {
                         VStack {
                             LiveCanvasTopToolbarPill(
                                 isInteractiveMode: $isLiveCanvasInteractiveMode,
-                                selectedElementLabel: selectedCanvasTarget?.label
+                                isShowingShowcase: $isShowingCanvasShowcase,
+                                isSpaceHeld: isSpaceHeldInteractive,
+                                canUndo: liveCanvasHistory.canUndo,
+                                canRedo: liveCanvasHistory.canRedo,
+                                breadcrumbs: selectionBreadcrumbTargets,
+                                selectedElementID: selectedCanvasTarget?.id,
+                                onUndo: performLiveCanvasUndo,
+                                onRedo: performLiveCanvasRedo,
+                                onAddStickerKind: addSticker(kind:),
+                                onSelectBreadcrumb: { crumb in
+                                    selectedStickerID = nil
+                                    selectedCanvasTarget = crumb
+                                    liveCanvasSelectedNode = mappedCanvasNode(for: crumb.kind)
+                                }
                             )
                             .padding(.top, 10)
                             Spacer()
@@ -477,7 +669,8 @@ struct SettingsView: View {
                     }
                 }
                 .coordinateSpace(name: "LiveCanvasRoot")
-                .environment(\.isLiveThemeCanvasSelecting, isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode)
+                .environment(\.isLiveThemeCanvasSelecting, isSelectingNow)
+                .environment(\.liveCanvasPageID, isShowingCanvasShowcase ? "showcase" : activePage.id)
                 .onPreferenceChange(LiveCanvasTargetsPreferenceKey.self) { targets in
                     liveCanvasTargets = targets
                 }
@@ -486,10 +679,63 @@ struct SettingsView: View {
                     if !active {
                         isDraggingSidebarDock = false
                         isLiveCanvasInteractiveMode = false
+                        isSpaceHeldInteractive = false
+                        isShowingCanvasShowcase = false
                         hoveredDockZone = nil
                         hoveredCanvasTarget = nil
                         selectedCanvasTarget = nil
+                        selectionBreadcrumbTargets = []
+                        selectedStickerID = nil
                         liveCanvasTargets = []
+                        pluginCanvasTargetsBySource = [:]
+                        liveCanvasEditScope = .global
+                        liveCanvasHistory.reset()
+                    }
+                    NotificationCenter.default.post(
+                        name: .oneBoardLiveCanvasSelectionState,
+                        object: nil,
+                        userInfo: ["selecting": active && !isLiveCanvasInteractiveMode && !isSpaceHeldInteractive]
+                    )
+                }
+                .onChange(of: isSelectingNow) { _, selecting in
+                    NotificationCenter.default.post(
+                        name: .oneBoardLiveCanvasSelectionState,
+                        object: nil,
+                        userInfo: ["selecting": selecting]
+                    )
+                    if !selecting {
+                        hoveredCanvasTarget = nil
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .oneBoardLiveCanvasPluginTargetReport)) { notification in
+                    guard let source = notification.userInfo?["source"] as? String,
+                          let rawTargets = notification.userInfo?["targets"] as? [[String: Any]] else { return }
+                    if rawTargets.isEmpty {
+                        pluginCanvasTargetsBySource.removeValue(forKey: source)
+                        return
+                    }
+                    let converted: [LiveCanvasTargetFrame] = rawTargets.compactMap { dict in
+                        guard let id = dict["id"] as? String,
+                              let kindRaw = dict["kind"] as? String,
+                              let label = dict["label"] as? String,
+                              let x = dict["x"] as? Double,
+                              let y = dict["y"] as? Double,
+                              let w = dict["w"] as? Double,
+                              let h = dict["h"] as? Double,
+                              let kind = LiveCanvasElementKind(rawValue: kindRaw),
+                              w > 1, h > 1 else { return nil }
+                        let rect = CGRect(
+                            x: x - Double(canvasRootWindowOrigin.x),
+                            y: y - Double(canvasRootWindowOrigin.y),
+                            width: w,
+                            height: h
+                        )
+                        return LiveCanvasTargetFrame(id: id, kind: kind, label: label, rect: rect)
+                    }
+                    if converted.isEmpty {
+                        pluginCanvasTargetsBySource.removeValue(forKey: source)
+                    } else {
+                        pluginCanvasTargetsBySource[source] = converted
                     }
                 }
                 .onChange(of: isLiveCanvasInteractiveMode) { _, interactive in
@@ -499,25 +745,41 @@ struct SettingsView: View {
                 }
                 .onAppear {
                     liveCanvasSize = canvasGeo.size
+                    let winFrame = canvasGeo.frame(in: .global)
+                    canvasRootWindowOrigin = winFrame.origin
                 }
                 .onChange(of: canvasGeo.size) { _, newSize in
                     liveCanvasSize = newSize
+                    let winFrame = canvasGeo.frame(in: .global)
+                    canvasRootWindowOrigin = winFrame.origin
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if isLiveThemeCanvasActive {
                 LiveThemeCanvasDockView(
+                    history: liveCanvasHistory,
                     allPageDescriptors: descriptors,
+                    liveCanvasTargets: combinedCanvasTargets,
                     selectedNode: $liveCanvasSelectedNode,
-                    selectedElementLabel: selectedCanvasTarget?.label
+                    selectedTarget: $selectedCanvasTarget,
+                    selectedStickerID: $selectedStickerID,
+                    editScope: $liveCanvasEditScope,
+                    onAddStickerKind: addSticker(kind:),
+                    onUndo: performLiveCanvasUndo,
+                    onRedo: performLiveCanvasRedo
                 ) {
                     isLiveThemeCanvasActive = false
                     isLiveCanvasInteractiveMode = false
+                    isSpaceHeldInteractive = false
+                    isShowingCanvasShowcase = false
                     isDraggingSidebarDock = false
                     hoveredDockZone = nil
                     hoveredCanvasTarget = nil
                     selectedCanvasTarget = nil
+                    selectionBreadcrumbTargets = []
+                    selectedStickerID = nil
+                    liveCanvasEditScope = .global
                     NotificationCenter.default.post(
                         name: .oneBoardLiveThemeCanvasToggle,
                         object: nil,
@@ -526,7 +788,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(minWidth: isLiveThemeCanvasActive ? 1140 : 960, minHeight: 680)
+        .frame(minWidth: isLiveThemeCanvasActive ? 1160 : 960, minHeight: 680)
         .fontDesign(themeManager.resolvedStyle.fontDesign.swiftUIDesign)
         .foregroundStyle(SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
         .environment(\.locale, Locale(identifier: L10n.language))
@@ -640,7 +902,13 @@ struct SettingsView: View {
             .scrollIndicators(.hidden)
             .hideAppKitScrollIndicators()
 
-            Divider().opacity(0.45).padding(.top, 6)
+            Divider()
+                .opacity(0.45)
+                .padding(.top, 6)
+                .overlay {
+                    Color.clear.frame(height: 8)
+                        .liveCanvasTarget(id: "sidebar:divider", kind: .divider, label: L10n.tr("侧栏分割线"))
+                }
 
             if let market = descriptors.first(where: { $0.id == SettingsTab.plugins.rawValue }) {
                 WorkspaceNavigationItem(title: market.title, icon: market.systemImage,
@@ -652,51 +920,15 @@ struct SettingsView: View {
             sidebarOrganizeBar
                 .padding(.horizontal, 6)
                 .padding(.top, 8)
+                .liveCanvasTarget(id: "sidebar:organize", kind: .button, label: L10n.tr("侧栏整理栏"))
         }
-        .padding(14)
+        .padding(CGFloat(themeManager.effectiveTheme.sidebar.innerPadding))
         .padding(.top, 10)
         .frame(width: CGFloat(width))
         .sidebarSurfaceStyle()
         .liveCanvasTarget(id: "sidebar:container", kind: .sidebarContainer, label: L10n.tr("侧栏容器"))
         .overlay {
             SettingsMascotOverlay(targetPlacement: .sidebarBottom)
-        }
-        .overlay {
-            if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar {
-                LiveCanvasSidebarSelectionOverlay(
-                    sidebarPosition: themeManager.resolvedLayout.sidebarPosition,
-                    width: width,
-                    onWidthChange: { nextWidth in
-                        if var draft = themeManager.draftTheme {
-                            draft.layout.sidebarWidth = nextWidth
-                            themeManager.updateDraft(draft)
-                        }
-                    },
-                    onDragDockChanged: { location in
-                        isDraggingSidebarDock = true
-                        hoveredDockZone = resolvedDockZone(for: location)
-                    },
-                    onDragDockEnded: { location in
-                        let target = resolvedDockZone(for: location)
-                        if let target, var draft = themeManager.draftTheme {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                                draft.layout.sidebarPosition = target
-                                themeManager.updateDraft(draft)
-                            }
-                        }
-                        isDraggingSidebarDock = false
-                        hoveredDockZone = nil
-                    },
-                    onSelectSidebar: {
-                        liveCanvasSelectedNode = .sidebar
-                    }
-                )
-            }
-        }
-        .onTapGesture {
-            if isLiveThemeCanvasActive {
-                liveCanvasSelectedNode = .sidebar
-            }
         }
     }
 
@@ -838,6 +1070,7 @@ struct SettingsView: View {
                                 .foregroundStyle(selected ? SettingsPalette.accent : Color.primary)
                             }
                             .buttonStyle(.plain)
+                            .liveCanvasTarget(id: "topbar:item:\(page.id)", kind: .sidebarItem, label: page.title)
                         }
                     }
                 }
@@ -847,35 +1080,7 @@ struct SettingsView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .sidebarSurfaceStyle()
-        .overlay {
-            if isLiveThemeCanvasActive && liveCanvasSelectedNode == .sidebar {
-                LiveCanvasTopBarSelectionOverlay(
-                    onDragDockChanged: { location in
-                        isDraggingSidebarDock = true
-                        hoveredDockZone = resolvedDockZone(for: location)
-                    },
-                    onDragDockEnded: { location in
-                        let target = resolvedDockZone(for: location)
-                        if let target, var draft = themeManager.draftTheme {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                                draft.layout.sidebarPosition = target
-                                themeManager.updateDraft(draft)
-                            }
-                        }
-                        isDraggingSidebarDock = false
-                        hoveredDockZone = nil
-                    },
-                    onSelectSidebar: {
-                        liveCanvasSelectedNode = .sidebar
-                    }
-                )
-            }
-        }
-        .onTapGesture {
-            if isLiveThemeCanvasActive {
-                liveCanvasSelectedNode = .sidebar
-            }
-        }
+        .liveCanvasTarget(id: "topbar:container", kind: .sidebarContainer, label: L10n.tr("顶部导航栏"))
     }
 
     private var sidebarMutedTextColor: Color {
@@ -972,12 +1177,14 @@ struct SettingsView: View {
                         .menuIndicator(.hidden)
                         .fixedSize()
                         .help(L10n.tr("更多选项与开发者工具"))
+                        .liveCanvasTarget(id: "pageHeader:moreButton", kind: .button, label: L10n.tr("更多菜单按钮"))
                     }
                 }
             }
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .padding(.bottom, activePage.id == SettingsTab.authorization.rawValue ? 12 : 16)
+            .liveCanvasTarget(id: "pageHeader:bar:\(activePage.id)", kind: .pageHeaderBar, label: L10n.tr("页眉栏"))
 
             if activePage.id == SettingsTab.authorization.rawValue {
                 SettingsSegmentedPicker(selection: Binding(get: { showingTools }, set: {
@@ -1032,87 +1239,219 @@ struct SettingsView: View {
                 .padding(.bottom, 10)
             }
 
-            pageContent(for: activePage, allDescriptors: descriptors)
-                .id(activePage.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .overlay {
-                    if isLiveThemeCanvasActive && !isLiveCanvasInteractiveMode {
-                        GeometryReader { paneGeo in
-                            let paneOrigin = paneGeo.frame(in: .named("LiveCanvasRoot")).origin
-                            LiveCanvasHitInterceptorView(
-                                onHoverPoint: { localPoint in
-                                    guard let localPoint else {
-                                        hoveredCanvasTarget = nil
-                                        return
-                                    }
-                                    let rootPoint = CGPoint(x: paneOrigin.x + localPoint.x, y: paneOrigin.y + localPoint.y)
-                                    hoveredCanvasTarget = hitTestCanvasTarget(at: rootPoint)
-                                },
-                                onClickPoint: { localPoint in
-                                    let rootPoint = CGPoint(x: paneOrigin.x + localPoint.x, y: paneOrigin.y + localPoint.y)
-                                    if let hit = hitTestCanvasTarget(at: rootPoint) {
-                                        selectedCanvasTarget = hit
-                                        liveCanvasSelectedNode = mappedCanvasNode(for: hit.kind)
-                                    } else {
-                                        selectedCanvasTarget = nil
-                                        liveCanvasSelectedNode = .card
-                                    }
-                                }
-                            )
+            if isShowingCanvasShowcase && isLiveThemeCanvasActive {
+                LiveThemeCanvasShowcaseView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                pageContent(for: activePage, allDescriptors: descriptors)
+                    .id(activePage.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .overlay {
+            if isLiveThemeCanvasActive && liveCanvasSelectedNode == .card && selectedCanvasTarget == nil && selectedStickerID == nil {
+                LiveCanvasCardSelectionOverlay(
+                    cardStyle: themeManager.resolvedStyle.cardStyle,
+                    cornerStyle: themeManager.resolvedStyle.cornerStyle,
+                    contentLayout: themeManager.resolvedLayout.contentLayout,
+                    onChangeCardStyle: { style in
+                        if var draft = themeManager.draftTheme {
+                            draft.style.cardStyle = style
+                            themeManager.updateDraft(draft)
+                        }
+                    },
+                    onChangeContentLayout: { layout in
+                        if var draft = themeManager.draftTheme {
+                            draft.layout.contentLayout = layout
+                            themeManager.updateDraft(draft)
                         }
                     }
-                }
-                .overlay {
-                    if isLiveThemeCanvasActive && liveCanvasSelectedNode == .card {
-                        LiveCanvasCardSelectionOverlay(
-                            cardStyle: themeManager.resolvedStyle.cardStyle,
-                            cornerStyle: themeManager.resolvedStyle.cornerStyle,
-                            contentLayout: themeManager.resolvedLayout.contentLayout,
-                            onChangeCardStyle: { style in
-                                if var draft = themeManager.draftTheme {
-                                    draft.style.cardStyle = style
-                                    themeManager.updateDraft(draft)
-                                }
-                            },
-                            onChangeContentLayout: { layout in
-                                if var draft = themeManager.draftTheme {
-                                    draft.layout.contentLayout = layout
-                                    themeManager.updateDraft(draft)
-                                }
-                            }
-                        )
-                    }
-                }
+                )
+                .padding(.top, 64)
+            }
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            if isLiveThemeCanvasActive && liveCanvasSelectedNode != .card {
-                liveCanvasSelectedNode = .card
+    }
+
+    private var combinedCanvasTargets: [LiveCanvasTargetFrame] {
+        var seen = Set<String>()
+        var result: [LiveCanvasTargetFrame] = []
+        for item in liveCanvasTargets {
+            if seen.insert(item.id).inserted { result.append(item) }
+        }
+        for group in pluginCanvasTargetsBySource.values {
+            for item in group where seen.insert(item.id).inserted {
+                result.append(item)
             }
+        }
+        return result
+    }
+
+    private func handleCanvasClick(at rootPoint: CGPoint, fallbackTargets: [LiveCanvasTargetFrame] = []) {
+        let stack = hitTestCanvasStack(at: rootPoint, fallbackTargets: fallbackTargets)
+        if let first = stack.first, first.kind == .sticker, first.id.hasPrefix("sticker:") {
+            let sid = String(first.id.dropFirst("sticker:".count))
+            selectedStickerID = sid
+            selectedCanvasTarget = nil
+            selectionBreadcrumbTargets = []
+            return
+        }
+        selectedStickerID = nil
+        guard !stack.isEmpty else {
+            selectedCanvasTarget = nil
+            selectionBreadcrumbTargets = []
+            liveCanvasSelectedNode = .background
+            return
+        }
+        // 更新面包屑（从外层到内层）
+        selectionBreadcrumbTargets = stack.reversed()
+        // 若重复点击同一位置，循环切换到父/子层级
+        if let current = selectedCanvasTarget,
+           let idx = stack.firstIndex(where: { $0.id == current.id }),
+           stack.count > 1 {
+            let next = stack[(idx + 1) % stack.count]
+            selectedCanvasTarget = next
+            liveCanvasSelectedNode = mappedCanvasNode(for: next.kind)
+        } else {
+            let picked = stack[0]
+            selectedCanvasTarget = picked
+            liveCanvasSelectedNode = mappedCanvasNode(for: picked.kind)
         }
     }
 
-    private func hitTestCanvasTarget(at rootPoint: CGPoint) -> LiveCanvasTargetFrame? {
-        let candidates = liveCanvasTargets.filter { $0.rect.contains(rootPoint) }
-        return candidates.min { lhs, rhs in
-            let lhsArea = lhs.rect.width * lhs.rect.height
-            let rhsArea = rhs.rect.width * rhs.rect.height
+    private func hitTestCanvasStack(at rootPoint: CGPoint, fallbackTargets: [LiveCanvasTargetFrame] = []) -> [LiveCanvasTargetFrame] {
+        var pool = combinedCanvasTargets
+        var seenIDs = Set(pool.map(\.id))
+        let hasExplicitPluginTargets = !pluginCanvasTargetsBySource.isEmpty
+        for fb in fallbackTargets {
+            // 若该插件已通过 SDK 精准上报，则仅用 AX 兜底补充未被覆盖的细小元素
+            if !hasExplicitPluginTargets || fb.kind != .settingsCard {
+                if seenIDs.insert(fb.id).inserted {
+                    pool.append(fb)
+                }
+            }
+        }
+        let candidates = pool.filter { $0.rect.contains(rootPoint) }
+        return candidates.sorted { lhs, rhs in
             if lhs.kind.hitPriority != rhs.kind.hitPriority {
                 return lhs.kind.hitPriority > rhs.kind.hitPriority
             }
+            let lhsArea = lhs.rect.width * lhs.rect.height
+            let rhsArea = rhs.rect.width * rhs.rect.height
             return lhsArea < rhsArea
         }
     }
 
     private func mappedCanvasNode(for kind: LiveCanvasElementKind) -> LiveCanvasNode {
         switch kind {
-        case .windowBackground: return .background
-        case .sidebarContainer, .sidebarSearch, .sidebarItem: return .sidebar
-        case .settingsCard: return .card
-        case .control: return .controls
-        case .pageHeader, .sectionHeader: return .typography
-        case .icon: return .icon
+        case .windowBackground, .statusBadge: return .background
+        case .sidebarContainer, .sidebarSearch, .sidebarItem, .sidebarGroupHeader, .brandHeader, .pageHeaderBar: return .sidebar
+        case .settingsCard, .cardRow, .divider, .themeSwatchCard: return .card
+        case .button, .dropdown, .toggle, .input, .segmented, .control: return .controls
+        case .pageHeader, .sectionHeader, .sectionFooter, .bodyText: return .typography
+        case .icon, .sticker: return .icon
         }
+    }
+
+    private func addSticker(kind: OneBoardCanvasSticker.Kind) {
+        guard var draft = themeManager.draftTheme else { return }
+        let sticker: OneBoardCanvasSticker
+        switch kind {
+        case .image:
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.png, .svg, .image]
+            panel.allowsMultipleSelection = false
+            panel.title = L10n.tr("选择贴纸图片 (PNG / SVG)")
+            guard panel.runModal() == .OK, let url = panel.url,
+                  let rel = try? themeManager.stageDraftStickerImage(from: url) else { return }
+            sticker = OneBoardCanvasSticker(
+                name: url.deletingPathExtension().lastPathComponent,
+                kind: .image,
+                value: rel,
+                xRatio: 0.84,
+                yRatio: 0.80,
+                width: 132
+            )
+        case .emoji:
+            sticker = OneBoardCanvasSticker(
+                name: L10n.tr("Emoji 贴纸"),
+                kind: .emoji,
+                value: "✨",
+                xRatio: 0.82,
+                yRatio: 0.24,
+                width: 68
+            )
+        case .sfSymbol:
+            sticker = OneBoardCanvasSticker(
+                name: L10n.tr("符号贴纸"),
+                kind: .sfSymbol,
+                value: "sparkles",
+                xRatio: 0.80,
+                yRatio: 0.30,
+                width: 64,
+                colorHex: draft.light.accent
+            )
+        case .text:
+            sticker = OneBoardCanvasSticker(
+                name: L10n.tr("文字标签"),
+                kind: .text,
+                value: "ONEBOARD",
+                xRatio: 0.78,
+                yRatio: 0.84,
+                width: 128,
+                colorHex: draft.light.onAccent,
+                backgroundHex: draft.light.accent,
+                cornerRadius: 10,
+                shadowRadius: 4
+            )
+        }
+        draft.stickers.append(sticker)
+        themeManager.updateDraft(draft)
+        selectedStickerID = sticker.id
+        selectedCanvasTarget = nil
+    }
+
+    private func duplicateSticker(id: String) {
+        guard var draft = themeManager.draftTheme,
+              let original = draft.stickers.first(where: { $0.id == id }) else { return }
+        var copy = original
+        copy.id = UUID().uuidString
+        copy.name = original.name + " 副本"
+        copy.xRatio = min(0.95, original.xRatio + 0.04)
+        copy.yRatio = min(0.95, original.yRatio + 0.04)
+        draft.stickers.append(copy)
+        themeManager.updateDraft(draft)
+        selectedStickerID = copy.id
+    }
+
+    private func deleteSelectedSticker() {
+        guard let sid = selectedStickerID, var draft = themeManager.draftTheme else { return }
+        draft.stickers.removeAll { $0.id == sid }
+        themeManager.updateDraft(draft)
+        selectedStickerID = nil
+    }
+
+    private func nudgeSelectedSticker(by delta: CGSize) {
+        guard let sid = selectedStickerID,
+              liveCanvasSize.width > 1, liveCanvasSize.height > 1,
+              var draft = themeManager.draftTheme,
+              let idx = draft.stickers.firstIndex(where: { $0.id == sid }),
+              !draft.stickers[idx].isLocked else { return }
+        draft.stickers[idx].xRatio = min(1.0, max(0.0, draft.stickers[idx].xRatio + Double(delta.width / liveCanvasSize.width)))
+        draft.stickers[idx].yRatio = min(1.0, max(0.0, draft.stickers[idx].yRatio + Double(delta.height / liveCanvasSize.height)))
+        themeManager.updateDraft(draft)
+    }
+
+    private func performLiveCanvasUndo() {
+        guard let current = themeManager.draftTheme,
+              let prev = liveCanvasHistory.undo(current: current) else { return }
+        themeManager.updateDraft(prev)
+    }
+
+    private func performLiveCanvasRedo() {
+        guard let current = themeManager.draftTheme,
+              let next = liveCanvasHistory.redo(current: current) else { return }
+        themeManager.updateDraft(next)
     }
 
     private static let coreLockedBuiltinTabs: Set<SettingsTab> = [.appSettings, .plugins]
@@ -1331,6 +1670,7 @@ struct SettingsView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .liveCanvasTarget(id: "sidebar:group:\(group.id.rawValue)", kind: .sidebarGroupHeader, label: group.title)
                 .dropDestination(for: String.self) { items, _ in
                     guard isEditingSidebar, items.count == 1, let draggedID = items.first,
                           draggedID != SettingsTab.plugins.rawValue,

@@ -14,9 +14,9 @@ public enum OneBoardColors {
 
     // MARK: 语义色
 
-    public static let success = Color(nsColor: .systemGreen)
-    public static let warning = Color(nsColor: .systemOrange)
-    public static let destructive = Color(nsColor: .systemRed)
+    public static var success: Color { SettingsPalette.success }
+    public static var warning: Color { SettingsPalette.warning }
+    public static var destructive: Color { SettingsPalette.destructive }
 
     // MARK: 自适应文本色
 

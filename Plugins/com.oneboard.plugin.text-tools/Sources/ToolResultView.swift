@@ -1,6 +1,23 @@
 import AppKit
 import SwiftUI
 
+private func measureFoldableContentWidth(_ lines: [String]) -> CGFloat {
+    let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let attributes: [NSAttributedString.Key: Any] = [.font: font]
+    let candidates = lines
+        .map { line -> (weight: Int, text: String) in
+            // Non-ASCII characters are roughly double-width in monospaced fonts.
+            let visualWeight = line.unicodeScalars.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
+            return (visualWeight, line)
+        }
+        .sorted { $0.weight > $1.weight }
+        .prefix(12)
+    let maxTextWidth = candidates.reduce(CGFloat(0)) { current, item in
+        max(current, (item.text as NSString).size(withAttributes: attributes).width)
+    }
+    return ceil(maxTextWidth + 40 + 6 + 26 + 6 + 16 + 48)
+}
+
 /// 根据格式化文本的括号位置建立折叠索引，不重新序列化数字或字符串。
 public struct FoldableJSONDocument: Sendable {
     public struct Line: Identifiable, Sendable {
@@ -9,6 +26,7 @@ public struct FoldableJSONDocument: Sendable {
         public var closingLine: Int?
     }
     public let lines: [Line]
+    public let contentWidth: CGFloat
 
     public init(formattedText: String) {
         var result = formattedText.components(separatedBy: "\n").enumerated().map {
@@ -34,6 +52,7 @@ public struct FoldableJSONDocument: Sendable {
             }
         }
         lines = result
+        contentWidth = measureFoldableContentWidth(result.map(\.text))
     }
 
     public var foldableIDs: Set<Int> { Set(lines.filter { $0.closingLine != nil }.map(\.id)) }
@@ -89,7 +108,8 @@ struct FoldableJSONView: View {
                             }
                         }
                     }.padding(.vertical, 12).padding(.trailing, 16)
-                        .frame(minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading)
+                        .frame(width: max(viewport.size.width, document.contentWidth), alignment: .topLeading)
+                        .frame(minHeight: viewport.size.height, alignment: .topLeading)
                 }
                 }
             } else { ResultLoadingView() }
@@ -163,6 +183,135 @@ private struct ResultLoadingView: View {
     }
 }
 
+/// 根据格式化后的 XML 标签行配对建立折叠索引，不修改属性或文本内容。
+public struct FoldableXMLDocument: Sendable {
+    public struct Line: Identifiable, Sendable {
+        public let id: Int
+        public let text: String
+        public var closingLine: Int?
+    }
+    public let lines: [Line]
+    public let contentWidth: CGFloat
+
+    public init(formattedText: String) {
+        var result = formattedText.components(separatedBy: "\n").enumerated().map {
+            Line(id: $0.offset, text: $0.element)
+        }
+        var stack: [(String, Int)] = []
+        for index in result.indices {
+            let trimmed = result[index].text.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty
+                || trimmed.hasPrefix("<?")
+                || trimmed.hasPrefix("<!--")
+                || trimmed.hasPrefix("<!DOCTYPE")
+                || trimmed.hasPrefix("<!doctype")
+                || trimmed.hasPrefix("<![CDATA[")
+            {
+                continue
+            }
+            if trimmed.hasPrefix("</") {
+                let after = trimmed.dropFirst(2)
+                if let end = after.firstIndex(where: { $0 == ">" || $0.isWhitespace }) {
+                    let name = String(after[..<end])
+                    if let matchIdx = stack.lastIndex(where: { $0.0 == name }) {
+                        let start = stack.remove(at: matchIdx)
+                        if start.1 < index {
+                            result[start.1].closingLine = index
+                        }
+                    }
+                }
+            } else if trimmed.hasPrefix("<") {
+                let after = trimmed.dropFirst(1)
+                guard let nameEnd = after.firstIndex(where: { $0.isWhitespace || $0 == ">" || $0 == "/" }) else { continue }
+                let name = String(after[..<nameEnd])
+                guard !name.isEmpty else { continue }
+                if trimmed.contains("/>") && !trimmed.contains("</\(name)>") {
+                    continue
+                }
+                if trimmed.contains("</\(name)>") {
+                    continue
+                }
+                stack.append((name, index))
+            }
+        }
+        lines = result
+        contentWidth = measureFoldableContentWidth(result.map(\.text))
+    }
+
+    public var foldableIDs: Set<Int> { Set(lines.filter { $0.closingLine != nil }.map(\.id)) }
+
+    public func visibleLines(collapsed: Set<Int>) -> [Line] {
+        var visible: [Line] = [], index = 0
+        while index < lines.count {
+            let line = lines[index]
+            visible.append(line)
+            index = collapsed.contains(index) ? (line.closingLine ?? index) + 1 : index + 1
+        }
+        return visible
+    }
+
+    public func displayText(for line: Line, collapsed: Set<Int>) -> String {
+        guard collapsed.contains(line.id), let end = line.closingLine else { return line.text }
+        return line.text + " … " + lines[end].text.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+struct FoldableXMLView: View {
+    let source: String
+    var onEnlarge: (() -> Void)? = nil
+    @State private var document: FoldableXMLDocument?
+    @State private var collapsed: Set<Int> = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { collapsed = [] } label: { Label(L10n.tr("展开"), systemImage: "arrow.up.left.and.arrow.down.right") }
+                    .disabled(collapsed.isEmpty).help(L10n.tr("全部展开"))
+                Button { collapsed = document?.foldableIDs ?? [] } label: { Label(L10n.tr("折叠"), systemImage: "arrow.down.right.and.arrow.up.left") }
+                    .disabled(document == nil || collapsed == document?.foldableIDs).help(L10n.tr("全部折叠"))
+                Spacer()
+                Text(document.map { L10n.format("%@ 行", String(describing: $0.lines.count)) } ?? "XML").foregroundStyle(.secondary)
+                if let onEnlarge {
+                    Button(action: onEnlarge) {
+                        Label("放大阅读", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                }
+            }.font(.system(size: 11)).buttonStyle(SettingsActionStyle()).padding(.horizontal, 12).padding(.vertical, 8)
+            Divider()
+            if let document {
+                GeometryReader { viewport in
+                ScrollView([.horizontal, .vertical]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(document.visibleLines(collapsed: collapsed)) { line in
+                            JSONResultLineView(
+                                line: FoldableJSONDocument.Line(id: line.id, text: line.text, closingLine: line.closingLine),
+                                text: document.displayText(for: line, collapsed: collapsed),
+                                collapsed: collapsed.contains(line.id)
+                            ) {
+                                if collapsed.contains(line.id) { collapsed.remove(line.id) }
+                                else { collapsed.insert(line.id) }
+                            }
+                        }
+                    }.padding(.vertical, 12).padding(.trailing, 16)
+                        .frame(width: max(viewport.size.width, document.contentWidth), alignment: .topLeading)
+                        .frame(minHeight: viewport.size.height, alignment: .topLeading)
+                }
+                }
+            } else { ResultLoadingView() }
+        }.task(id: source) {
+            document = nil
+            collapsed = []
+            let source = source
+            let parsed = await Task.detached(priority: .userInitiated) {
+                let formatted = source.contains("\n") ? source : (try? TextToolService.formatXML(source)) ?? source
+                return FoldableXMLDocument(formattedText: formatted)
+            }.value
+            guard !Task.isCancelled else { return }
+            document = parsed
+        }
+    }
+}
+
 struct ToolResultContent: View {
     let tool: TextTool
     let output: String
@@ -171,6 +320,8 @@ struct ToolResultContent: View {
     var body: some View {
         if tool == .json && !showSource {
             FoldableJSONView(source: output)
+        } else if tool == .xml && !showSource {
+            FoldableXMLView(source: output)
         } else if tool == .timestamp {
             TimestampResultView(output: output)
         } else if tool.usesAI && !showSource {
@@ -247,7 +398,7 @@ struct ToolResultReader: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: tool == .json ? "curlybraces" : tool.usesAI ? "text.bubble" : "doc.text")
+                Image(systemName: tool == .json ? "curlybraces" : tool == .xml ? "chevron.left.forwardslash.chevron.right" : tool.usesAI ? "text.bubble" : "doc.text")
                     .font(.system(size: 19, weight: .medium)).foregroundStyle(SettingsPalette.accent)
                     .frame(width: 40, height: 40)
                     .background(SettingsPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
@@ -257,11 +408,11 @@ struct ToolResultReader: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if tool.usesAI || tool == .json {
+                if tool.usesAI || tool == .json || tool == .xml {
                     SettingsSegmentedPicker(
                         selection: $showSource,
                         options: [
-                            SettingsPickerOption(false, tool == .json ? L10n.tr("结构") : L10n.tr("阅读")),
+                            SettingsPickerOption(false, (tool == .json || tool == .xml) ? L10n.tr("结构") : L10n.tr("阅读")),
                             SettingsPickerOption(true, L10n.tr("原文")),
                         ],
                         compact: true

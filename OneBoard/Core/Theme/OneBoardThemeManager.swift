@@ -119,6 +119,11 @@ public final class OneBoardThemeManager: ObservableObject {
     var stagingDirectory: URL = FileManager.default.temporaryDirectory
     private var externalPluginThemesByPluginID: [String: (theme: OneBoardThemeDefinition, directoryURL: URL)] = [:]
     private var draftStagingDirectoryURL: URL?
+    private let imageCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 32
+        return cache
+    }()
 
     public convenience init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -227,6 +232,7 @@ public final class OneBoardThemeManager: ObservableObject {
         guard draftTheme != nil else { return }
         draftTheme = nil
         cleanupDraftStagingDirectory()
+        imageCache.removeAllObjects()
         syncSnapshotAndNotify()
     }
 
@@ -250,6 +256,7 @@ public final class OneBoardThemeManager: ObservableObject {
         _ = savedDir
         draftTheme = nil
         cleanupDraftStagingDirectory()
+        imageCache.removeAllObjects()
         styleOverrides = OneBoardThemeStyleOverrides()
         reloadCustomThemes(notify: false)
         activeThemeID = theme.id
@@ -268,6 +275,37 @@ public final class OneBoardThemeManager: ObservableObject {
         let dest = assetsDir.appendingPathComponent(fileName)
         try FileManager.default.copyItem(at: sourceURL, to: dest)
         return "assets/\(fileName)"
+    }
+
+    public func stageDraftDarkWallpaper(from sourceURL: URL) throws -> String {
+        let stagingDir = try ensureDraftStagingDirectory()
+        let assetsDir = stagingDir.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
+        let fileName = "wallpaper-dark-\(UUID().uuidString.prefix(8)).\(ext)"
+        let dest = assetsDir.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: dest)
+        return "assets/\(fileName)"
+    }
+
+    public func stageDraftStickerImage(from sourceURL: URL) throws -> String {
+        let stagingDir = try ensureDraftStagingDirectory()
+        let assetsDir = stagingDir.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
+        let fileName = "sticker-\(UUID().uuidString.prefix(8)).\(ext)"
+        let dest = assetsDir.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: dest)
+        return "assets/\(fileName)"
+    }
+
+    public func elementOverride(for elementID: String?) -> OneBoardElementStyleOverride? {
+        guard let elementID, !elementID.isEmpty,
+              let ov = effectiveTheme.elementOverrides[elementID],
+              !ov.isEmpty else {
+            return nil
+        }
+        return ov
     }
 
     public func stageDraftMascotImage(from sourceURL: URL) throws -> String {
@@ -309,7 +347,16 @@ public final class OneBoardThemeManager: ObservableObject {
 
     public func loadAssetImage(relativePath: String, themeID: String? = nil) -> NSImage? {
         guard let url = resolveAssetURL(relativePath: relativePath, themeID: themeID) else { return nil }
-        return NSImage(contentsOf: url)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let cacheKey = "\(url.path)|\(mtime)|\(size)" as NSString
+        if let cached = imageCache.object(forKey: cacheKey) {
+            return cached
+        }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        imageCache.setObject(image, forKey: cacheKey)
+        return image
     }
 
     // MARK: - 扫描、导出与一键导入
@@ -583,8 +630,13 @@ public final class OneBoardThemeManager: ObservableObject {
             throw OneBoardThemeError.invalidThemeID
         }
         guard !trimmedName.isEmpty else { throw OneBoardThemeError.emptyThemeName }
-        let resources = [raw.background.wallpaperRelativePath, raw.background.mascotRelativePath].compactMap { $0 }
+        let resources = [
+            raw.background.wallpaperRelativePath,
+            raw.background.darkWallpaperRelativePath,
+            raw.background.mascotRelativePath,
+        ].compactMap { $0 }
             + raw.customIcons.values.filter { $0.kind == .image }.map(\.value)
+            + raw.stickers.filter { $0.kind == .image }.map(\.value)
         guard resources.allSatisfy(Self.validRelativePath) else { throw OneBoardThemeError.invalidThemePackage }
         theme.id = isBuiltinTheme(trimmedID) ? "\(trimmedID).custom" : trimmedID
         theme.name = trimmedName

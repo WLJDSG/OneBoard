@@ -1,13 +1,13 @@
 {
   "id": "com.oneboard.plugin.text-tools",
   "name": "文本与密码工具",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
   "entry": "TextTools.bundle",
   "author": "OneBoard",
-  "summary": "JSON、时间戳、编解码、JWT、密码运算、本机 IP 与 AI 文本处理",
+  "summary": "JSON / XML 格式化、时间戳、编解码、JWT、密码运算、本机 IP 与 AI 文本处理",
   "category": "dailyTools",
   "icon": "wrench.and.screwdriver.fill",
   "permissions": [],
@@ -16,7 +16,7 @@
   ],
   "systemPermissions": [],
   "highlights": [
-    "覆盖 JSON 格式化、JWT 解析、时间戳、正则与 Cron 测试",
+    "覆盖 JSON / XML 格式化（自动去转义与错误定位）、JWT 解析、时间戳、正则与 Cron 测试",
     "内置哈希/AES/RSA 密码运算、文本 Diff 与二维码生成识别",
     "集成 AI 文本润色、摘要与报错排查，开箱即用"
   ],

@@ -57,6 +57,7 @@ struct AppPreferencesView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2.5)
                                 .background(SettingsPalette.accent.opacity(0.08), in: Capsule())
+                                .liveCanvasTarget(id: "status:appVersion", kind: .statusBadge, label: L10n.tr("版本徽章"))
                             aboutUpdateStatusBadge
                         }
 
@@ -77,7 +78,7 @@ struct AppPreferencesView: View {
                     Button(L10n.tr("更新日志")) {
                         showingChangelogSheet = true
                     }
-                    .buttonStyle(SettingsActionStyle())
+                    .buttonStyle(SettingsActionStyle(elementID: "btn:about:changelog"))
 
                     Button(aboutUpdateActionTitle) {
                         if updateCoordinator.availableRelease != nil {
@@ -86,7 +87,7 @@ struct AppPreferencesView: View {
                             Task { await updateCoordinator.checkForUpdates(manual: true) }
                         }
                     }
-                    .buttonStyle(SettingsActionStyle(prominent: true))
+                    .buttonStyle(SettingsActionStyle(prominent: true, elementID: "btn:about:checkUpdate"))
                     .disabled(updateCoordinator.state.isBusy)
                 }
                 .padding(.vertical, 4)
@@ -164,7 +165,7 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsCard {
+            SettingsCard(elementID: "card:appearance:mode", canvasLabel: L10n.tr("外观模式卡片")) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(L10n.tr("外观")).font(.system(size: 13, weight: .semibold))
                     HStack(spacing: 10) {
@@ -185,7 +186,7 @@ struct AppearanceSettingsView: View {
                                 Label(item.title, systemImage: item == .system ? "desktopcomputer" : item == .light ? "sun.max" : "moon")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(SettingsActionStyle(prominent: appearance == item.rawValue))
+                            .buttonStyle(SettingsActionStyle(prominent: appearance == item.rawValue, elementID: "btn:appearance:\(item.rawValue)"))
                             .accessibilityAddTraits(appearance == item.rawValue ? .isSelected : [])
                         }
                     }

@@ -41,6 +41,6 @@ struct ConfiguredAITranslationService: TranslationServiceProtocol {
 
     static func translationPrompt(_ text: String, source: String?, target: String) -> String {
         let sourcePart = source.map { " from \($0)" } ?? ""
-        return "Translate the following text\(sourcePart) into \(target). Return only the translated text without explanations or markdown formatting:\n\n\(text)"
+        return "Translate the following text\(sourcePart) into \(target). Merge broken mid-sentence line wraps naturally and avoid inserting extra blank lines. Return only the translated text without explanations or markdown formatting:\n\n\(text)"
     }
 }

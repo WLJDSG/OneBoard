@@ -31,6 +31,7 @@ enum TextToolsCoreRustBridge {
 
         private let handle: UnsafeMutableRawPointer?
         private let fnFormatJson: FnFormatJson?
+        private let fnFormatXml: FnFormatJson?
         private let fnRedactText: FnRedactText?
         private let fnToMarkdownTable: FnBytesTransform?
         private let fnAutomation: FnBytesTransform?
@@ -73,6 +74,7 @@ enum TextToolsCoreRustBridge {
             }
 
             self.fnFormatJson = load("oneboard_ffi_format_json", as: FnFormatJson.self)
+            self.fnFormatXml = load("oneboard_ffi_format_xml", as: FnFormatJson.self)
             self.fnRedactText = load("oneboard_ffi_redact_text", as: FnRedactText.self)
             self.fnToMarkdownTable = load("oneboard_ffi_to_markdown_table", as: FnBytesTransform.self)
             self.fnAutomation = load("oneboard_ffi_automation", as: FnBytesTransform.self)
@@ -104,6 +106,19 @@ enum TextToolsCoreRustBridge {
 
         func formatJSON(_ input: String, compact: Bool) -> String? {
             guard isAvailable, let fn = fnFormatJson, let freeBytes = fnFreeBytes else { return nil }
+            let data = Data(input.utf8)
+            var outPtr: UnsafeMutablePointer<UInt8>?
+            var outLen = 0
+            let code = data.withUnsafeBytes { raw in
+                fn(raw.bindMemory(to: UInt8.self).baseAddress, data.count, compact, &outPtr, &outLen)
+            }
+            guard code == 0, let outPtr else { return nil }
+            defer { freeBytes(outPtr, outLen) }
+            return String(data: Data(bytes: outPtr, count: outLen), encoding: .utf8)
+        }
+
+        func formatXML(_ input: String, compact: Bool) -> String? {
+            guard isAvailable, let fn = fnFormatXml, let freeBytes = fnFreeBytes else { return nil }
             let data = Data(input.utf8)
             var outPtr: UnsafeMutablePointer<UInt8>?
             var outLen = 0

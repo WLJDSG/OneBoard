@@ -202,4 +202,45 @@ struct ThemeEngineTests {
         #expect(receiver.effectiveTheme.style.buttonStyle == .pill)
         #expect(receiver.customIcon(for: "app.menubar")?.value == "🎨")
     }
+
+    @Test("局部覆写与自由贴纸持久化、样式覆写保留细粒度字段、拦截贴纸路径越界")
+    func elementOverridesStickersAndSafety() throws {
+        let (manager, defaults, suiteName, tempDir) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // OneBoardThemeStyleOverrides 不得丢失细粒度令牌
+        var baseStyle = OneBoardThemeStyleTokens()
+        baseStyle.cardDividerOpacity = 0.2
+        baseStyle.customFontFamily = "Menlo"
+        baseStyle.dropdownCornerRadius = 11
+        var ov = OneBoardThemeStyleOverrides()
+        ov.cardStyle = .glass
+        let merged = ov.applying(to: baseStyle)
+        #expect(merged.cardStyle == .glass)
+        #expect(merged.cardDividerOpacity == 0.2)
+        #expect(merged.customFontFamily == "Menlo")
+        #expect(merged.dropdownCornerRadius == 11)
+
+        // 草稿保存 elementOverrides 与 stickers
+        manager.beginEditingDraft(basedOn: OneBoardThemePresets.defaultNeutral)
+        var draft = manager.effectiveTheme
+        draft.name = "局部精调主题"
+        draft.elementOverrides["card:general:0"] = OneBoardElementStyleOverride(backgroundHex: "#123456", cornerRadius: 18)
+        draft.stickers.append(OneBoardCanvasSticker(id: "s1", name: "Star", kind: .emoji, value: "⭐️"))
+        manager.updateDraft(draft)
+        let saved = try manager.saveDraft(name: "局部精调主题", createCopy: true)
+        #expect(manager.elementOverride(for: "card:general:0")?.cornerRadius == 18)
+        #expect(manager.effectiveTheme.stickers.count == 1)
+
+        // 拦截贴纸图片路径越界
+        var malicious = saved
+        malicious.id = "com.test.bad-sticker"
+        malicious.stickers = [OneBoardCanvasSticker(id: "bad", name: "Evil", kind: .image, value: "../secret.png")]
+        let badJSON = tempDir.appendingPathComponent(".bad-sticker.json")
+        try JSONEncoder().encode(malicious).write(to: badJSON)
+        #expect(throws: (any Error).self) { try manager.importTheme(from: badJSON) }
+    }
 }

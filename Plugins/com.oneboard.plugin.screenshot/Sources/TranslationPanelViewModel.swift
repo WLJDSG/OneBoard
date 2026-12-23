@@ -217,7 +217,7 @@ final class TranslationPanelViewModel: ObservableObject {
                 isTranslating = false
                 return
             }
-            translatedText = result
+            translatedText = Self.cleanTranslatedOutput(result, sourceHadBlankLines: requestedSourceText.contains("\n\n"))
             errorMessage = nil
         } catch is CancellationError {
             guard requestID == translationRequestID else { return }
@@ -296,7 +296,7 @@ final class TranslationPanelViewModel: ObservableObject {
                 isTranslating = false
                 return
             }
-            translatedText = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+            translatedText = Self.cleanTranslatedOutput(response.targetText, sourceHadBlankLines: request.text.contains("\n\n"))
             errorMessage = translatedText.isEmpty ? "Apple Translation 返回了空翻译结果" : nil
         } catch {
             guard !Task.isCancelled, request.requestID == translationRequestID,
@@ -313,6 +313,31 @@ final class TranslationPanelViewModel: ObservableObject {
             translatedText = ""
             errorMessage = appleTranslationErrorMessage(error)
         }
+    }
+
+    static func cleanTranslatedOutput(_ text: String, sourceHadBlankLines: Bool) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+            .map { line -> String in
+                var trimmed = line
+                while let last = trimmed.last, last == " " || last == "\t" {
+                    trimmed.removeLast()
+                }
+                return trimmed
+            }
+        var result = lines.joined(separator: "\n")
+        if sourceHadBlankLines {
+            while result.contains("\n\n\n") {
+                result = result.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+            }
+        } else {
+            while result.contains("\n\n") {
+                result = result.replacingOccurrences(of: "\n\n", with: "\n")
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func isAppleCancellation(_ error: Error) -> Bool {
