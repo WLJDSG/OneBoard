@@ -93,6 +93,8 @@ private struct FileStagingSettingsSection: View {
 
 @objc(OneBoardFileStagingPluginEntry)
 public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePluginEntryPoint {
+    @MainActor private let automation = PluginAutomationTasks()
+
     public required override init() {
         super.init()
     }
@@ -115,11 +117,25 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
 
     @MainActor
     public func deactivate() {
+        automation.cancelAll()
         DragDetector.shared.stop()
         LanDropWindowManager.shared.close()
         DynamicIslandStateStore.shared.deactivate()
         FileStagingViewModel.shared.hideFloatingShelf()
         FileStagingViewModel.shared.stopNotchMonitoring()
+    }
+
+    @MainActor
+    public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                                  completion: @escaping @Sendable (String) -> Void) {
+        automation.start(id, completion: completion) {
+            try await FileStagingAutomationService.shared.perform(requestJSON, beginCommit: beginCommit)
+        }
+    }
+
+    @MainActor
+    public func cancelAutomation(_ id: String) {
+        automation.cancel(id)
     }
 
     @MainActor
@@ -178,22 +194,26 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
             let fm = FileManager.default
             for path in paths {
                 let url = URL(fileURLWithPath: path).standardizedFileURL
-                guard fm.fileExists(atPath: url.path) else {
+                let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                guard fm.fileExists(atPath: url.path),
+                      url.pathExtension.lowercased() != "app",
+                      isRegular else {
                     results.append(["path": url.lastPathComponent, "status": "failed"])
                     allOK = false
                     continue
                 }
                 let beforeCount = FileStagingViewModel.shared.stagedFiles.count
                 let alreadyExists = FileStagingViewModel.shared.stagedFiles.contains {
-                    $0.url.standardizedFileURL.path == url.path
-                }
+                    $0.resolvedPath == url.path
+                } || FileStagingViewModel.shared.pendingFilePaths.contains(url.path)
                 if alreadyExists {
                     results.append(["path": url.lastPathComponent, "status": "duplicate"])
                     continue
                 }
                 FileStagingViewModel.shared.addFile(url: url)
                 let afterExists = FileStagingViewModel.shared.stagedFiles.count > beforeCount ||
-                    FileStagingViewModel.shared.stagedFiles.contains { $0.url.standardizedFileURL.path == url.path }
+                    FileStagingViewModel.shared.stagedFiles.contains { $0.resolvedPath == url.path } ||
+                    FileStagingViewModel.shared.pendingFilePaths.contains(url.path)
                 if afterExists {
                     results.append(["path": url.lastPathComponent, "status": "added"])
                     anyAdded = true

@@ -84,7 +84,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     private var animationGeneration = 0
     private var isSharing = false
     private var shakeObserver: NSObjectProtocol?
-    private var pendingFilePaths: Set<String> = []  // 正在处理的文件路径，防止重复添加
+    private(set) var pendingFilePaths: Set<String> = []  // 正在处理的文件路径，防止重复添加
     private var reloadGeneration = 0
 
     static let shelfSize = CGSize(width: 348, height: 434)
