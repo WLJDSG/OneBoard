@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.5</string>
+	<string>1.0.6</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>
@@ -27,6 +27,9 @@
 		<string>todo.create</string>
 		<string>todo.get</string>
 		<string>todo.set_completed</string>
+		<string>todo.query</string>
+		<string>todo.update</string>
+		<string>todo.reminder_preview</string>
 	</array>
 	<key>OneBoardAutomationVersion</key>
 	<integer>1</integer>

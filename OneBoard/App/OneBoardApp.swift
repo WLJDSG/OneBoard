@@ -234,75 +234,104 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
 /// 设置窗口：在浮窗会话期间阻止 AppKit 自动把后台设置窗口提升为 key/main 窗口，
 /// 用户直接点击设置窗口时则在事件派发前解除抑制，确保首次点击立即生效。
-final class SettingsWindow: NSWindow {
-    var suppressAutomaticKeyOrdering = false
-    var onExplicitUserInteraction: (() -> Void)?
-
-    override var canBecomeKey: Bool {
-        !suppressAutomaticKeyOrdering && super.canBecomeKey
-    }
-
-    override var canBecomeMain: Bool {
-        !suppressAutomaticKeyOrdering && super.canBecomeMain
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        if suppressAutomaticKeyOrdering {
-            switch event.type {
-            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-                suppressAutomaticKeyOrdering = false
-                onExplicitUserInteraction?()
-            default:
-                break
-            }
-        }
-        super.sendEvent(event)
-    }
-}
+final class SettingsWindow: OneBoardManagedWindow {}
 
 /// 设置窗口管理器
 @MainActor
 public final class SettingsWindowManager: NSObject, NSWindowDelegate {
-    public static let shared = SettingsWindowManager()
+    public static let shared = SettingsWindowManager(useUnifiedCoordinator: true)
+
+    enum ActivationMouseTarget {
+        case settingsWindow
+        case auxiliaryWindow
+        case none
+    }
 
     public var isWindowVisible: Bool { window?.isVisible == true }
 
     private var window: NSWindow?
+    private let useUnifiedCoordinator: Bool
     private let notifications: NotificationCenter
+    private let workspaceNotifications: NotificationCenter?
     private var observers: [NSObjectProtocol] = []
+    private var workspaceObserver: NSObjectProtocol?
     private var deferredReleaseTask: Task<Void, Never>?
     private(set) var preserveBackgroundForAuxiliarySession = false
     private var previousExternalApplication: NSRunningApplication?
+    private var lastExternalApplication: NSRunningApplication?
     private var deferredClosePending = false
+    private var closeGeneration: UInt64 = 0
     private let restoreFocusHandler: (NSRunningApplication) -> Void
     private let frontmostExternalAppProvider: () -> NSRunningApplication?
     private let hasVisibleAuxiliaryWindowProvider: (() -> Bool)?
     private let canRestoreFocusProvider: (() -> Bool)?
+    private let activationMouseTargetProvider: (() -> ActivationMouseTarget)?
+
+    private nonisolated static func isExternalApplication(_ app: NSRunningApplication) -> Bool {
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return false
+        }
+        if let bundleID = Bundle.main.bundleIdentifier, app.bundleIdentifier == bundleID {
+            return false
+        }
+        return true
+    }
+
+    private nonisolated static func defaultRestoreFocus(to app: NSRunningApplication) {
+        guard !app.isTerminated else { return }
+        if NSApp != nil {
+            NSApp.yieldActivation(to: app)
+        }
+        if !app.activate(from: .current, options: []) {
+            app.activate(options: [])
+        }
+    }
 
     init(
         window: NSWindow? = nil,
+        useUnifiedCoordinator: Bool = false,
         notifications: NotificationCenter = .default,
-        restoreFocusHandler: @escaping (NSRunningApplication) -> Void = { $0.activate(options: []) },
+        workspaceNotifications: NotificationCenter? = NSWorkspace.shared.notificationCenter,
+        restoreFocusHandler: @escaping (NSRunningApplication) -> Void = SettingsWindowManager.defaultRestoreFocus(to:),
         frontmostExternalAppProvider: @escaping () -> NSRunningApplication? = {
             guard let front = NSWorkspace.shared.frontmostApplication,
-                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                  SettingsWindowManager.isExternalApplication(front) else {
                 return nil
             }
             return front
         },
         hasVisibleAuxiliaryWindowProvider: (() -> Bool)? = nil,
-        canRestoreFocusProvider: (() -> Bool)? = nil
+        canRestoreFocusProvider: (() -> Bool)? = nil,
+        activationMouseTargetProvider: (() -> ActivationMouseTarget)? = nil
     ) {
         self.window = window
+        self.useUnifiedCoordinator = useUnifiedCoordinator
         self.notifications = notifications
+        self.workspaceNotifications = workspaceNotifications
         self.restoreFocusHandler = restoreFocusHandler
         self.frontmostExternalAppProvider = frontmostExternalAppProvider
         self.hasVisibleAuxiliaryWindowProvider = hasVisibleAuxiliaryWindowProvider
         self.canRestoreFocusProvider = canRestoreFocusProvider
+        self.activationMouseTargetProvider = activationMouseTargetProvider
+        self.lastExternalApplication = frontmostExternalAppProvider()
         super.init()
+        guard !useUnifiedCoordinator else { return }
         if let settingsWindow = window as? SettingsWindow {
             settingsWindow.onExplicitUserInteraction = { [weak self] in
                 self?.clearAuxiliaryBackgroundHold()
+            }
+        }
+        if let workspaceNotifications {
+            workspaceObserver = workspaceNotifications.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    guard let self, let app, Self.isExternalApplication(app) else { return }
+                    self.lastExternalApplication = app
+                }
             }
         }
         observers.append(notifications.addObserver(
@@ -337,6 +366,15 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
                 }
             })
         }
+        observers.append(notifications.addObserver(
+            forName: NSApplication.willBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleApplicationWillBecomeActive()
+            }
+        })
         observers.append(notifications.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
@@ -374,6 +412,12 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             let sender = note.object as? NSWindow
             MainActor.assumeIsolated {
                 guard let self, sender !== self.window else { return }
+                if self.preserveBackgroundForAuxiliarySession,
+                   let settingsWindow = self.window,
+                   settingsWindow.isVisible,
+                   !settingsWindow.isMiniaturized {
+                    settingsWindow.orderBack(nil)
+                }
                 self.handleAuxiliaryWindowDidClose(restoreFocus: true, deferred: true)
             }
         })
@@ -383,26 +427,69 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         for observer in observers {
             notifications.removeObserver(observer)
         }
+        if let workspaceObserver, let workspaceNotifications {
+            workspaceNotifications.removeObserver(workspaceObserver)
+        }
+    }
+
+    private func validLastExternalApplication() -> NSRunningApplication? {
+        guard let lastExternalApplication, !lastExternalApplication.isTerminated else { return nil }
+        return lastExternalApplication
+    }
+
+    private func resolveActivationMouseTarget() -> ActivationMouseTarget {
+        if let activationMouseTargetProvider {
+            return activationMouseTargetProvider()
+        }
+        guard NSApp != nil, NSEvent.pressedMouseButtons != 0, let settingsWindow = window else {
+            return .none
+        }
+        let hitNumber = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        if hitNumber == settingsWindow.windowNumber {
+            return .settingsWindow
+        }
+        if hitNumber > 0 && NSApp.windows.contains(where: { $0 !== settingsWindow && $0.windowNumber == hitNumber }) {
+            return .auxiliaryWindow
+        }
+        return .none
     }
 
     func clearAuxiliaryBackgroundHold() {
         preserveBackgroundForAuxiliarySession = false
         deferredClosePending = false
+        closeGeneration &+= 1
         previousExternalApplication = nil
         (window as? SettingsWindow)?.suppressAutomaticKeyOrdering = false
     }
 
     /// 浮窗快捷键激活应用前，仅将非焦点设置窗口压回后台（不隐藏、不改 Dock 策略），
     /// 并在整个浮窗会话期间阻止 AppKit 自动提升设置窗口（含打开、关闭与焦点切换）。
-    func prepareForAuxiliaryWindowActivation() {
+    func prepareForAuxiliaryWindowActivation(force: Bool = false) {
         guard let window, window.isVisible, !window.isMiniaturized else { return }
-        if NSApp == nil || !NSApp.isActive || !window.isKeyWindow {
-            if let external = frontmostExternalAppProvider() {
+        if force || NSApp == nil || !NSApp.isActive || !window.isKeyWindow {
+            closeGeneration &+= 1
+            deferredClosePending = false
+            if let external = frontmostExternalAppProvider() ?? validLastExternalApplication() {
                 previousExternalApplication = external
             }
             preserveBackgroundForAuxiliarySession = true
             (window as? SettingsWindow)?.suppressAutomaticKeyOrdering = true
             window.orderBack(nil)
+            AppLogger.app.debug("[SettingsWindowManager] auxiliaryBackgroundHold.v2 engaged")
+        }
+    }
+
+    func handleApplicationWillBecomeActive() {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        switch resolveActivationMouseTarget() {
+        case .settingsWindow:
+            clearAuxiliaryBackgroundHold()
+        case .auxiliaryWindow:
+            prepareForAuxiliaryWindowActivation(force: true)
+        case .none:
+            if preserveBackgroundForAuxiliarySession {
+                window.orderBack(nil)
+            }
         }
     }
 
@@ -418,6 +505,11 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
     }
 
     func handleApplicationDidResignActive() {
+        if hasOtherVisibleInteractiveAuxiliaryWindow() {
+            deferredClosePending = false
+            closeGeneration &+= 1
+            return
+        }
         clearAuxiliaryBackgroundHold()
     }
 
@@ -439,7 +531,16 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
     func handleAuxiliaryWindowDidClose(restoreFocus: Bool, deferred: Bool = false) {
         guard preserveBackgroundForAuxiliarySession else { return }
-        func finishClose() {
+        if !deferred && !restoreFocus {
+            closeGeneration &+= 1
+            deferredClosePending = false
+            if let window, window.isVisible, !window.isMiniaturized {
+                window.orderBack(nil)
+            }
+            return
+        }
+        func finishClose(expectedGeneration: UInt64?) {
+            if let expectedGeneration, expectedGeneration != closeGeneration { return }
             deferredClosePending = false
             guard preserveBackgroundForAuxiliarySession else { return }
             if let window, window.isVisible, !window.isMiniaturized {
@@ -457,20 +558,30 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
                 }
             }
             guard !hasOtherVisibleInteractiveAuxiliaryWindow() else { return }
-            if let previous = previousExternalApplication, !previous.isTerminated {
+            let target = (previousExternalApplication.flatMap { !$0.isTerminated ? $0 : nil })
+                ?? validLastExternalApplication()
+            if let target {
                 previousExternalApplication = nil
-                restoreFocusHandler(previous)
+                restoreFocusHandler(target)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.preserveBackgroundForAuxiliarySession,
+                      let window = self.window, window.isVisible, !window.isMiniaturized else { return }
+                window.orderBack(nil)
             }
         }
         if deferred {
+            let generation = closeGeneration
             guard !deferredClosePending else { return }
             deferredClosePending = true
             DispatchQueue.main.async { [weak self] in
                 guard self != nil else { return }
-                finishClose()
+                finishClose(expectedGeneration: generation)
             }
         } else {
-            finishClose()
+            closeGeneration &+= 1
+            deferredClosePending = false
+            finishClose(expectedGeneration: nil)
         }
     }
 
@@ -514,8 +625,6 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
         clearAuxiliaryBackgroundHold()
-        syncActivationPolicy(forSettingsVisible: true)
-        NSApp.activate(ignoringOtherApps: true)
         UserDefaults.standard.set(pageID, forKey: Constants.UserDefaultsKeys.selectedSettingsTab)
 
         if let window {
@@ -523,7 +632,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
                 window.center()
             }
-            window.makeKeyAndOrderFront(nil)
+            WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
             return
         }
 
@@ -534,9 +643,6 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.onExplicitUserInteraction = { [weak self] in
-            self?.clearAuxiliaryBackgroundHold()
-        }
         window.identifier = NSUserInterfaceItemIdentifier("SettingsWindow")
         window.title = L10n.tr("OneBoard 设置")
         window.titleVisibility = .hidden
@@ -546,8 +652,9 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         window.contentView = hostingView
         window.delegate = self
         window.center()
-        window.makeKeyAndOrderFront(nil)
         self.window = window
+        WindowSessionCoordinator.shared.register(window: window, role: .persistent, windowID: "SettingsWindow")
+        WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
     }
 
     static func configureDragging(_ window: NSWindow) {
@@ -556,6 +663,10 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
 
     private func syncActivationPolicy(forSettingsVisible visible: Bool) {
         guard NSApp != nil else { return }
+        if WindowSessionCoordinator.shared.shouldUseRegularActivationPolicy {
+            WindowSessionCoordinator.shared.syncDockActivationPolicy()
+            return
+        }
         let target: NSApplication.ActivationPolicy = visible ? .regular : .accessory
         if NSApp.activationPolicy() != target {
             NSApp.setActivationPolicy(target)
@@ -569,10 +680,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         deferredReleaseTask = nil
         clearAuxiliaryBackgroundHold()
         if let window, window.isVisible {
-            syncActivationPolicy(forSettingsVisible: true)
             if !NSApp.isActive || !window.isKeyWindow {
-                NSApp.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
+                WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
             }
         }
     }
@@ -582,10 +691,8 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         deferredReleaseTask?.cancel()
         deferredReleaseTask = nil
         clearAuxiliaryBackgroundHold()
-        syncActivationPolicy(forSettingsVisible: true)
         if !NSApp.isActive || !window.isKeyWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
         }
     }
 
@@ -594,6 +701,7 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
         ToolAccessController.shared.showingTools = false
         NotificationCenter.default.post(name: Notification.Name("OneBoardSettingsWindowDidHide"), object: nil)
         sender.orderOut(nil)
+        WindowSessionCoordinator.shared.endPresentation(for: sender, restoreFocus: true)
         syncActivationPolicy(forSettingsVisible: false)
         scheduleDeferredRelease()
         return false
@@ -605,6 +713,9 @@ public final class SettingsWindowManager: NSObject, NSWindowDelegate {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             guard !Task.isCancelled, let self else { return }
             guard self.window?.isVisible != true else { return }
+            if let existing = self.window {
+                WindowSessionCoordinator.shared.unregister(window: existing)
+            }
             self.window?.delegate = nil
             self.window?.contentView = nil
             self.window = nil
@@ -708,6 +819,8 @@ struct SettingsView: View {
 
                     SettingsStickerLayerOverlay(layer: .behindContent, canvasSize: canvasGeo.size)
 
+                    SettingsMascotOverlay(targetPlacement: nil)
+
                     Group {
                         switch layoutTokens.sidebarPosition {
                         case .left:
@@ -735,9 +848,6 @@ struct SettingsView: View {
                                     .padding(.horizontal, 6)
                             }
                         }
-                    }
-                    .overlay {
-                        SettingsMascotOverlay(targetPlacement: nil)
                     }
 
                     SettingsStickerLayerOverlay(layer: .aboveContent, canvasSize: canvasGeo.size)

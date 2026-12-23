@@ -31,6 +31,7 @@ private final class ThemeStudioViewModel: ObservableObject {
     @Published var feedbackMessage: String?
     @Published var feedbackIsError = false
     @Published var liveCanvasEnabled = false
+    @Published var skillInstallTick = 0
 
     private var observer: NSObjectProtocol?
     private var canvasToggleObserver: NSObjectProtocol?
@@ -132,6 +133,255 @@ private final class ThemeStudioViewModel: ObservableObject {
         showFeedback(PluginHostBridge.localize("已重新扫描本地主题目录"), isError: false)
     }
 
+    struct SkillInstallTarget: Identifiable {
+        let id: String
+        let name: String
+        let parentURL: URL
+        let detectRootURL: URL
+        let bundleIDs: [String]
+        var installURL: URL { parentURL.appendingPathComponent("oneboard-theme-designer", isDirectory: true) }
+        var isDetected: Bool {
+            if FileManager.default.fileExists(atPath: detectRootURL.path) {
+                return true
+            }
+            return bundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+        }
+        var isInstalled: Bool {
+            FileManager.default.fileExists(atPath: installURL.appendingPathComponent("SKILL.md").path)
+        }
+    }
+
+    var bundledSkillURL: URL? {
+        let bundle = Bundle(for: OneBoardThemeStudioPluginEntry.self)
+        return bundle.url(forResource: "oneboard-theme-designer", withExtension: nil, subdirectory: "Skill")
+    }
+
+    var skillTargets: [SkillInstallTarget] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let env = ProcessInfo.processInfo.environment
+        let codexHome = env["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true).standardized }
+            ?? home.appendingPathComponent(".codex", isDirectory: true)
+        let dshHome = env["DSH_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true).standardized }
+            ?? home.appendingPathComponent(".dsh", isDirectory: true)
+
+        return [
+            SkillInstallTarget(
+                id: "agents",
+                name: PluginHostBridge.localize("通用 Agent Skills"),
+                parentURL: home.appendingPathComponent(".agents/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".agents", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "antigravity",
+                name: "Antigravity",
+                parentURL: home.appendingPathComponent(".gemini/config/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".gemini", isDirectory: true),
+                bundleIDs: ["com.google.antigravity"]
+            ),
+            SkillInstallTarget(
+                id: "claude",
+                name: "Claude Code",
+                parentURL: home.appendingPathComponent(".claude/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".claude", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "codex",
+                name: "Codex",
+                parentURL: codexHome.appendingPathComponent("skills", isDirectory: true),
+                detectRootURL: codexHome,
+                bundleIDs: ["com.openai.codex"]
+            ),
+            SkillInstallTarget(
+                id: "workbuddy",
+                name: "WorkBuddy",
+                parentURL: home.appendingPathComponent(".workbuddy/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".workbuddy", isDirectory: true),
+                bundleIDs: ["com.tencent.workbuddy.mac"]
+            ),
+            SkillInstallTarget(
+                id: "deepseek",
+                name: "DeepSeek",
+                parentURL: dshHome.appendingPathComponent("skills", isDirectory: true),
+                detectRootURL: dshHome,
+                bundleIDs: ["com.deepseek.dsh"]
+            ),
+            SkillInstallTarget(
+                id: "cursor",
+                name: "Cursor",
+                parentURL: home.appendingPathComponent(".cursor/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".cursor", isDirectory: true),
+                bundleIDs: ["com.todesktop.230313mzl4w4u92"]
+            ),
+            SkillInstallTarget(
+                id: "copilot",
+                name: "GitHub Copilot",
+                parentURL: home.appendingPathComponent(".copilot/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".copilot", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "windsurf",
+                name: "Windsurf",
+                parentURL: home.appendingPathComponent(".codeium/windsurf/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".codeium/windsurf", isDirectory: true),
+                bundleIDs: ["com.exafunction.windsurf"]
+            ),
+            SkillInstallTarget(
+                id: "gemini-cli",
+                name: "Gemini CLI",
+                parentURL: home.appendingPathComponent(".gemini/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".gemini", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "trae",
+                name: "Trae",
+                parentURL: home.appendingPathComponent(".trae/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".trae", isDirectory: true),
+                bundleIDs: ["com.trae.app"]
+            ),
+            SkillInstallTarget(
+                id: "opencode",
+                name: "OpenCode",
+                parentURL: home.appendingPathComponent(".config/opencode/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".config/opencode", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "cline",
+                name: "Cline",
+                parentURL: home.appendingPathComponent(".cline/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".cline", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "roo",
+                name: "Roo Code",
+                parentURL: home.appendingPathComponent(".roo/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".roo", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "kiro",
+                name: "Kiro",
+                parentURL: home.appendingPathComponent(".kiro/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".kiro", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "qoder",
+                name: "Qoder",
+                parentURL: home.appendingPathComponent(".qoder/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".qoder", isDirectory: true),
+                bundleIDs: []
+            ),
+            SkillInstallTarget(
+                id: "openclaw",
+                name: "OpenClaw",
+                parentURL: home.appendingPathComponent(".openclaw/skills", isDirectory: true),
+                detectRootURL: home.appendingPathComponent(".openclaw", isDirectory: true),
+                bundleIDs: []
+            ),
+        ]
+    }
+
+    private func copySkill(from source: URL, into parentURL: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: parentURL, withIntermediateDirectories: true)
+        let destination = parentURL.appendingPathComponent("oneboard-theme-designer", isDirectory: true)
+        var sb = stat()
+        if lstat(destination.path, &sb) == 0 {
+            try fm.removeItem(at: destination)
+        }
+        try fm.copyItem(at: source, to: destination)
+    }
+
+    func installSkill(to target: SkillInstallTarget) {
+        guard let source = bundledSkillURL else {
+            showFeedback(PluginHostBridge.localize("未找到内置主题 Skill 资源"), isError: true)
+            return
+        }
+        do {
+            try copySkill(from: source, into: target.parentURL)
+            skillInstallTick &+= 1
+            showFeedback(PluginHostBridge.format("已安装主题 Skill 到 %@", target.name), isError: false)
+        } catch {
+            showFeedback(PluginHostBridge.format("安装失败：%@", error.localizedDescription), isError: true)
+        }
+    }
+
+    func installSkillToAllDetected() {
+        guard let source = bundledSkillURL else {
+            showFeedback(PluginHostBridge.localize("未找到内置主题 Skill 资源"), isError: true)
+            return
+        }
+        let detected = skillTargets.filter(\.isDetected)
+        guard !detected.isEmpty else {
+            showFeedback(PluginHostBridge.localize("未检测到已安装的 AI 客户端，可选择自定义目录安装"), isError: true)
+            return
+        }
+        var installedCount = 0
+        var lastError: Error?
+        for target in detected {
+            do {
+                try copySkill(from: source, into: target.parentURL)
+                installedCount += 1
+            } catch {
+                lastError = error
+            }
+        }
+        skillInstallTick &+= 1
+        if installedCount > 0 {
+            showFeedback(PluginHostBridge.format("已安装主题 Skill 到 %@ 个已检测客户端", String(installedCount)), isError: false)
+        } else if let lastError {
+            showFeedback(PluginHostBridge.format("安装失败：%@", lastError.localizedDescription), isError: true)
+        }
+    }
+
+    func installSkillToCustomDirectory() {
+        guard let source = bundledSkillURL else {
+            showFeedback(PluginHostBridge.localize("未找到内置主题 Skill 资源"), isError: true)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = PluginHostBridge.localize("选择 Skill 安装目录（如 ~/.agents/skills）")
+        guard panel.runModal() == .OK, let parentURL = panel.url else { return }
+        do {
+            try copySkill(from: source, into: parentURL)
+            skillInstallTick &+= 1
+            showFeedback(PluginHostBridge.format("已安装主题 Skill 到 %@", parentURL.path), isError: false)
+        } catch {
+            showFeedback(PluginHostBridge.format("安装失败：%@", error.localizedDescription), isError: true)
+        }
+    }
+
+    func copyAIPrompt() {
+        let prompt = """
+        请使用 oneboard-theme-designer Skill 与 OneBoard MCP 帮我定制当前主题：
+        1. 先调用 oneboard_theme_schema 和 oneboard_theme_get 读取可用图标目标、角色与当前主题。
+        2. 遵守浅/暗双色安全规范（共享覆写使用半透明 RGBA 或补齐 dark* 字段），贴纸默认 behindContent，避免遮挡操作控件。
+        3. 先用 oneboard_theme_draft_patch 实时预览并校验通过，确认后再用 oneboard_theme_save 保存生效。
+        我想调整的风格是：
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(prompt, forType: .string)
+        showFeedback(PluginHostBridge.localize("已复制通用 AI 换肤提示词"), isError: false)
+    }
+
+    func revealBundledSkill() {
+        guard let source = bundledSkillURL else {
+            showFeedback(PluginHostBridge.localize("未找到内置主题 Skill 资源"), isError: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([source])
+    }
+
     private func showFeedback(_ msg: String, isError: Bool) {
         feedbackMessage = msg
         feedbackIsError = isError
@@ -225,6 +475,81 @@ private struct ThemeStudioSettingsView: View {
                 }
             } header: {
                 Text(PluginHostBridge.localize("主题预设与分享包"))
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(PluginHostBridge.localize("将主题设计规范 Skill 一键安装到本机 AI 客户端，配合 OneBoard 主题 MCP 即可让 AI 直接读取、预览和保存皮肤。"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        let _ = vm.skillInstallTick
+                        let allTargets = vm.skillTargets
+                        let detectedTargets = allTargets.filter(\.isDetected)
+                        let otherTargets = allTargets.filter { !$0.isDetected }
+
+                        Menu {
+                            if !detectedTargets.isEmpty {
+                                Button {
+                                    vm.installSkillToAllDetected()
+                                } label: {
+                                    Label(PluginHostBridge.format("安装到全部已检测到客户端 (%@)", String(detectedTargets.count)), systemImage: "checkmark.circle.badge.plus")
+                                }
+                                Divider()
+                                ForEach(detectedTargets) { target in
+                                    Button {
+                                        vm.installSkill(to: target)
+                                    } label: {
+                                        let suffix = target.isInstalled ? " · \(PluginHostBridge.localize("已安装"))"
+                                            : " · \(PluginHostBridge.localize("已检测到"))"
+                                        Text("\(target.name)\(suffix)")
+                                    }
+                                }
+                            }
+                            if !otherTargets.isEmpty {
+                                if !detectedTargets.isEmpty { Divider() }
+                                Menu(PluginHostBridge.localize("更多 Agent 客户端")) {
+                                    ForEach(otherTargets) { target in
+                                        Button {
+                                            vm.installSkill(to: target)
+                                        } label: {
+                                            let suffix = target.isInstalled ? " · \(PluginHostBridge.localize("已安装"))" : ""
+                                            Text("\(target.name)\(suffix)")
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button {
+                                vm.installSkillToCustomDirectory()
+                            } label: {
+                                Label(PluginHostBridge.localize("选择自定义目录安装…"), systemImage: "folder.badge.plus")
+                            }
+                        } label: {
+                            Label(PluginHostBridge.localize("安装 AI 主题 Skill…"), systemImage: "sparkles")
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Button(PluginHostBridge.localize("复制 AI 提示词")) {
+                            vm.copyAIPrompt()
+                        }
+                        .buttonStyle(PluginActionStyle(elementID: "themeStudio:action:copyAIPrompt"))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Button(PluginHostBridge.localize("查看 Skill 文件")) {
+                            vm.revealBundledSkill()
+                        }
+                        .buttonStyle(PluginActionStyle(elementID: "themeStudio:action:revealSkill"))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 0)
+                    }
+                }
+            } header: {
+                Text(PluginHostBridge.localize("AI 协助设计主题"))
             }
         }
         .overlay {

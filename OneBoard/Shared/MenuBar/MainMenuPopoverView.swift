@@ -13,6 +13,8 @@ struct MainMenuPopoverView: View {
     @ObservedObject private var submenu = MenuBarSubmenuCoordinator.shared
     @ObservedObject private var secureInput = SecureInputMonitor.shared
     @ObservedObject private var plugins = FeaturePluginRegistry.shared
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(QuickLaunchModifierPreset.storageKey) private var modifierPresetRaw = QuickLaunchModifierPreset.option.rawValue
 
     private var activeGatewayTitle: String? {
@@ -38,11 +40,18 @@ struct MainMenuPopoverView: View {
     }
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
         let layout = MenuPanelLayout.current(layoutData)
         let hasTools = PanelTool.registered.contains { $0.available(plugins) }
         let grid = layout.tools(.grid).filter { $0.available(plugins) }
         let list = layout.tools(.list).filter { $0.available(plugins) }
         let more = layout.tools(.more).filter { $0.available(plugins) }
+        let dividerOv = themeManager.resolvedOverride(role: "divider", pageID: "menuPopover")
+        let footerOv = themeManager.resolvedOverride(elementID: "menuPopover:footer", role: "pageHeaderBar", pageID: "menuPopover")
+        let settingsIconTarget: String? = themeManager.customIcon(for: "menuTool.settings") != nil
+            ? "menuTool.settings"
+            : (themeManager.customIcon(for: "appSettings") != nil ? "appSettings" : nil)
         VStack(spacing: 0) {
             if !preview && secureInput.state.isLocked {
                 Button {
@@ -54,11 +63,11 @@ struct MainMenuPopoverView: View {
                             .foregroundStyle(.orange)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(L10n.tr("全局快捷键已暂停"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(FeaturePalette.text)
+                                .font(OneBoardFontResolver.font(size: 11.5 * style.fontScale, weight: .semibold, style: style))
+                                .foregroundStyle(SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
                             Text(secureInput.state.compactSubtitle)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
+                                .font(OneBoardFontResolver.font(size: 10.5 * style.fontScale, style: style))
+                                .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -80,26 +89,37 @@ struct MainMenuPopoverView: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                     ForEach(grid) { tool in
                         if tool == .newFile {
-                            DesktopCreationTile()
+                            DesktopCreationTile(targetID: tool.resolvedThemeIconTargetID(using: themeManager))
                         } else {
-                            PopoverQuickTile(title: tool.info.title,
+                            PopoverQuickTile(
+                                title: tool.info.title,
                                 subtitle: tool == .todo && !preview ? pendingTodoSubtitle : tool.info.detail,
-                                icon: tool.info.icon, color: tool.info.tint) { tool.run() }
+                                icon: tool.info.icon,
+                                color: tool.info.tint,
+                                targetID: tool.resolvedThemeIconTargetID(using: themeManager)
+                            ) { tool.run() }
                         }
                     }
                 }.padding(12)
-                if !list.isEmpty || !more.isEmpty { Divider().opacity(0.45).padding(.horizontal, 12) }
+                if !list.isEmpty || !more.isEmpty {
+                    Divider()
+                        .opacity(dividerOv?.isHidden == true ? 0 : (dividerOv?.opacity ?? style.cardDividerOpacity))
+                        .padding(.horizontal, 12)
+                }
             }
             if !list.isEmpty || !more.isEmpty {
                 VStack(spacing: 2) {
                     ForEach(list) { tool in
+                        let targetID = tool.resolvedThemeIconTargetID(using: themeManager)
                         if tool == .newFile {
                             SubmenuTriggerRow(title: tool.info.title, icon: tool.info.icon, detail: nil,
+                                targetID: targetID, tint: tool.info.tint,
                                 isActive: !preview && submenu.activeLevel2 == .desktopNewFile) { anchor in
                                 if !preview { MenuBarManager.shared.popupDesktopNewFileMenu(from: anchor) }
                             }
                         } else {
                             PopoverActionRow(title: tool.info.title, icon: tool.info.icon,
+                                targetID: targetID, tint: tool.info.tint,
                                 detail: tool == .gateway && !preview ? activeGatewayTitle : nil,
                                 shortcut: shortcut(tool)) { tool.run() }
                                 .onHover { if $0 && !preview { submenu.closeAll() } }
@@ -107,6 +127,7 @@ struct MainMenuPopoverView: View {
                     }
                     if !more.isEmpty {
                         SubmenuTriggerRow(title: PanelZone.more.title, icon: "ellipsis.circle", detail: nil,
+                            targetID: "menuTool.more", tint: FeaturePalette.accent,
                             isActive: !preview && submenu.activeLevel2 == .more) { anchor in
                             if !preview { submenu.openLevel2(.more, anchor: anchor) }
                         }
@@ -118,8 +139,8 @@ struct MainMenuPopoverView: View {
                         .font(.system(size: 22))
                         .foregroundStyle(FeaturePalette.accent)
                     Text(hasTools ? L10n.tr("已隐藏全部工具") : L10n.tr("尚未安装功能插件，请前往插件市场按需启用"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(OneBoardFontResolver.font(size: 12 * style.fontScale, style: style))
+                        .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
                         .multilineTextAlignment(.center)
                     Button(hasTools ? L10n.tr("自定义菜单栏") : L10n.tr("前往插件市场")) {
                         MenuBarManager.shared.closeMainMenuPanel()
@@ -133,7 +154,7 @@ struct MainMenuPopoverView: View {
             }
 
             HStack(spacing: 6) {
-                PopoverFooterButton(title: L10n.tr("设置"), icon: "gearshape", shortcut: nil) {
+                PopoverFooterButton(title: L10n.tr("设置"), icon: "gearshape", targetID: settingsIconTarget, shortcut: nil) {
                     MenuBarManager.shared.openSettingsFromPopover()
                 }
                 .onHover { if $0 { submenu.closeAll() } }
@@ -148,10 +169,28 @@ struct MainMenuPopoverView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .background(FeaturePalette.hover)
-            .overlay(Rectangle().fill(FeaturePalette.border).frame(height: 1), alignment: .top)
+            .background {
+                let footerBlur = min(24.0, max(0.0, footerOv?.blur ?? 0.0))
+                let footerMat: Material = footerBlur >= 14 ? .regularMaterial : (footerBlur >= 6 ? .thinMaterial : .ultraThinMaterial)
+                ZStack {
+                    if footerBlur > 0.5 { Rectangle().fill(footerMat) }
+                    if let bgHex = footerOv?.resolvedBackgroundHex(for: colorScheme), !bgHex.isEmpty {
+                        let startC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: bgHex, fallback: .clear))
+                        if let endHex = footerOv?.resolvedBackgroundEndHex(for: colorScheme), !endHex.isEmpty {
+                            let endC = Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: endHex, fallback: .clear))
+                            Rectangle().fill(LinearGradient(colors: [startC, endC], startPoint: .leading, endPoint: .trailing))
+                        } else {
+                            Rectangle().fill(startC)
+                        }
+                    } else {
+                        Rectangle().fill(FeaturePalette.hover)
+                    }
+                }
+            }
+            .overlay(Rectangle().fill(FeaturePalette.border).frame(height: max(0.5, CGFloat(footerOv?.borderWidth ?? 0.8))), alignment: .top)
         }
         .frame(width: MainMenuPopoverLayout.size.width)
+        .environment(\.liveCanvasPageID, "menuPopover")
         .featurePanelStyle()
         .onAppear {
             guard !preview else { return }
@@ -195,10 +234,11 @@ struct MainMenuPopoverView: View {
 }
 
 private struct DesktopCreationTile: View {
+    var targetID: String? = nil
     @State private var anchor: NSView?
     var body: some View {
         PopoverQuickTile(title: L10n.tr("在桌面新建"), subtitle: L10n.tr("新建文件类型"),
-                         icon: PanelTool.newFile.info.icon, color: .orange) {
+                         icon: PanelTool.newFile.info.icon, color: .orange, targetID: targetID) {
             if let anchor { MenuBarManager.shared.popupDesktopNewFileMenu(from: anchor) }
         }
         .background(PopoverAnchorResolver { view in
@@ -212,35 +252,76 @@ private struct PopoverQuickTile: View {
     let subtitle: String
     let icon: String
     let color: Color
+    var targetID: String? = nil
     let action: () -> Void
 
     @State private var hovered = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let ov = themeManager.resolvedOverride(elementID: "menuTile:\(targetID ?? title)", role: "subCard", pageID: "menuPopover")
+        let radius = CGFloat(min(16.0, max(8.0, ov?.cornerRadius ?? style.cardCornerRadius ?? 12.0)))
+        let tileOpacity = min(1.0, max(0.2, ov?.opacity ?? style.cardOpacity))
+        let tileBlur = min(24.0, max(0.0, ov?.blur ?? style.cardBlur))
+        let tileMaterial: Material = tileBlur >= 16 ? .regularMaterial : (tileBlur >= 8 ? .thinMaterial : .ultraThinMaterial)
+        let borderWidth = CGFloat(min(2.5, max(0.0, ov?.borderWidth ?? style.cardBorderWidth)))
+        let borderColor: Color = {
+            if hovered { return FeaturePalette.accent.opacity(0.45) }
+            if let hex = ov?.resolvedBorderColorHex(for: colorScheme) ?? style.cardBorderColorHex, !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .separatorColor))
+            }
+            return FeaturePalette.border
+        }()
+        let fillColor: Color = {
+            if let hex = ov?.resolvedBackgroundHex(for: colorScheme), !hex.isEmpty {
+                return Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .windowBackgroundColor))
+            }
+            return SettingsPalette.resolved(\.surface, colorScheme: colorScheme, fallback: colorScheme == .dark ? NSColor(white: 0.18, alpha: 1) : .white)
+        }()
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
         Button(action: action) {
             HStack(spacing: 9) {
-                SettingsBadgeIcon(symbol: icon, color: color, size: 28)
+                SettingsBadgeIcon(symbol: icon, color: color, size: 28, targetID: targetID)
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(FeaturePalette.text)
+                        .font(OneBoardFontResolver.font(size: 12.5 * style.fontScale, weight: .semibold, style: style))
+                        .foregroundStyle(ov?.resolvedTextColorHex(for: colorScheme).flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .font(OneBoardFontResolver.font(size: 10.5 * style.fontScale * style.captionScale, style: style))
+                        .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(FeaturePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(hovered ? FeaturePalette.accent.opacity(0.38) : FeaturePalette.border, lineWidth: 1)
+            .background {
+                ZStack {
+                    if tileBlur > 0.5 { shape.fill(tileMaterial) }
+                    shape.fill(fillColor.opacity(tileOpacity))
+                }
+            }
+            .overlay(alignment: .top) {
+                if style.cardInnerHighlightOpacity > 0.01 {
+                    LinearGradient(colors: [Color.white.opacity(style.cardInnerHighlightOpacity), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 12)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(borderWidth > 0 ? borderColor : .clear, lineWidth: borderWidth))
+            .shadow(
+                color: Color.black.opacity(hovered ? min(0.22, style.cardShadowOpacity * 1.4) : style.cardShadowOpacity * 0.65),
+                radius: hovered ? 8 : 4,
+                y: hovered ? 2 : 1
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
@@ -251,27 +332,40 @@ private struct PopoverQuickTile: View {
 private struct PopoverActionRow: View {
     let title: String
     let icon: String
+    var targetID: String? = nil
+    var tint: Color = FeaturePalette.accent
     let detail: String?
     let shortcut: String?
     let action: () -> Void
 
     @State private var hovered = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let ov = themeManager.resolvedOverride(role: "cardRow", pageID: "menuPopover")
+        let hasCustomIcon = targetID.flatMap { themeManager.customIcon(for: $0) } != nil
         Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                if hasCustomIcon, let targetID {
+                    OneBoardCustomIconView(targetID: targetID, defaultSymbol: icon, defaultColor: tint, size: 18)
+                        .frame(width: 18)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
+                        .frame(width: 18)
+                }
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(FeaturePalette.text)
+                    .font(OneBoardFontResolver.font(size: 12.5 * style.fontScale, weight: .medium, style: style))
+                    .foregroundStyle(ov?.resolvedTextColorHex(for: colorScheme).flatMap { Color(nsColor: OneBoardThemeColorParser.nsColor(fromHex: $0, fallback: .labelColor)) } ?? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
                 Spacer(minLength: 6)
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 11))
+                        .font(OneBoardFontResolver.font(size: 11 * style.fontScale, style: style))
                         .foregroundStyle(FeaturePalette.accent)
                         .lineLimit(1)
                 }
@@ -283,8 +377,8 @@ private struct PopoverActionRow: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(hovered ? FeaturePalette.hover : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(hovered ? FeaturePalette.hover : .clear, in: RoundedRectangle(cornerRadius: CGFloat(ov?.cornerRadius ?? 8), style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: CGFloat(ov?.cornerRadius ?? 8), style: .continuous))
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : InterfaceMotion.feedback, value: hovered)
@@ -296,30 +390,42 @@ private struct SubmenuTriggerRow: View {
     let title: String
     let icon: String
     let detail: String?
+    var targetID: String? = nil
+    var tint: Color = FeaturePalette.accent
     var isActive: Bool = false
     let onOpen: (NSView) -> Void
 
     @State private var hovered = false
     @State private var anchorView: NSView?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let hasCustomIcon = targetID.flatMap { themeManager.customIcon(for: $0) } != nil
         Button {
             if let anchorView { onOpen(anchorView) }
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isActive ? FeaturePalette.accent : .secondary)
-                    .frame(width: 18)
+                if hasCustomIcon, let targetID {
+                    OneBoardCustomIconView(targetID: targetID, defaultSymbol: icon, defaultColor: tint, size: 18)
+                        .frame(width: 18)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isActive ? FeaturePalette.accent : SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
+                        .frame(width: 18)
+                }
                 Text(title)
-                    .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
-                    .foregroundStyle(isActive ? FeaturePalette.accent : FeaturePalette.text)
+                    .font(OneBoardFontResolver.font(size: 12.5 * style.fontScale, weight: isActive ? .semibold : .medium, style: style))
+                    .foregroundStyle(isActive ? FeaturePalette.accent : SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme))
                 Spacer(minLength: 6)
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(OneBoardFontResolver.font(size: 11 * style.fontScale, style: style))
+                        .foregroundStyle(SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
                         .lineLimit(1)
                 }
                 Image(systemName: "chevron.right")
@@ -352,28 +458,36 @@ private struct SubmenuTriggerRow: View {
 private struct PopoverFooterButton: View {
     let title: String
     let icon: String?
+    var targetID: String? = nil
     let shortcut: String?
     let action: () -> Void
 
     @State private var hovered = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
+        let hasCustomIcon = targetID.flatMap { themeManager.customIcon(for: $0) } != nil
         Button(action: action) {
             HStack(spacing: 4) {
-                if let icon {
+                if hasCustomIcon, let targetID {
+                    OneBoardCustomIconView(targetID: targetID, defaultSymbol: icon ?? "gearshape", defaultColor: FeaturePalette.accent, size: 15)
+                } else if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(OneBoardFontResolver.font(size: 11.5 * style.fontScale, weight: .medium, style: style))
                 if let shortcut {
                     Text(shortcut)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.tertiary)
                 }
             }
-            .foregroundStyle(hovered ? FeaturePalette.text : .secondary)
+            .foregroundStyle(hovered ? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme) : SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(hovered ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -391,15 +505,19 @@ private struct SubmenuFooterButton: View {
 
     @State private var hovered = false
     @State private var anchorView: NSView?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeManager.revision
+        let style = themeManager.resolvedStyle
         Button {
             if let anchorView { onOpen(anchorView) }
         } label: {
             Text(title)
-                .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
-                .foregroundStyle((hovered || isActive) ? FeaturePalette.text : .secondary)
+                .font(OneBoardFontResolver.font(size: 11.5 * style.fontScale, weight: isActive ? .semibold : .medium, style: style))
+                .foregroundStyle((hovered || isActive) ? SettingsPalette.resolvedTextPrimary(colorScheme: colorScheme) : SettingsPalette.resolvedTextSecondary(colorScheme: colorScheme))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background((hovered || isActive) ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

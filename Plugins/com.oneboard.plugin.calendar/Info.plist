@@ -15,15 +15,19 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.11</string>
+	<string>1.0.12</string>
 	<key>CFBundleVersion</key>
-	<string>11</string>
+	<string>12</string>
 	<key>OneBoardAutomationVersion</key>
 	<integer>1</integer>
 	<key>OneBoardAutomationActions</key>
 	<array>
 		<string>weather.places</string>
 		<string>weather.forecast</string>
+		<string>calendar.holidays</string>
+		<string>calendar.countdowns</string>
+		<string>calendar.events</string>
+		<string>calendar.create_all_day</string>
 	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>

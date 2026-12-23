@@ -25,71 +25,124 @@ public enum AccessTool: String, CaseIterable, Identifiable, Sendable, Codable {
     case textOpenTool = "text.open_tool"
     case textCapabilities = "text.capabilities"
     case textQR = "text.qr"
-    // Todo (4)
+    // Todo (7)
     case read = "todo.get"
     case todoList = "todo.list"
     case create = "todo.create"
     case complete = "todo.set_completed"
-    // Calendar (2) + Weather (2)
+    case todoQuery = "todo.query"
+    case todoUpdate = "todo.update"
+    case todoReminderPreview = "todo.reminder_preview"
+    // Calendar (6) + Weather (2)
     case calendarInfo = "calendar.info"
     case calendarOpen = "calendar.open"
     case weatherPlaces = "weather.places"
     case weatherForecast = "weather.forecast"
-    // Clipboard (2)
+    case calendarHolidays = "calendar.holidays"
+    case calendarCountdowns = "calendar.countdowns"
+    case calendarEvents = "calendar.events"
+    case calendarCreateAllDay = "calendar.create_all_day"
+    // Clipboard (5)
     case clipboardSearch = "clipboard.search"
     case clipboardOpen = "clipboard.open"
-    // Screenshot (3)
+    case clipboardItems = "clipboard.items"
+    case clipboardCopy = "clipboard.copy"
+    case clipboardPin = "clipboard.pin"
+    // Screenshot (8)
     case screenshotOCR = "screenshot.ocr"
     case screenshotCapture = "screenshot.capture"
     case screenshotTranslate = "screenshot.translate"
-    // File processing (2)
+    case screenshotBegin = "screenshot.begin"
+    case screenshotResult = "screenshot.result"
+    case screenshotHistory = "screenshot.history"
+    case screenshotEdit = "screenshot.edit"
+    case screenshotTranslatePreview = "screenshot.translate_preview"
+    // File processing (5)
     case fileArchiveList = "file.archive_list"
     case fileProcessOpen = "file.process_open"
-    // File staging (4)
+    case fileOperations = "file.operations"
+    case filePlan = "file.plan"
+    case fileRun = "file.run"
+    // File staging (7)
     case stagingOpen = "staging.open"
     case stagingAdd = "staging.add"
+    case stagingList = "staging.list"
+    case stagingRemove = "staging.remove"
+    case transferPrepare = "transfer.prepare"
     case transferOpen = "transfer.open"
     case transferStatus = "transfer.status"
-    // Finder (1)
+    // Finder (4)
     case finderStatus = "finder.status"
-    // Launcher (2)
+    case finderState = "finder.state"
+    case finderTemplates = "finder.templates"
+    case finderPreview = "finder.preview"
+    // Launcher (5)
     case launcherSearch = "launcher.search"
     case launcherOpen = "launcher.open"
-    // Local intelligence (2)
+    case launcherCommands = "launcher.commands"
+    case launcherReveal = "launcher.reveal"
+    case launcherLayout = "launcher.layout"
+    // Local intelligence (5)
     case knowledgeSearch = "knowledge.search"
     case knowledgeOpen = "knowledge.open"
+    case knowledgeIndexStatus = "knowledge.index_status"
+    case knowledgeFiles = "knowledge.files"
+    case knowledgeIndexPreview = "knowledge.index_preview"
     // Screen memory (3)
     case screenMemoryStatus = "screen_memory.status"
     case screenMemoryState = "screen_memory.state"
     case screenMemoryOpen = "screen_memory.open"
-    // AI hub (2)
+    // AI hub (5)
     case aiStatus = "ai.status"
     case aiOpen = "ai.open"
-    // System status (2)
+    case aiModels = "ai.models"
+    case aiQuota = "ai.quota"
+    case aiProxyState = "ai.proxy_state"
+    // System status (3)
     case systemStatus = "system.status"
     case systemMetrics = "system.metrics"
     case systemPanel = "system.panel"
-    // Theme studio (2)
+    // Theme studio (11)
     case themeList = "theme.list"
     case themeOpen = "theme.open"
-    // App uninstaller (2)
+    case themeCatalog = "theme.catalog"
+    case themePreview = "theme.preview"
+    case themeApply = "theme.apply"
+    case themeValidate = "theme.validate"
+    case themeGet = "theme.get"
+    case themeSchema = "theme.schema"
+    case themeDraftPatch = "theme.draft_patch"
+    case themeSave = "theme.save"
+    case themeImportAsset = "theme.import_asset"
+    // App uninstaller (5)
     case appsList = "apps.list"
     case appsOpen = "apps.open"
+    case appsQuery = "apps.query"
+    case appsResiduePreview = "apps.residue_preview"
+    case appsHelperStatus = "apps.helper_status"
     // Gateway (3)
     case gatewayStatus = "gateway.status"
     case gatewayHealth = "gateway.health"
     case gatewayOpen = "gateway.open"
-    // Network capture (3)
+    // Network capture (4)
     case captureStatus = "capture.status"
     case captureState = "capture.state"
     case captureOpen = "capture.open"
+    case captureSummary = "capture.summary"
     // Remote desktop (3)
     case remoteStatus = "remote.status"
     case remoteState = "remote.state"
     case remoteOpen = "remote.open"
-    // Mouse scrolling (2)
+    // Mouse scrolling (4)
     case scrollingStatus = "scrolling.status"
     case scrollingSetEnabled = "scrolling.set_enabled"
+    case scrollingSettings = "scrolling.settings"
+    case scrollingUpdate = "scrolling.update"
+    // Host P2 (4)
+    case settingsRead = "host.settings_read"
+    case settingsPatch = "host.settings_patch"
+    case menuUpdate = "host.menu_update"
+    case widgetSnapshot = "host.widget_snapshot"
 
     public var id: Self { self }
     public var title: String {
@@ -119,49 +172,101 @@ public enum AccessTool: String, CaseIterable, Identifiable, Sendable, Codable {
         case .todoList: L10n.tr("查看待办列表")
         case .create: L10n.tr("新建待办")
         case .complete: L10n.tr("更改完成状态")
+        case .todoQuery: L10n.tr("筛选待办列表")
+        case .todoUpdate: L10n.tr("更新待办内容与属性")
+        case .todoReminderPreview: L10n.tr("预览待办提醒同步")
         case .calendarInfo: L10n.tr("查询日历信息")
         case .calendarOpen: L10n.tr("打开日历面板")
         case .weatherPlaces: L10n.tr("搜索天气城市")
         case .weatherForecast: L10n.tr("查询天气预报")
+        case .calendarHolidays: L10n.tr("查询法定节假日")
+        case .calendarCountdowns: L10n.tr("读取倒数日列表")
+        case .calendarEvents: L10n.tr("读取系统日历日程")
+        case .calendarCreateAllDay: L10n.tr("创建全天日历事件")
         case .clipboardSearch: L10n.tr("搜索剪贴板历史")
         case .clipboardOpen: L10n.tr("打开剪贴板")
+        case .clipboardItems: L10n.tr("列出剪贴板元数据")
+        case .clipboardCopy: L10n.tr("复制剪贴板历史项")
+        case .clipboardPin: L10n.tr("置顶或取消置顶剪贴板")
         case .screenshotOCR: L10n.tr("图片文字识别")
         case .screenshotCapture: L10n.tr("发起截图或录屏")
         case .screenshotTranslate: L10n.tr("打开翻译面板")
+        case .screenshotBegin: L10n.tr("发起截图会话")
+        case .screenshotResult: L10n.tr("查询截图会话状态")
+        case .screenshotHistory: L10n.tr("读取截图历史元数据")
+        case .screenshotEdit: L10n.tr("打开截图标注编辑器")
+        case .screenshotTranslatePreview: L10n.tr("预览图片翻译")
         case .fileArchiveList: L10n.tr("查看目录或文件信息")
         case .fileProcessOpen: L10n.tr("打开文件处理")
+        case .fileOperations: L10n.tr("查看文件处理能力")
+        case .filePlan: L10n.tr("生成文件处理计划")
+        case .fileRun: L10n.tr("执行文件处理计划")
         case .stagingOpen: L10n.tr("打开文件暂存")
         case .stagingAdd: L10n.tr("添加文件到暂存")
+        case .stagingList: L10n.tr("列出暂存架文件")
+        case .stagingRemove: L10n.tr("从暂存架移出文件")
+        case .transferPrepare: L10n.tr("准备局域网互传文件")
         case .transferOpen: L10n.tr("打开局域网互传")
         case .transferStatus: L10n.tr("查看局域网互传状态")
         case .finderStatus: L10n.tr("查看访达增强状态")
+        case .finderState: L10n.tr("读取访达扩展状态")
+        case .finderTemplates: L10n.tr("查看新建文件模板")
+        case .finderPreview: L10n.tr("预览访达右键操作")
         case .launcherSearch: L10n.tr("搜索已安装应用")
         case .launcherOpen: L10n.tr("打开搜索或启动台")
+        case .launcherCommands: L10n.tr("搜索启动器命令")
+        case .launcherReveal: L10n.tr("聚焦启动器候选")
+        case .launcherLayout: L10n.tr("查看启动台布局摘要")
         case .knowledgeSearch: L10n.tr("检索本地知识库")
         case .knowledgeOpen: L10n.tr("打开本地知识库")
+        case .knowledgeIndexStatus: L10n.tr("查看知识库索引状态")
+        case .knowledgeFiles: L10n.tr("检索已索引文件")
+        case .knowledgeIndexPreview: L10n.tr("打开知识库索引审批")
         case .screenMemoryStatus: L10n.tr("查看屏幕记忆状态")
         case .screenMemoryState: L10n.tr("读取屏幕记忆运行态")
         case .screenMemoryOpen: L10n.tr("打开屏幕记忆")
         case .aiStatus: L10n.tr("查看 AI 中心状态")
         case .aiOpen: L10n.tr("打开 AI 中心")
+        case .aiModels: L10n.tr("查看可见 AI 模型")
+        case .aiQuota: L10n.tr("查看已缓存 AI 额度")
+        case .aiProxyState: L10n.tr("查看 AI 代理状态")
         case .systemStatus: L10n.tr("查看系统资源")
         case .systemMetrics: L10n.tr("采样系统指标")
         case .systemPanel: L10n.tr("打开系统状态面板")
         case .themeList: L10n.tr("查看主题列表")
         case .themeOpen: L10n.tr("打开外观与主题")
+        case .themeCatalog: L10n.tr("查看已安装主题目录")
+        case .themePreview: L10n.tr("预览主题草稿")
+        case .themeApply: L10n.tr("应用已安装主题")
+        case .themeValidate: L10n.tr("校验主题包文件")
+        case .themeGet: L10n.tr("读取主题定义与源码")
+        case .themeSchema: L10n.tr("查看主题架构与图标清单")
+        case .themeDraftPatch: L10n.tr("实时预览主题补丁")
+        case .themeSave: L10n.tr("保存自定义主题草稿")
+        case .themeImportAsset: L10n.tr("导入主题图片素材")
         case .appsList: L10n.tr("列出已安装应用")
         case .appsOpen: L10n.tr("打开应用管理")
+        case .appsQuery: L10n.tr("查询已安装应用详情")
+        case .appsResiduePreview: L10n.tr("预览应用残留文件")
+        case .appsHelperStatus: L10n.tr("查看清理助手状态")
         case .gatewayStatus: L10n.tr("查看网关状态")
         case .gatewayHealth: L10n.tr("读取网关健康状态")
         case .gatewayOpen: L10n.tr("打开网关面板")
         case .captureStatus: L10n.tr("查看抓包状态")
         case .captureState: L10n.tr("读取抓包运行态")
         case .captureOpen: L10n.tr("打开网络抓包")
+        case .captureSummary: L10n.tr("查看离线抓包统计")
         case .remoteStatus: L10n.tr("查看远程桌面状态")
         case .remoteState: L10n.tr("读取远程桌面连接态")
         case .remoteOpen: L10n.tr("打开远程桌面设置")
         case .scrollingStatus: L10n.tr("查看滚轮增强状态")
         case .scrollingSetEnabled: L10n.tr("开关滚轮增强")
+        case .scrollingSettings: L10n.tr("读取滚轮增强配置")
+        case .scrollingUpdate: L10n.tr("更新滚轮增强配置")
+        case .settingsRead: L10n.tr("读取非敏感宿主偏好")
+        case .settingsPatch: L10n.tr("更新非敏感宿主偏好")
+        case .menuUpdate: L10n.tr("调整菜单栏布局顺序")
+        case .widgetSnapshot: L10n.tr("读取小组件快照摘要")
         }
     }
 }
@@ -272,6 +377,25 @@ public struct AccessActivity: Identifiable, Codable, Sendable {
         case captureStatus = "capture.status", captureState = "capture.state", captureOpen = "capture.open"
         case remoteStatus = "remote.status", remoteState = "remote.state", remoteOpen = "remote.open"
         case scrollingStatus = "scrolling.status", scrollingSetEnabled = "scrolling.set_enabled"
+        case scrollingSettings = "scrolling.settings", scrollingUpdate = "scrolling.update"
+        case todoQuery = "todo.query", todoUpdate = "todo.update", todoReminderPreview = "todo.reminder_preview"
+        case calendarHolidays = "calendar.holidays", calendarCountdowns = "calendar.countdowns"
+        case calendarEvents = "calendar.events", calendarCreateAllDay = "calendar.create_all_day"
+        case clipboardItems = "clipboard.items", clipboardCopy = "clipboard.copy", clipboardPin = "clipboard.pin"
+        case screenshotBegin = "screenshot.begin", screenshotResult = "screenshot.result"
+        case screenshotHistory = "screenshot.history", screenshotEdit = "screenshot.edit", screenshotTranslatePreview = "screenshot.translate_preview"
+        case fileOperations = "file.operations", filePlan = "file.plan", fileRun = "file.run"
+        case stagingList = "staging.list", stagingRemove = "staging.remove", transferPrepare = "transfer.prepare"
+        case finderState = "finder.state", finderTemplates = "finder.templates", finderPreview = "finder.preview"
+        case launcherCommands = "launcher.commands", launcherReveal = "launcher.reveal", launcherLayout = "launcher.layout"
+        case knowledgeIndexStatus = "knowledge.index_status", knowledgeFiles = "knowledge.files", knowledgeIndexPreview = "knowledge.index_preview"
+        case aiModels = "ai.models", aiQuota = "ai.quota", aiProxyState = "ai.proxy_state"
+        case themeCatalog = "theme.catalog", themePreview = "theme.preview", themeApply = "theme.apply", themeValidate = "theme.validate"
+        case themeGet = "theme.get", themeSchema = "theme.schema", themeDraftPatch = "theme.draft_patch", themeSave = "theme.save", themeImportAsset = "theme.import_asset"
+        case appsQuery = "apps.query", appsResiduePreview = "apps.residue_preview", appsHelperStatus = "apps.helper_status"
+        case captureSummary = "capture.summary"
+        case settingsRead = "host.settings_read", settingsPatch = "host.settings_patch"
+        case menuUpdate = "host.menu_update", widgetSnapshot = "host.widget_snapshot"
     }
     public enum Decision: String, Codable, Sendable { case allow, deny, revoke, end }
     public let id: UUID

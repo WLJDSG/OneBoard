@@ -6,36 +6,8 @@ extension MenuBarManager {
 
     @MainActor
     func createMenuBarIcon() -> NSImage {
-        let manager = OneBoardThemeManager.shared
-        if let custom = manager.customIcon(for: "app.menubar") {
-            switch custom.kind {
-            case .sfSymbol:
-                let cfg = NSImage.SymbolConfiguration(pointSize: 14.5, weight: .medium)
-                if let img = NSImage(systemSymbolName: custom.value, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
-                    img.isTemplate = true
-                    return img
-                }
-            case .emoji:
-                let emoji = custom.value
-                let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-                    let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14)]
-                    let attr = NSAttributedString(string: emoji, attributes: attrs)
-                    let size = attr.size()
-                    attr.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2))
-                    return true
-                }
-                image.isTemplate = false
-                return image
-            case .image:
-                if let loaded = manager.loadAssetImage(relativePath: custom.value, themeID: manager.effectiveTheme.id) {
-                    let resized = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-                        loaded.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
-                        return true
-                    }
-                    resized.isTemplate = false
-                    return resized
-                }
-            }
+        if let custom = OneBoardThemeManager.shared.renderCustomIconImage(for: "app.menubar", size: 18) {
+            return custom
         }
         return Self.oneBoardMenuBarIcon()
     }

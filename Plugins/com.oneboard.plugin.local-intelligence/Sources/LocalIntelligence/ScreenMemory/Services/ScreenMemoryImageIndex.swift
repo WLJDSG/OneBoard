@@ -7,6 +7,7 @@ import Vision
 enum ScreenMemoryImageIndex {
     static let extensions: Set<String> = ["png", "jpg", "jpeg", "heic", "webp"]
     static let byteLimit = 24 * 1024 * 1024
+    static let maxFileSizeBytes = 100 * 1024 * 1024
     static let pixelLimit = 1_600
 
     static func textRequest() -> VNRecognizeTextRequest {
@@ -50,6 +51,35 @@ enum ScreenMemoryImageIndex {
         let lines = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         let labels = (classifier.results ?? []).filter { $0.confidence >= 0.30 }.prefix(6).map(\.identifier)
         return searchableText(lines: lines, labels: labels)
+    }
+
+    /// 超过 IPC 字节上限的大图按流式缩略降采样后再送独立识别进程，避免整图读入内存或放大通道上限。
+    static func downsampledPayload(for url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source) as String?,
+              [UTType.png.identifier, UTType.jpeg.identifier, UTType.heic.identifier, UTType.webP.identifier].contains(type),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int,
+              let h = info[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0, w <= 100_000_000 / h else { return nil }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixelLimit,
+            kCGImageSourceShouldCacheImmediately: false,
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let destinationOptions: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.85]
+        CGImageDestinationAddImage(destination, thumbnail, destinationOptions as CFDictionary)
+        guard CGImageDestinationFinalize(destination), output.length > 0, output.length <= byteLimit else {
+            return nil
+        }
+        return output as Data
     }
 
     static func searchableText(lines: [String], labels: [String]) -> String {

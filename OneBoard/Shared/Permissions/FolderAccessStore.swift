@@ -64,16 +64,20 @@ enum FolderAuthorization {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = FolderAccessStore().savedURL(kind) ?? kind.expectedURL
+        WindowSessionCoordinator.shared.beginPermissionFlow()
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { completion(.success(false)); return }
-            do {
-                if kind == .desktop && !FolderAccessStore.matchesDirectory(url, expected: kind.expectedURL) {
-                    throw NSError(domain: "FolderAccessStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "请选择" + kind.title])
-                }
-                try FolderAccessStore().save(url, for: kind)
-                NotificationCenter.default.post(name: .folderAuthorizationChanged, object: nil)
-                completion(.success(true))
-            } catch { completion(.failure(error)) }
+            Task { @MainActor in
+                defer { WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true) }
+                guard response == .OK, let url = panel.url else { completion(.success(false)); return }
+                do {
+                    if kind == .desktop && !FolderAccessStore.matchesDirectory(url, expected: kind.expectedURL) {
+                        throw NSError(domain: "FolderAccessStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "请选择" + kind.title])
+                    }
+                    try FolderAccessStore().save(url, for: kind)
+                    NotificationCenter.default.post(name: .folderAuthorizationChanged, object: nil)
+                    completion(.success(true))
+                } catch { completion(.failure(error)) }
+            }
         }
     }
 }

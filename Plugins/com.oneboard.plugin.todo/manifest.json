@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.todo",
   "name": "待办",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -46,7 +46,10 @@
     "actions": [
       "todo.create",
       "todo.get",
-      "todo.set_completed"
+      "todo.set_completed",
+      "todo.query",
+      "todo.update",
+      "todo.reminder_preview"
     ]
   }
 }

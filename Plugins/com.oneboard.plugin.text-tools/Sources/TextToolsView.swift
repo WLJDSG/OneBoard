@@ -7,19 +7,21 @@ struct TextToolsView: View {
     @State private var inputFocused = false
     @State private var copied = false
     @State private var imageTargeted = false
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = themeObserver.revision
         HStack(spacing: 0) {
                 sidebar
                 VStack(spacing: 14) {
                     HStack(spacing: 12) {
-                        SettingsBadgeIcon(symbol: icon(model.tool), color: toolColor(model.tool), size: 28)
+                        SettingsBadgeIcon(symbol: icon(model.tool), color: toolColor(model.tool), size: 28, targetID: "menuTool.tools")
                         VStack(alignment: .leading, spacing: 1) {
                             Text(currentCategory.title)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(pluginThemeFont(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Text(L10n.tr(model.tool.rawValue)).font(.system(size: 20, weight: .semibold))
+                            Text(L10n.tr(model.tool.rawValue)).font(pluginThemeFont(size: 20, weight: .semibold))
                         }
                         Spacer()
                         if model.tool == .ip {

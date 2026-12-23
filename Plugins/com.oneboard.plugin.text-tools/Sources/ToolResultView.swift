@@ -452,16 +452,15 @@ final class ToolResultWindowController: NSObject, NSWindowDelegate {
         let window = Self.makeWindow(tool: tool, output: output)
         window.delegate = self
         windows.append(window)
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "ToolResultWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
     }
 
     static func makeWindow(tool: TextTool, output: String) -> NSWindow {
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let size = NSSize(width: min(1400, visible.width * 0.9), height: visible.height * 0.9)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+        let window = PluginManagedWindow(contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.format("%@ · 结果", String(describing: tool.rawValue))
         window.isReleasedWhenClosed = false
@@ -475,10 +474,7 @@ final class ToolResultWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         windows.removeAll { $0 === window }
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": true]
-        )
+        PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(window)
     }
 }

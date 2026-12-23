@@ -95,6 +95,8 @@ final class ScreenMemoryFileIndexer {
     static let scopeMode = Mode.custom, isEnabled = true
     static var configuredDirectories = [URL](), networkDirectories = [URL]()
     static func isNetworkDirectoryOnline(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    @discardableResult static func attemptRemountOfflineNetworkDirectories() -> Int { 0 }
+    static func captureRemountURL(for url: URL) {}
     static func expandPrioritizedRoots(_ roots: [URL]) -> [URL] { roots }
     static func appendSpotlight(in roots: [URL], seen: inout Set<String>, result: inout CandidateList) {
         fatalError("Spotlight must not run")
@@ -176,6 +178,40 @@ if current {
     try FileManager.default.setAttributes([.modificationDate: mtime.addingTimeInterval(5)], ofItemAtPath: repair.path)
     let changed = try indexer.scanIncremental(limit: 12)
     precondition(changed == 1)
+
+    // 回归：超过旧版 4,000 NAS 上限的文档仍可被发现与入库，多 NAS 卷按轮次轮转且元数据批次 <= 400。
+    let nasA = root.appendingPathComponent("nasA", isDirectory: true)
+    let nasB = root.appendingPathComponent("nasB", isDirectory: true)
+    try FileManager.default.createDirectory(at: nasA, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: nasB, withIntermediateDirectories: true)
+    let oldStamp = Date(timeIntervalSince1970: 1_700_000_000)
+    let newStamp = Date(timeIntervalSince1970: 1_800_000_000)
+    for i in 0..<4100 {
+        let p = nasA.appendingPathComponent("same-\(i).md")
+        try Data("a".utf8).write(to: p)
+        try FileManager.default.setAttributes([.modificationDate: oldStamp], ofItemAtPath: p.path)
+        store.rows[p.path] = oldStamp.timeIntervalSince1970
+    }
+    let nasANew = ["z-new-1.md", "z-new-2.md"].map { nasA.appendingPathComponent($0) }
+    let nasBNew = ["b-new-1.md", "b-new-2.md"].map { nasB.appendingPathComponent($0) }
+    for p in nasANew + nasBNew {
+        try Data("new".utf8).write(to: p)
+        try FileManager.default.setAttributes([.modificationDate: newStamp], ofItemAtPath: p.path)
+    }
+    ScreenMemoryFileIndexer.configuredDirectories = []
+    ScreenMemoryFileIndexer.networkDirectories = [nasA, nasB]
+    store.writes.removeAll()
+    store.requests.removeAll()
+    let pass1 = try indexer.scanIncremental(limit: 2)
+    let peak1 = store.requests.max() ?? 0
+    precondition(pass1 == 2 && peak1 <= 400, "NAS pass1 expected 2 writes and peak<=400, got \(pass1) / \(peak1)")
+    store.requests.removeAll()
+    let pass2 = try indexer.scanIncremental(limit: 2)
+    let peak2 = store.requests.max() ?? 0
+    precondition(pass2 == 2 && peak2 <= 400, "NAS pass2 expected 2 writes and peak<=400, got \(pass2) / \(peak2)")
+    let writtenSet = Set(store.writes)
+    precondition(nasANew.allSatisfy { writtenSet.contains($0.path) }, "NAS A new docs beyond 4000 were truncated")
+    precondition(nasBNew.allSatisfy { writtenSet.contains($0.path) }, "NAS B new docs were not reached via rotation")
 }
 """
 

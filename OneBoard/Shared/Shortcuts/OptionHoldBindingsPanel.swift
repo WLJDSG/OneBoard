@@ -148,7 +148,7 @@ final class OptionHoldBindingsPanel: ObservableObject {
 
     func shortcutTriggered() {
         state.shortcutTriggered()
-        dismiss()
+        dismiss(restoreFocus: false)
     }
 
     /// 应用内定向按键可能不反映到会话键盘状态，复用速启事件通道，不消费按键。
@@ -282,7 +282,7 @@ final class OptionHoldBindingsPanel: ObservableObject {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
-    private func dismiss() {
+    private func dismiss(restoreFocus: Bool = true) {
         if let localDismissMonitor { NSEvent.removeMonitor(localDismissMonitor) }
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         localDismissMonitor = nil
@@ -297,15 +297,10 @@ final class OptionHoldBindingsPanel: ObservableObject {
         if let panel {
             for sheet in panel.sheets { panel.endSheet(sheet, returnCode: .cancel) }
             panel.close()
+            WindowSessionCoordinator.shared.endPresentation(for: panel, restoreFocus: restoreFocus)
+            WindowSessionCoordinator.shared.unregister(window: panel)
         }
         panel = nil
-        if NSApp != nil, NSApp.isActive {
-            NotificationCenter.default.post(
-                name: .oneBoardDidCloseAuxiliaryWindow,
-                object: nil,
-                userInfo: ["restoreFocus": true]
-            )
-        }
     }
 
     /// 速启绑定弹窗本身以 sheet 挂在 `panel` 上；若继续把 `NSOpenPanel` 挂在 `panel`，
@@ -328,9 +323,7 @@ final class OptionHoldBindingsPanel: ObservableObject {
         }
         let hostWindow = Self.activeSheetHost(startingFrom: panel)
         filePanel = picker
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        hostWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        WindowSessionCoordinator.shared.beginPresentation(for: hostWindow, role: .referenceFloating, activateApp: true)
         picker.beginSheetModal(for: hostWindow) { [weak self] response in
             MainActor.assumeIsolated {
                 guard let self, self.panel != nil else { return }

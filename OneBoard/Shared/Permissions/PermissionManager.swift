@@ -91,7 +91,7 @@ final class PermissionManager {
                 }
                 AppDragHelperPanel.shared.hide()
                 if Date().timeIntervalSince(registeredAt) <= 120 {
-                    SettingsWindowManager.shared.bringToFrontIfVisible()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                 }
                 NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
             }
@@ -100,6 +100,7 @@ final class PermissionManager {
 
     @MainActor func openFullDiskAccessSettings() {
         if let url = OneBoardSystemManagedCapability.fullDiskAccess.settingsURL {
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             PermissionGuideWindowManager.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             NSWorkspace.shared.open(url)
@@ -112,6 +113,7 @@ final class PermissionManager {
 
     @MainActor func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             PermissionGuideWindowManager.shared.hide()
             AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
@@ -163,6 +165,7 @@ final class PermissionManager {
             openFullDiskAccessSettings()
         case .appManagement:
             if let url = kind.settingsURL {
+                WindowSessionCoordinator.shared.beginPermissionFlow()
                 PermissionGuideWindowManager.shared.hide()
                 lastOpenedSystemSettingsAt = Date()
                 NSWorkspace.shared.open(url)
@@ -170,12 +173,14 @@ final class PermissionManager {
                 AppDragHelperPanel.shared.show(settingName: kind.title)
             }
         case .finderExtension:
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             PermissionGuideWindowManager.shared.hide()
             AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
             openFinderExtensionSetting()
             returnToSettingsWhenSystemSettingsCloses()
         case .folderPreview:
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             PermissionGuideWindowManager.shared.hide()
             AppDragHelperPanel.shared.hide()
             lastOpenedSystemSettingsAt = Date()
@@ -209,12 +214,17 @@ final class PermissionManager {
     @MainActor func handleFileAccessError(_ error: Error) {
         guard Self.isFileAccessDenied(error), !didShowFileAccessGuide else { return }
         didShowFileAccessGuide = true
+        WindowSessionCoordinator.shared.beginPermissionFlow()
         let alert = NSAlert()
         alert.messageText = L10n.tr("文件访问被拒绝")
         alert.informativeText = L10n.tr("请在系统设置开启完全磁盘访问权限后重启 OneBoard。")
         alert.addButton(withTitle: L10n.tr("前往授权"))
         alert.addButton(withTitle: L10n.tr("暂不授权"))
-        if alert.runModal() == .alertFirstButtonReturn { openSystemCapability(.fullDiskAccess) }
+        if alert.runModal() == .alertFirstButtonReturn {
+            openSystemCapability(.fullDiskAccess)
+        } else {
+            WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
+        }
     }
 
     var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
@@ -557,6 +567,7 @@ final class PermissionManager {
         }
         if let url = URL(string: urlStr) {
             Task { @MainActor in
+                WindowSessionCoordinator.shared.beginPermissionFlow()
                 PermissionManager.shared.lastOpenedSystemSettingsAt = Date()
             }
             NSWorkspace.shared.open(url)

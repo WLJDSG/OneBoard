@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import OneBoardDesignSystem
@@ -333,5 +334,125 @@ struct ThemeEngineTests {
         let sidebarContainerOv = manager.resolvedOverride(elementID: "sidebar:container", role: "sidebarContainer", pageID: "sidebar")
         #expect(headerBarOv?.backgroundHex == "#F1F5F9")
         #expect(sidebarContainerOv?.backgroundHex == "#0F172A")
+    }
+
+    @Test("菜单栏与插件图标 renderCustomIconImage 支持 emoji / sfSymbol / image 与回退")
+    func renderCustomIconImageModesAndFallback() throws {
+        let (manager, defaults, suiteName, tempDir) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // 未配置时返回 nil
+        #expect(manager.renderCustomIconImage(for: "app.menubar.calendar", size: 18) == nil)
+
+        // 准备测试 PNG
+        let themeDir = tempDir.appendingPathComponent("custom.icon-test", isDirectory: true)
+        let iconsDir = themeDir.appendingPathComponent("icons", isDirectory: true)
+        try FileManager.default.createDirectory(at: iconsDir, withIntermediateDirectories: true)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 32,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemBlue.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 28, height: 28)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let pngData = rep.representation(using: .png, properties: [:])!
+        try pngData.write(to: iconsDir.appendingPathComponent("bell.png"))
+
+        var custom = OneBoardThemePresets.defaultNeutral
+        custom.id = "custom.icon-test"
+        custom.name = "图标测试"
+        custom.isBuiltin = false
+        custom.customIcons["app.menubar.calendar"] = .init(kind: .image, value: "icons/bell.png")
+        custom.customIcons["app.menubar.network"] = .init(kind: .sfSymbol, value: "antenna.radiowaves.left.and.right")
+        custom.customIcons["app.menubar.macStatus"] = .init(kind: .emoji, value: "🔔")
+        try JSONEncoder().encode(custom).write(to: themeDir.appendingPathComponent("theme.json"))
+
+        manager.reloadCustomThemes()
+        manager.selectTheme(id: custom.id)
+
+        let imgIcon = manager.renderCustomIconImage(for: "app.menubar.calendar", size: 18)
+        #expect(imgIcon != nil)
+        #expect(imgIcon?.size == NSSize(width: 18, height: 18))
+        #expect(imgIcon?.isTemplate == false)
+
+        let sfIcon = manager.renderCustomIconImage(for: "app.menubar.network", size: 18)
+        #expect(sfIcon != nil)
+        #expect(sfIcon?.isTemplate == true)
+
+        let emojiIcon = manager.renderCustomIconImage(for: "app.menubar.macStatus", size: 18)
+        #expect(emojiIcon != nil)
+        #expect(emojiIcon?.size == NSSize(width: 18, height: 18))
+        #expect(emojiIcon?.isTemplate == false)
+
+        #expect(manager.renderCustomIconImage(for: "menuTool.nonexistent", size: 18) == nil)
+    }
+
+    @Test("元素覆写浅/暗双色字段 JSON 往返与贴纸锚点持久化")
+    func dualAppearanceOverrideAndStickerAnchorRoundTrip() throws {
+        var theme = OneBoardThemePresets.defaultNeutral
+        theme.id = "custom.dual-test"
+        theme.pageOverrides["menuPopover"] = [
+            "subCard": OneBoardElementStyleOverride(
+                backgroundHex: "#FFFFFFD8",
+                borderColorHex: "#009FE828",
+                textColorHex: "#0F2438",
+                darkBackgroundHex: "#132538D8",
+                darkBorderColorHex: "#38BDF82E",
+                darkTextColorHex: "#F0F8FF"
+            )
+        ]
+        theme.stickers.append(
+            OneBoardCanvasSticker(
+                id: "corner-star",
+                name: "角标",
+                kind: .emoji,
+                value: "⭐️",
+                layer: .behindContent,
+                anchor: .topRight,
+                safeInset: 64
+            )
+        )
+
+        let data = try JSONEncoder().encode(theme)
+        let decoded = try JSONDecoder().decode(OneBoardThemeDefinition.self, from: data)
+        let ov = decoded.pageOverrides["menuPopover"]?["subCard"]
+        #expect(ov?.backgroundHex == "#FFFFFFD8")
+        #expect(ov?.darkBackgroundHex == "#132538D8")
+        #expect(ov?.darkBorderColorHex == "#38BDF82E")
+        #expect(ov?.darkTextColorHex == "#F0F8FF")
+        #expect(ov?.resolvedBackgroundHex(for: .light) == "#FFFFFFD8")
+        #expect(ov?.resolvedBackgroundHex(for: .dark) == "#132538D8")
+        #expect(ov?.resolvedBorderColorHex(for: .dark) == "#38BDF82E")
+        #expect(ov?.resolvedTextColorHex(for: .dark) == "#F0F8FF")
+
+        let sticker = decoded.stickers.first(where: { $0.id == "corner-star" })
+        #expect(sticker?.anchor == .topRight)
+        #expect(sticker?.safeInset == 64)
+
+        let (manager, defaults, suiteName, tempDir) = try makeManager()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        manager.beginEditingDraft(basedOn: decoded)
+        let lightOv = manager.resolvedOverride(role: "subCard", pageID: "menuPopover", isDark: false)
+        let darkOv = manager.resolvedOverride(role: "subCard", pageID: "menuPopover", isDark: true)
+        #expect(lightOv?.backgroundHex == "#FFFFFFD8")
+        #expect(darkOv?.backgroundHex == "#132538D8")
+        #expect(darkOv?.borderColorHex == "#38BDF82E")
+        #expect(darkOv?.textColorHex == "#F0F8FF")
     }
 }

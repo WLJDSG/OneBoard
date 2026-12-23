@@ -55,6 +55,16 @@ public protocol OneBoardPluginHostContext: NSObjectProtocol {
     @MainActor @objc optional func reloadCustomThemes()
     @MainActor @objc optional func setLiveThemeCanvasEnabled(_ enabled: Bool)
     @MainActor @objc optional func isLiveThemeCanvasSelecting() -> Bool
+    @MainActor @objc optional func resolveThemeIconImage(targetID: String, size: Double) -> NSImage?
+    @MainActor @objc optional func loadThemeAssetImage(relativePath: String) -> NSImage?
+    @MainActor @objc optional func registerManagedWindow(_ window: NSWindow, role: String, windowID: String, dismissHandler: (() -> Void)?)
+    @MainActor @objc optional func unregisterManagedWindow(_ window: NSWindow)
+    @MainActor @objc optional func updateManagedWindowRole(_ window: NSWindow, role: String)
+    @MainActor @objc optional func beginWindowPresentation(_ window: NSWindow, role: String, activateApp: Bool)
+    @MainActor @objc optional func endWindowPresentation(_ window: NSWindow, restoreFocus: Bool)
+    @MainActor @objc optional func syncDockActivationPolicy()
+    @MainActor @objc optional func beginPermissionFlow(_ originWindow: NSWindow?)
+    @MainActor @objc optional func completePermissionFlow(_ restoreOrigin: Bool)
 }
 
 /// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。
@@ -203,6 +213,40 @@ public enum PluginHostBridge {
     @MainActor
     public static func openSettings(tab: String) {
         context?.openSettings?(tab: tab)
+    }
+
+    @MainActor
+    public static func resolveThemeIconImage(targetID: String, size: CGFloat = 18) -> NSImage? {
+        let rev = PluginThemeObserver.shared.revision
+        let key = "icon:\(rev):\(targetID):\(Int(size.rounded()))" as NSString
+        if let cached = PluginThemeBridge.shared.cachedImage(for: key) {
+            return cached
+        }
+        guard let ctx = context,
+              ctx.responds(to: NSSelectorFromString("resolveThemeIconImageWithTargetID:size:")),
+              let image = ctx.resolveThemeIconImage?(targetID: targetID, size: Double(size)) else {
+            return nil
+        }
+        PluginThemeBridge.shared.storeCachedImage(image, for: key)
+        return image
+    }
+
+    @MainActor
+    public static func loadThemeAssetImage(relativePath: String) -> NSImage? {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let rev = PluginThemeObserver.shared.revision
+        let key = "asset:\(rev):\(trimmed)" as NSString
+        if let cached = PluginThemeBridge.shared.cachedImage(for: key) {
+            return cached
+        }
+        guard let ctx = context,
+              ctx.responds(to: NSSelectorFromString("loadThemeAssetImageWithRelativePath:")),
+              let image = ctx.loadThemeAssetImage?(relativePath: trimmed) else {
+            return nil
+        }
+        PluginThemeBridge.shared.storeCachedImage(image, for: key)
+        return image
     }
 
     public static func completeAI(
@@ -489,6 +533,11 @@ public struct PluginThemeSnapshot: Sendable {
         public let topAccentHex: String?
         public let cornerBadge: String?
         public let accentHex: String?
+        public let darkBackgroundHex: String?
+        public let darkBackgroundEndHex: String?
+        public let darkBorderColorHex: String?
+        public let darkTextColorHex: String?
+        public let darkAccentHex: String?
         public let isHidden: Bool?
 
         public var resolvedIsHidden: Bool { isHidden ?? false }
@@ -499,6 +548,8 @@ public struct PluginThemeSnapshot: Sendable {
                 && textColorHex == nil && fontScale == nil && shadowOpacity == nil
                 && shadowRadius == nil && shadowColorHex == nil && paddingScale == nil
                 && topAccentHex == nil && cornerBadge == nil && accentHex == nil
+                && darkBackgroundHex == nil && darkBackgroundEndHex == nil
+                && darkBorderColorHex == nil && darkTextColorHex == nil && darkAccentHex == nil
                 && !(isHidden ?? false)
         }
 
@@ -521,7 +572,43 @@ public struct PluginThemeSnapshot: Sendable {
                 topAccentHex: topAccentHex ?? base.topAccentHex,
                 cornerBadge: cornerBadge ?? base.cornerBadge,
                 accentHex: accentHex ?? base.accentHex,
+                darkBackgroundHex: darkBackgroundHex ?? base.darkBackgroundHex,
+                darkBackgroundEndHex: darkBackgroundEndHex ?? base.darkBackgroundEndHex,
+                darkBorderColorHex: darkBorderColorHex ?? base.darkBorderColorHex,
+                darkTextColorHex: darkTextColorHex ?? base.darkTextColorHex,
+                darkAccentHex: darkAccentHex ?? base.darkAccentHex,
                 isHidden: (isHidden ?? false) || (base.isHidden ?? false)
+            )
+        }
+
+        public func resolved(forDark isDark: Bool) -> ElementOverride {
+            guard isDark else { return self }
+            let hasDark = darkBackgroundHex != nil || darkBackgroundEndHex != nil
+                || darkBorderColorHex != nil || darkTextColorHex != nil || darkAccentHex != nil
+            guard hasDark else { return self }
+            return ElementOverride(
+                backgroundHex: darkBackgroundHex ?? backgroundHex,
+                backgroundEndHex: darkBackgroundEndHex ?? backgroundEndHex,
+                opacity: opacity,
+                blur: blur,
+                cornerRadius: cornerRadius,
+                borderColorHex: darkBorderColorHex ?? borderColorHex,
+                borderWidth: borderWidth,
+                textColorHex: darkTextColorHex ?? textColorHex,
+                fontScale: fontScale,
+                shadowOpacity: shadowOpacity,
+                shadowRadius: shadowRadius,
+                shadowColorHex: shadowColorHex,
+                paddingScale: paddingScale,
+                topAccentHex: topAccentHex,
+                cornerBadge: cornerBadge,
+                accentHex: darkAccentHex ?? accentHex,
+                darkBackgroundHex: darkBackgroundHex,
+                darkBackgroundEndHex: darkBackgroundEndHex,
+                darkBorderColorHex: darkBorderColorHex,
+                darkTextColorHex: darkTextColorHex,
+                darkAccentHex: darkAccentHex,
+                isHidden: isHidden
             )
         }
     }
@@ -588,11 +675,53 @@ public struct PluginThemeSnapshot: Sendable {
         let contentLayout: String?
     }
 
+    struct Background: Codable, Sendable {
+        let kind: String?
+        let gradientMode: String?
+        let lightGradientStartHex: String?
+        let lightGradientMidHex: String?
+        let lightGradientExtraHex: String?
+        let lightGradientEndHex: String?
+        let darkGradientStartHex: String?
+        let darkGradientMidHex: String?
+        let darkGradientExtraHex: String?
+        let darkGradientEndHex: String?
+        let gradientAngle: Double?
+        let wallpaperRelativePath: String?
+        let darkWallpaperRelativePath: String?
+        let wallpaperContentMode: String?
+        let wallpaperScale: Double?
+        let wallpaperOffsetX: Double?
+        let wallpaperOffsetY: Double?
+        let wallpaperBrightness: Double?
+        let wallpaperSaturation: Double?
+        let wallpaperBlur: Double?
+        let wallpaperDimOpacity: Double?
+        let patternKind: String?
+        let patternOpacity: Double?
+        let patternSpacing: Double?
+        let patternColorHex: String?
+        let mascotRelativePath: String?
+        let mascotPlacement: String?
+        let mascotSize: Double?
+        let mascotOpacity: Double?
+        let mascotOffsetX: Double?
+        let mascotOffsetY: Double?
+    }
+
+    struct Sidebar: Codable, Sendable {
+        let brandTitle: String?
+        let showBrandHeader: Bool?
+        let brandIconSize: Double?
+    }
+
     struct Payload: Codable, Sendable {
         let light: Palette
         let dark: Palette
         let style: Style?
         let layout: Layout?
+        let background: Background?
+        let sidebar: Sidebar?
         let elementOverrides: [String: ElementOverride]?
         let roleOverrides: [String: ElementOverride]?
         let pageOverrides: [String: [String: ElementOverride]]?
@@ -618,6 +747,7 @@ public struct PluginThemeSnapshot: Sendable {
     let darkTextSecondary: NSColor?
     let pageInset: CGFloat
     let panelInset: CGFloat
+    let panelRadius: CGFloat
     let cardRadius: CGFloat
     let controlRadius: CGFloat
     let controlHeight: CGFloat
@@ -669,6 +799,29 @@ public struct PluginThemeSnapshot: Sendable {
     let cardDividerOpacity: Double
     let cardSpacingScale: Double
     let customFontFamily: String?
+    let backgroundKind: String
+    let gradientMode: String
+    let lightGradientHexes: [String]
+    let darkGradientHexes: [String]
+    let gradientAngle: Double
+    let wallpaperRelativePath: String?
+    let darkWallpaperRelativePath: String?
+    let wallpaperContentMode: String
+    let wallpaperScale: Double
+    let wallpaperOffsetX: Double
+    let wallpaperOffsetY: Double
+    let wallpaperBrightness: Double
+    let wallpaperSaturation: Double
+    let wallpaperBlur: Double
+    let wallpaperDimOpacity: Double
+    let patternKind: String
+    let patternOpacity: Double
+    let patternSpacing: Double
+    let patternColorHex: String?
+    let mascotRelativePath: String?
+    let mascotPlacement: String
+    let mascotSize: Double
+    let sidebarBrandTitle: String?
     let elementOverrides: [String: ElementOverride]
     let roleOverrides: [String: ElementOverride]
     let pageOverrides: [String: [String: ElementOverride]]
@@ -680,7 +833,9 @@ public struct PluginThemeSnapshot: Sendable {
             backgroundHex: nil, backgroundEndHex: nil, opacity: nil, blur: nil,
             cornerRadius: nil, borderColorHex: nil, borderWidth: nil, textColorHex: nil,
             fontScale: nil, shadowOpacity: nil, shadowRadius: nil, shadowColorHex: nil,
-            paddingScale: nil, topAccentHex: nil, cornerBadge: nil, accentHex: nil, isHidden: false
+            paddingScale: nil, topAccentHex: nil, cornerBadge: nil, accentHex: nil,
+            darkBackgroundHex: nil, darkBackgroundEndHex: nil, darkBorderColorHex: nil,
+            darkTextColorHex: nil, darkAccentHex: nil, isHidden: false
         )
         var hasAny = false
 
@@ -718,7 +873,9 @@ public struct PluginThemeSnapshot: Sendable {
             merged = ov.merged(over: merged)
             hasAny = true
         }
-        return hasAny && !merged.isEmpty ? merged : nil
+        guard hasAny && !merged.isEmpty else { return nil }
+        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return merged.resolved(forDark: isDark)
     }
 
     static let `default` = PluginThemeSnapshot(
@@ -740,6 +897,7 @@ public struct PluginThemeSnapshot: Sendable {
         darkTextSecondary: nil,
         pageInset: 28,
         panelInset: 16,
+        panelRadius: 16,
         cardRadius: 12,
         controlRadius: 8,
         controlHeight: 30,
@@ -791,6 +949,29 @@ public struct PluginThemeSnapshot: Sendable {
         cardDividerOpacity: 0.45,
         cardSpacingScale: 1.0,
         customFontFamily: nil,
+        backgroundKind: "solid",
+        gradientMode: "linear",
+        lightGradientHexes: [],
+        darkGradientHexes: [],
+        gradientAngle: 135,
+        wallpaperRelativePath: nil,
+        darkWallpaperRelativePath: nil,
+        wallpaperContentMode: "fill",
+        wallpaperScale: 1.0,
+        wallpaperOffsetX: 0.0,
+        wallpaperOffsetY: 0.0,
+        wallpaperBrightness: 0.0,
+        wallpaperSaturation: 1.0,
+        wallpaperBlur: 0.0,
+        wallpaperDimOpacity: 0.22,
+        patternKind: "none",
+        patternOpacity: 0.08,
+        patternSpacing: 20.0,
+        patternColorHex: nil,
+        mascotRelativePath: nil,
+        mascotPlacement: "bottomRight",
+        mascotSize: 140,
+        sidebarBrandTitle: nil,
         elementOverrides: [:],
         roleOverrides: [:],
         pageOverrides: [:],
@@ -814,8 +995,20 @@ public struct PluginThemeSnapshot: Sendable {
         let sectionSpacing: CGFloat = density == "compact" ? 14 : (density == "comfortable" ? 26 : 20)
         let rowVerticalPadding: CGFloat = (density == "compact" ? 10 : (density == "comfortable" ? 18 : 14)) * CGFloat(paddingScale)
         let defaultCardRadius: CGFloat = corner == "sharp" ? 8 : (corner == "rounded" ? 16 : 12)
+        let panelRadius: CGFloat = corner == "sharp" ? 10 : (corner == "rounded" ? 20 : 16)
         let cardRadius: CGFloat = payload.style?.cardCornerRadius.map { CGFloat(min(28.0, max(0.0, $0))) } ?? defaultCardRadius
         let controlRadius: CGFloat = corner == "sharp" ? 5 : (corner == "rounded" ? 11 : 8)
+        let bg = payload.background
+        let lightGradHexes = [bg?.lightGradientStartHex, bg?.lightGradientMidHex, bg?.lightGradientExtraHex, bg?.lightGradientEndHex]
+            .compactMap { raw -> String? in
+                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+                return trimmed
+            }
+        let darkGradHexes = [bg?.darkGradientStartHex, bg?.darkGradientMidHex, bg?.darkGradientExtraHex, bg?.darkGradientEndHex]
+            .compactMap { raw -> String? in
+                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+                return trimmed
+            }
 
         let rawBtnStyle = payload.style?.buttonStyle ?? "filled"
         let resolvedBtnShape = payload.style?.buttonShape ?? (rawBtnStyle == "pill" ? "pill" : "rounded")
@@ -855,6 +1048,7 @@ public struct PluginThemeSnapshot: Sendable {
             darkTextSecondary: payload.dark.textSecondary.flatMap { $0.isEmpty ? nil : parseHex($0, fallback: .secondaryLabelColor) },
             pageInset: pageInset,
             panelInset: panelInset,
+            panelRadius: panelRadius,
             cardRadius: cardRadius,
             controlRadius: controlRadius,
             controlHeight: controlHeight,
@@ -906,6 +1100,29 @@ public struct PluginThemeSnapshot: Sendable {
             cardDividerOpacity: min(1.0, max(0.0, payload.style?.cardDividerOpacity ?? 0.45)),
             cardSpacingScale: min(1.5, max(0.6, payload.style?.cardSpacingScale ?? 1.0)),
             customFontFamily: payload.style?.customFontFamily.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            backgroundKind: bg?.kind ?? "solid",
+            gradientMode: bg?.gradientMode ?? "linear",
+            lightGradientHexes: lightGradHexes,
+            darkGradientHexes: darkGradHexes,
+            gradientAngle: bg?.gradientAngle ?? 135,
+            wallpaperRelativePath: bg?.wallpaperRelativePath.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            darkWallpaperRelativePath: bg?.darkWallpaperRelativePath.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            wallpaperContentMode: bg?.wallpaperContentMode ?? "fill",
+            wallpaperScale: min(2.5, max(0.5, bg?.wallpaperScale ?? 1.0)),
+            wallpaperOffsetX: min(0.5, max(-0.5, bg?.wallpaperOffsetX ?? 0.0)),
+            wallpaperOffsetY: min(0.5, max(-0.5, bg?.wallpaperOffsetY ?? 0.0)),
+            wallpaperBrightness: min(0.4, max(-0.4, bg?.wallpaperBrightness ?? 0.0)),
+            wallpaperSaturation: min(2.0, max(0.0, bg?.wallpaperSaturation ?? 1.0)),
+            wallpaperBlur: min(40.0, max(0.0, bg?.wallpaperBlur ?? 0.0)),
+            wallpaperDimOpacity: min(0.85, max(0.0, bg?.wallpaperDimOpacity ?? 0.22)),
+            patternKind: bg?.patternKind ?? "none",
+            patternOpacity: min(0.45, max(0.0, bg?.patternOpacity ?? 0.08)),
+            patternSpacing: min(48.0, max(8.0, bg?.patternSpacing ?? 20.0)),
+            patternColorHex: bg?.patternColorHex.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            mascotRelativePath: bg?.mascotRelativePath.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+            mascotPlacement: bg?.mascotPlacement ?? "bottomRight",
+            mascotSize: min(280.0, max(60.0, bg?.mascotSize ?? 140.0)),
+            sidebarBrandTitle: payload.sidebar?.brandTitle.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
             elementOverrides: payload.elementOverrides ?? [:],
             roleOverrides: payload.roleOverrides ?? [:],
             pageOverrides: payload.pageOverrides ?? [:],
@@ -944,6 +1161,11 @@ private final class PluginThemeBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot = PluginThemeSnapshot.default
     private var observer: NSObjectProtocol?
+    private let imageCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
 
     private init() {
         observer = NotificationCenter.default.addObserver(
@@ -961,6 +1183,14 @@ private final class PluginThemeBridge: @unchecked Sendable {
         lock.withLock { snapshot }
     }
 
+    func cachedImage(for key: NSString) -> NSImage? {
+        imageCache.object(forKey: key)
+    }
+
+    func storeCachedImage(_ image: NSImage, for key: NSString) {
+        imageCache.setObject(image, forKey: key)
+    }
+
     @MainActor
     func refreshFromHost() {
         guard let ctx = PluginHostBridge.context,
@@ -970,8 +1200,21 @@ private final class PluginThemeBridge: @unchecked Sendable {
             return
         }
         lock.withLock { snapshot = parsed }
+        imageCache.removeAllObjects()
         PluginThemeObserver.shared.bumpRevision()
     }
+}
+
+public func pluginThemeFont(
+    size: CGFloat,
+    weight: Font.Weight = .regular,
+    snap: PluginThemeSnapshot? = nil
+) -> Font {
+    let resolved = snap ?? PluginThemeBridge.shared.current()
+    if let family = resolved.customFontFamily, !family.isEmpty {
+        return Font.custom(family, size: size).weight(weight)
+    }
+    return .system(size: size, weight: weight, design: resolved.fontDesign)
 }
 
 @MainActor
@@ -1348,7 +1591,7 @@ public struct PluginFieldStyle: LabeledContentStyle {
             let ov = snap.resolvedOverride(elementID: labelID, role: "bodyText", pageID: pageID)
             HStack(alignment: .center, spacing: 24) {
                 configuration.label
-                    .font(.system(size: 13 * snap.fontScale * (ov?.fontScale ?? 1.0), weight: .medium))
+                    .font(pluginThemeFont(size: 13 * snap.fontScale * (ov?.fontScale ?? 1.0), weight: .medium, snap: snap))
                     .foregroundStyle(ov?.textColorHex.flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .labelColor)) } ?? Color.primary)
                     .opacity(ov?.resolvedIsHidden == true ? 0.25 : (ov?.opacity ?? 1.0))
                     .pluginCanvasTarget(id: labelID, kind: "bodyText", label: PluginHostBridge.localize("设置项标签"))
@@ -1526,32 +1769,44 @@ public struct PluginBadgeIcon: View {
     public let symbol: String
     public let color: Color
     public let size: CGFloat
+    public var targetID: String? = nil
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
     @Environment(\.pluginCanvasPageID) private var pageID
 
-    public init(symbol: String, color: Color, size: CGFloat = 28) {
+    public init(symbol: String, color: Color, size: CGFloat = 28, targetID: String? = nil) {
         self.symbol = symbol
         self.color = color
         self.size = size
+        self.targetID = targetID
     }
 
     public var body: some View {
         let _ = themeObserver.revision
         let snap = PluginThemeBridge.shared.current()
-        let elementID = "pluginIcon:\(symbol)"
+        let elementID = "pluginIcon:\(targetID ?? symbol)"
         let ov = snap.resolvedOverride(elementID: elementID, role: "icon", pageID: pageID)
         let resolvedColor = (ov?.accentHex ?? ov?.backgroundHex).flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .systemBlue)) } ?? color
         let corner = ov?.cornerRadius.map { CGFloat($0) } ?? (snap.iconShape == "circle" ? size * 0.5 : size * snap.iconCornerRatio)
         let shadowOpacity = ov?.shadowOpacity ?? snap.iconShadowOpacity
         let shadowRadius = CGFloat(ov?.shadowRadius ?? (shadowOpacity > 0.005 ? 4 : 0))
+        let customImage = targetID.flatMap { PluginHostBridge.resolveThemeIconImage(targetID: $0, size: max(size * 2, 32)) }
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack {
-            if snap.iconShape != "plainGlyph" {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(resolvedColor)
+            if let customImage {
+                Image(nsImage: customImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(shape)
+            } else {
+                if snap.iconShape != "plainGlyph" {
+                    shape.fill(resolvedColor)
+                }
+                Image(systemName: symbol)
+                    .font(.system(size: size * (snap.iconShape == "plainGlyph" ? 0.64 : 0.5), weight: .semibold))
+                    .foregroundStyle(snap.iconShape == "plainGlyph" ? resolvedColor : .white)
             }
-            Image(systemName: symbol)
-                .font(.system(size: size * (snap.iconShape == "plainGlyph" ? 0.64 : 0.5), weight: .semibold))
-                .foregroundStyle(snap.iconShape == "plainGlyph" ? resolvedColor : .white)
         }
         .frame(width: size, height: size)
         .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowOpacity > 0.005 ? shadowRadius : 0, y: shadowOpacity > 0.005 ? 1.5 : 0)
@@ -1653,7 +1908,7 @@ public struct PluginActionStyle: ButtonStyle {
             let shadowRadius = CGFloat(ov?.shadowRadius ?? (shadowOpacity > 0.005 ? 6 : 0))
 
             configuration.label
-                .font(.system(size: btnFontSize, weight: snap.buttonFontWeightBold ? .bold : .medium))
+                .font(pluginThemeFont(size: btnFontSize, weight: snap.buttonFontWeightBold ? .bold : .medium, snap: snap))
                 .padding(.horizontal, btnHPad)
                 .frame(minHeight: btnMinHeight)
                 .foregroundStyle(fg)
@@ -1713,11 +1968,11 @@ public struct PluginEmptyState: View {
                 .foregroundStyle((iconOv?.accentHex ?? iconOv?.textColorHex).flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .secondaryLabelColor)) } ?? .secondary)
                 .pluginCanvasTarget(id: iconID, kind: "icon", label: PluginHostBridge.localize("图标"))
             Text(title)
-                .font(.system(size: 13.5 * snap.fontScale * (titleOv?.fontScale ?? 1.0), weight: .semibold))
+                .font(pluginThemeFont(size: 13.5 * snap.fontScale * (titleOv?.fontScale ?? 1.0), weight: .semibold, snap: snap))
                 .foregroundStyle(titleOv?.textColorHex.flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .labelColor)) } ?? .primary)
                 .pluginCanvasTarget(id: titleID, kind: "cardTitle", label: PluginHostBridge.localize("卡片标题"))
             Text(subtitle)
-                .font(.system(size: 11.5 * snap.fontScale * (subOv?.fontScale ?? 1.0)))
+                .font(pluginThemeFont(size: 11.5 * snap.fontScale * (subOv?.fontScale ?? 1.0), snap: snap))
                 .foregroundStyle(subOv?.textColorHex.flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .secondaryLabelColor)) } ?? .secondary)
                 .multilineTextAlignment(.center)
                 .pluginCanvasTarget(id: subID, kind: "cardSubtitle", label: PluginHostBridge.localize("说明文字"))
@@ -1732,14 +1987,16 @@ public struct PluginPanelHeader<Actions: View>: View {
     public let title: String
     public let subtitle: String
     public let icon: String
+    public var targetID: String? = nil
     private let actions: () -> Actions
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
     @Environment(\.pluginCanvasPageID) private var pageID
 
-    public init(title: String, subtitle: String, icon: String, @ViewBuilder actions: @escaping () -> Actions) {
+    public init(title: String, subtitle: String, icon: String, targetID: String? = nil, @ViewBuilder actions: @escaping () -> Actions) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
+        self.targetID = targetID
         self.actions = actions
     }
 
@@ -1753,10 +2010,10 @@ public struct PluginPanelHeader<Actions: View>: View {
         let titleOv = snap.resolvedOverride(elementID: titleID, role: "cardTitle", pageID: pageID)
         let subOv = snap.resolvedOverride(elementID: subID, role: "cardSubtitle", pageID: pageID)
         HStack(spacing: 10) {
-            PluginBadgeIcon(symbol: icon, color: PluginPalette.accent, size: 28)
+            PluginBadgeIcon(symbol: icon, color: PluginPalette.accent, size: 28, targetID: targetID)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
-                    .font(.system(size: 13.5 * snap.fontScale * (titleOv?.fontScale ?? 1.0), weight: .semibold))
+                    .font(pluginThemeFont(size: 13.5 * snap.fontScale * (titleOv?.fontScale ?? 1.0), weight: .semibold, snap: snap))
                     .foregroundStyle(titleOv?.textColorHex.flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .labelColor)) } ?? PluginPalette.text)
                     .pluginCanvasTarget(id: titleID, kind: "cardTitle", label: PluginHostBridge.localize("卡片标题"))
                 Text(subtitle)
@@ -1868,7 +2125,7 @@ public struct PluginSegmentedPicker<Value: Hashable>: View {
                     selection = option.value
                 } label: {
                     Text(option.label)
-                        .font(.system(size: (compact ? 11.5 : 12) * CGFloat(ov?.fontScale ?? 1.0), weight: selection == option.value ? .semibold : .medium))
+                        .font(pluginThemeFont(size: (compact ? 11.5 : 12) * CGFloat(ov?.fontScale ?? 1.0), weight: selection == option.value ? .semibold : .medium, snap: snap))
                         .lineLimit(1)
                 }
                 .buttonStyle(FeatureSelectionStyle(selected: selection == option.value, horizontalPadding: (compact ? 8 : 11) * CGFloat(ov?.paddingScale ?? 1.0)))
@@ -1948,7 +2205,7 @@ public struct PluginDropdownPicker<Value: Hashable>: View {
         return Button(action: showMenu) {
             HStack(spacing: 6) {
                 Text(selectedLabel)
-                    .font(.system(size: (compact ? 11.5 : 12) * CGFloat(ov?.fontScale ?? 1.0), weight: .medium))
+                    .font(pluginThemeFont(size: (compact ? 11.5 : 12) * CGFloat(ov?.fontScale ?? 1.0), weight: .medium, snap: snap))
                     .foregroundStyle(ov?.textColorHex.flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .labelColor)) } ?? (enabled ? PluginPalette.ink : PluginPalette.muted))
                     .lineLimit(1)
                 if width != nil {
@@ -2040,6 +2297,7 @@ private final class PluginDropdownMenuTarget: NSObject {
 public struct FeatureSelectionStyle: ButtonStyle {
     public let selected: Bool
     public let horizontalPadding: CGFloat
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
 
     public init(selected: Bool, horizontalPadding: CGFloat = 10) {
         self.selected = selected
@@ -2047,8 +2305,10 @@ public struct FeatureSelectionStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
         configuration.label
-            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+            .font(pluginThemeFont(size: 12 * snap.fontScale, weight: selected ? .semibold : .medium, snap: snap))
             .foregroundStyle(selected ? PluginPalette.accent : PluginPalette.ink)
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 5)
@@ -2066,10 +2326,130 @@ public struct FeatureSelectionStyle: ButtonStyle {
 
 public struct PluginBackdrop: View {
     @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @Environment(\.colorScheme) private var colorScheme
     public init() {}
     public var body: some View {
         let _ = themeObserver.revision
-        PluginPalette.canvas.ignoresSafeArea()
+        let snap = PluginThemeBridge.shared.current()
+        let resolvedCanvas = Color(nsColor: colorScheme == .dark ? snap.darkCanvas : snap.lightCanvas)
+        ZStack {
+            backgroundLayer(snap: snap, resolvedCanvas: resolvedCanvas)
+            if snap.patternKind != "none" && snap.patternOpacity > 0.005 {
+                patternOverlay(snap: snap)
+                    .allowsHitTesting(false)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func backgroundLayer(snap: PluginThemeSnapshot, resolvedCanvas: Color) -> some View {
+        switch snap.backgroundKind {
+        case "gradient":
+            let hexes = colorScheme == .dark ? snap.darkGradientHexes : snap.lightGradientHexes
+            let colors = hexes.map { Color(nsColor: pluginParseHexColor($0, fallback: .windowBackgroundColor)) }
+            let resolvedColors = colors.isEmpty ? [resolvedCanvas] : colors
+            if snap.gradientMode == "radial" {
+                RadialGradient(colors: resolvedColors, center: .center, startRadius: 20, endRadius: 680)
+            } else {
+                let rad = snap.gradientAngle * .pi / 180.0
+                let dx = cos(rad) * 0.5
+                let dy = sin(rad) * 0.5
+                LinearGradient(
+                    colors: resolvedColors,
+                    startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 - dy),
+                    endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 + dy)
+                )
+            }
+        case "translucent":
+            resolvedCanvas.opacity(0.72)
+                .background(.ultraThinMaterial)
+        case "wallpaper":
+            let chosenPath = colorScheme == .dark ? (snap.darkWallpaperRelativePath ?? snap.wallpaperRelativePath) : snap.wallpaperRelativePath
+            if let path = chosenPath, let nsImage = PluginHostBridge.loadThemeAssetImage(relativePath: path) {
+                GeometryReader { geo in
+                    ZStack {
+                        wallpaperImage(nsImage: nsImage, mode: snap.wallpaperContentMode, size: geo.size)
+                            .scaleEffect(CGFloat(snap.wallpaperScale))
+                            .offset(
+                                x: CGFloat(snap.wallpaperOffsetX) * geo.size.width,
+                                y: CGFloat(snap.wallpaperOffsetY) * geo.size.height
+                            )
+                            .brightness(snap.wallpaperBrightness)
+                            .saturation(snap.wallpaperSaturation)
+                            .blur(radius: snap.wallpaperBlur)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                        resolvedCanvas.opacity(snap.wallpaperDimOpacity)
+                    }
+                }
+            } else {
+                resolvedCanvas
+            }
+        default:
+            resolvedCanvas
+        }
+    }
+
+    @ViewBuilder
+    private func wallpaperImage(nsImage: NSImage, mode: String, size: CGSize) -> some View {
+        switch mode {
+        case "fit":
+            Image(nsImage: nsImage).resizable().scaledToFit().frame(width: size.width, height: size.height)
+        case "tile":
+            Image(nsImage: nsImage).resizable(resizingMode: .tile).frame(width: size.width, height: size.height)
+        default:
+            Image(nsImage: nsImage).resizable().scaledToFill().frame(width: size.width, height: size.height)
+        }
+    }
+
+    @ViewBuilder
+    private func patternOverlay(snap: PluginThemeSnapshot) -> some View {
+        let tint: Color = snap.patternColorHex.flatMap {
+            $0.isEmpty ? nil : Color(nsColor: pluginParseHexColor($0, fallback: .labelColor))
+        } ?? (colorScheme == .dark ? .white : .black)
+        let spacing = max(8.0, snap.patternSpacing)
+        let opacity = snap.patternOpacity
+        Canvas { context, size in
+            switch snap.patternKind {
+            case "dots":
+                let dotSize: CGFloat = 1.6
+                var y: CGFloat = spacing * 0.5
+                while y < size.height {
+                    var x: CGFloat = spacing * 0.5
+                    while x < size.width {
+                        context.fill(Path(ellipseIn: CGRect(x: x - dotSize * 0.5, y: y - dotSize * 0.5, width: dotSize, height: dotSize)), with: .color(tint.opacity(opacity)))
+                        x += spacing
+                    }
+                    y += spacing
+                }
+            case "grid":
+                var path = Path()
+                var x: CGFloat = 0
+                while x < size.width { path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height)); x += spacing }
+                var y: CGFloat = 0
+                while y < size.height { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += spacing }
+                context.stroke(path, with: .color(tint.opacity(opacity)), lineWidth: 0.6)
+            case "noise":
+                let step = max(6.0, spacing * 0.45)
+                var seed: UInt64 = 0x5DEECE66D
+                var y: CGFloat = 0
+                while y < size.height {
+                    var x: CGFloat = 0
+                    while x < size.width {
+                        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                        let alphaFactor = Double((seed >> 40) & 0xFF) / 255.0
+                        if alphaFactor > 0.42 {
+                            context.fill(Path(CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(tint.opacity(opacity * alphaFactor)))
+                        }
+                        x += step
+                    }
+                    y += step
+                }
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -2099,11 +2479,14 @@ public struct PluginSettingsForm<Content: View>: View {
         let resolvedInset = inset ?? snap.pageInset
         Group {
             if scrollable {
+                let hasBottomMascot = snap.mascotRelativePath != nil
+                    && (snap.mascotPlacement == "bottomRight" || snap.mascotPlacement == "bottomLeft")
+                let bottomPad: CGFloat = hasBottomMascot ? max(28, CGFloat(snap.mascotSize) * 0.65) : 28
                 ScrollView {
                     formStack(snap: snap)
                         .padding(.horizontal, resolvedInset)
                         .padding(.top, 8)
-                        .padding(.bottom, 28)
+                        .padding(.bottom, bottomPad)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scrollIndicators(.hidden)
@@ -2281,6 +2664,7 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
     private var panel: PluginFloatingPanel?
     private var deactivateObserver: NSObjectProtocol?
     private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
     private var keyMonitor: Any?
     private weak var anchor: NSView?
     private var trackingArea: NSTrackingArea?
@@ -2293,7 +2677,10 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
     @Published public var isPresented = false
     @Published public var pinned = false {
         didSet {
-            panel?.level = pinned ? .statusBar : .floating
+            if let panel {
+                panel.level = pinned ? .statusBar : .floating
+                PluginAuxiliaryWindowFocus.updateWindowRole(panel, role: pinned ? .referenceFloating : .transientPopover)
+            }
             updateTracking()
         }
     }
@@ -2385,7 +2772,13 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
         openTimer?.invalidate()
         openTimer = nil
         if let panel, panel.isVisible {
-            if activate { panel.makeKeyAndOrderFront(nil) }
+            if activate {
+                PluginAuxiliaryWindowFocus.beginPresentation(
+                    window: panel,
+                    role: pinned ? .referenceFloating : .transientPopover,
+                    activateApp: true
+                )
+            }
             return
         }
         if panel != nil { close(restoreFocus: false) }
@@ -2396,18 +2789,21 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
         floatingPanel.level = pinned ? .statusBar : .floating
         floatingPanel.positionAtTopRight()
         panel = floatingPanel
-        if activate {
-            if let front = NSWorkspace.shared.frontmostApplication,
-               front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-                previousExternalApplication = front
-            } else {
-                previousExternalApplication = nil
+        let role: PluginWindowRole = pinned ? .referenceFloating : .transientPopover
+        PluginAuxiliaryWindowFocus.registerWindow(
+            floatingPanel,
+            role: role,
+            windowID: "HoverCard.\(title)",
+            dismissHandler: { [weak self] in
+                guard self?.pinned == false else { return }
+                self?.close(restoreFocus: false)
             }
-            NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-            floatingPanel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        )
+        if activate {
+            previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+            PluginAuxiliaryWindowFocus.beginPresentation(window: floatingPanel, role: role, activateApp: true)
         } else {
-            floatingPanel.orderFrontRegardless()
+            PluginAuxiliaryWindowFocus.beginPresentation(window: floatingPanel, role: role, activateApp: false)
         }
         isPresented = true
         // A keyboard invocation away from both surfaces must stay available until the first visit.
@@ -2424,15 +2820,27 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
                 self?.close(restoreFocus: false)
             }
         }
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             guard self.mayDismiss else { return }
             if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
                 self.close(restoreFocus: false)
             }
         }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel, panel.isVisible, self.mayDismiss else { return event }
+            if event.window !== panel,
+               event.window?.level != .popUpMenu,
+               !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
+                self.close(restoreFocus: false)
+            }
+            return event
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel, event.keyCode == 53, self.mayDismiss else { return event }
+            if let inputClient = self.panel?.firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                return event
+            }
             self.close(restoreFocus: true)
             return nil
         }
@@ -2494,24 +2902,326 @@ public final class PluginHoverCardController: NSObject, ObservableObject {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
         }
+        if let monitor = localMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMonitor = nil
+        }
         if let observer = deactivateObserver {
             NotificationCenter.default.removeObserver(observer)
             deactivateObserver = nil
         }
-        if old != nil {
-            NotificationCenter.default.post(
-                name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-                object: nil,
-                userInfo: ["restoreFocus": restoreFocus]
-            )
-            if restoreFocus,
-               NSApp.isActive,
-               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-               NSApp.keyWindow == nil,
-               let previous,
-               !previous.isTerminated {
-                previous.activate(options: [])
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
+        }
+    }
+}
+
+public enum PluginWindowRole: String, Sendable {
+    case persistent
+    case transientPopover
+    case referenceFloating
+}
+
+/// 插件侧受保护常驻窗口基类（与宿主 `WindowSessionCoordinator` 通过 `@objc` 选择器协作，零 Swift ABI 耦合）。
+open class PluginManagedWindow: NSWindow {
+    private var orderingSuppressed = false
+    private var explicitClickHandler: (() -> Void)?
+
+    @MainActor @objc(oneBoardSetOrderingSuppressed:)
+    public func oneBoardSetOrderingSuppressed(_ suppressed: Bool) {
+        orderingSuppressed = suppressed
+    }
+
+    @MainActor @objc(oneBoardIsOrderingSuppressed)
+    public func oneBoardIsOrderingSuppressed() -> Bool {
+        orderingSuppressed
+    }
+
+    @MainActor @objc(oneBoardSetExplicitClickHandler:)
+    public func oneBoardSetExplicitClickHandler(_ handler: (() -> Void)?) {
+        explicitClickHandler = handler
+    }
+
+    open override var canBecomeKey: Bool {
+        !orderingSuppressed && super.canBecomeKey
+    }
+
+    open override var canBecomeMain: Bool {
+        !orderingSuppressed && super.canBecomeMain
+    }
+
+    open override func makeKeyAndOrderFront(_ sender: Any?) {
+        guard !orderingSuppressed else { return }
+        super.makeKeyAndOrderFront(sender)
+    }
+
+    open override func orderFront(_ sender: Any?) {
+        guard !orderingSuppressed else { return }
+        super.orderFront(sender)
+    }
+
+    open override func orderFrontRegardless() {
+        guard !orderingSuppressed else { return }
+        super.orderFrontRegardless()
+    }
+
+    open override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if orderingSuppressed && place == .above {
+            return
+        }
+        super.order(place, relativeTo: otherWin)
+    }
+
+    open override func sendEvent(_ event: NSEvent) {
+        if orderingSuppressed {
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                orderingSuppressed = false
+                explicitClickHandler?()
+            default:
+                break
             }
+        }
+        super.sendEvent(event)
+    }
+}
+
+/// 插件侧受保护常驻面板基类。
+open class PluginManagedPanel: NSPanel {
+    private var orderingSuppressed = false
+    private var explicitClickHandler: (() -> Void)?
+
+    @MainActor @objc(oneBoardSetOrderingSuppressed:)
+    public func oneBoardSetOrderingSuppressed(_ suppressed: Bool) {
+        orderingSuppressed = suppressed
+    }
+
+    @MainActor @objc(oneBoardIsOrderingSuppressed)
+    public func oneBoardIsOrderingSuppressed() -> Bool {
+        orderingSuppressed
+    }
+
+    @MainActor @objc(oneBoardSetExplicitClickHandler:)
+    public func oneBoardSetExplicitClickHandler(_ handler: (() -> Void)?) {
+        explicitClickHandler = handler
+    }
+
+    open override var canBecomeKey: Bool {
+        !orderingSuppressed && super.canBecomeKey
+    }
+
+    open override var canBecomeMain: Bool {
+        !orderingSuppressed && super.canBecomeMain
+    }
+
+    open override func makeKeyAndOrderFront(_ sender: Any?) {
+        guard !orderingSuppressed else { return }
+        super.makeKeyAndOrderFront(sender)
+    }
+
+    open override func orderFront(_ sender: Any?) {
+        guard !orderingSuppressed else { return }
+        super.orderFront(sender)
+    }
+
+    open override func orderFrontRegardless() {
+        guard !orderingSuppressed else { return }
+        super.orderFrontRegardless()
+    }
+
+    open override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if orderingSuppressed && place == .above {
+            return
+        }
+        super.order(place, relativeTo: otherWin)
+    }
+
+    open override func sendEvent(_ event: NSEvent) {
+        if orderingSuppressed {
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                orderingSuppressed = false
+                explicitClickHandler?()
+            default:
+                break
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+public final class PluginAuxiliaryWindowFocus {
+    public static let shared = PluginAuxiliaryWindowFocus()
+
+    private var lastExternalApplication: NSRunningApplication?
+    private var workspaceObserver: NSObjectProtocol?
+
+    private init() {
+        if let front = NSWorkspace.shared.frontmostApplication, Self.isExternalApplication(front) {
+            lastExternalApplication = front
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self, let app, Self.isExternalApplication(app) else { return }
+                self.lastExternalApplication = app
+            }
+        }
+    }
+
+    public static func startTracking() {
+        _ = shared
+    }
+
+    public static func registerWindow(
+        _ window: NSWindow,
+        role: PluginWindowRole,
+        windowID: String,
+        dismissHandler: (() -> Void)? = nil
+    ) {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: #selector(OneBoardPluginHostContext.registerManagedWindow(_:role:windowID:dismissHandler:))) else {
+            return
+        }
+        ctx.registerManagedWindow?(window, role: role.rawValue, windowID: windowID, dismissHandler: dismissHandler)
+    }
+
+    public static func unregisterWindow(_ window: NSWindow) {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: #selector(OneBoardPluginHostContext.unregisterManagedWindow(_:))) else {
+            return
+        }
+        ctx.unregisterManagedWindow?(window)
+    }
+
+    public static func updateWindowRole(_ window: NSWindow, role: PluginWindowRole) {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: #selector(OneBoardPluginHostContext.updateManagedWindowRole(_:role:))) else {
+            return
+        }
+        ctx.updateManagedWindowRole?(window, role: role.rawValue)
+    }
+
+    public static func beginPresentation(
+        window: NSWindow,
+        role: PluginWindowRole,
+        activateApp: Bool = true
+    ) {
+        if let ctx = PluginHostBridge.context,
+           ctx.responds(to: #selector(OneBoardPluginHostContext.beginWindowPresentation(_:role:activateApp:))) {
+            ctx.beginWindowPresentation?(window, role: role.rawValue, activateApp: activateApp)
+            return
+        }
+        // 无宿主上下文（如独立单测或截图独立子进程）时的安全回退。
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if activateApp {
+            postWillActivate()
+            window.makeKeyAndOrderFront(nil)
+            NSRunningApplication.current.activate(options: .activateIgnoringOtherApps)
+        } else {
+            window.orderFrontRegardless()
+        }
+    }
+
+    public static func endPresentation(
+        window: NSWindow,
+        restoreFocus: Bool = true,
+        previous: NSRunningApplication? = nil
+    ) {
+        if let ctx = PluginHostBridge.context,
+           ctx.responds(to: #selector(OneBoardPluginHostContext.endWindowPresentation(_:restoreFocus:))) {
+            ctx.endWindowPresentation?(window, restoreFocus: restoreFocus)
+            return
+        }
+        postDidClose(restoreFocus: restoreFocus, previous: previous)
+    }
+
+    public static func beginPermissionFlow(originWindow: NSWindow? = nil) {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: #selector(OneBoardPluginHostContext.beginPermissionFlow(_:))) else {
+            return
+        }
+        ctx.beginPermissionFlow?(originWindow)
+    }
+
+    public static func completePermissionFlow(restoreOrigin: Bool = true) {
+        guard let ctx = PluginHostBridge.context,
+              ctx.responds(to: #selector(OneBoardPluginHostContext.completePermissionFlow(_:))) else {
+            if restoreOrigin {
+                NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+            }
+            return
+        }
+        ctx.completePermissionFlow?(restoreOrigin)
+    }
+
+    private static func isExternalApplication(_ app: NSRunningApplication) -> Bool {
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return false
+        }
+        if let bundleID = Bundle.main.bundleIdentifier, app.bundleIdentifier == bundleID {
+            return false
+        }
+        return true
+    }
+
+    private func validLastExternalApplication() -> NSRunningApplication? {
+        guard let lastExternalApplication, !lastExternalApplication.isTerminated else { return nil }
+        return lastExternalApplication
+    }
+
+    public static func capturePreviousExternalApplication() -> NSRunningApplication? {
+        let tracker = shared
+        if let front = NSWorkspace.shared.frontmostApplication, isExternalApplication(front) {
+            tracker.lastExternalApplication = front
+            return front
+        }
+        return tracker.validLastExternalApplication()
+    }
+
+    public static func postWillActivate() {
+        _ = capturePreviousExternalApplication()
+        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+    }
+
+    private static func hasOtherVisibleInteractiveWindow() -> Bool {
+        guard NSApp != nil else { return false }
+        return NSApp.windows.contains { win in
+            guard win.isVisible,
+                  !win.isMiniaturized,
+                  win.alphaValue > 0.01,
+                  win.canBecomeKey,
+                  win.identifier?.rawValue != "SettingsWindow" else { return false }
+            let className = NSStringFromClass(type(of: win))
+            return !className.contains("StatusBar") && !className.contains("CarbonMenu")
+        }
+    }
+
+    public static func postDidClose(restoreFocus: Bool, previous: NSRunningApplication? = nil) {
+        NotificationCenter.default.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": restoreFocus]
+        )
+        guard restoreFocus,
+              NSApp != nil,
+              NSApp.isActive,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+              NSApp.modalWindow == nil,
+              NSApp.keyWindow == nil,
+              !hasOtherVisibleInteractiveWindow() else { return }
+        let target = (previous.flatMap { !$0.isTerminated ? $0 : nil })
+            ?? shared.validLastExternalApplication()
+        guard let target else { return }
+        NSApp.yieldActivation(to: target)
+        if !target.activate(from: .current, options: []) {
+            target.activate(options: [])
         }
     }
 }
@@ -2560,6 +3270,7 @@ public typealias HoverCardController = PluginHoverCardController
 public typealias SettingsBadgeIcon = PluginBadgeIcon
 
 public struct WorkspaceSidebarBrand: View {
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
     public init() {}
 
     private static var appIconImage: NSImage? {
@@ -2575,8 +3286,19 @@ public struct WorkspaceSidebarBrand: View {
     }
 
     public var body: some View {
+        let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
+        let customBrand = PluginHostBridge.resolveThemeIconImage(targetID: "app.brand", size: 48)
+        let titleText = snap.sidebarBrandTitle ?? "OneBoard"
         HStack(spacing: 8) {
-            if let icon = Self.appIconImage {
+            if let customBrand {
+                Image(nsImage: customBrand)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: snap.iconShape == "circle" ? 12 : 6, style: .continuous))
+            } else if let icon = Self.appIconImage {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
@@ -2584,10 +3306,10 @@ public struct WorkspaceSidebarBrand: View {
                     .frame(width: 24, height: 24)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
-                PluginBadgeIcon(symbol: "square.stack.3d.up.fill", color: PluginPalette.accent, size: 22)
+                PluginBadgeIcon(symbol: "square.stack.3d.up.fill", color: PluginPalette.accent, size: 22, targetID: "app.brand")
             }
-            Text("OneBoard")
-                .font(.system(size: 13.5, weight: .semibold))
+            Text(titleText)
+                .font(pluginThemeFont(size: 13.5 * snap.fontScale, weight: .semibold, snap: snap))
                 .foregroundStyle(PluginPalette.ink)
             Spacer()
         }
@@ -2616,7 +3338,7 @@ public struct WorkspaceNavigationItem: View {
             HStack(spacing: 8) {
                 PluginBadgeIcon(symbol: icon, color: iconColor, size: 20)
                 Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .font(pluginThemeFont(size: 12.5, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected ? PluginPalette.accent : PluginPalette.ink)
                     .lineLimit(1)
                 Spacer()
@@ -2663,7 +3385,7 @@ public struct SettingsToggleStyle: ToggleStyle {
             }()
             HStack {
                 configuration.label.accessibilityHidden(true)
-                    .font(.system(size: 13 * snap.fontScale * (labelOv?.fontScale ?? 1.0), weight: .medium))
+                    .font(pluginThemeFont(size: 13 * snap.fontScale * (labelOv?.fontScale ?? 1.0), weight: .medium, snap: snap))
                     .foregroundStyle((labelOv?.textColorHex ?? ov?.textColorHex).flatMap { Color(nsColor: pluginParseHexColor($0, fallback: .labelColor)) } ?? Color.primary)
                     .pluginCanvasTarget(id: labelID, kind: "bodyText", label: PluginHostBridge.localize("设置项标签"))
                 Spacer()
@@ -2705,14 +3427,14 @@ public enum OneBoardFontStyle {
 
     var font: Font {
         switch self {
-        case .captionSmall: return .system(size: 10)
-        case .caption: return .system(size: 11, weight: .medium)
-        case .callout: return .system(size: 12)
-        case .body: return .system(size: 13)
-        case .subheadline: return .system(size: 12, weight: .medium)
-        case .headline: return .system(size: 14, weight: .semibold)
-        case .title: return .system(size: 16, weight: .semibold)
-        case .titleLarge: return .system(size: 20, weight: .bold)
+        case .captionSmall: return pluginThemeFont(size: 10)
+        case .caption: return pluginThemeFont(size: 11, weight: .medium)
+        case .callout: return pluginThemeFont(size: 12)
+        case .body: return pluginThemeFont(size: 13)
+        case .subheadline: return pluginThemeFont(size: 12, weight: .medium)
+        case .headline: return pluginThemeFont(size: 14, weight: .semibold)
+        case .title: return pluginThemeFont(size: 16, weight: .semibold)
+        case .titleLarge: return pluginThemeFont(size: 20, weight: .bold)
         }
     }
 }
@@ -2729,23 +3451,78 @@ public extension View {
     }
 }
 
+private struct PluginFeatureCardModifier: ViewModifier {
+    let cornerRadius: CGFloat?
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
+        let radius = cornerRadius ?? snap.cardRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let surface = Color(nsColor: colorScheme == .dark ? snap.darkSurface : snap.lightSurface)
+        let border = snap.cardBorderColor.map { Color(nsColor: $0) }
+            ?? Color(nsColor: colorScheme == .dark ? snap.darkBorder : snap.lightBorder)
+        let bw = max(0, snap.cardBorderWidth)
+        let material: Material = snap.cardBlur >= 16 ? .regularMaterial : (snap.cardBlur >= 8 ? .thinMaterial : .ultraThinMaterial)
+        let shadowColor = snap.cardShadowColor.map { Color(nsColor: $0) }
+            ?? (colorScheme == .dark ? Color.black : Color(red: 0.05, green: 0.16, blue: 0.28))
+
+        content
+            .background {
+                ZStack {
+                    if snap.cardBlur > 0.5 { shape.fill(material) }
+                    shape.fill(surface.opacity(snap.cardOpacity))
+                }
+            }
+            .overlay(alignment: .top) {
+                if snap.cardInnerHighlightOpacity > 0.01 {
+                    LinearGradient(colors: [Color.white.opacity(snap.cardInnerHighlightOpacity), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 14)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(bw > 0 ? border : .clear, lineWidth: bw))
+            .shadow(
+                color: shadowColor.opacity(colorScheme == .dark ? min(0.45, snap.cardShadowOpacity * 2.0) : snap.cardShadowOpacity),
+                radius: snap.cardShadowRadius * 0.7,
+                y: max(1, snap.cardShadowRadius * 0.2)
+            )
+    }
+}
+
+private struct PluginFeaturePanelModifier: ViewModifier {
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let _ = themeObserver.revision
+        let snap = PluginThemeBridge.shared.current()
+        let radius = snap.panelRadius
+        let border = snap.cardBorderColor.map { Color(nsColor: $0) }
+            ?? Color(nsColor: colorScheme == .dark ? snap.darkBorder : snap.lightBorder)
+        let bw = max(0.5, min(2.0, snap.cardBorderWidth))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        content
+            .font(pluginThemeFont(size: 13 * snap.fontScale, snap: snap))
+            .tint(PluginPalette.accent)
+            .buttonStyle(PluginActionStyle())
+            .background(PluginBackdrop())
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(border, lineWidth: bw))
+    }
+}
+
 public extension View {
     func featureCardStyle(cornerRadius: CGFloat = PluginMetrics.cardRadius) -> some View {
-        self
-            .background(PluginPalette.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(PluginPalette.border, lineWidth: 1)
-            )
+        modifier(PluginFeatureCardModifier(cornerRadius: cornerRadius))
     }
 
     func featurePanelStyle() -> some View {
-        self
-            .background(PluginPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(PluginPalette.border, lineWidth: 1)
-            )
+        modifier(PluginFeaturePanelModifier())
     }
 
     func hideAppKitScrollIndicators() -> some View {
@@ -2944,7 +3721,7 @@ public struct PluginAIModelPicker: View {
                     PluginHostBridge.openSettings(tab: "plugins")
                 } label: {
                     Label(PluginHostBridge.localize("启用 AI 中心"), systemImage: "puzzlepiece.extension")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(pluginThemeFont(size: 11.5, weight: .medium))
                         .lineLimit(1)
                 }
                 .buttonStyle(PluginActionStyle())
@@ -3007,7 +3784,7 @@ public struct PluginAIModelPicker: View {
                             .foregroundStyle(.secondary)
                     }
                     Text(currentTitle(defaultSelection: defaultSelection, items: items))
-                        .font(.system(size: compact ? 11.5 : 12, weight: .medium))
+                        .font(pluginThemeFont(size: compact ? 11.5 : 12, weight: .medium))
                         .foregroundStyle(enabled ? PluginPalette.ink : PluginPalette.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)

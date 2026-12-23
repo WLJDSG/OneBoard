@@ -4,6 +4,7 @@ com.oneboard.plugin.clipboard/Sources 目录源码与资源。
 
 ## 内容
 
+- `ClipboardAutomationService.swift`
 - `ClipboardBrowserView.swift`
 - `ClipboardEntry.swift`
 - `ClipboardListView.swift`

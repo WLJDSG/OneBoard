@@ -493,6 +493,7 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     func setNotificationEnabled(_ enabled: Bool) {
         if enabled {
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             activePermissionOperation = .notifications
             permissionRequestingKind = .notifications
             Task { @MainActor in
@@ -502,7 +503,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.notificationPermissionEnabled)
                     InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
-                    SettingsWindowManager.shared.bringToFrontIfVisible()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                     permissionRequestingKind = nil
                 } else {
                     permissions.showPermissionGuide(for: .notifications)
@@ -517,6 +518,7 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     func setCalendarEnabled(_ enabled: Bool) {
         if enabled {
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             activePermissionOperation = .calendar
             permissionRequestingKind = .calendar
             Task { @MainActor in
@@ -526,7 +528,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
                     InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
-                    SettingsWindowManager.shared.bringToFrontIfVisible()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                     permissionRequestingKind = nil
                 } else {
                     UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.calendarSyncWithAppleCalendar)
@@ -542,6 +544,7 @@ final class SystemCapabilityViewModel: ObservableObject {
 
     func setRemindersEnabled(_ enabled: Bool) {
         if enabled {
+            WindowSessionCoordinator.shared.beginPermissionFlow()
             activePermissionOperation = .reminders
             permissionRequestingKind = .reminders
             Task { @MainActor in
@@ -551,7 +554,7 @@ final class SystemCapabilityViewModel: ObservableObject {
                     UserDefaults.standard.set(true, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
                     InstalledPluginStore.shared.broadcastEvent(topic: "capability.changed")
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
-                    SettingsWindowManager.shared.bringToFrontIfVisible()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                     permissionRequestingKind = nil
                 } else {
                     UserDefaults.standard.set(false, forKey: Constants.UserDefaultsKeys.todoSyncWithAppleReminders)
@@ -582,10 +585,11 @@ final class SystemCapabilityViewModel: ObservableObject {
         gatewayHelperOperation = enabled ? .installing : .uninstalling
         errorMessage = nil
         statusMessage = enabled ? "正在安装 OneBoard 网关免密 Helper..." : "正在卸载 OneBoard 网关免密 Helper..."
+        WindowSessionCoordinator.shared.beginPermissionFlow()
         Task { [gatewayHelper, authorizer] in
             defer {
                 self.gatewayHelperOperation = nil
-                SettingsWindowManager.shared.bringToFrontIfVisible()
+                WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
             }
             do {
                 if enabled {
@@ -627,10 +631,11 @@ final class SystemCapabilityViewModel: ObservableObject {
         uninstallerHelperOperation = enabled ? .installing : .uninstalling
         errorMessage = nil
         statusMessage = enabled ? "正在安装 OneBoard 应用清理 Helper..." : "正在卸载 OneBoard 应用清理 Helper..."
+        WindowSessionCoordinator.shared.beginPermissionFlow()
         Task { [uninstallerHelper, authorizer] in
             defer {
                 self.uninstallerHelperOperation = nil
-                SettingsWindowManager.shared.bringToFrontIfVisible()
+                WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
             }
             do {
                 if enabled {

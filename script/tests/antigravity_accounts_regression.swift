@@ -95,14 +95,22 @@ struct MockGeminiStatusProvider: GeminiAccountStatusProviding {
 }
 
 func makeEncodedKeychainToken(email: String, accessToken: String) -> String {
+    makeEncodedKeychainToken(email: email, accessToken: accessToken, refreshToken: "refresh-\(email)", expiry: nil)
+}
+
+func makeEncodedKeychainToken(email: String, accessToken: String, refreshToken: String, expiry: String?) -> String {
+    var tokenObj: [String: Any] = [
+        "access_token": accessToken,
+        "refresh_token": refreshToken,
+        "token_type": "Bearer",
+    ]
+    if let expiry {
+        tokenObj["expiry"] = expiry
+    }
     let payload: [String: Any] = [
         "id_token_email": email,
         "auth_method": "consumer",
-        "token": [
-            "access_token": accessToken,
-            "refresh_token": "refresh-\(email)",
-            "token_type": "Bearer",
-        ],
+        "token": tokenObj,
     ]
     return AntigravityKeychainTokenStore.encodeToken(payload)!
 }
@@ -850,6 +858,138 @@ struct AntigravityAccountsRegressionMain {
             !fm.fileExists(atPath: AntigravityCLIService.unifiedOAuthTokenFileURL(homeDirectory: dirUni.path).path),
             "writeKeychainToken with non-unified token must remove stale antigravity-oauth-token-unified"
         )
+
+        // 用例 7：外部钥匙串同步不得用过期旧 token 覆盖本地已续期的新 token
+        let idSync = UUID()
+        let emailSync = "synctest@example.com"
+        let dirSync = try! AntigravityCLIService.prepareAccountDirectory(accountID: idSync, customRoot: accountsRoot)
+        let newerLocal = makeEncodedKeychainToken(
+            email: emailSync,
+            accessToken: "fresh-local",
+            refreshToken: "shared-refresh",
+            expiry: "2026-12-23T21:13:44+08:00"
+        )
+        let olderKeychain = makeEncodedKeychainToken(
+            email: emailSync,
+            accessToken: "stale-keychain",
+            refreshToken: "shared-refresh",
+            expiry: "2026-12-23T17:33:36+08:00"
+        )
+        let evenNewerKeychain = makeEncodedKeychainToken(
+            email: emailSync,
+            accessToken: "even-newer-keychain",
+            refreshToken: "shared-refresh",
+            expiry: "2026-12-23T22:30:00+08:00"
+        )
+        let reauthorizedKeychain = makeEncodedKeychainToken(
+            email: emailSync,
+            accessToken: "reauth-keychain",
+            refreshToken: "new-refresh-token",
+            expiry: "2026-12-23T18:00:00+08:00"
+        )
+        try! AntigravityCLIService.writeKeychainToken(newerLocal, homeDirectory: dirSync.path)
+
+        let syncSuite = "com.oneboard.test.agy.sync.\(UUID().uuidString)"
+        let syncDefaults = UserDefaults(suiteName: syncSuite)!
+        defer { syncDefaults.removePersistentDomain(forName: syncSuite) }
+        let syncStore = GeminiAccountStore(defaults: syncDefaults)
+        syncStore.profiles = [
+            GeminiAccountProfile(id: idSync, title: emailSync, email: emailSync, status: nil, agyHomePath: dirSync.path),
+        ]
+        syncStore.activeAccountID = idSync
+        let syncService = GeminiAccountService(
+            store: syncStore,
+            vault: MockGeminiVault(),
+            antigravityTokenVault: MockAntigravityTokenVault(),
+            cliFile: MockGeminiCLICredentialFile(),
+            statusProvider: MockGeminiStatusProvider(),
+            modelConfigWriter: AIModelConfigurationWriter(
+                codexConfigURL: tempRoot.appendingPathComponent("sync-codex.toml"),
+                claudeSettingsURL: tempRoot.appendingPathComponent("sync-claude.json"),
+                antigravitySettingsURL: tempRoot.appendingPathComponent("sync-agy.json")
+            ),
+            antigravityLifecycle: MockAntigravityLifecycleController(isRunning: false),
+            antigravityCLI: cliService
+        )
+
+        let staleSyncResult = syncService.syncExternalAntigravitySession(
+            AntigravityKeychainSession(email: emailSync, token: olderKeychain),
+            customRoot: accountsRoot
+        )
+        assertTrue(staleSyncResult == .unchanged, "older keychain token with same refresh_token must not trigger update")
+        assertTrue(
+            AntigravityKeychainTokenStore.accessToken(from: AntigravityCLIService.readKeychainToken(homeDirectory: dirSync.path)!) == "fresh-local",
+            "older keychain token must not overwrite newer local token"
+        )
+
+        let newerSyncResult = syncService.syncExternalAntigravitySession(
+            AntigravityKeychainSession(email: emailSync, token: evenNewerKeychain),
+            customRoot: accountsRoot
+        )
+        assertTrue(newerSyncResult == .activatedExisting(idSync, tokenUpdated: true), "newer keychain token must update local token")
+        assertTrue(
+            AntigravityKeychainTokenStore.accessToken(from: AntigravityCLIService.readKeychainToken(homeDirectory: dirSync.path)!) == "even-newer-keychain",
+            "newer keychain token must overwrite older local token"
+        )
+
+        let reauthSyncResult = syncService.syncExternalAntigravitySession(
+            AntigravityKeychainSession(email: emailSync, token: reauthorizedKeychain),
+            customRoot: accountsRoot
+        )
+        assertTrue(reauthSyncResult == .activatedExisting(idSync, tokenUpdated: true), "changed refresh_token must update local token")
+        assertTrue(
+            AntigravityKeychainTokenStore.accessToken(from: AntigravityCLIService.readKeychainToken(homeDirectory: dirSync.path)!) == "reauth-keychain",
+            "changed refresh_token must overwrite stored token even if expiry is older"
+        )
+
+        // 用例 8：瞬时 EOF 报错自动静默重试 1 次；持续失败时返回友好中文提示
+        let eofBin = tempRoot.appendingPathComponent("bin/agy-eof-check")
+        let eofCounter = tempRoot.appendingPathComponent("eof-attempt-count")
+        let eofAlwaysFailFlag = tempRoot.appendingPathComponent("eof-always-fail")
+        let eofScript = """
+        #!/bin/sh
+        COUNT=0
+        if [ -f "\(eofCounter.path)" ]; then
+          COUNT="$(cat "\(eofCounter.path)")"
+        fi
+        COUNT=$((COUNT + 1))
+        printf '%s' "$COUNT" > "\(eofCounter.path)"
+        if [ -f "\(eofAlwaysFailFlag.path)" ] || [ "$COUNT" -eq 1 ]; then
+          echo 'Error: Eligibility check failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF' >&2
+          exit 1
+        fi
+        cat <<'EOF'
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour","window":"5h","remaining_fraction":0.66}]}]}}}
+        EOF
+        """
+        try! eofScript.write(to: eofBin, atomically: true, encoding: .utf8)
+        try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: eofBin.path)
+        let eofCLI = AntigravityCLIService(fileManager: fm, extraSearchPaths: [eofBin.path], keychainTokens: keychainStore)
+
+        // 8a：首次 EOF，第 2 次成功
+        try? fm.removeItem(at: eofCounter)
+        try? fm.removeItem(at: eofAlwaysFailFlag)
+        let eofSnap = try! await eofCLI.fetchUsage(homeDirectory: dirSync.path, expectedEmail: emailSync)
+        assertTrue(eofSnap.buckets.first?.remainingPercent == 66, "transient EOF should transparently retry and return 66%")
+        assertTrue((try? String(contentsOf: eofCounter, encoding: .utf8)) == "2", "EOF retry should run exactly 2 attempts")
+
+        // 8b：两次均 EOF，返回友好中文提示且不含原始 URL
+        try? fm.removeItem(at: eofCounter)
+        try! "1".write(to: eofAlwaysFailFlag, atomically: true, encoding: .utf8)
+        do {
+            _ = try await eofCLI.fetchUsage(homeDirectory: dirSync.path, expectedEmail: emailSync)
+            assertTrue(false, "persistent EOF should throw commandFailed")
+        } catch let err as AntigravityCLIError {
+            if case .commandFailed(let detail) = err {
+                assertTrue(detail.contains("网络连接中途断开"), "expected friendly EOF message, got: \(detail)")
+                assertTrue(!detail.contains("daily-cloudcode-pa"), "friendly EOF message must not leak raw URL, got: \(detail)")
+            } else {
+                assertTrue(false, "expected commandFailed for persistent EOF, got: \(err)")
+            }
+        } catch {
+            assertTrue(false, "unexpected error for persistent EOF: \(error)")
+        }
+        assertTrue((try? String(contentsOf: eofCounter, encoding: .utf8)) == "2", "persistent EOF should stop after 2 attempts")
 
         print("ALL ANTIGRAVITY REGRESSION TESTS PASSED")
     }

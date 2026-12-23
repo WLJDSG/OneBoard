@@ -20,6 +20,8 @@ final class TodoSlidePanelWindowManager: NSObject {
     private var isPinned: Bool = false
     private var retractSuppressUntil: Date = .distantPast
     private var previousExternalApplication: NSRunningApplication?
+    private var localKeyMonitor: Any?
+    private var presentationGeneration: UInt64 = 0
     var shouldSuppressRetract: Bool = false
 
     /// 是否正在显示
@@ -38,7 +40,15 @@ final class TodoSlidePanelWindowManager: NSObject {
     // MARK: - 显示/隐藏
 
     func show() {
-        guard slidePanel == nil || slidePanel?.isVisible == false else { return }
+        if let slidePanel, slidePanel.isVisible {
+            PluginAuxiliaryWindowFocus.beginPresentation(
+                window: slidePanel,
+                role: isPinned ? .referenceFloating : .transientPopover,
+                activateApp: true
+            )
+            return
+        }
+        presentationGeneration &+= 1
 
         let panelSize = Self.panelSize
 
@@ -59,7 +69,7 @@ final class TodoSlidePanelWindowManager: NSObject {
 
         let panel = TodoSlidePanel(
             contentRect: NSRect(origin: .zero, size: panelSize),
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -82,15 +92,30 @@ final class TodoSlidePanelWindowManager: NSObject {
         let startX = finalOrigin.x + (reduceMotion ? 0 : 12)
         panel.setFrameOrigin(NSPoint(x: startX, y: finalOrigin.y))
 
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousExternalApplication = front
-        } else {
-            previousExternalApplication = nil
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+        slidePanel = panel
+        let role: PluginWindowRole = isPinned ? .referenceFloating : .transientPopover
+        PluginAuxiliaryWindowFocus.registerWindow(
+            panel,
+            role: role,
+            windowID: "TodoSlidePanel",
+            dismissHandler: { [weak self] in
+                guard self?.isPinned == false else { return }
+                self?.hide(restoreFocus: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: role, activateApp: true)
+
+        if localKeyMonitor == nil {
+            localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let panel = self.slidePanel, event.window === panel, event.keyCode == 53 else { return event }
+                if let inputClient = panel.firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                    return event
+                }
+                self.hide(restoreFocus: true)
+                return nil
+            }
         }
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: reduceMotion)
@@ -98,15 +123,20 @@ final class TodoSlidePanelWindowManager: NSObject {
             panel.animator().setFrameOrigin(finalOrigin)
         }
 
-        slidePanel = panel
         retractTimer?.invalidate()
         retractTimer = nil
     }
 
     func hide(restoreFocus: Bool = true) {
         guard let panel = slidePanel else { return }
+        presentationGeneration &+= 1
+        let expectedGeneration = presentationGeneration
         retractTimer?.invalidate()
         retractTimer = nil
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let finalX = panel.frame.origin.x + (reduceMotion ? 0 : 12)
@@ -116,28 +146,20 @@ final class TodoSlidePanelWindowManager: NSObject {
             panel.animator().setFrameOrigin(NSPoint(x: finalX, y: panel.frame.origin.y))
         }) { [weak self] in
             Task { @MainActor in
-                let previous = self?.previousExternalApplication
-                self?.previousExternalApplication = nil
+                guard let self, self.presentationGeneration == expectedGeneration else { return }
+                let previous = self.previousExternalApplication
+                self.previousExternalApplication = nil
                 panel.close()
-                self?.slidePanel = nil
-                self?.slidePanelTrackingView = nil
-                self?.isPinned = false
-                self?.isEditing = false
-                self?.retractSuppressUntil = .distantPast
-                self?.shouldSuppressRetract = false
-                NotificationCenter.default.post(
-                    name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-                    object: nil,
-                    userInfo: ["restoreFocus": restoreFocus]
-                )
-                if restoreFocus,
-                   NSApp.isActive,
-                   NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-                   NSApp.keyWindow == nil,
-                   let previous,
-                   !previous.isTerminated {
-                    previous.activate(options: [])
+                if self.slidePanel === panel {
+                    self.slidePanel = nil
+                    self.slidePanelTrackingView = nil
                 }
+                self.isPinned = false
+                self.isEditing = false
+                self.retractSuppressUntil = .distantPast
+                self.shouldSuppressRetract = false
+                PluginAuxiliaryWindowFocus.endPresentation(window: panel, restoreFocus: restoreFocus, previous: previous)
+                PluginAuxiliaryWindowFocus.unregisterWindow(panel)
             }
         }
     }
@@ -182,6 +204,9 @@ final class TodoSlidePanelWindowManager: NSObject {
 
     func setPinned(_ pinned: Bool) {
         isPinned = pinned
+        if let slidePanel {
+            PluginAuxiliaryWindowFocus.updateWindowRole(slidePanel, role: pinned ? .referenceFloating : .transientPopover)
+        }
         if pinned {
             retractTimer?.invalidate()
             retractTimer = nil
@@ -193,9 +218,13 @@ final class TodoSlidePanelWindowManager: NSObject {
     func focusForEditing() {
         retractTimer?.invalidate()
         retractTimer = nil
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        slidePanel?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let slidePanel {
+            PluginAuxiliaryWindowFocus.beginPresentation(
+                window: slidePanel,
+                role: isPinned ? .referenceFloating : .transientPopover,
+                activateApp: true
+            )
+        }
     }
 }
 

@@ -273,6 +273,9 @@ public struct OneBoardMarketplaceItem: Codable, Identifiable, Hashable, Sendable
             if let known = OneBoardPluginCategory(rawValue: rawCategory) {
                 self.category = known
                 self.categoryName = explicitCategoryName
+            } else if rawCategory.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "productivity" {
+                self.category = .dailyTools
+                self.categoryName = explicitCategoryName
             } else {
                 self.category = .developer
                 self.categoryName = explicitCategoryName ?? rawCategory

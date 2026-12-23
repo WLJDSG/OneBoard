@@ -8,11 +8,12 @@ final class RecordingPreviewWindowManager {
     static let shared = RecordingPreviewWindowManager()
     var panel: NSPanel?
     var player: AVPlayer?
+    private var previousExternalApplication: NSRunningApplication?
 
     init() {}
 
     func show(record: ScreenshotHistoryRecord) {
-        close()
+        close(restoreFocus: false)
         guard let url = ScreenshotHistoryStore.shared.videoURL(for: record) else {
             let alert = NSAlert()
             alert.messageText = L10n.tr("录屏文件不存在")
@@ -45,18 +46,25 @@ final class RecordingPreviewWindowManager {
                 onClose: { [weak self] in self?.close() }
             )
         )
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         self.panel = panel
+        PluginAuxiliaryWindowFocus.registerWindow(panel, role: .referenceFloating, windowID: "RecordingPreviewPanel")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .referenceFloating, activateApp: true)
         player.play()
     }
 
-    func close() {
+    func close(restoreFocus: Bool = true) {
+        let old = panel
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         player?.pause()
         player = nil
-        panel?.close()
+        old?.close()
         panel = nil
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
+        }
     }
 }
 

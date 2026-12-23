@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private final class LanDropPanel: NSPanel {
+private final class LanDropPanel: PluginManagedPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -19,11 +19,9 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
         guard LanDropServer.enabled else { return }
         LanDropServer.shared.updateDestination()
         LanDropServer.shared.start(files: files, text: text)
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
 
         if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
             return
         }
 
@@ -39,7 +37,6 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
-        panel.level = .floating
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.delegate = self
@@ -47,9 +44,17 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
             self?.close()
         }))
         panel.center()
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.window = panel
+        PluginAuxiliaryWindowFocus.registerWindow(panel, role: .persistent, windowID: "LanDropWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .persistent, activateApp: true)
+    }
+
+    func toggleFromShortcut() {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow {
+            close()
+            return
+        }
+        show()
     }
 
     func confirmReceive(_ name: String, completion: @escaping (Bool) -> Void) {
@@ -64,18 +69,23 @@ final class LanDropWindowManager: NSObject, NSWindowDelegate {
 
     func close() {
         LanDropServer.shared.stop()
-        let current = window
+        guard let current = window else { return }
         window = nil
-        if let current, let sheet = current.attachedSheet { current.endSheet(sheet, returnCode: .cancel) }
-        current?.delegate = nil
-        current?.orderOut(nil)
-        current?.close()
+        if let sheet = current.attachedSheet { current.endSheet(sheet, returnCode: .cancel) }
+        current.delegate = nil
+        current.orderOut(nil)
+        current.close()
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
     }
 
     func windowWillClose(_ notification: Notification) {
         LanDropServer.shared.stop()
-        window?.orderOut(nil)
+        guard let current = window, (notification.object as? NSWindow) === current else { return }
+        current.orderOut(nil)
         window = nil
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
     }
 }
 

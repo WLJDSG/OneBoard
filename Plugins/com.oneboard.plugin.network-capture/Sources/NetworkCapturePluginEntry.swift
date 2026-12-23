@@ -33,6 +33,9 @@ public final class OneBoardNetworkCapturePluginEntry: NSObject, OneBoardNativePl
         case "show":
             CaptureWindowManager.shared.show()
             return "{\"ok\":true}"
+        case "toggleFromShortcut":
+            CaptureWindowManager.shared.toggleFromShortcut()
+            return "{\"ok\":true}"
         case "isActive":
             let active = CaptureWindowManager.shared.model != nil
             return "{\"active\":\(active ? "true" : "false")}"

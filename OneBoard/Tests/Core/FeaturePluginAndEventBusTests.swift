@@ -1331,13 +1331,23 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
               "category": "效率脚本",
               "kind": "js",
               "permissions": ["clipboard.read"]
+            },
+            {
+              "id": "com.legacy.plugin.productivity",
+              "name": "旧分类插件",
+              "version": "1.0.0",
+              "author": "OneBoard",
+              "summary": "Legacy productivity category",
+              "category": "productivity",
+              "kind": "nativeBundle",
+              "permissions": []
             }
           ]
         }
         """
 
         let catalog = try JSONDecoder().decode(OneBoardMarketplaceCatalog.self, from: Data(json.utf8))
-        XCTAssertEqual(catalog.plugins.count, 2)
+        XCTAssertEqual(catalog.plugins.count, 3)
 
         let official = catalog.plugins[0]
         XCTAssertEqual(official.permissions, [.screenRecording, .accessibility, .pasteboard, .fullDiskAccess, .automation, .localNetwork])
@@ -1347,6 +1357,10 @@ final class FeaturePluginAndEventBusTests: XCTestCase {
         let community = catalog.plugins[1]
         XCTAssertEqual(community.category, .developer)
         XCTAssertEqual(community.categoryName, "效率脚本")
+
+        let legacyProductivity = catalog.plugins[2]
+        XCTAssertEqual(legacyProductivity.category, .dailyTools)
+        XCTAssertNil(legacyProductivity.categoryName)
     }
 
     @MainActor

@@ -8,6 +8,7 @@ final class MacStatusMenuBarController {
 
     private var statusItem: NSStatusItem?
     private var timer: Timer?
+    private var themeObserver: NSObjectProtocol?
     private var lastRenderedMode: String?
 
     func start() {
@@ -20,12 +21,24 @@ final class MacStatusMenuBarController {
             item.button?.setAccessibilityIdentifier("OneBoard.MacStatus")
             statusItem = item
         }
+        if themeObserver == nil {
+            themeObserver = NotificationCenter.default.addObserver(forName: Notification.Name("OneBoardThemeDidChange"), object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.lastRenderedMode = nil
+                    self?.updateLabel()
+                }
+            }
+        }
         updateVisibility()
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let themeObserver {
+            NotificationCenter.default.removeObserver(themeObserver)
+            self.themeObserver = nil
+        }
         MacStatusWindowManager.shared.card.detach()
         if let statusItem {
             NSStatusBar.system.removeStatusItem(statusItem)
@@ -69,11 +82,12 @@ final class MacStatusMenuBarController {
     private func updateLabel() {
         guard let item = statusItem, item.isVisible, let button = item.button else { return }
         let mode = UserDefaults.standard.string(forKey: "macStatus.menuMode") ?? "network"
+        let isDarkMenuBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if mode == "icon" {
             if lastRenderedMode == "icon" { return }
             lastRenderedMode = "icon"
             button.title = ""
-            button.image = Self.fallbackIcon()
+            button.image = PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.macStatus", size: 18) ?? Self.fallbackIcon()
             return
         }
         lastRenderedMode = mode
@@ -84,27 +98,47 @@ final class MacStatusMenuBarController {
         let image: NSImage
         switch mode {
         case "cpu":
+            let customIcon = PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.cpu", size: 14)
+                ?? PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.macStatus", size: 14)
             image = Self.metricImage(
                 symbolName: "cpu",
                 text: "\(Int((model.cpu * 100).rounded()))%",
-                reservedTemplate: "100%"
+                reservedTemplate: "100%",
+                customIcon: customIcon,
+                isDarkMenuBar: isDarkMenuBar
             ) ?? Self.fallbackIcon()
             item.length = image.size.width + 4
         case "memory":
+            let customIcon = PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.memory", size: 14)
+                ?? PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.macStatus", size: 14)
             image = Self.metricImage(
                 symbolName: "memorychip",
                 text: "\(Int((model.memory * 100).rounded()))%",
-                reservedTemplate: "100%"
+                reservedTemplate: "100%",
+                customIcon: customIcon,
+                isDarkMenuBar: isDarkMenuBar
             ) ?? Self.fallbackIcon()
             item.length = image.size.width + 4
         default:
-            image = Self.networkImage(upload: model.upload, download: model.download)
+            let customIcon = PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.network", size: 14)
+                ?? PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.macStatus", size: 14)
+            image = Self.networkImage(
+                upload: model.upload,
+                download: model.download,
+                customIcon: customIcon,
+                isDarkMenuBar: isDarkMenuBar
+            )
             item.length = image.size.width + 2
         }
         button.image = image
     }
 
-    private static func networkImage(upload: Double, download: Double) -> NSImage {
+    private static func networkImage(
+        upload: Double,
+        download: Double,
+        customIcon: NSImage? = nil,
+        isDarkMenuBar: Bool = false
+    ) -> NSImage {
         func speed(_ value: Double) -> String {
             guard value.isFinite, value > 0 else { return "0 K/s" }
             var amount = value / 1024
@@ -117,15 +151,20 @@ final class MacStatusMenuBarController {
                 : String(format: "%.1f %@", amount, units[index])
         }
         let lines = [speed(upload), speed(download)]
+        let hasColorIcon = customIcon != nil && customIcon?.isTemplate == false
+        let textColor: NSColor = hasColorIcon ? (isDarkMenuBar ? .white : .black) : .black
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 8.6, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.6, weight: .medium),
-            .foregroundColor: NSColor.black,
+            .font: font,
+            .foregroundColor: textColor,
         ]
-        let width: CGFloat = 53
-        let rightEdge: CGFloat = 50.5
+        let width: CGFloat = customIcon != nil ? 60 : 53
+        let rightEdge: CGFloat = width - 2.5
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
-            if let ctx = NSGraphicsContext.current?.cgContext {
-                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.88).cgColor)
+            if let customIcon {
+                customIcon.draw(in: NSRect(x: 1, y: 2, width: 14, height: 14), from: .zero, operation: .sourceOver, fraction: 1.0)
+            } else if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.setStrokeColor(textColor.withAlphaComponent(0.88).cgColor)
                 ctx.setLineWidth(1.2)
                 ctx.setLineCap(.round)
                 ctx.setLineJoin(.round)
@@ -143,12 +182,12 @@ final class MacStatusMenuBarController {
             }
             for (index, line) in lines.enumerated() {
                 let textWidth = (line as NSString).size(withAttributes: attributes).width
-                let x = max(9.5, rightEdge - textWidth)
+                let x = max(customIcon != nil ? 16.5 : 9.5, rightEdge - textWidth)
                 (line as NSString).draw(at: NSPoint(x: x, y: index == 0 ? 8.8 : 0.0), withAttributes: attributes)
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = !hasColorIcon
         return image
     }
 
@@ -172,20 +211,30 @@ final class MacStatusMenuBarController {
         return image
     }
 
-    private static func metricImage(symbolName: String, text: String, reservedTemplate: String) -> NSImage? {
+    private static func metricImage(
+        symbolName: String,
+        text: String,
+        reservedTemplate: String,
+        customIcon: NSImage? = nil,
+        isDarkMenuBar: Bool = false
+    ) -> NSImage? {
+        let hasColorIcon = customIcon != nil && customIcon?.isTemplate == false
+        let textColor: NSColor = hasColorIcon ? (isDarkMenuBar ? .white : .black) : .black
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.black,
+            .foregroundColor: textColor,
         ]
         let reservedWidth = ceil((reservedTemplate as NSString).size(withAttributes: attributes).width)
         let padding: CGFloat = 2.0
-        let symbolWidth: CGFloat = 13.0
+        let symbolWidth: CGFloat = customIcon != nil ? 14.0 : 13.0
         let gap: CGFloat = 3.5
         let width = ceil(padding + symbolWidth + gap + reservedWidth + padding)
         let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
-            if let symbol {
+            if let customIcon {
+                customIcon.draw(in: NSRect(x: padding, y: 2, width: symbolWidth, height: 14), from: .zero, operation: .sourceOver, fraction: 1.0)
+            } else if let symbol {
                 let sSize = symbol.size
                 symbol.draw(in: NSRect(x: padding, y: (18 - sSize.height) / 2, width: symbolWidth, height: sSize.height))
             }
@@ -194,7 +243,7 @@ final class MacStatusMenuBarController {
             attr.draw(at: NSPoint(x: padding + symbolWidth + gap, y: (18 - tSize.height) / 2))
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = !hasColorIcon
         return image
     }
 }

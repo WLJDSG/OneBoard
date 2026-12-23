@@ -155,7 +155,7 @@ class Client:
     def discover(self):
         tools = []
         cursor = None
-        for _ in range(50):
+        for _ in range(100):
             result = self.rpc("tools/list", {"cursor": cursor} if cursor else {})
             assert len(result["tools"]) <= 2
             for entry in result["tools"]:
@@ -229,7 +229,7 @@ def protocol(c, expected_tools=None):
     assert {key for key, rule in rules.items() if rule["rememberLocalCreation"]} == {"oneboard_todo_create"}
     assert rules["oneboard_todo_create"]["confirmSyncedWrite"]
     assert rules["oneboard_todo_set_completed"]["confirmEachWrite"]
-    assert not CATALOG["exportedTools"] and len(expected) == 68
+    assert not CATALOG["exportedTools"] and len(expected) == 115
     assert c.discover() == (expected_tools if expected_tools is not None else expected) == c.discover()
     first = c.call("plugin_list", limit=1)
     last = c.call("plugin_list", limit=1, cursor=first["nextCursor"])

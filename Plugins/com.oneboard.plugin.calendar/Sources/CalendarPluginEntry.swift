@@ -9,6 +9,7 @@ final class CalendarMenuBarController {
     private var statusItem: NSStatusItem?
     private var lastCalendarDay: Int?
     private var dayObserver: NSObjectProtocol?
+    private var themeObserver: NSObjectProtocol?
     private var timer: Timer?
 
     func start() {
@@ -26,6 +27,11 @@ final class CalendarMenuBarController {
                 Task { @MainActor in self?.updateIconIfNeeded(force: true) }
             }
         }
+        if themeObserver == nil {
+            themeObserver = NotificationCenter.default.addObserver(forName: Notification.Name("OneBoardThemeDidChange"), object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateIconIfNeeded(force: true) }
+            }
+        }
         updateVisibility()
     }
 
@@ -35,6 +41,10 @@ final class CalendarMenuBarController {
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
             self.dayObserver = nil
+        }
+        if let themeObserver {
+            NotificationCenter.default.removeObserver(themeObserver)
+            self.themeObserver = nil
         }
         CalendarPanelWindowManager.shared.card.detach()
         if let statusItem {
@@ -70,7 +80,7 @@ final class CalendarMenuBarController {
     }
 
     @objc private func handleClick() {
-        CalendarPanelWindowManager.shared.show()
+        CalendarPanelWindowManager.shared.toggle()
     }
 
     private func updateIconIfNeeded(force: Bool = false) {
@@ -78,7 +88,11 @@ final class CalendarMenuBarController {
         let day = Calendar.current.component(.day, from: now)
         guard force || lastCalendarDay != day else { return }
         lastCalendarDay = day
-        statusItem?.button?.image = Self.calendarIcon(for: now)
+        if let custom = PluginHostBridge.resolveThemeIconImage(targetID: "app.menubar.calendar", size: 18) {
+            statusItem?.button?.image = custom
+        } else {
+            statusItem?.button?.image = Self.calendarIcon(for: now)
+        }
     }
 
     private static func calendarIcon(for date: Date = Date()) -> NSImage {
@@ -163,7 +177,10 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
     public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
                                   completion: @escaping @Sendable (String) -> Void) {
         automation.start(id, completion: completion) {
-            try await WeatherAutomationService.shared.perform(requestJSON)
+            if requestJSON.contains("\"calendar.") {
+                return try await CalendarAutomationService.shared.perform(requestJSON, beginCommit: beginCommit)
+            }
+            return try await WeatherAutomationService.shared.perform(requestJSON)
         }
     }
 
@@ -179,7 +196,7 @@ public final class OneBoardCalendarPluginEntry: NSObject, OneBoardNativePluginEn
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
         switch action {
         case "toggle":
-            CalendarPanelWindowManager.shared.card.toggle()
+            CalendarPanelWindowManager.shared.toggle()
             return "{\"ok\":true}"
         case "show":
             CalendarPanelWindowManager.shared.show()

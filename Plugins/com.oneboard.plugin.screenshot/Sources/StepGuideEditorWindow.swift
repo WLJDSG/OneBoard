@@ -3,41 +3,61 @@ import SwiftUI
 
 /// 操作步骤编辑器窗口管理器：录制结束后展示步骤列表、自动落标画面与一键导出。
 @MainActor
-final class StepGuideEditorWindowManager {
+final class StepGuideEditorWindowManager: NSObject, NSWindowDelegate {
     static let shared = StepGuideEditorWindowManager()
     private var window: NSWindow?
+    private var previousExternalApplication: NSRunningApplication?
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     func show(steps: [CapturedGuideStep], skippedSecureInputCount: Int = 0) {
-        close()
+        close(restoreFocus: false)
         let rootView = StepGuideEditorView(
             initialSteps: steps,
             skippedSecureInputCount: skippedSecureInputCount,
             onClose: { [weak self] in self?.close() }
         )
-        let window = NSWindow(
+        let window = PluginManagedWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1020, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.title = L10n.tr("操作步骤指南")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 820, height: 560)
         window.contentView = NSHostingView(rootView: rootView)
         window.center()
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         self.window = window
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "StepGuideEditorWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
     }
 
-    func close() {
-        window?.close()
+    func close(restoreFocus: Bool = true) {
+        guard let current = window else { return }
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
+        current.delegate = nil
         window = nil
+        current.close()
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: restoreFocus, previous: previous)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closedWindow = notification.object as? NSWindow, closedWindow === window else { return }
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
+        closedWindow.delegate = nil
+        window = nil
+        PluginAuxiliaryWindowFocus.endPresentation(window: closedWindow, restoreFocus: true, previous: previous)
+        PluginAuxiliaryWindowFocus.unregisterWindow(closedWindow)
     }
 }
 

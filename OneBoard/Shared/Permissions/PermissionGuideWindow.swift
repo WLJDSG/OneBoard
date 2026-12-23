@@ -233,6 +233,7 @@ final class PermissionGuideWindowManager {
         AppDragHelperPanel.shared.hide()
         hide()
 
+        WindowSessionCoordinator.shared.beginPermissionFlow()
         currentKind = kind
         isRevoke = revokeMode
         flowStartTime = Date()  // 重置保护期
@@ -283,6 +284,7 @@ final class PermissionGuideWindowManager {
 
         self.panel?.close()
         self.panel = panel
+        WindowSessionCoordinator.shared.register(window: panel, role: .referenceFloating, windowID: "PermissionGuidePanel")
         self.anchorTracker?.invalidate()
         self.anchorTracker = SystemSettingsAnchoredPanelTracker(
             panel: panel,
@@ -299,7 +301,10 @@ final class PermissionGuideWindowManager {
         timer = nil
         anchorTracker?.invalidate()
         anchorTracker = nil
-        panel?.close()
+        if let panel {
+            WindowSessionCoordinator.shared.unregister(window: panel)
+            panel.close()
+        }
         panel = nil
         currentKind = nil
         isRevoke = false
@@ -353,10 +358,10 @@ final class PermissionGuideWindowManager {
     private func finishFlow() {
         hide()
 
-        // 恢复设置窗口 + 通知刷新
+        // 恢复发起方窗口或外部应用 + 通知刷新
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             PermissionManager.shared.syncStoredPermissionStates()
-            SettingsWindowManager.shared.bringToFront()
+            WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
             NotificationCenter.default.post(name: .permissionFlowCompleted, object: nil)
             NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
         }
@@ -400,6 +405,7 @@ final class AppDragHelperPanel {
         panel.hasShadow = true
         panel.contentView = view
         self.panel = panel
+        WindowSessionCoordinator.shared.register(window: panel, role: .referenceFloating, windowID: "AppDragHelperPanel")
         self.anchorTracker = SystemSettingsAnchoredPanelTracker(
             panel: panel,
             panelSize: size,
@@ -412,7 +418,10 @@ final class AppDragHelperPanel {
     func hide() {
         anchorTracker?.invalidate()
         anchorTracker = nil
-        panel?.close()
+        if let panel {
+            WindowSessionCoordinator.shared.unregister(window: panel)
+            panel.close()
+        }
         panel = nil
     }
 }
@@ -670,7 +679,7 @@ struct PermissionGuideView: View {
                 Button(L10n.tr("打开设置")) { PermissionManager.shared.openPrivacySetting(for: kind) }
                 Button(L10n.tr("返回")) {
                     onClose()
-                    SettingsWindowManager.shared.bringToFront()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                     NotificationCenter.default.post(name: .permissionFlowCompleted, object: nil)
                 }
             }

@@ -76,6 +76,7 @@ struct LiveThemeCanvasDockView: View {
     let onClose: () -> Void
 
     @State private var dockTab: LiveCanvasDockTab = .properties
+    @State private var quickMode = false
     @State private var dockWidth: CGFloat = 368
     @State private var dragStartDockWidth: CGFloat?
     @State private var draft: OneBoardThemeDefinition = OneBoardThemePresets.defaultNeutral
@@ -128,6 +129,21 @@ struct LiveThemeCanvasDockView: View {
                 headerBar
                 Divider().opacity(0.45)
 
+                SettingsSegmentedPicker(
+                    selection: $quickMode,
+                    options: [
+                        SettingsPickerOption(true, L10n.tr("快速换肤")),
+                        SettingsPickerOption(false, L10n.tr("精细画布")),
+                    ],
+                    compact: true
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+
+                if quickMode {
+                    Divider().opacity(0.45).padding(.top, 8)
+                    quickModePane
+                } else {
                 SettingsSegmentedPicker(
                     selection: $dockTab,
                     options: LiveCanvasDockTab.allCases.map { SettingsPickerOption($0, L10n.tr($0.rawValue)) },
@@ -189,6 +205,7 @@ struct LiveThemeCanvasDockView: View {
                     )
                 case .css:
                     cssEditorPane
+                }
                 }
 
                 Divider().opacity(0.45)
@@ -845,8 +862,44 @@ struct LiveThemeCanvasDockView: View {
             }
 
             InspectorCollapsibleSection(L10n.tr("位置、尺寸与旋转"), defaultExpanded: true) {
-                PrecisionSliderRow(title: "X", value: sticker.xRatio, range: 0...1, step: 0.01, defaultValue: 0.85, format: { "\(Int(($0 * 100).rounded()))%" }, displayScale: 100)
-                PrecisionSliderRow(title: "Y", value: sticker.yRatio, range: 0...1, step: 0.01, defaultValue: 0.82, format: { "\(Int(($0 * 100).rounded()))%" }, displayScale: 100)
+                let anchorBinding = Binding<OneBoardCanvasSticker.Anchor>(
+                    get: { sticker.anchor.wrappedValue ?? .ratio },
+                    set: { sticker.anchor.wrappedValue = $0 }
+                )
+                let safeInsetBinding = Binding<Double>(
+                    get: { sticker.safeInset.wrappedValue ?? 64 },
+                    set: { sticker.safeInset.wrappedValue = $0 }
+                )
+                let xBinding = Binding<Double>(
+                    get: { sticker.xRatio.wrappedValue },
+                    set: {
+                        sticker.anchor.wrappedValue = .ratio
+                        sticker.xRatio.wrappedValue = $0
+                    }
+                )
+                let yBinding = Binding<Double>(
+                    get: { sticker.yRatio.wrappedValue },
+                    set: {
+                        sticker.anchor.wrappedValue = .ratio
+                        sticker.yRatio.wrappedValue = $0
+                    }
+                )
+                SettingsSegmentedPicker(
+                    selection: anchorBinding,
+                    options: [
+                        SettingsPickerOption(.ratio, L10n.tr("自由")),
+                        SettingsPickerOption(.topLeft, L10n.tr("左上")),
+                        SettingsPickerOption(.topRight, L10n.tr("右上")),
+                        SettingsPickerOption(.bottomLeft, L10n.tr("左下")),
+                        SettingsPickerOption(.bottomRight, L10n.tr("右下")),
+                    ],
+                    compact: true
+                )
+                if anchorBinding.wrappedValue != .ratio {
+                    PrecisionSliderRow(title: L10n.tr("边距避让"), value: safeInsetBinding, range: 0...160, step: 4, defaultValue: 64, format: { "\(Int($0.rounded()))px" })
+                }
+                PrecisionSliderRow(title: "X", value: xBinding, range: 0...1, step: 0.01, defaultValue: 0.85, format: { "\(Int(($0 * 100).rounded()))%" }, displayScale: 100)
+                PrecisionSliderRow(title: "Y", value: yBinding, range: 0...1, step: 0.01, defaultValue: 0.82, format: { "\(Int(($0 * 100).rounded()))%" }, displayScale: 100)
                 PrecisionSliderRow(title: L10n.tr("宽度"), value: sticker.width, range: 24...360, step: 2, defaultValue: 120, format: { "\(Int($0.rounded()))px" })
                 PrecisionSliderRow(title: L10n.tr("旋转角度"), value: sticker.rotation, range: -180...180, step: 1, defaultValue: 0, format: { "\(Int($0.rounded()))°" })
                 PrecisionSliderRow(title: L10n.tr("不透明度"), value: sticker.opacity, range: 0.05...1.0, step: 0.05, defaultValue: 0.95, format: { "\(Int(($0 * 100).rounded()))%" }, displayScale: 100)
@@ -1478,7 +1531,23 @@ struct LiveThemeCanvasDockView: View {
             InspectorCollapsibleSection(L10n.tr("逐项替换入口图标"), sectionID: "icon.list", activeFocusID: focusSectionID, defaultExpanded: true) {
                 let iconTargets: [IconTargetItem] = [
                     IconTargetItem(id: "app.menubar", title: L10n.tr("菜单栏主图标"), defaultSymbol: "square.stack.3d.up", defaultColor: SettingsPalette.accent),
+                    IconTargetItem(id: "app.menubar.calendar", title: L10n.tr("菜单栏日历图标"), defaultSymbol: "calendar", defaultColor: .red),
+                    IconTargetItem(id: "app.menubar.macStatus", title: L10n.tr("菜单栏状态图标"), defaultSymbol: "gauge.with.dots.needle.bottom.50percent", defaultColor: .teal),
+                    IconTargetItem(id: "app.menubar.network", title: L10n.tr("菜单栏网速图标"), defaultSymbol: "arrow.up.arrow.down", defaultColor: .cyan),
                     IconTargetItem(id: "app.brand", title: L10n.tr("左上角品牌图标"), defaultSymbol: "square.stack.3d.up.fill", defaultColor: SettingsPalette.accent),
+                    IconTargetItem(id: "menuTool.capture", title: L10n.tr("浮窗 · 网络抓包"), defaultSymbol: "globe", defaultColor: .cyan),
+                    IconTargetItem(id: "menuTool.tools", title: L10n.tr("浮窗 · 工具箱"), defaultSymbol: "curlybraces", defaultColor: .gray),
+                    IconTargetItem(id: "menuTool.clipboard", title: L10n.tr("浮窗 · 剪贴板"), defaultSymbol: "doc.on.clipboard.fill", defaultColor: .indigo),
+                    IconTargetItem(id: "menuTool.todo", title: L10n.tr("浮窗 · 待办列表"), defaultSymbol: "checklist", defaultColor: .green),
+                    IconTargetItem(id: "menuTool.files", title: L10n.tr("浮窗 · 文件处理"), defaultSymbol: "square.stack.3d.up.fill", defaultColor: .blue),
+                    IconTargetItem(id: "menuTool.apps", title: L10n.tr("浮窗 · 应用管理"), defaultSymbol: "square.grid.2x2.fill", defaultColor: .teal),
+                    IconTargetItem(id: "menuTool.newFile", title: L10n.tr("浮窗 · 在桌面新建文件"), defaultSymbol: "doc.badge.plus", defaultColor: .orange),
+                    IconTargetItem(id: "menuTool.history", title: L10n.tr("浮窗 · 截图历史"), defaultSymbol: "clock.arrow.circlepath", defaultColor: .blue),
+                    IconTargetItem(id: "menuTool.search", title: L10n.tr("浮窗 · 快捷搜索"), defaultSymbol: "magnifyingglass", defaultColor: .indigo),
+                    IconTargetItem(id: "menuTool.launchpad", title: L10n.tr("浮窗 · 启动台"), defaultSymbol: "square.grid.3x3.fill", defaultColor: .purple),
+                    IconTargetItem(id: "menuTool.gateway", title: L10n.tr("浮窗 · 网关切换"), defaultSymbol: "network", defaultColor: .cyan),
+                    IconTargetItem(id: "menuTool.more", title: L10n.tr("浮窗 · 更多工具"), defaultSymbol: "ellipsis.circle", defaultColor: .gray),
+                    IconTargetItem(id: "menuTool.settings", title: L10n.tr("浮窗 · 设置"), defaultSymbol: "gearshape", defaultColor: .gray),
                 ] + allPageDescriptors.map {
                     IconTargetItem(id: $0.id, title: $0.title, defaultSymbol: $0.systemImage, defaultColor: .indigo)
                 }
@@ -1758,6 +1827,86 @@ struct LiveThemeCanvasDockView: View {
         case .flat: return "rectangle.fill"
         case .elevated: return "square.on.square"
         case .glass: return "sparkles.rectangle.stack"
+        }
+    }
+
+    private var quickModePane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("主题主色")).font(.system(size: 12, weight: .semibold))
+                    HStack {
+                        ColorPicker("", selection: accentColorBinding, supportsOpacity: false).labelsHidden()
+                        Text(editingDarkPalette ? L10n.tr("当前编辑暗色主色") : L10n.tr("当前编辑浅色主色"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(editingDarkPalette ? L10n.tr("切到浅色") : L10n.tr("切到暗色")) {
+                            editingDarkPalette.toggle()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                .padding(12)
+                .background(SettingsPalette.hover.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("字体")).font(.system(size: 12, weight: .semibold))
+                    HStack {
+                        Button(draft.style.customFontFamily ?? L10n.tr("选择字体…")) {
+                            showFontPicker = true
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        .popover(isPresented: $showFontPicker) {
+                            FontFamilyPickerPopover(selectedFamily: $draft.style.customFontFamily) {
+                                showFontPicker = false
+                            }
+                        }
+                        Spacer()
+                        Button(L10n.tr("恢复默认")) {
+                            draft.style.customFontFamily = nil
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                    }
+                }
+                .padding(12)
+                .background(SettingsPalette.hover.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("卡片质感")).font(.system(size: 12, weight: .semibold))
+                    PrecisionSliderRow(
+                        title: L10n.tr("底色透明度"),
+                        value: $draft.style.cardOpacity,
+                        range: 0.2...1.0,
+                        step: 0.05,
+                        defaultValue: 1.0,
+                        format: { "\(Int(($0 * 100).rounded()))%" },
+                        displayScale: 100
+                    )
+                }
+                .padding(12)
+                .background(SettingsPalette.hover.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("图标与菜单弹窗")).font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Button(L10n.tr("替换菜单栏图标")) {
+                            quickMode = false
+                            dockTab = .properties
+                            selectedNode = .icon
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                        Button(L10n.tr("预览菜单弹窗")) {
+                            MenuBarManager.shared.showMainMenuPanel()
+                        }
+                        .buttonStyle(SettingsActionStyle())
+                    }
+                }
+                .padding(12)
+                .background(SettingsPalette.hover.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .padding(12)
         }
     }
 

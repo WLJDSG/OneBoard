@@ -116,6 +116,7 @@ enum NativeDirectoryPanel {
         completion: @escaping @MainActor ([URL]) -> Void
     ) {
         if let existing = activeOpenPanel {
+            PluginAuxiliaryWindowFocus.postWillActivate()
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -132,13 +133,19 @@ enum NativeDirectoryPanel {
         }
         let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow
         activeOpenPanel = panel
+        PluginAuxiliaryWindowFocus.postWillActivate()
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { response in
             let selected = response == .OK ? panel.urls : []
             Task { @MainActor in
                 activeOpenPanel = nil
                 hostWindow?.makeKeyAndOrderFront(nil)
-                guard !selected.isEmpty else { return }
+                guard !selected.isEmpty else {
+                    if hostWindow?.identifier?.rawValue != "SettingsWindow" {
+                        PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: hostWindow == nil)
+                    }
+                    return
+                }
                 completion(selected)
             }
         }

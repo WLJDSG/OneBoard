@@ -166,6 +166,16 @@ public protocol OneBoardPluginHostContext: NSObjectProtocol {
     @MainActor @objc optional func reloadCustomThemes()
     @MainActor @objc optional func setLiveThemeCanvasEnabled(_ enabled: Bool)
     @MainActor @objc optional func isLiveThemeCanvasSelecting() -> Bool
+    @MainActor @objc optional func resolveThemeIconImage(targetID: String, size: Double) -> NSImage?
+    @MainActor @objc optional func loadThemeAssetImage(relativePath: String) -> NSImage?
+    @MainActor @objc optional func registerManagedWindow(_ window: NSWindow, role: String, windowID: String, dismissHandler: (() -> Void)?)
+    @MainActor @objc optional func unregisterManagedWindow(_ window: NSWindow)
+    @MainActor @objc optional func updateManagedWindowRole(_ window: NSWindow, role: String)
+    @MainActor @objc optional func beginWindowPresentation(_ window: NSWindow, role: String, activateApp: Bool)
+    @MainActor @objc optional func endWindowPresentation(_ window: NSWindow, restoreFocus: Bool)
+    @MainActor @objc optional func syncDockActivationPolicy()
+    @MainActor @objc optional func beginPermissionFlow(_ originWindow: NSWindow?)
+    @MainActor @objc optional func completePermissionFlow(_ restoreOrigin: Bool)
 }
 
 /// 官方原生 `.bundle` 动态插件入口契约（通过 `Bundle.principalClass` 加载）。

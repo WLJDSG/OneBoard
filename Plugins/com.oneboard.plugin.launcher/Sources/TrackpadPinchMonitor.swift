@@ -144,7 +144,7 @@ final class TrackpadPinchMonitor: ObservableObject {
         refreshNativeGestureState()
         guard isNativeLaunchpadGestureEnabled else { return }
         isUpdatingNativeGesture = true
-        let settingsWasVisible = NSApp.windows.contains { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible }
+        let settingsWasActiveKey = NSApp.isActive && NSApp.windows.contains { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible && $0.isKeyWindow }
         Task.detached(priority: .utility) {
             let cmds: [[String]] = [
                 ["write", "com.apple.dock", "showLaunchpadGestureEnabled", "-bool", "false"],
@@ -156,16 +156,15 @@ final class TrackpadPinchMonitor: ObservableObject {
                 ["-currentHost", "write", "-g", "com.apple.trackpad.fiveFingerPinchSwipeGesture", "-int", "0"],
             ]
             Self.applySystemTrackpadDefaults(cmds)
-            if settingsWasVisible {
+            if settingsWasActiveKey {
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
             await MainActor.run {
                 TrackpadPinchMonitor.shared.refreshNativeGestureState()
                 TrackpadPinchMonitor.shared.isUpdatingNativeGesture = false
-                if settingsWasVisible,
+                if settingsWasActiveKey,
                    let settingsWindow = NSApp.windows.first(where: { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible }) {
-                    NSApp.activate(ignoringOtherApps: true)
-                    settingsWindow.makeKeyAndOrderFront(nil)
+                    PluginAuxiliaryWindowFocus.beginPresentation(window: settingsWindow, role: .persistent, activateApp: true)
                 }
             }
         }
@@ -176,7 +175,7 @@ final class TrackpadPinchMonitor: ObservableObject {
         refreshNativeGestureState()
         guard !isNativeLaunchpadGestureEnabled else { return }
         isUpdatingNativeGesture = true
-        let settingsWasVisible = NSApp.windows.contains { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible }
+        let settingsWasActiveKey = NSApp.isActive && NSApp.windows.contains { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible && $0.isKeyWindow }
         Task.detached(priority: .utility) {
             let cmds: [[String]] = [
                 ["write", "com.apple.dock", "showLaunchpadGestureEnabled", "-bool", "true"],
@@ -188,16 +187,15 @@ final class TrackpadPinchMonitor: ObservableObject {
                 ["-currentHost", "write", "-g", "com.apple.trackpad.fiveFingerPinchSwipeGesture", "-int", "2"],
             ]
             Self.applySystemTrackpadDefaults(cmds)
-            if settingsWasVisible {
+            if settingsWasActiveKey {
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
             await MainActor.run {
                 TrackpadPinchMonitor.shared.refreshNativeGestureState()
                 TrackpadPinchMonitor.shared.isUpdatingNativeGesture = false
-                if settingsWasVisible,
+                if settingsWasActiveKey,
                    let settingsWindow = NSApp.windows.first(where: { $0.identifier?.rawValue == "SettingsWindow" && $0.isVisible }) {
-                    NSApp.activate(ignoringOtherApps: true)
-                    settingsWindow.makeKeyAndOrderFront(nil)
+                    PluginAuxiliaryWindowFocus.beginPresentation(window: settingsWindow, role: .persistent, activateApp: true)
                 }
             }
         }

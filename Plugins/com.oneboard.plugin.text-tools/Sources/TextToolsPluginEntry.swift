@@ -102,6 +102,14 @@ public final class OneBoardTextToolsPluginEntry: NSObject, OneBoardNativePluginE
                 TextToolsWindowManager.shared.show(tool: tool, text: text, autoRun: autoRun)
             }
             return "{\"ok\":true}"
+        case "toggleFromShortcut":
+            let tool = Self.resolveTool(payload["tool"] as? String ?? "")
+            shortcutTask?.cancel()
+            shortcutTask = Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                await TextToolsWindowManager.shared.toggleFromShortcut(tool: tool)
+            }
+            return "{\"ok\":true}"
         case "showFromShortcut", "showSelected":
             let tool = Self.resolveTool(payload["tool"] as? String ?? "")
             shortcutTask?.cancel()

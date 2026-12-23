@@ -8,6 +8,7 @@ com.oneboard.plugin.file-staging/Sources 目录源码与资源。
 - `DynamicIslandStateStore.swift`
 - `FileDropTarget.swift`
 - `FileIconProvider.swift`
+- `FileStagingAutomationService.swift`
 - `FileStagingImage.swift`
 - `FileStagingPluginEntry.swift`
 - `FileStagingPluginSupport.swift`

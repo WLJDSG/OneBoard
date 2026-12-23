@@ -422,13 +422,16 @@ struct MemoryCardGhostButtonStyle: ButtonStyle {
 private final class ScreenMemoryIndexStatusSource: ObservableObject {
     static let shared = ScreenMemoryIndexStatusSource()
     @Published private(set) var progress = ScreenMemoryStore.ScreenMemoryIndexProgress()
+    @Published private(set) var isScanningFiles = ScreenMemoryFileIndexer.shared.scanning.value
     private var visibleViews = Set<UUID>()
     private var updates: AnyCancellable?
+    private var scanUpdates: AnyCancellable?
     private var refreshTask: Task<Void, Never>?
     private var refreshPending = false
 
     func appear(_ id: UUID) {
         guard visibleViews.insert(id).inserted, visibleViews.count == 1 else { return }
+        isScanningFiles = ScreenMemoryFileIndexer.shared.scanning.value
         let timer = Timer.publish(every: 5, tolerance: 1, on: .main, in: .common)
             .autoconnect()
             .map { _ in () }
@@ -439,12 +442,23 @@ private final class ScreenMemoryIndexStatusSource: ObservableObject {
             .prepend(())
             .throttle(for: .milliseconds(750), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.refresh() }
+        scanUpdates = ScreenMemoryFileIndexer.shared.scanning
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] active in
+                guard let self else { return }
+                let finished = self.isScanningFiles && !active
+                self.isScanningFiles = active
+                if finished { self.refresh() }
+            }
     }
 
     func disappear(_ id: UUID) {
         guard visibleViews.remove(id) != nil, visibleViews.isEmpty else { return }
         updates?.cancel()
         updates = nil
+        scanUpdates?.cancel()
+        scanUpdates = nil
         refreshPending = false
         // ioQueue 已接收的查询仍会返回。保留任务占位，防止快速重开时并发排队。
         refreshTask?.cancel()
@@ -482,16 +496,33 @@ struct ScreenMemoryIndexStatusView: View {
     @State private var viewID = UUID()
 
     private var progress: ScreenMemoryStore.ScreenMemoryIndexProgress { source.progress }
+    private var isScanningFiles: Bool { source.isScanningFiles }
 
     private var isIndexing: Bool {
-        idleScheduler.isRunningBatch || progress.hasPendingWork
+        isScanningFiles || idleScheduler.isRunningBatch || progress.hasPendingWork
     }
 
     private var statusText: String {
+        if hitCount == nil && isScanningFiles {
+            if progress.vectorPending > 0 {
+                let percent = min(99, Int((progress.vectorRatio * 100).rounded()))
+                return L10n.format(
+                    "%@ 条知识 · %@ 份文件 · 扫描文件中 · 已入库向量 %@",
+                    String(progress.factCount),
+                    String(progress.indexedFileCount),
+                    "\(percent)%"
+                )
+            }
+            return L10n.format(
+                "%@ 条知识 · %@ 份文件 · 扫描文件中…",
+                String(progress.factCount),
+                String(progress.indexedFileCount)
+            )
+        }
         if hitCount == nil && progress.vectorPending > 0 {
             let percent = min(99, Int((progress.vectorRatio * 100).rounded()))
             return L10n.format(
-                "%@ 条知识 · %@ 份文件 · 语义索引中 %@",
+                "%@ 条知识 · %@ 份文件 · 已入库向量索引 %@",
                 String(progress.factCount),
                 String(progress.indexedFileCount),
                 "\(percent)%"

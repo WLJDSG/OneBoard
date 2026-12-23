@@ -8,7 +8,7 @@ struct ClipboardPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FeaturePanelHeader(title: L10n.tr("剪贴板"), subtitle: "", icon: "doc.on.clipboard") {
+            FeaturePanelHeader(title: L10n.tr("剪贴板"), subtitle: "", icon: "doc.on.clipboard", targetID: "menuTool.clipboard") {
                 EmptyView()
             }
 

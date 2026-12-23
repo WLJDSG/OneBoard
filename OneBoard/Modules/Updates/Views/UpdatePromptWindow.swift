@@ -14,19 +14,19 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
 
     public func show(coordinator: AppUpdateCoordinator) {
         guard NSApp != nil else { return }
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
 
         if let window {
-            window.contentView = NSHostingView(rootView: UpdatePromptView(coordinator: coordinator) {
+            window.contentView = NSHostingView(rootView: UpdatePromptView(coordinator: coordinator) { [weak self, weak window] in
+                guard let window else { return }
                 window.orderOut(nil)
+                self?.notifyDidClose(window)
             })
             window.center()
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
             return
         }
 
-        let window = NSWindow(
+        let window = OneBoardManagedWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 460),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
@@ -37,22 +37,34 @@ public final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: UpdatePromptView(coordinator: coordinator) { [weak window] in
-            window?.orderOut(nil)
+        window.contentView = NSHostingView(rootView: UpdatePromptView(coordinator: coordinator) { [weak self, weak window] in
+            guard let window else { return }
+            window.orderOut(nil)
+            self?.notifyDidClose(window)
         })
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.window = window
+        WindowSessionCoordinator.shared.register(window: window, role: .persistent, windowID: "UpdatePromptWindow")
+        WindowSessionCoordinator.shared.beginPresentation(for: window, role: .persistent, activateApp: true)
     }
 
     public func close() {
-        window?.orderOut(nil)
+        let hadVisible = window?.isVisible == true
+        let current = window
+        current?.orderOut(nil)
+        if hadVisible, let current {
+            notifyDidClose(current)
+        }
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
+        notifyDidClose(sender)
         return false
+    }
+
+    private func notifyDidClose(_ window: NSWindow) {
+        WindowSessionCoordinator.shared.endPresentation(for: window, restoreFocus: true)
     }
 }
 

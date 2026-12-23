@@ -4,10 +4,15 @@
 
 ## [1.0.25] - 2026-12-23
 
+### 全插件窗口协同（`OneBoardPluginSDK` 及相关原生插件）
+
+- 插件 SDK 新增 `PluginManagedWindow` / `PluginManagedPanel` 受保护窗口基类与 `PluginWindowRole` 角色桥接，`PluginAuxiliaryWindowFocus` 改为统一转发至宿主 `WindowSessionCoordinator` 并同步升级 `PluginHoverCardController`（支持未固定互斥、Pin 动态角色切换、应用内点外部收起与输入法安全 `Esc`）。
+- 日历、Mac 状态、网关、翻译、待办、剪贴板、启动器、截图历史、步骤编辑器、工具箱、网络抓包、文件处理、应用管理、回想/知识库、离线阅读器与扫码互传全面接入统一窗口协调，补齐业务子窗口快捷键智能 Toggle（隐藏保留现场）、日历 `show`/`toggle` 拆分、网关 Helper 与各权限回调恢复发起方窗口、翻译面板对照与 `Esc` 切换，并修复启动台手势恢复时误拉起后台设置窗的问题。
+
 ### AI 模型与账号中心（`com.oneboard.plugin.ai-hub` v1.0.11）
 
 - Antigravity 额度查询全量切换为官方 `agy` 独立文件凭据模式（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`），不再在查额度时临时覆写或回退系统钥匙串；凭据续期后自动回写账号隔离凭据，凭据失效时保留上次额度并提示重新登录，切换账号仍沿用钥匙串机制。
-- 修复 Antigravity 额度刷新遭遇网络波动、代理重连或 15 秒超时时，因 `agy` 仅输出 `Please sign in` 被误判为凭据失效并停止自动重试的问题；同时兼容 `antigravity-oauth-token-unified` 文件凭据的读取与回写同步。
+- 修复 Antigravity 额度刷新遭遇瞬时网络/代理断连（`EOF`、超时、TLS 异常）时误判为凭据失效、停止自动重试或直接展示原始英文报错的问题：支持自动静默重试一次并给出简洁中文提示；外部钥匙串同步改为按过期时间与 `refresh_token` 择优，防止旧钥匙串反向覆盖已续期凭据；同时兼容 `antigravity-oauth-token-unified` 文件凭据的读取与回写同步。
 - AI 中心「Agent 客户端」与「供应商 → 总览」接入页面可见期自动刷新（进入、切换子标签、窗口重新激活及前台每 60 秒按需轮询）、后台每 15 分钟全量刷新与额度重置点到期自动补刷一次；Antigravity 支持并发刷新全部超过 60 秒未更新的账号。
 - 「Agent 客户端」各官方账号分节新增「全部刷新」按钮；「更新于」改为自动推进的相对/跨天时间格式，已过重置时间不再误展示过去日期。
 
@@ -16,18 +21,31 @@
 - 自由框选支持任意非空范围（`>= 1 × 1 pt`），不再因小于 `24 × 24 pt` 被作废并吸附回底层完整窗口；零面积拖拽作废时保留放大镜，小选区自动精简控制点并收窄内侧边缘命中区以保持内部可拖动。
 - 重构长截图拼接引擎与交互体验：支持多帧固定页头/页脚/左右侧栏（如文档目录栏）识别与单次保留、多区域与原分辨率像素级对齐、结构化重复表格兼容与相似卡片防误拼、避开文字和圆环的内容感知接缝、自然上下滚动与回滚自动恢复、橡皮筋回弹与局部动画抗干扰；改用精确 `windowID` 排除与选区外四角标记消除边角残留；控制栏与实时预览新增状态引导、新增区域高亮、暂停位置标记、接缝放大检查、尾帧及时刷新预览及按段撤销，并改为条带化低内存存储与增量预览。
 
-### 日历（`com.oneboard.plugin.calendar` v1.0.11）
+### 日历（`com.oneboard.plugin.calendar` v1.0.12）
 
-- 新增窗口无关的异步天气自动化服务与签名 MCP 动作 `weather.places`、`weather.forecast`（支持不透明 `cityRef`、并发合并、本地日历日期与位置许可边界，不返回坐标也不修改城市偏好）。
+- 在 v1.0.11 异步天气自动化服务（`weather.places`、`weather.forecast`）基础上，新增签名 MCP 动作 `calendar.holidays`、`calendar.countdowns`、`calendar.events`、`calendar.create_all_day`（带 EventKit 权限检查返回 `PERMISSION_REQUIRED` 与幂等回执缓存）。
+
+### 待办（`com.oneboard.plugin.todo` v1.0.6）
+
+- 新增签名 MCP 动作 `todo.query`（SQLite 查询下推过滤/分页/汇总）、`todo.update`（支持文本/优先级/截止日期更新、`expectedRevision` 冲突检测、幂等与提交租约）及 `todo.reminder_preview`。
 
 ### 主题工坊（`com.oneboard.plugin.theme-studio` v1.0.4）
 
 - `OneBoardPluginSDK` 补齐 4 级级联覆写解析、主动同步画布选择态与滚动坐标刷新，全量覆盖卡片/行/标题/按钮/下拉/分段/开关/图标等组件；`theme-studio` 拆细画布工坊标题说明与主题预设卡内部色块、标题、描述与操作按钮的独立选中与覆写消费。
+- 内置 `oneboard-theme-designer` AI 主题设计 Skill，支持一键安装到已检测的 Agent 客户端（通用 Agent Skills、Antigravity、Claude、Codex、Cursor 等）或自定义目录；插件分类调整为「日常工具」。
+
+### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.1.1）
+
+- 插件分类调整为「系统增强」。
 
 ### 剪贴板、文件暂存、本地智能及全量官方插件 SDK 升级
 
-- 剪贴板（`com.oneboard.plugin.clipboard` v1.0.11）`openBrowser` 与切换行为解耦，搜索过滤密码管理器来源并返回脱敏错误；文件暂存（`com.oneboard.plugin.file-staging` v1.0.12）`stageFiles` 返回逐项 `added`/`duplicate`/`failed` 回执；本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `com.oneboard.plugin.screen-memory` v1.2.3）检索失败改为返回结构化 `STORAGE_ERROR`。
-- 统一官方插件 SDK 与剪贴板（v1.0.11）、网关（v1.0.5）、启动器（v1.0.23）、待办（v1.0.5）、截图与标注（v1.0.21）、文本与密码工具（v1.0.9）、本地智能与屏幕记忆（v1.2.3）、网络抓包（v1.0.7）、文件处理（v1.0.7）、应用卸载（v1.0.15）、文件暂存（v1.0.12）、Mac 状态（v1.0.5）、访达增强（v1.0.10）、鼠标滚动（v1.0.5）、远程桌面（v0.1.1）等全量官方插件的 `OneBoardWillActivateAuxiliaryWindow` / `OneBoardDidCloseAuxiliaryWindow` 通知顺序与前序外部应用焦点恢复，防止打开或关闭浮窗时唤醒后台设置窗口。
+- 剪贴板（`com.oneboard.plugin.clipboard` v1.0.12）在 v1.0.11 `openBrowser` 解耦与密码管理器过滤基础上，新增签名 MCP 动作 `clipboard.items`（主体绑定不透明 `itemRef`、零原始文本）、`clipboard.copy`（`beginCommit` + 粘贴板 `changeCount` 校验）与 `clipboard.pin`（`beginCommit` + 回读确认）。
+- 文件暂存（`com.oneboard.plugin.file-staging` v1.0.13）在 v1.0.12 `stageFiles` 逐项回执基础上，新增签名 MCP 动作 `staging.list`、`staging.remove`（仅移出暂存架不删磁盘文件）与 `transfer.prepare`（拉起互传选择器）。
+- 本地知识库与屏幕记忆（`com.oneboard.plugin.local-intelligence` / `com.oneboard.plugin.screen-memory` v1.2.3）检索失败改为返回结构化 `STORAGE_ERROR`。
+- 本地知识库放宽本机与 NAS 候选扫描上限并支持多 NAS 目录轮转与批量元数据校验，解决超过 4,000 份文件被截断的问题；索引状态行区分展示「扫描文件中」与「已入库向量索引」进度；支持 24 MB～100 MB 大图流式 SHA-256 去重与 1600 px 缩略降采样后送独立进程识别。
+- 统一官方插件 SDK 与剪贴板（v1.0.12）、网关（v1.0.5）、启动器（v1.0.23）、待办（v1.0.6）、截图与标注（v1.0.21）、文本与密码工具（v1.0.9）、本地智能与屏幕记忆（v1.2.3）、网络抓包（v1.0.7）、文件处理（v1.0.7）、应用卸载（v1.0.15）、文件暂存（v1.0.13）、Mac 状态（v1.0.5）、访达增强（v1.0.10）、鼠标滚动（v1.0.5）、远程桌面（v0.1.1）等全量官方插件的 `OneBoardWillActivateAuxiliaryWindow` / `OneBoardDidCloseAuxiliaryWindow` 通知顺序与前序外部应用焦点恢复，防止打开或关闭浮窗时唤醒后台设置窗口。
+- 新增 `PluginAuxiliaryWindowFocus` 统一封装 `NSWorkspace` 外部应用追踪（排除同 `bundleIdentifier` 的截图子进程）与 macOS 15 协作式 `yieldActivation` 焦点归还，并全量修复截图与翻译（翻译面板、实景选字、录屏预览、步骤指南、标注结果、截屏历史与录屏选区）、待办、剪贴板、网关、启动器、应用卸载、文件处理、文件暂存/互传、网络抓包、本地智能/屏幕记忆、文本工具与端口检查等插件辅助窗口关闭时唤醒后台设置页的问题。
 
 ## [1.0.24] - 2026-12-23
 

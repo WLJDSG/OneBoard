@@ -75,6 +75,7 @@ final class ScreenRecordingOverlayController {
         guard let activeDisplayID else { return overlayPanels.values.first }
         return overlayPanels[activeDisplayID]
     }
+    private var previousExternalApplication: NSRunningApplication?
 
     init() {}
 
@@ -139,7 +140,7 @@ final class ScreenRecordingOverlayController {
     }
 
     func beginSelection() {
-        cancelSelection()
+        cancelSelection(restoreFocus: false)
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return }
 
@@ -153,7 +154,8 @@ final class ScreenRecordingOverlayController {
         activeDisplayID = initialDisplayID
         ScreenRecordingEngine.shared.config.screenDisplayID = initialDisplayID
 
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+        PluginAuxiliaryWindowFocus.postWillActivate()
         NSApp.activate(ignoringOtherApps: true)
 
         // 为每一块已连接的显示器创建全屏遮罩窗口，支持多屏同时遮罩与跨屏自由选区
@@ -365,9 +367,15 @@ final class ScreenRecordingOverlayController {
         cleanupWindows()
     }
 
-    func cancelSelection() {
+    func cancelSelection(restoreFocus: Bool = true) {
+        let hadPanels = !overlayPanels.isEmpty || controlBarPanel != nil
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         ScreenRecordingEngine.shared.cancel()
         cleanupWindows()
+        if hadPanels {
+            PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: restoreFocus, previous: previous)
+        }
     }
 
     func cleanupWindows() {

@@ -351,7 +351,13 @@ public struct OneBoardPluginManifest: Codable, Identifiable, Hashable, Sendable 
         self.previewImages = try c.decodeIfPresent([String].self, forKey: .previewImages)
         self.previewVideoURL = try c.decodeIfPresent(String.self, forKey: .previewVideoURL)
         if let rawCategory = try c.decodeIfPresent(String.self, forKey: .category) {
-            self.category = OneBoardPluginCategory(rawValue: rawCategory) ?? .developer
+            if let known = OneBoardPluginCategory(rawValue: rawCategory) {
+                self.category = known
+            } else if rawCategory.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "productivity" {
+                self.category = .dailyTools
+            } else {
+                self.category = .developer
+            }
         } else {
             self.category = nil
         }

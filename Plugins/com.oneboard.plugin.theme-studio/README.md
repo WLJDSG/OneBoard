@@ -6,5 +6,6 @@
 - [Info.plist](Info.plist) — 原生 `.bundle` 声明与入口类
 - [build.sh](build.sh) — 编译与签名脚本
 - [Sources](Sources/README.md) — 插件源码
+- [Resources](Resources/README.md) — 随包分发的 AI 主题设计 Skill 与校验脚本
 
 [返回 Plugins](../README.md)

@@ -315,11 +315,12 @@ final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContex
             completion(true)
         case .notDetermined:
             Task {
+                await MainActor.run { WindowSessionCoordinator.shared.beginPermissionFlow() }
                 let granted = await PermissionManager.shared.requestCalendarAccess()
                 await MainActor.run {
                     SystemCapabilityViewModel.shared.refresh()
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
-                    SettingsWindowManager.shared.bringToFront()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                 }
                 completion(granted)
             }
@@ -342,11 +343,12 @@ final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContex
             completion(true)
         case .notDetermined:
             Task {
+                await MainActor.run { WindowSessionCoordinator.shared.beginPermissionFlow() }
                 let granted = await PermissionManager.shared.requestRemindersAccess()
                 await MainActor.run {
                     SystemCapabilityViewModel.shared.refresh()
                     NotificationCenter.default.post(name: .systemCapabilityStatusDidChange, object: nil)
-                    SettingsWindowManager.shared.bringToFront()
+                    WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: true)
                 }
                 completion(granted)
             }
@@ -484,5 +486,63 @@ final class OneBoardNativeHostContextAdapter: NSObject, OneBoardPluginHostContex
     @MainActor
     func isLiveThemeCanvasSelecting() -> Bool {
         OneBoardThemeManager.shared.isLiveCanvasSelecting
+    }
+
+    @MainActor
+    func resolveThemeIconImage(targetID: String, size: Double) -> NSImage? {
+        OneBoardThemeManager.shared.renderCustomIconImage(for: targetID, size: CGFloat(size))
+    }
+
+    @MainActor
+    func loadThemeAssetImage(relativePath: String) -> NSImage? {
+        OneBoardThemeManager.shared.loadAssetImage(relativePath: relativePath)
+    }
+
+    @MainActor
+    func registerManagedWindow(_ window: NSWindow, role: String, windowID: String, dismissHandler: (() -> Void)?) {
+        let resolvedRole = OneBoardWindowRole(rawValue: role) ?? .persistent
+        WindowSessionCoordinator.shared.register(
+            window: window,
+            role: resolvedRole,
+            windowID: windowID,
+            dismissHandler: dismissHandler
+        )
+    }
+
+    @MainActor
+    func unregisterManagedWindow(_ window: NSWindow) {
+        WindowSessionCoordinator.shared.unregister(window: window)
+    }
+
+    @MainActor
+    func updateManagedWindowRole(_ window: NSWindow, role: String) {
+        let resolvedRole = OneBoardWindowRole(rawValue: role) ?? .persistent
+        WindowSessionCoordinator.shared.updateRole(window: window, role: resolvedRole)
+    }
+
+    @MainActor
+    func beginWindowPresentation(_ window: NSWindow, role: String, activateApp: Bool) {
+        let resolvedRole = OneBoardWindowRole(rawValue: role) ?? .persistent
+        WindowSessionCoordinator.shared.beginPresentation(for: window, role: resolvedRole, activateApp: activateApp)
+    }
+
+    @MainActor
+    func endWindowPresentation(_ window: NSWindow, restoreFocus: Bool) {
+        WindowSessionCoordinator.shared.endPresentation(for: window, restoreFocus: restoreFocus)
+    }
+
+    @MainActor
+    func syncDockActivationPolicy() {
+        WindowSessionCoordinator.shared.syncDockActivationPolicy()
+    }
+
+    @MainActor
+    func beginPermissionFlow(_ originWindow: NSWindow?) {
+        WindowSessionCoordinator.shared.beginPermissionFlow(explicitOrigin: originWindow)
+    }
+
+    @MainActor
+    func completePermissionFlow(_ restoreOrigin: Bool) {
+        WindowSessionCoordinator.shared.completePermissionFlow(restoreOrigin: restoreOrigin)
     }
 }

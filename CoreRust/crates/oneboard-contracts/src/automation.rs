@@ -151,6 +151,7 @@ struct EntrySpec {
     risk: &'static str,
     required_plugin: Option<&'static str>,
     write: bool,
+    min_provider_version: Option<&'static str>,
     input_schema: Value,
     output_schema: Value,
 }
@@ -174,6 +175,7 @@ fn host_entry(
         risk,
         required_plugin,
         write: false,
+        min_provider_version: None,
         input_schema,
         output_schema,
     }
@@ -198,6 +200,7 @@ fn host_write_entry(
         risk,
         required_plugin,
         write: true,
+        min_provider_version: None,
         input_schema,
         output_schema,
     }
@@ -511,6 +514,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "safe",
             required_plugin: Some(text_tools),
             write: false,
+            min_provider_version: None,
             input_schema: object(
                 json!({"text":text,"compact":{"type":"boolean","default":false}}),
                 &["text"],
@@ -588,6 +592,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "confirm",
             required_plugin: Some(todos),
             write: true,
+            min_provider_version: None,
             input_schema: object(
                 json!({"text":text,"idempotencyKey":id}),
                 &["text", "idempotencyKey"],
@@ -603,6 +608,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "confirm",
             required_plugin: Some(todos),
             write: false,
+            min_provider_version: None,
             input_schema: object(json!({"id":id}), &["id"]),
             output_schema: object(
                 json!({"id":id,"completed":boolean,"revision":revision,"text":text}),
@@ -634,11 +640,93 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "high",
             required_plugin: Some(todos),
             write: true,
+            min_provider_version: None,
             input_schema: object(
                 json!({"id":id,"completed":boolean,"expectedRevision":revision,"idempotencyKey":id}),
                 &["id", "completed", "expectedRevision", "idempotencyKey"],
             ),
             output_schema: record,
+        },
+        EntrySpec {
+            action_id: "todo.query",
+            name: "oneboard_todo_query",
+            provider_id: todos,
+            scope: "todo.read",
+            description: "Query authorized tasks with SQLite pushdown filtering, pagination, and summary counts.",
+            risk: "confirm",
+            required_plugin: Some(todos),
+            write: false,
+            min_provider_version: Some("1.0.6"),
+            input_schema: object(
+                json!({
+                    "completed":boolean,
+                    "dueBefore":string(64),
+                    "dueAfter":string(64),
+                    "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
+                    "offset":{"type":"integer","minimum":0,"maximum":10000,"default":0}
+                }),
+                &[],
+            ),
+            output_schema: object(
+                json!({
+                    "items":{"type":"array","maxItems":50,"items":object(
+                        json!({"id":id,"completed":boolean,"revision":revision,"text":opt_text,"priority":string(16),"dueDate":opt_string(64)}),
+                        &["id", "completed", "revision"],
+                    )},
+                    "summary":object(
+                        json!({
+                            "activeCount":{"type":"integer","minimum":0,"maximum":1000000},
+                            "completedCount":{"type":"integer","minimum":0,"maximum":1000000},
+                            "overdueCount":{"type":"integer","minimum":0,"maximum":1000000}
+                        }),
+                        &["activeCount", "completedCount", "overdueCount"],
+                    ),
+                    "hasMore":boolean
+                }),
+                &["items", "summary", "hasMore"],
+            ),
+        },
+        EntrySpec {
+            action_id: "todo.update",
+            name: "oneboard_todo_update",
+            provider_id: todos,
+            scope: "todo.write",
+            description: "Update title, priority, or due date of an authorized task at a known revision.",
+            risk: "high",
+            required_plugin: Some(todos),
+            write: true,
+            min_provider_version: Some("1.0.6"),
+            input_schema: object(
+                json!({
+                    "id":id,
+                    "expectedRevision":revision,
+                    "idempotencyKey":id,
+                    "text":text,
+                    "priority":string_enum(&["high", "medium", "low"]),
+                    "dueDate":opt_string(64)
+                }),
+                &["id", "expectedRevision", "idempotencyKey"],
+            ),
+            output_schema: object(
+                json!({"id":id,"completed":boolean,"revision":revision,"priority":string(16),"dueDate":opt_string(64)}),
+                &["id", "completed", "revision"],
+            ),
+        },
+        EntrySpec {
+            action_id: "todo.reminder_preview",
+            name: "oneboard_todo_reminder_preview",
+            provider_id: todos,
+            scope: "todo.read",
+            description: "Preview Apple Reminders sync impact for an authorized task.",
+            risk: "confirm",
+            required_plugin: Some(todos),
+            write: false,
+            min_provider_version: Some("1.0.6"),
+            input_schema: object(json!({"id":id}), &["id"]),
+            output_schema: object(
+                json!({"id":id,"revision":revision,"syncEnabled":boolean,"hasLinkedReminder":boolean}),
+                &["id", "revision", "syncEnabled", "hasLinkedReminder"],
+            ),
         },
         // --- calendar (2 host + 2 signed weather) ---
         host_entry(
@@ -673,6 +761,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "confirm",
             required_plugin: Some("com.oneboard.plugin.calendar"),
             write: false,
+            min_provider_version: None,
             input_schema: object(
                 json!({
                     "query":string(128),
@@ -706,6 +795,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             risk: "confirm",
             required_plugin: Some("com.oneboard.plugin.calendar"),
             write: false,
+            min_provider_version: None,
             input_schema: object(
                 json!({
                     "cityRef":string(128),
@@ -752,7 +842,119 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 &["city", "zone", "source", "fetchedAt", "stale", "days"],
             ),
         },
-        // --- clipboard (2) ---
+        EntrySpec {
+            action_id: "calendar.holidays",
+            name: "oneboard_calendar_holidays",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "calendar.read",
+            description: "Read verified official holidays and makeup workdays for a year.",
+            risk: "safe",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: false,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(
+                json!({"year":{"type":"integer","minimum":2020,"maximum":2035},"region":string_enum(&["CN"])}),
+                &["year"],
+            ),
+            output_schema: object(
+                json!({
+                    "year":{"type":"integer","minimum":2020,"maximum":2035},
+                    "region":string(8),
+                    "revision":{"type":"integer","minimum":0,"maximum":1000000},
+                    "days":{"type":"array","maxItems":200,"items":object(
+                        json!({"date":string(10),"name":string(64),"type":string(32),"isMakeupWorkday":boolean}),
+                        &["date", "name", "type", "isMakeupWorkday"],
+                    )}
+                }),
+                &["year", "region", "revision", "days"],
+            ),
+        },
+        EntrySpec {
+            action_id: "calendar.countdowns",
+            name: "oneboard_calendar_countdowns",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "calendar.read",
+            description: "Read configured calendar countdowns within an optional date range.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: false,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(json!({"start":string(10),"end":string(10)}), &[]),
+            output_schema: object(
+                json!({
+                    "items":{"type":"array","maxItems":100,"items":object(
+                        json!({
+                            "id":id,
+                            "title":string(128),
+                            "date":string(10),
+                            "daysRemaining":{"type":"integer","minimum":-36500,"maximum":36500}
+                        }),
+                        &["id", "title", "date", "daysRemaining"],
+                    )}
+                }),
+                &["items"],
+            ),
+        },
+        EntrySpec {
+            action_id: "calendar.events",
+            name: "oneboard_calendar_events",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "calendar.events",
+            description: "Read authorized EventKit calendar events in a date range (birthdays hidden by default).",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: false,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(
+                json!({
+                    "start":string(10),
+                    "end":string(10),
+                    "includeBirthdays":{"type":"boolean","default":false},
+                    "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
+                    "offset":{"type":"integer","minimum":0,"maximum":1000,"default":0}
+                }),
+                &["start", "end"],
+            ),
+            output_schema: object(
+                json!({
+                    "events":{"type":"array","maxItems":50,"items":object(
+                        json!({
+                            "eventRef":id,
+                            "title":string(200),
+                            "start":string(64),
+                            "end":string(64),
+                            "isAllDay":boolean,
+                            "isBirthday":boolean,
+                            "isRecurring":boolean,
+                            "calendarTitle":string(128)
+                        }),
+                        &["eventRef", "title", "start", "end", "isAllDay", "isBirthday", "isRecurring", "calendarTitle"],
+                    )},
+                    "hasMore":boolean
+                }),
+                &["events", "hasMore"],
+            ),
+        },
+        EntrySpec {
+            action_id: "calendar.create_all_day",
+            name: "oneboard_calendar_create_all_day",
+            provider_id: "com.oneboard.plugin.calendar",
+            scope: "calendar.write",
+            description: "Create an idempotent all-day event in EventKit when authorized.",
+            risk: "high",
+            required_plugin: Some("com.oneboard.plugin.calendar"),
+            write: true,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(
+                json!({"title":string(200),"date":string(10),"idempotencyKey":id}),
+                &["title", "date", "idempotencyKey"],
+            ),
+            output_schema: object(
+                json!({"eventRef":id,"title":string(200),"date":string(10),"created":boolean}),
+                &["eventRef", "title", "date", "created"],
+            ),
+        },
+        // --- clipboard (5) ---
         host_entry(
             "clipboard.search",
             "oneboard_clipboard_search",
@@ -779,6 +981,68 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
+        EntrySpec {
+            action_id: "clipboard.items",
+            name: "oneboard_clipboard_items",
+            provider_id: "com.oneboard.plugin.clipboard",
+            scope: "clipboard.read",
+            description: "List sanitized clipboard metadata with opaque subject-bound itemRef tokens (no raw text or passwords).",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.clipboard"),
+            write: false,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(
+                json!({
+                    "query":opt_string(256),
+                    "limit":{"type":"integer","minimum":1,"maximum":30,"default":10},
+                    "offset":{"type":"integer","minimum":0,"maximum":500,"default":0}
+                }),
+                &[],
+            ),
+            output_schema: object(
+                json!({
+                    "items":{"type":"array","maxItems":30,"items":object(
+                        json!({
+                            "itemRef":id,
+                            "contentType":string(32),
+                            "createdAt":string(64),
+                            "isPinned":boolean,
+                            "textLength":{"type":"integer","minimum":0,"maximum":10000000},
+                            "ocrLength":{"type":"integer","minimum":0,"maximum":10000000}
+                        }),
+                        &["itemRef", "contentType", "createdAt", "isPinned", "textLength", "ocrLength"],
+                    )},
+                    "hasMore":boolean
+                }),
+                &["items", "hasMore"],
+            ),
+        },
+        EntrySpec {
+            action_id: "clipboard.copy",
+            name: "oneboard_clipboard_copy",
+            provider_id: "com.oneboard.plugin.clipboard",
+            scope: "clipboard.write",
+            description: "Copy an authorized clipboard item back to the system pasteboard using its itemRef.",
+            risk: "high",
+            required_plugin: Some("com.oneboard.plugin.clipboard"),
+            write: true,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(json!({"itemRef":id}), &["itemRef"]),
+            output_schema: object(json!({"copied":boolean,"itemRef":id}), &["copied", "itemRef"]),
+        },
+        EntrySpec {
+            action_id: "clipboard.pin",
+            name: "oneboard_clipboard_pin",
+            provider_id: "com.oneboard.plugin.clipboard",
+            scope: "clipboard.write",
+            description: "Set the pinned state of an authorized clipboard item using its itemRef.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.clipboard"),
+            write: true,
+            min_provider_version: Some("1.0.12"),
+            input_schema: object(json!({"itemRef":id,"pinned":boolean}), &["itemRef", "pinned"]),
+            output_schema: object(json!({"itemRef":id,"isPinned":boolean}), &["itemRef", "isPinned"]),
+        },
         // --- screenshot (3) ---
         host_entry(
             "screenshot.ocr",
@@ -813,6 +1077,91 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
+        host_entry(
+            "screenshot.begin",
+            "oneboard_screenshot_begin",
+            "screenshot.capture",
+            "Begin an interactive screenshot session and return a waitingForUser sessionRef (excludes recording).",
+            "high",
+            Some("com.oneboard.plugin.screenshot"),
+            object(
+                json!({"mode":string_enum(&["area", "window", "fullscreen", "long", "ocr"])}),
+                &["mode"],
+            ),
+            object(
+                json!({"sessionRef":id,"mode":string(32),"state":string_enum(&["waitingForUser"])}),
+                &["sessionRef", "mode", "state"],
+            ),
+        ),
+        host_entry(
+            "screenshot.result",
+            "oneboard_screenshot_result",
+            "screenshot.read",
+            "Read the state of an interactive screenshot session without claiming artifacts exist prematurely.",
+            "confirm",
+            Some("com.oneboard.plugin.screenshot"),
+            object(json!({"sessionRef":id}), &["sessionRef"]),
+            object(
+                json!({
+                    "jobRef":id,
+                    "kind":string(64),
+                    "state":string_enum(&["queued", "running", "waitingForUser", "succeeded", "failed", "cancelled", "expired"]),
+                    "progress":{"type":"integer","minimum":0,"maximum":100},
+                    "message":opt_string(256)
+                }),
+                &["jobRef", "kind", "state", "progress", "message"],
+            ),
+        ),
+        host_entry(
+            "screenshot.history",
+            "oneboard_screenshot_history",
+            "screenshot.read",
+            "Read screenshot history metadata (dimensions, timestamp, mediaType) without raw images or paths.",
+            "confirm",
+            Some("com.oneboard.plugin.screenshot"),
+            object(
+                json!({"limit":{"type":"integer","minimum":1,"maximum":50,"default":20}}),
+                &[],
+            ),
+            object(
+                json!({
+                    "items":{"type":"array","maxItems":50,"items":object(
+                        json!({
+                            "id":id,
+                            "createdAt":string(64),
+                            "width":{"type":"integer","minimum":0,"maximum":50000},
+                            "height":{"type":"integer","minimum":0,"maximum":50000},
+                            "isLongScreenshot":boolean,
+                            "mediaType":string(32),
+                            "hasAnnotations":boolean
+                        }),
+                        &["id", "createdAt", "width", "height", "isLongScreenshot", "mediaType", "hasAnnotations"],
+                    )},
+                    "status":string_enum(&["ready", "uninitialized", "error"])
+                }),
+                &["items", "status"],
+            ),
+        ),
+        host_entry(
+            "screenshot.edit",
+            "oneboard_screenshot_edit",
+            "screenshot.ui",
+            "Open the annotation editor for a user-selected local image file.",
+            "confirm",
+            Some("com.oneboard.plugin.screenshot"),
+            object(json!({"path":path_str}), &["path"]),
+            opened.clone(),
+        ),
+        host_entry(
+            "screenshot.translate_preview",
+            "oneboard_screenshot_translate_preview",
+            "screenshot.ui",
+            "Open local translation preview for a user-selected image file without silently sending externally.",
+            "confirm",
+            Some("com.oneboard.plugin.screenshot"),
+            object(json!({"path":path_str}), &["path"]),
+            opened.clone(),
+        ),
         // --- file-processing (2) ---
         host_entry(
             "file.archive_list",
@@ -837,7 +1186,66 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
-        // --- file-staging (4) ---
+        host_entry(
+            "file.operations",
+            "oneboard_file_operations",
+            "files.read",
+            "List supported local file processing operations and formats.",
+            "safe",
+            Some("com.oneboard.plugin.file-processing"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "operations":{"type":"array","maxItems":20,"items":string(64)},
+                    "archiveFormats":{"type":"array","maxItems":20,"items":string(16)}
+                }),
+                &["operations", "archiveFormats"],
+            ),
+        ),
+        host_entry(
+            "file.plan",
+            "oneboard_file_plan",
+            "files.read",
+            "Validate a non-destructive file operation plan and issue a subject-bound planRef.",
+            "confirm",
+            Some("com.oneboard.plugin.file-processing"),
+            object(
+                json!({
+                    "op":string_enum(&["pack_zip", "copy_rename"]),
+                    "paths":{"type":"array","maxItems":20,"items":path_str},
+                    "outputName":string(128)
+                }),
+                &["op", "paths", "outputName"],
+            ),
+            object(
+                json!({
+                    "planRef":id,
+                    "op":string(32),
+                    "inputCount":{"type":"integer","minimum":1,"maximum":20},
+                    "outputName":string(128),
+                    "conflict":boolean
+                }),
+                &["planRef", "op", "inputCount", "outputName", "conflict"],
+            ),
+        ),
+        host_write_entry(
+            "file.run",
+            "oneboard_file_run",
+            "files.write",
+            "Execute a validated non-destructive file plan into an isolated output directory and return a jobRef.",
+            "high",
+            Some("com.oneboard.plugin.file-processing"),
+            object(json!({"planRef":id}), &["planRef"]),
+            object(
+                json!({
+                    "jobRef":id,
+                    "state":string_enum(&["queued", "running", "succeeded", "failed"]),
+                    "outputFile":opt_string(256)
+                }),
+                &["jobRef", "state"],
+            ),
+        ),
+        // --- file-staging (7) ---
         host_entry(
             "staging.open",
             "oneboard_staging_open",
@@ -872,6 +1280,80 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 &["results"],
             ),
         ),
+        EntrySpec {
+            action_id: "staging.list",
+            name: "oneboard_staging_list",
+            provider_id: "com.oneboard.plugin.file-staging",
+            scope: "staging.read",
+            description: "List currently staged files with opaque subject-bound stageRef tokens.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.file-staging"),
+            write: false,
+            min_provider_version: Some("1.0.13"),
+            input_schema: object(
+                json!({
+                    "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
+                    "offset":{"type":"integer","minimum":0,"maximum":500,"default":0}
+                }),
+                &[],
+            ),
+            output_schema: object(
+                json!({
+                    "items":{"type":"array","maxItems":50,"items":object(
+                        json!({
+                            "stageRef":id,
+                            "name":string(256),
+                            "sizeBytes":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                            "order":{"type":"integer","minimum":0,"maximum":10000}
+                        }),
+                        &["stageRef", "name", "sizeBytes", "order"],
+                    )},
+                    "hasMore":boolean
+                }),
+                &["items", "hasMore"],
+            ),
+        },
+        EntrySpec {
+            action_id: "staging.remove",
+            name: "oneboard_staging_remove",
+            provider_id: "com.oneboard.plugin.file-staging",
+            scope: "staging.write",
+            description: "Remove staged files from the shelf by stageRef without deleting original files on disk.",
+            risk: "confirm",
+            required_plugin: Some("com.oneboard.plugin.file-staging"),
+            write: true,
+            min_provider_version: Some("1.0.13"),
+            input_schema: object(
+                json!({"stageRefs":{"type":"array","maxItems":20,"items":id}}),
+                &["stageRefs"],
+            ),
+            output_schema: object(
+                json!({
+                    "removed":{"type":"array","maxItems":20,"items":id},
+                    "notFound":{"type":"array","maxItems":20,"items":id}
+                }),
+                &["removed", "notFound"],
+            ),
+        },
+        EntrySpec {
+            action_id: "transfer.prepare",
+            name: "oneboard_transfer_prepare",
+            provider_id: "com.oneboard.plugin.file-staging",
+            scope: "staging.network",
+            description: "Open LAN transfer device picker with validated local file paths without auto-sending.",
+            risk: "high",
+            required_plugin: Some("com.oneboard.plugin.file-staging"),
+            write: false,
+            min_provider_version: Some("1.0.13"),
+            input_schema: object(
+                json!({"paths":{"type":"array","maxItems":20,"items":path_str}}),
+                &["paths"],
+            ),
+            output_schema: object(
+                json!({"prepared":boolean,"fileCount":{"type":"integer","minimum":0,"maximum":20}}),
+                &["prepared", "fileCount"],
+            ),
+        },
         host_entry(
             "transfer.open",
             "oneboard_transfer_open",
@@ -902,6 +1384,56 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             Some("com.oneboard.plugin.finder-enhancements"),
             empty_in.clone(),
             summary_out.clone(),
+        ),
+        host_entry(
+            "finder.state",
+            "oneboard_finder_state",
+            "finder.read",
+            "Read Finder enhancements extension registration and plugin state.",
+            "safe",
+            Some("com.oneboard.plugin.finder-enhancements"),
+            empty_in.clone(),
+            object(
+                json!({"pluginEnabled":boolean,"extensionRegistered":boolean}),
+                &["pluginEnabled", "extensionRegistered"],
+            ),
+        ),
+        host_entry(
+            "finder.templates",
+            "oneboard_finder_templates",
+            "finder.read",
+            "List supported Finder new-file template identifiers and titles.",
+            "safe",
+            Some("com.oneboard.plugin.finder-enhancements"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "templates":{"type":"array","maxItems":50,"items":object(
+                        json!({"id":string(32),"title":string(64)}),
+                        &["id", "title"],
+                    )}
+                }),
+                &["templates"],
+            ),
+        ),
+        host_entry(
+            "finder.preview",
+            "oneboard_finder_preview",
+            "finder.read",
+            "Preview one of the 8 Finder context menu actions on explicit user-selected paths without side effects.",
+            "confirm",
+            Some("com.oneboard.plugin.finder-enhancements"),
+            object(
+                json!({
+                    "action":string_enum(&["terminal", "copyPath", "newFile", "ocr", "pack", "extract", "archivePreview", "knowledgeBase"]),
+                    "paths":{"type":"array","maxItems":20,"items":path_str}
+                }),
+                &["action", "paths"],
+            ),
+            object(
+                json!({"action":string(32),"validCount":{"type":"integer","minimum":0,"maximum":20},"invalidCount":{"type":"integer","minimum":0,"maximum":20},"summary":string(256)}),
+                &["action", "validCount", "invalidCount", "summary"],
+            ),
         ),
         // --- launcher (2) ---
         host_entry(
@@ -936,6 +1468,51 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             opened.clone(),
         ),
+        host_entry(
+            "launcher.commands",
+            "oneboard_launcher_commands",
+            "launcher.read",
+            "Search unified application index with opaque subject-bound commandRef tokens.",
+            "safe",
+            Some("com.oneboard.plugin.launcher"),
+            object(
+                json!({"query":opt_string(128),"limit":{"type":"integer","minimum":1,"maximum":30,"default":15}}),
+                &[],
+            ),
+            object(
+                json!({
+                    "commands":{"type":"array","maxItems":30,"items":object(
+                        json!({"commandRef":id,"title":string(256),"kind":string(32),"provider":string(64)}),
+                        &["commandRef", "title", "kind", "provider"],
+                    )},
+                    "hasMore":boolean
+                }),
+                &["commands", "hasMore"],
+            ),
+        ),
+        host_entry(
+            "launcher.reveal",
+            "oneboard_launcher_reveal",
+            "launcher.ui",
+            "Reveal a command palette candidate using its commandRef without executing arbitrary scripts.",
+            "confirm",
+            Some("com.oneboard.plugin.launcher"),
+            object(json!({"commandRef":id}), &["commandRef"]),
+            object(json!({"revealed":boolean,"title":string(256)}), &["revealed", "title"]),
+        ),
+        host_entry(
+            "launcher.layout",
+            "oneboard_launcher_layout",
+            "launcher.read",
+            "Read Launchpad layout summary without modifying icon arrangement.",
+            "safe",
+            Some("com.oneboard.plugin.launcher"),
+            empty_in.clone(),
+            object(
+                json!({"available":boolean,"pageCount":{"type":"integer","minimum":0,"maximum":100},"itemCount":{"type":"integer","minimum":0,"maximum":5000}}),
+                &["available", "pageCount", "itemCount"],
+            ),
+        ),
         // --- local-intelligence (2) ---
         host_entry(
             "knowledge.search",
@@ -961,6 +1538,56 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             "confirm",
             Some("com.oneboard.plugin.local-intelligence"),
             empty_in.clone(),
+            opened.clone(),
+        ),
+        host_entry(
+            "knowledge.index_status",
+            "oneboard_knowledge_index_status",
+            "knowledge.read",
+            "Read local knowledge base fact and indexed file counts without reading screen memory frames.",
+            "safe",
+            Some("com.oneboard.plugin.local-intelligence"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "factCount":{"type":"integer","minimum":0,"maximum":10000000},
+                    "indexedFileCount":{"type":"integer","minimum":0,"maximum":10000000},
+                    "databaseAvailable":boolean,
+                    "status":string_enum(&["ready", "uninitialized", "error"])
+                }),
+                &["factCount", "indexedFileCount", "databaseAvailable", "status"],
+            ),
+        ),
+        host_entry(
+            "knowledge.files",
+            "oneboard_knowledge_files",
+            "knowledge.read",
+            "Search indexed knowledge files only (sourceType=1), strictly isolated from screen memory.",
+            "confirm",
+            Some("com.oneboard.plugin.local-intelligence"),
+            object(
+                json!({"query":string(256),"limit":{"type":"integer","minimum":1,"maximum":30,"default":10}}),
+                &["query"],
+            ),
+            object(
+                json!({
+                    "files":{"type":"array","maxItems":30,"items":object(
+                        json!({"title":string(256),"pathName":string(256),"snippet":opt_string(320)}),
+                        &["title", "pathName"],
+                    )},
+                    "status":string_enum(&["ready", "uninitialized", "error"])
+                }),
+                &["files", "status"],
+            ),
+        ),
+        host_entry(
+            "knowledge.index_preview",
+            "oneboard_knowledge_index_preview",
+            "knowledge.ui",
+            "Open the local knowledge files approval view without silently indexing files.",
+            "confirm",
+            Some("com.oneboard.plugin.local-intelligence"),
+            object(json!({"paths":{"type":"array","maxItems":20,"items":path_str}}), &[]),
             opened.clone(),
         ),
         // --- screen-memory (2) ---
@@ -1025,6 +1652,55 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 &["section"],
             ),
             opened.clone(),
+        ),
+        host_entry(
+            "ai.models",
+            "oneboard_ai_models",
+            "ai.read",
+            "List whitelisted visible AI model names and groups without exposing credentials, endpoints, or account IDs.",
+            "confirm",
+            Some("com.oneboard.plugin.ai-hub"),
+            object(json!({"limit":{"type":"integer","minimum":1,"maximum":50,"default":20}}), &[]),
+            object(
+                json!({
+                    "models":{"type":"array","maxItems":50,"items":object(
+                        json!({"name":string(128),"group":string(128)}),
+                        &["name", "group"],
+                    )}
+                }),
+                &["models"],
+            ),
+        ),
+        host_entry(
+            "ai.quota",
+            "oneboard_ai_quota",
+            "ai.read",
+            "Read cached AI quota summary without triggering login, network calls, or exposing account IDs.",
+            "confirm",
+            Some("com.oneboard.plugin.ai-hub"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "available":boolean,
+                    "updatedAt":opt_string(64),
+                    "stale":boolean,
+                    "items":{"type":"array","maxItems":20,"items":object(
+                        json!({"label":string(64),"percent":{"type":"integer","minimum":0,"maximum":100},"period":opt_string(32)}),
+                        &["label", "percent"],
+                    )}
+                }),
+                &["available", "stale", "items"],
+            ),
+        ),
+        host_entry(
+            "ai.proxy_state",
+            "oneboard_ai_proxy_state",
+            "ai.read",
+            "Read non-sensitive AI proxy enabled state without exposing ports, endpoints, or keys.",
+            "safe",
+            Some("com.oneboard.plugin.ai-hub"),
+            empty_in.clone(),
+            object(json!({"pluginEnabled":boolean,"status":string(64)}), &["pluginEnabled", "status"]),
         ),
         // --- system-status (2) ---
         host_entry(
@@ -1103,6 +1779,187 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
+        host_entry(
+            "theme.catalog",
+            "oneboard_theme_catalog",
+            "theme.read",
+            "List installed themes and the active theme ID/revision (distinct from system light/dark mode).",
+            "safe",
+            Some("com.oneboard.plugin.theme-studio"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "activeThemeID":string(128),
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "themes":{"type":"array","maxItems":100,"items":object(
+                        json!({"id":string(128),"name":string(128),"isBuiltin":boolean}),
+                        &["id", "name", "isBuiltin"],
+                    )}
+                }),
+                &["activeThemeID", "revision", "themes"],
+            ),
+        ),
+        host_entry(
+            "theme.preview",
+            "oneboard_theme_preview",
+            "theme.ui",
+            "Start or cancel a temporary non-persistent theme draft preview.",
+            "confirm",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(json!({"themeID":string(128),"cancel":{"type":"boolean","default":false}}), &["themeID"]),
+            object(json!({"previewing":boolean,"themeID":string(128)}), &["previewing", "themeID"]),
+        ),
+        host_write_entry(
+            "theme.apply",
+            "oneboard_theme_apply",
+            "theme.write",
+            "Apply an installed theme at the expected revision and read back the active theme.",
+            "confirm",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(json!({"themeID":string(128),"expectedRevision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}}), &["themeID", "expectedRevision"]),
+            object(json!({"activeThemeID":string(128),"revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}}), &["activeThemeID", "revision"]),
+        ),
+        host_entry(
+            "theme.validate",
+            "oneboard_theme_validate",
+            "theme.read",
+            "Validate a local .css or .json theme file without modifying the active theme.",
+            "safe",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(json!({"path":path_str}), &["path"]),
+            object(
+                json!({
+                    "valid":boolean,
+                    "format":string(16),
+                    "diagnostics":{"type":"array","maxItems":50,"items":string(256)},
+                    "warnings":{"type":"array","maxItems":50,"items":string(256)}
+                }),
+                &["valid", "format", "diagnostics"],
+            ),
+        ),
+        host_entry(
+            "theme.get",
+            "oneboard_theme_get",
+            "theme.read",
+            "Read the active or specified theme's theme.json, style.css, revision, and asset file lists.",
+            "safe",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(json!({"themeID":string(128)}), &[]),
+            object(
+                json!({
+                    "id":string(128),
+                    "name":string(128),
+                    "isBuiltin":boolean,
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "isDraft":boolean,
+                    "themeJSON":string(262144),
+                    "styleCSS":string(262144),
+                    "assets":{"type":"array","maxItems":200,"items":string(256)},
+                    "icons":{"type":"array","maxItems":200,"items":string(256)}
+                }),
+                &["id", "name", "isBuiltin", "revision", "isDraft", "themeJSON", "styleCSS", "assets", "icons"],
+            ),
+        ),
+        host_entry(
+            "theme.schema",
+            "oneboard_theme_schema",
+            "theme.read",
+            "Describe theme schema v2, iconTargets, element roles, page IDs, sample installed fonts, and guardrails.",
+            "safe",
+            Some("com.oneboard.plugin.theme-studio"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "schemaVersion":{"type":"integer","minimum":1,"maximum":10},
+                    "iconTargets":{"type":"array","maxItems":128,"items":object(
+                        json!({"id":string(128),"title":string(128),"category":string(32)}),
+                        &["id", "title", "category"],
+                    )},
+                    "roles":{"type":"array","maxItems":64,"items":string(64)},
+                    "pages":{"type":"array","maxItems":64,"items":string(64)},
+                    "sampleFonts":{"type":"array","maxItems":80,"items":string(128)},
+                    "guidelines":{"type":"array","maxItems":32,"items":string(256)}
+                }),
+                &["schemaVersion", "iconTargets", "roles", "pages", "sampleFonts", "guidelines"],
+            ),
+        ),
+        host_entry(
+            "theme.draft_patch",
+            "oneboard_theme_draft_patch",
+            "theme.ui",
+            "Apply a temporary non-persistent CSS or JSON draft patch for live theme preview, or cancel preview.",
+            "confirm",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(
+                json!({
+                    "baseThemeID":string(128),
+                    "css":string(262144),
+                    "themeJSON":string(262144),
+                    "cancel":{"type":"boolean","default":false}
+                }),
+                &[],
+            ),
+            object(
+                json!({
+                    "previewing":boolean,
+                    "themeID":string(128),
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "diagnostics":{"type":"array","maxItems":50,"items":string(256)}
+                }),
+                &["previewing", "themeID", "revision", "diagnostics"],
+            ),
+        ),
+        host_write_entry(
+            "theme.save",
+            "oneboard_theme_save",
+            "theme.write",
+            "Persist the current theme draft as a custom theme (never overwriting built-in themes).",
+            "confirm",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(
+                json!({
+                    "name":string(128),
+                    "createCopy":{"type":"boolean","default":false},
+                    "apply":{"type":"boolean","default":true},
+                    "expectedRevision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["expectedRevision"],
+            ),
+            object(
+                json!({
+                    "id":string(128),
+                    "name":string(128),
+                    "activeThemeID":string(128),
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["id", "name", "activeThemeID", "revision"],
+            ),
+        ),
+        host_write_entry(
+            "theme.import_asset",
+            "oneboard_theme_import_asset",
+            "theme.write",
+            "Safely validate and import a local image asset into the active theme draft (wallpaper, darkWallpaper, mascot, sticker, or icon).",
+            "confirm",
+            Some("com.oneboard.plugin.theme-studio"),
+            object(
+                json!({
+                    "sourcePath":path_str,
+                    "kind":{"type":"string","enum":["wallpaper","darkWallpaper","mascot","sticker","icon"]},
+                    "targetID":string(128)
+                }),
+                &["sourcePath", "kind"],
+            ),
+            object(
+                json!({
+                    "relativePath":string(256),
+                    "kind":string(32),
+                    "previewing":boolean,
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["relativePath", "kind", "previewing", "revision"],
+            ),
+        ),
         // --- app-uninstaller (2) ---
         host_entry(
             "apps.list",
@@ -1129,6 +1986,63 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             Some("com.oneboard.plugin.app-uninstaller"),
             empty_in.clone(),
             opened.clone(),
+        ),
+        host_entry(
+            "apps.query",
+            "oneboard_apps_query",
+            "apps.read",
+            "Search installed applications across /Applications, /System/Applications, and ~/Applications with opaque appRef tokens.",
+            "safe",
+            Some("com.oneboard.plugin.app-uninstaller"),
+            object(
+                json!({
+                    "query":opt_string(128),
+                    "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
+                    "offset":{"type":"integer","minimum":0,"maximum":2000,"default":0}
+                }),
+                &[],
+            ),
+            object(
+                json!({
+                    "apps":{"type":"array","maxItems":50,"items":object(
+                        json!({"appRef":id,"name":string(256),"bundleID":opt_string(256),"version":opt_string(64)}),
+                        &["appRef", "name"],
+                    )},
+                    "totalCount":{"type":"integer","minimum":0,"maximum":5000},
+                    "hasMore":boolean
+                }),
+                &["apps", "totalCount", "hasMore"],
+            ),
+        ),
+        host_entry(
+            "apps.residue_preview",
+            "oneboard_apps_residue_preview",
+            "apps.read",
+            "Read-only preview of matching app residue counts and sizes in user Library without deleting any files.",
+            "confirm",
+            Some("com.oneboard.plugin.app-uninstaller"),
+            object(json!({"appRef":id}), &["appRef"]),
+            object(
+                json!({
+                    "bundleID":string(256),
+                    "categories":{"type":"array","maxItems":10,"items":object(
+                        json!({"category":string(64),"itemCount":{"type":"integer","minimum":0,"maximum":100000},"totalBytes":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}}),
+                        &["category", "itemCount", "totalBytes"],
+                    )},
+                    "totalBytes":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["bundleID", "categories", "totalBytes"],
+            ),
+        ),
+        host_entry(
+            "apps.helper_status",
+            "oneboard_apps_helper_status",
+            "apps.read",
+            "Read app uninstaller privileged helper availability without installing or prompting.",
+            "safe",
+            Some("com.oneboard.plugin.app-uninstaller"),
+            empty_in.clone(),
+            object(json!({"pluginEnabled":boolean,"helperInstalled":boolean}), &["pluginEnabled", "helperInstalled"]),
         ),
         // --- gateway (2) ---
         host_entry(
@@ -1198,6 +2112,23 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             empty_in.clone(),
             opened.clone(),
         ),
+        host_entry(
+            "capture.summary",
+            "oneboard_capture_summary",
+            "capture.read",
+            "Read offline capture session/request counts only (zero live interception, certs, headers, or bodies).",
+            "confirm",
+            Some("com.oneboard.plugin.network-capture"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "sessionCount":{"type":"integer","minimum":0,"maximum":1000000},
+                    "requestCount":{"type":"integer","minimum":0,"maximum":10000000},
+                    "status":string_enum(&["ready", "uninitialized", "error"])
+                }),
+                &["sessionCount", "requestCount", "status"],
+            ),
+        ),
         // --- remote-desktop (2) ---
         host_entry(
             "remote.status",
@@ -1253,6 +2184,153 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             object(json!({"enabled":boolean}), &["enabled"]),
             object(json!({"enabled":boolean}), &["enabled"]),
         ),
+        host_entry(
+            "scrolling.settings",
+            "oneboard_scrolling_settings",
+            "scrolling.read",
+            "Read reversible mouse scrolling enhancement settings and revision.",
+            "safe",
+            Some("com.oneboard.plugin.mouse-scrolling"),
+            empty_in.clone(),
+            object(
+                json!({
+                    "enabled":boolean,
+                    "smooth":boolean,
+                    "reverse":boolean,
+                    "minimumStep":{"type":"integer","minimum":1,"maximum":100},
+                    "speedTenths":{"type":"integer","minimum":1,"maximum":50},
+                    "durationMs":{"type":"integer","minimum":100,"maximum":2000},
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["enabled", "smooth", "reverse", "minimumStep", "speedTenths", "durationMs", "revision"],
+            ),
+        ),
+        host_write_entry(
+            "scrolling.update",
+            "oneboard_scrolling_update",
+            "scrolling.write",
+            "Update allowlisted reversible mouse scrolling settings at the expected revision.",
+            "confirm",
+            Some("com.oneboard.plugin.mouse-scrolling"),
+            object(
+                json!({
+                    "expectedRevision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "smooth":boolean,
+                    "reverse":boolean,
+                    "minimumStep":{"type":"integer","minimum":1,"maximum":100},
+                    "speedTenths":{"type":"integer","minimum":1,"maximum":50},
+                    "durationMs":{"type":"integer","minimum":100,"maximum":2000}
+                }),
+                &["expectedRevision"],
+            ),
+            object(
+                json!({
+                    "enabled":boolean,
+                    "smooth":boolean,
+                    "reverse":boolean,
+                    "minimumStep":{"type":"integer","minimum":1,"maximum":100},
+                    "speedTenths":{"type":"integer","minimum":1,"maximum":50},
+                    "durationMs":{"type":"integer","minimum":100,"maximum":2000},
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["enabled", "smooth", "reverse", "minimumStep", "speedTenths", "durationMs", "revision"],
+            ),
+        ),
+        // --- Host P2 (4) ---
+        host_entry(
+            "host.settings_read",
+            "oneboard_settings_read",
+            "host.read",
+            "Read allowlisted non-sensitive host preference values and revision.",
+            "confirm",
+            None,
+            object(
+                json!({"keys":{"type":"array","maxItems":16,"items":string_enum(&[
+                    "app_language", "appAppearance", "calendarShowInMenuBar",
+                    "launcher.commandPaletteEnabled", "launcher.launchpadEnabled",
+                    "lanDrop.enabled", "lanDrop.ask"
+                ])}}),
+                &["keys"],
+            ),
+            object(
+                json!({
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "values":{"type":"array","maxItems":16,"items":object(
+                        json!({"key":string(64),"value":opt_string(128)}),
+                        &["key", "value"],
+                    )}
+                }),
+                &["revision", "values"],
+            ),
+        ),
+        host_write_entry(
+            "host.settings_patch",
+            "oneboard_settings_patch",
+            "host.ui",
+            "Update an allowlisted non-sensitive host preference at the expected revision.",
+            "confirm",
+            None,
+            object(
+                json!({
+                    "expectedRevision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "key":string_enum(&[
+                        "app_language", "appAppearance", "calendarShowInMenuBar",
+                        "launcher.commandPaletteEnabled", "launcher.launchpadEnabled",
+                        "lanDrop.enabled", "lanDrop.ask"
+                    ]),
+                    "value":string(128)
+                }),
+                &["expectedRevision", "key", "value"],
+            ),
+            object(
+                json!({"key":string(64),"value":string(128),"revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}}),
+                &["key", "value", "revision"],
+            ),
+        ),
+        host_write_entry(
+            "host.menu_update",
+            "oneboard_menu_update",
+            "host.ui",
+            "Update menu bar panel entry order at the expected revision (validated against the 16 baseline IDs).",
+            "confirm",
+            None,
+            object(
+                json!({
+                    "expectedRevision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64},
+                    "order":{"type":"array","maxItems":16,"items":string_enum(&[
+                        "apps", "transfer", "remote", "clipboard", "todo", "tools",
+                        "files", "capture", "newFile", "history", "search", "launchpad",
+                        "gateway", "staging", "knowledge", "memory"
+                    ])}
+                }),
+                &["expectedRevision", "order"],
+            ),
+            object(
+                json!({
+                    "order":{"type":"array","maxItems":16,"items":string(32)},
+                    "revision":{"type":"integer","minimum":0,"maximum":9007199254740991_u64}
+                }),
+                &["order", "revision"],
+            ),
+        ),
+        host_entry(
+            "host.widget_snapshot",
+            "oneboard_widget_snapshot",
+            "host.read",
+            "Read authorized widget snapshot summary (battery, quota, or schedule) without bypassing domain permissions.",
+            "confirm",
+            None,
+            object(json!({"kind":string_enum(&["battery", "quota", "schedule"])}), &["kind"]),
+            object(
+                json!({
+                    "kind":string(32),
+                    "available":boolean,
+                    "updatedAt":opt_string(64),
+                    "summary":string(512)
+                }),
+                &["kind", "available", "summary"],
+            ),
+        ),
     ];
 
     let mut names = BTreeSet::new();
@@ -1272,13 +2350,15 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
                 required_plugin: e.required_plugin,
                 contract_version: 1,
                 min_host_version: "1.0.34",
-                min_provider_version: match e.provider_id {
+                min_provider_version: e.min_provider_version.unwrap_or_else(|| match e.provider_id {
                     "host" => "1.0.34",
                     "com.oneboard.plugin.text-tools" => "1.0.7",
                     "com.oneboard.plugin.todo" => "1.0.4",
                     "com.oneboard.plugin.calendar" => "1.0.11",
+                    "com.oneboard.plugin.clipboard" => "1.0.12",
+                    "com.oneboard.plugin.file-staging" => "1.0.13",
                     _ => unreachable!(),
-                },
+                }),
                 timeout_ms: 10_000,
                 execution: if e.provider_id == "host" {
                     "host"
@@ -1299,7 +2379,7 @@ mod tests {
     #[test]
     fn strict_inputs_and_outputs() {
         let tools = descriptors();
-        assert_eq!(tools.len(), 68);
+        assert_eq!(tools.len(), 120);
         for tool in &tools {
             assert!(matches!(tool.risk, "safe" | "confirm" | "high"));
             assert!(!conforms(&json!({"source":"host"}), &tool.input_schema));

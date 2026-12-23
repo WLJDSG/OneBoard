@@ -176,6 +176,10 @@ public final class OneBoardFileStagingPluginEntry: NSObject, OneBoardNativePlugi
         case "openFileProcessing":
             FileStagingViewModel.shared.openProcessing()
             return "{\"ok\":true}"
+        case "toggleLanDrop":
+            guard LanDropServer.enabled else { return nil }
+            LanDropWindowManager.shared.toggleFromShortcut()
+            return "{\"ok\":true}"
         case "openLanDrop":
             guard LanDropServer.enabled else { return nil }
             if let paths = dict["files"] as? [String], !paths.isEmpty {

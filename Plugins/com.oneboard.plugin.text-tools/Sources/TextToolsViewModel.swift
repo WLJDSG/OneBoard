@@ -407,16 +407,24 @@ public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
             window.center()
         }
         UserDefaults.standard.set(model.tool.rawValue, forKey: Self.lastToolKey)
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "TextToolsWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
         if !imageSources.isEmpty { model.importImages(imageSources, autoRun: autoRun) }
         else if autoRun { model.run() }
     }
 
+    public func toggleFromShortcut(tool: TextTool) async {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow, model?.tool == tool {
+            window.orderOut(nil)
+            PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+            return
+        }
+        await showFromShortcut(tool: tool)
+    }
+
     static func makeWindow(model: TextToolsViewModel) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 760),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let window = PluginManagedWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 760),
+                                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "OneBoard 工具箱"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -451,18 +459,19 @@ public final class TextToolsWindowManager: NSObject, NSWindowDelegate {
 
     func close() {
         shortcutGeneration += 1
-        window?.close()
+        if let window {
+            PluginAuxiliaryWindowFocus.unregisterWindow(window)
+            window.close()
+        }
         window = nil
         model = nil
     }
 
     public func windowWillClose(_ notification: Notification) {
         model?.suspend()
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": true]
-        )
+        if let closed = notification.object as? NSWindow {
+            PluginAuxiliaryWindowFocus.endPresentation(window: closed, restoreFocus: true)
+        }
     }
 }
 

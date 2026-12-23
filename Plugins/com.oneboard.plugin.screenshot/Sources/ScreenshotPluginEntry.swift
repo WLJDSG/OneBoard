@@ -58,6 +58,7 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
 
     @MainActor
     public func activate() {
+        PluginAuxiliaryWindowFocus.startTracking()
         // 只在专用截图进程空闲时做一次布局，不让主程序、设置页或翻译窗口承担开销。
         guard CommandLine.arguments.suffix(2).elementsEqual(["--interaction-runtime", "screenshot"]) else { return }
         RunLoop.main.perform(inModes: [.default]) {
@@ -73,9 +74,9 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
         ScreenRecordingOverlayController.shared.cleanupWindows()
         RecordingPreviewWindowManager.shared.close()
         ScreenshotHistoryTimelineWindowManager.shared.close()
-        TranslationPanelWindowManager.shared.closePanel()
+        TranslationPanelWindowManager.shared.closePanel(restoreFocus: false)
         StepGuideRecorder.shared.stopRecording()
-        ScreenshotViewModel.shared.closeActiveScreenshotSession()
+        ScreenshotViewModel.shared.closeActiveScreenshotSession(restoreFocus: false)
     }
 
     @MainActor
@@ -134,6 +135,10 @@ public final class OneBoardScreenshotPluginEntry: NSObject, OneBoardNativePlugin
         case "openTranslationPanel":
             let text = dict["text"] as? String ?? ""
             TranslationPanelWindowManager.shared.show(sourceText: text)
+            return "{\"ok\":true}"
+        case "toggleTranslationPanel":
+            let text = dict["text"] as? String ?? ""
+            TranslationPanelWindowManager.shared.toggle(sourceText: text)
             return "{\"ok\":true}"
         case "openHistory":
             ScreenshotHistoryTimelineWindowManager.shared.toggle()

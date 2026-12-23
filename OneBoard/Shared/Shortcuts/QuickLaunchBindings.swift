@@ -841,15 +841,23 @@ enum QuickLaunchBindings {
             if let target = url.url { NSWorkspace.shared.open(target) }
         case "tool":
             guard isToolEnabled(binding.target) else { return }
-            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             if let tool = pluginToolsByID[binding.target] {
-                tool.invoke()
+                switch binding.target {
+                case "appManager":
+                    _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.appUninstaller, action: "toggleApplicationManager")
+                case "lanDrop":
+                    _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileStaging, action: "toggleLanDrop")
+                case "translationPanel":
+                    _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "toggleTranslationPanel")
+                default:
+                    tool.invoke()
+                }
                 return
             }
             if let tool = textToolTarget(binding.target) {
                 _ = InstalledPluginStore.shared.performAction(
                     forPluginID: OneBoardPluginID.textTools,
-                    action: "showFromShortcut",
+                    action: "toggleFromShortcut",
                     payloadJSON: "{\"tool\":\"\(tool)\"}"
                 )
                 return
@@ -868,12 +876,12 @@ enum QuickLaunchBindings {
             case "summarize": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"summarize\"}")
             case "explainError": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.textTools, action: "showSelected", payloadJSON: "{\"tool\":\"explainError\"}")
             case "translate": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenshot, action: "translateSelectedText")
-            case "screenMemory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenMemory, action: "openWindow", payloadJSON: "{\"initialTab\":\"qa\"}")
-            case "knowledgeBase": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"knowledge\"}")
-            case "fileIndex": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "openWindow", payloadJSON: "{\"initialTab\":\"files\"}")
+            case "screenMemory": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.screenMemory, action: "toggleWindow", payloadJSON: "{\"initialTab\":\"qa\"}")
+            case "knowledgeBase": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "toggleWindow", payloadJSON: "{\"initialTab\":\"knowledge\"}")
+            case "fileIndex": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "toggleWindow", payloadJSON: "{\"initialTab\":\"files\"}")
             case "webArchive": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.localIntelligence, action: "triggerArchive")
-            case "networkCapture": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "show")
-            case "fileProcessing": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing, action: "openFileProcessing")
+            case "networkCapture": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.networkCapture, action: "toggleFromShortcut")
+            case "fileProcessing": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.fileProcessing, action: "toggleFromShortcut")
             case "commandPalette": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleCommandPalette")
             case "launchpad": _ = InstalledPluginStore.shared.performAction(forPluginID: OneBoardPluginID.launcher, action: "toggleLaunchpad")
             default: break

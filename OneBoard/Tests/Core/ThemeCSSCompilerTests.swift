@@ -268,4 +268,43 @@ struct ThemeCSSCompilerTests {
         #expect(parsed.theme.styleClasses["featured"]?.override.cornerBadge == "PRO")
         #expect(parsed.theme.elementClassBindings["card:appearance:0"] == "featured")
     }
+
+    @Test("暗色覆写 [data-appearance=\"dark\"] 与贴纸 anchor/safe-inset 双向往返")
+    func darkOverridesAndStickerAnchorCSSRoundTrip() {
+        var theme = OneBoardThemePresets.defaultNeutral
+        theme.pageOverrides["menuPopover"] = [
+            "subCard": OneBoardElementStyleOverride(
+                backgroundHex: "#FFFFFFD8",
+                borderColorHex: "#009FE828",
+                darkBackgroundHex: "#132538D8",
+                darkBorderColorHex: "#38BDF82E"
+            )
+        ]
+        theme.stickers.append(
+            OneBoardCanvasSticker(
+                id: "stk-corner",
+                name: "角标贴纸",
+                kind: .emoji,
+                value: "🔔",
+                layer: .behindContent,
+                anchor: .topRight,
+                safeInset: 64
+            )
+        )
+
+        let css = OneBoardCSSCompiler.serialize(theme)
+        #expect(css.contains("[data-page=\"menuPopover\"][data-role=\"subCard\"][data-appearance=\"dark\"]"))
+        #expect(css.contains("anchor: topRight;"))
+        #expect(css.contains("safe-inset: 64px;"))
+
+        let parsed = OneBoardCSSCompiler.parse(css, onto: OneBoardThemePresets.defaultNeutral)
+        #expect(parsed.diagnostics.isEmpty)
+        let ov = parsed.theme.pageOverrides["menuPopover"]?["subCard"]
+        #expect(ov?.backgroundHex == "#FFFFFFD8")
+        #expect(ov?.darkBackgroundHex == "#132538D8")
+        #expect(ov?.darkBorderColorHex == "#38BDF82E")
+        let stk = parsed.theme.stickers.first(where: { $0.id == "stk-corner" })
+        #expect(stk?.anchor == .topRight)
+        #expect(stk?.safeInset == 64)
+    }
 }

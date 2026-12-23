@@ -46,6 +46,10 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
     -o "$MACOS_DIR/ThemeStudio"
 
 cp "$PLUGIN_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
+if [ -d "$PLUGIN_DIR/Resources/Skill" ]; then
+    mkdir -p "$BUNDLE_DIR/Contents/Resources"
+    cp -R "$PLUGIN_DIR/Resources/Skill" "$BUNDLE_DIR/Contents/Resources/Skill"
+fi
 chmod +x "$MACOS_DIR/ThemeStudio"
 
 if [ "$SIGN_IDENTITY" != "-" ]; then

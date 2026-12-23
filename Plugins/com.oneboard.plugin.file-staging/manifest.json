@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.file-staging",
   "name": "文件暂存",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.20",
   "kind": "nativeBundle",
@@ -32,5 +32,13 @@
   "previewImages": [
     "previews/01.png",
     "previews/02.png"
-  ]
+  ],
+  "automation": {
+    "contractVersion": 1,
+    "actions": [
+      "staging.list",
+      "staging.remove",
+      "transfer.prepare"
+    ]
+  }
 }

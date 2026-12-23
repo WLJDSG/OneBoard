@@ -19,11 +19,13 @@ struct CaptureWorkbenchView: View {
     @State var editingBreakpoint: String?
     @State var runningApps: [NSRunningApplication] = []
     @StateObject var localMockServer = CaptureLocalMockServer()
+    @ObservedObject private var themeObserver = PluginThemeObserver.shared
     @State var showLocalMock = false
     @Environment(\.accessibilityReduceMotion) var reducedMotion
     @FocusState var searchFocused: Bool
 
     var body: some View {
+        let _ = themeObserver.revision
         VStack(spacing: 0) {
             header
             Divider()
@@ -42,8 +44,8 @@ struct CaptureWorkbenchView: View {
             footer
         }
         .frame(minWidth: aiVisible ? 1080 : 900, minHeight: 640)
-        .font(.system(size: 12)).foregroundStyle(PluginPalette.ink)
-        .background(PluginPalette.canvas).tint(PluginPalette.accent)
+        .font(pluginThemeFont(size: 12)).foregroundStyle(PluginPalette.ink)
+        .background(PluginBackdrop()).tint(PluginPalette.accent)
         .buttonStyle(PluginActionStyle())
         .sheet(isPresented: $model.showSetup) { setup }
         .sheet(isPresented: $model.showCertificate) { certificateSheet }
@@ -209,29 +211,39 @@ public final class CaptureWindowManager: NSObject, NSWindowDelegate {
         deferredReleaseTask = nil
         if window == nil {
             let model = CaptureViewModel(); self.model = model
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 830), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let w = PluginManagedWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 830), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.delegate = self
             w.title = PluginHostBridge.localize("网络抓包"); w.isReleasedWhenClosed = false; w.minSize = NSSize(width: 920, height: 680)
             w.isMovableByWindowBackground = false
             let host = NSHostingView(rootView: CaptureWorkbenchView(model: model)); host.sizingOptions = []
             w.contentView = host; w.center(); window = w
-
+            PluginAuxiliaryWindowFocus.registerWindow(w, role: .persistent, windowID: "NetworkCaptureWindow")
         }
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let window {
+            PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
+        }
+    }
+
+    public func toggleFromShortcut() {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow {
+            window.orderOut(nil)
+            PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+            return
+        }
+        show()
     }
 
     public func bringToFront() {
         guard let window else { return }
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
     }
 
     public func windowWillClose(_ notification: Notification) {
         model?.cancelAnalysis()
         scheduleDeferredReleaseIfIdle()
+        if let closed = notification.object as? NSWindow {
+            PluginAuxiliaryWindowFocus.endPresentation(window: closed, restoreFocus: true)
+        }
     }
 
     private func scheduleDeferredReleaseIfIdle() {
@@ -240,6 +252,9 @@ public final class CaptureWindowManager: NSObject, NSWindowDelegate {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             guard !Task.isCancelled, let self else { return }
             guard self.window?.isVisible != true, self.model?.runtime.isRunning != true else { return }
+            if let existing = self.window {
+                PluginAuxiliaryWindowFocus.unregisterWindow(existing)
+            }
             self.window?.delegate = nil
             self.window?.contentView = nil
             self.window = nil

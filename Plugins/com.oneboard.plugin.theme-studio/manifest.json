@@ -8,7 +8,7 @@
   "entry": "ThemeStudio.bundle",
   "author": "OneBoard",
   "summary": "可视化 Figma 实时画布、CSS 双向样式覆写、全要素图标/壁纸自定义与 .obtheme.zip 一键分享",
-  "category": "productivity",
+  "category": "dailyTools",
   "icon": "paintbrush.fill",
   "permissions": [],
   "highlights": [

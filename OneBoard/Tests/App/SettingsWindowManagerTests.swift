@@ -377,4 +377,236 @@ final class SettingsWindowManagerTests: XCTestCase {
             slotRects: [slotRect]
         ))
     }
+
+    private final class MockRunningApp: NSRunningApplication {
+        let mockPID: pid_t
+        let mockBundleID: String?
+
+        init(pid: pid_t, bundleID: String?) {
+            self.mockPID = pid
+            self.mockBundleID = bundleID
+            super.init()
+        }
+
+        override var processIdentifier: pid_t { mockPID }
+        override var bundleIdentifier: String? { mockBundleID }
+        override var isTerminated: Bool { false }
+    }
+
+    func testDidResignActiveKeepsSuppressionWhileAuxiliaryWindowRemainsVisible() {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let externalApp = MockRunningApp(pid: 99991, bundleID: "com.example.external")
+        var hasAux = true
+        var restoredPIDs: [pid_t] = []
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            workspaceNotifications: workspaceCenter,
+            restoreFocusHandler: { restoredPIDs.append($0.processIdentifier) },
+            frontmostExternalAppProvider: { externalApp },
+            hasVisibleAuxiliaryWindowProvider: { hasAux },
+            canRestoreFocusProvider: { true },
+            activationMouseTargetProvider: { .auxiliaryWindow }
+        )
+        settings.orderBack(nil)
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        // Switching to another app while the floating panel remains visible keeps suppression active.
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        // Clicking back on the auxiliary window keeps suppression active.
+        center.post(name: NSApplication.willBecomeActiveNotification, object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        // Closing the last auxiliary window restores focus to the external app.
+        hasAux = false
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
+        XCTAssertFalse(settings.canBecomeKey)
+        XCTAssertEqual(restoredPIDs, [externalApp.mockPID])
+    }
+
+    func testClickingAuxiliaryWindowWithoutPriorHoldSuppressesBackgroundSettings() {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let externalApp = MockRunningApp(pid: 99992, bundleID: "com.example.browser")
+        var restoredPIDs: [pid_t] = []
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            workspaceNotifications: workspaceCenter,
+            restoreFocusHandler: { restoredPIDs.append($0.processIdentifier) },
+            frontmostExternalAppProvider: { externalApp },
+            hasVisibleAuxiliaryWindowProvider: { false },
+            canRestoreFocusProvider: { true },
+            activationMouseTargetProvider: { .auxiliaryWindow }
+        )
+        settings.orderBack(nil)
+        XCTAssertFalse(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertTrue(settings.canBecomeKey)
+
+        center.post(name: NSApplication.willBecomeActiveNotification, object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
+        XCTAssertEqual(restoredPIDs, [externalApp.mockPID])
+    }
+
+    func testClickingSettingsWindowOnWillBecomeActiveClearsHold() {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            workspaceNotifications: workspaceCenter,
+            activationMouseTargetProvider: { .settingsWindow }
+        )
+        settings.orderBack(nil)
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertFalse(settings.canBecomeKey)
+
+        center.post(name: NSApplication.willBecomeActiveNotification, object: nil)
+        XCTAssertFalse(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertTrue(settings.canBecomeKey)
+        XCTAssertTrue(settings.canBecomeMain)
+    }
+
+    func testExplicitRestoreFocusFalseCancelsDeferredCloseFromPreviousPanel() {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let externalApp = MockRunningApp(pid: 99993, bundleID: "com.example.editor")
+        var restoredPIDs: [pid_t] = []
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            workspaceNotifications: workspaceCenter,
+            restoreFocusHandler: { restoredPIDs.append($0.processIdentifier) },
+            frontmostExternalAppProvider: { externalApp },
+            hasVisibleAuxiliaryWindowProvider: { false },
+            canRestoreFocusProvider: { true }
+        )
+        settings.orderBack(nil)
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+
+        let auxPanel = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        center.post(name: NSWindow.didResignKeyNotification, object: auxPanel)
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": false]
+        )
+
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 1.0)
+        XCTAssertTrue(restoredPIDs.isEmpty)
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
+        XCTAssertEqual(restoredPIDs, [externalApp.mockPID])
+    }
+
+    func testWorkspaceTrackedExternalAppFallbackAcrossMultiStepTransitions() {
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        let center = NotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let externalApp = MockRunningApp(pid: 99994, bundleID: "com.apple.TextEdit")
+        var restoredPIDs: [pid_t] = []
+        let manager = SettingsWindowManager(
+            window: settings,
+            notifications: center,
+            workspaceNotifications: workspaceCenter,
+            restoreFocusHandler: { restoredPIDs.append($0.processIdentifier) },
+            frontmostExternalAppProvider: { nil },
+            hasVisibleAuxiliaryWindowProvider: { false },
+            canRestoreFocusProvider: { true }
+        )
+        settings.orderBack(nil)
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: externalApp]
+        )
+        center.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
+        center.post(
+            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
+            object: nil,
+            userInfo: ["restoreFocus": true]
+        )
+        XCTAssertTrue(manager.preserveBackgroundForAuxiliarySession)
+        XCTAssertEqual(restoredPIDs, [externalApp.mockPID])
+    }
+
+    func testSettingsWindowSuppressesOrderFrontAndAboveWhileHeld() {
+        final class SpySettingsWindow: NSWindow {
+            var orderCalls: [(NSWindow.OrderingMode, Int)] = []
+            override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+                orderCalls.append((place, otherWin))
+            }
+        }
+        let settings = SettingsWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        settings.suppressAutomaticKeyOrdering = true
+        settings.makeKeyAndOrderFront(nil)
+        settings.orderFront(nil)
+        settings.orderFrontRegardless()
+        settings.order(.above, relativeTo: 0)
+        XCTAssertFalse(settings.isKeyWindow)
+        XCTAssertFalse(settings.isVisible)
+        settings.orderBack(nil)
+        settings.orderOut(nil)
+        XCTAssertFalse(settings.isVisible)
+    }
 }

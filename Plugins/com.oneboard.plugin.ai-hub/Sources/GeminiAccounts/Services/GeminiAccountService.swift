@@ -411,7 +411,7 @@ final class GeminiAccountService {
             if let home = existing.agyHomePath?.trimmingCharacters(in: .whitespacesAndNewlines),
                !home.isEmpty {
                 let stored = AntigravityCLIService.readKeychainToken(homeDirectory: home)
-                if stored != session.token,
+                if AntigravityKeychainTokenStore.shouldOverwriteStoredToken(stored, with: session.token),
                    (try? AntigravityCLIService.writeKeychainToken(session.token, homeDirectory: home)) != nil {
                     tokenUpdated = true
                 }

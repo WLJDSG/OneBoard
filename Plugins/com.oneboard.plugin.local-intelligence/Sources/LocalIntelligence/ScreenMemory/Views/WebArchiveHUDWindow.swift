@@ -88,13 +88,16 @@ final class WebArchiveHUDController: ObservableObject {
         openPanel.prompt = L10n.tr("选择")
         openPanel.directoryURL = WebArchiveService.archiveDirectoryURL ?? FileManager.default.homeDirectoryForCurrentUser
 
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.beginPermissionFlow(originWindow: NSApp.keyWindow)
         openPanel.begin { [weak self] response in
             guard let self else { return }
             Task { @MainActor in
-                guard response == .OK, let url = openPanel.url else { return }
+                guard response == .OK, let url = openPanel.url else {
+                    PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
+                    return
+                }
                 WebArchiveService.setArchiveDirectory(url)
+                PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
                 self.triggerArchive(
                     explicitURL: self.pendingExplicitURL,
                     explicitTitle: self.pendingExplicitTitle

@@ -183,6 +183,55 @@ extension AntigravityCLIService {
         return nil
     }
 
+    /// 将 `agy usage --json` 的瞬时网络/代理/超时/TLS 报错转换为简洁中文提示；非瞬时网络错误返回 nil。
+    static func friendlyTransientNetworkError(from text: String) -> String? {
+        let lower = text.lowercased()
+        let nonNetworkMarkers = [
+            "invalid_grant",
+            "token has been expired or revoked",
+            "unauthorized_client",
+            "access_denied",
+            "permission_denied",
+            "not eligible",
+            "ineligible",
+            "suspended",
+        ]
+        if nonNetworkMarkers.contains(where: lower.contains) {
+            return nil
+        }
+
+        if lower.contains("context deadline exceeded")
+            || lower.contains("i/o timeout")
+            || lower.contains("tls handshake timeout")
+            || lower.contains("timed out") {
+            return L10n.tr("网络连接超时，稍后将自动重试。")
+        }
+
+        if lower.contains("tls:") || lower.contains("x509:") || lower.contains("certificate") {
+            return L10n.tr("网络连接异常（TLS 证书校验失败），请检查代理后重试。")
+        }
+
+        let hasEOF = lower.hasSuffix(": eof")
+            || lower.contains(": eof ")
+            || lower.contains(": eof\n")
+            || lower.contains("unexpected eof")
+        let dropMarkers = [
+            "dial tcp",
+            "no such host",
+            "connection reset",
+            "connection refused",
+            "broken pipe",
+            "proxyconnect",
+            "network is unreachable",
+            "client connection lost",
+            "server closed idle connection",
+        ]
+        if hasEOF || dropMarkers.contains(where: lower.contains) {
+            return L10n.tr("网络连接中途断开，请检查网络或代理后重试。")
+        }
+        return nil
+    }
+
     /// 当 `agy usage --json` 仅在 stderr 输出 `Please sign in to view account usage.` 时，
     /// 检查本次新写入的 `cli.log`，区分真实吊销与瞬时网络/超时/TLS 波动。
     static func classifyTransientAuthRefreshError(fromLogText text: String) -> String? {

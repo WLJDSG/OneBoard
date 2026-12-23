@@ -8,7 +8,8 @@ final class CalendarPanelWindowManager {
     init() {
         card.willOpen = { TodoListViewModel.shared.refreshFromTodoPlugin() }
     }
-    func show() { card.toggle() }
+    func show() { card.show() }
+    func toggle() { card.toggle() }
     func attach(to view: NSView) { card.attach(to: view) }
     func setPinned(_ pinned: Bool) { card.setPinned(pinned) }
 }

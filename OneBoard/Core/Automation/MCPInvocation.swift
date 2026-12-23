@@ -75,7 +75,7 @@ extension ToolAccessController {
             if let approved, let digest = call.digest, let runtime = call.binding {
                 let check = AutomationApproval(connection: call.session, request: job, subject: link.client.subject,
                                                domain: state.domain, runtime: runtime, action: call.kind.rawValue, digest: digest)
-                let expectedReminders: ReminderStatus? = (call.kind == .create || call.kind == .complete)
+                let expectedReminders: ReminderStatus? = (call.kind == .create || call.kind == .complete || call.kind == .todoUpdate)
                     ? (approved.sync ? .synced : .local) : nil
                 approval[job] = PendingApproval(approval: check, reminders: expectedReminders, expires: approved.expires)
             }
@@ -153,6 +153,16 @@ extension ToolAccessController {
                     title = current.title
                     canRemember = false
                     autoApproved = false
+                } else if call.kind == .todoUpdate {
+                    title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    let r = self.reminders()
+                    guard r != .missingPermission else {
+                        self.notice = L10n.tr("已开启提醒事项同步，请先在系统权限中允许访问提醒事项。")
+                        throw AutomationFailure(.permissionRequired)
+                    }
+                    sync = r
+                    canRemember = false
+                    autoApproved = false
                 } else if call.kind == .weatherForecast {
                     struct WeatherCheck: Decodable { let allowLocation: Bool? }
                     let w = (try? JSONDecoder().decode(WeatherCheck.self, from: call.arguments))
@@ -224,7 +234,7 @@ extension ToolAccessController {
             scheduleExpiry()
             return
         }
-        if call.kind == .create || call.kind == .complete {
+        if call.kind == .create || call.kind == .complete || call.kind == .todoUpdate {
             let sync = reminders()
             guard sync != .missingPermission, prompt.sync == (sync == .synced) else {
                 refuse(id, .denied)

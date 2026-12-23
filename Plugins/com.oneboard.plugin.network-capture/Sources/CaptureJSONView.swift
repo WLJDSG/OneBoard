@@ -137,14 +137,18 @@ final class CaptureJSONWindowController {
     static let shared = CaptureJSONWindowController()
     private var window: NSWindow?
     func open(source: String) {
-        let window = self.window ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
-                                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                             backing: .buffered, defer: false)
-        if self.window == nil { window.center() }
+        let isNew = self.window == nil
+        let window = self.window ?? PluginManagedWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
+                                                        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                                        backing: .buffered, defer: false)
+        if isNew {
+            window.center()
+            PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "CaptureJSONWindow")
+        }
         window.isReleasedWhenClosed = false
         window.title = "JSON · 放大阅读"
         window.contentView = NSHostingView(rootView: CaptureJSONView(source: source).frame(minWidth: 600, minHeight: 400))
-        window.makeKeyAndOrderFront(nil)
         self.window = window
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
     }
 }

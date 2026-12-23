@@ -48,7 +48,7 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
 
     func show(path: String? = nil, id: String? = nil) {
         if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 680),
+            let window = PluginManagedWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 680),
                 styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
             window.title = PluginHostBridge.localize("应用管理")
             window.isReleasedWhenClosed = false
@@ -57,14 +57,24 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
             window.minSize = NSSize(width: 930, height: 580)
             window.center()
             self.window = window
+            PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "ApplicationManagerWindow")
         }
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let window {
+            PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
+        }
         guard !working else { return }
         query = ""
         scope = .all
         reload(path: path, id: id)
+    }
+
+    func toggleFromShortcut() {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow {
+            window.orderOut(nil)
+            PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+            return
+        }
+        show()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -96,8 +106,13 @@ final class ApplicationManager: NSObject, ObservableObject, NSWindowDelegate {
         sizeTask?.cancel()
         sizeTask = nil
         scan?.cancel()
+        if let closed = notification.object as? NSWindow {
+            PluginAuxiliaryWindowFocus.endPresentation(window: closed, restoreFocus: true)
+            PluginAuxiliaryWindowFocus.unregisterWindow(closed)
+        }
         window?.contentView = nil
         window = nil
+        PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: true)
         apps = []
         removed = []
         result = nil

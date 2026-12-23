@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum GatewayStatusKind: Equatable {
@@ -159,13 +160,14 @@ final class GatewayViewModel: ObservableObject {
                 let installed = await Task.detached { service.isHelperInstalled() }.value
                 if !installed {
                     self.setStatus("请先授权安装网关 Helper…", kind: .info)
+                    PluginAuxiliaryWindowFocus.beginPermissionFlow(originWindow: NSApp.keyWindow)
                     do {
                         try await Task.detached(priority: .userInitiated) {
                             try service.installHelper(allowedIPs: ips)
                         }.value
-                        NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                        PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
                     } catch {
-                        NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                        PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
                         throw error
                     }
                     self.isHelperInstalled = await Task.detached { service.isHelperInstalled() }.value
@@ -197,6 +199,7 @@ final class GatewayViewModel: ObservableObject {
         guard !isOperatingHelper else { return }
         isOperatingHelper = true
         setStatus("正在安装 OneBoard 网关免密 Helper...", kind: .info)
+        PluginAuxiliaryWindowFocus.beginPermissionFlow(originWindow: NSApp.keyWindow)
         let ips = whitelistIPs
         Task.detached(priority: .userInitiated) { [service, ips] in
             do {
@@ -206,7 +209,7 @@ final class GatewayViewModel: ObservableObject {
                     self.isHelperInstalled = service.isHelperInstalled()
                     self.setStatus("网关免密 Helper 已启用", kind: .success, autoDismissAfter: 2.2)
                     NotificationCenter.default.post(name: Notification.Name("OneBoardSystemCapabilityStatusDidChange"), object: nil)
-                    NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                    PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
                 }
             } catch {
                 await MainActor.run {
@@ -217,7 +220,7 @@ final class GatewayViewModel: ObservableObject {
                         self.setStatus(error.localizedDescription, kind: .error)
                     }
                     self.refreshHelperStatus()
-                    NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                    PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
                 }
             }
         }
@@ -227,6 +230,7 @@ final class GatewayViewModel: ObservableObject {
         guard !isOperatingHelper else { return }
         isOperatingHelper = true
         setStatus("正在卸载 OneBoard 网关免密 Helper...", kind: .info)
+        PluginAuxiliaryWindowFocus.beginPermissionFlow(originWindow: NSApp.keyWindow)
         Task { [service, authorizer] in
             do {
                 try await authorizer.authorize(reason: "确认卸载 OneBoard 网关 Helper")
@@ -238,7 +242,7 @@ final class GatewayViewModel: ObservableObject {
                 self.isHelperInstalled = installed
                 self.setStatus("网关免密 Helper 已卸载", kind: .success, autoDismissAfter: 2.2)
                 NotificationCenter.default.post(name: Notification.Name("OneBoardSystemCapabilityStatusDidChange"), object: nil)
-                NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
             } catch {
                 self.isOperatingHelper = false
                 if Self.isUserCancellation(error) {
@@ -247,7 +251,7 @@ final class GatewayViewModel: ObservableObject {
                     self.setStatus(error.localizedDescription, kind: .error)
                 }
                 self.refreshHelperStatus()
-                NotificationCenter.default.post(name: Notification.Name("OneBoardBringSettingsToFrontIfVisible"), object: nil)
+                PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
             }
         }
     }

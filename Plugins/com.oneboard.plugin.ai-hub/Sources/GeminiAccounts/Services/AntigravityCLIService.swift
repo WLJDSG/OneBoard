@@ -500,42 +500,73 @@ final class AntigravityCLIService: AntigravityCLIProviding, @unchecked Sendable 
         try Task.checkCancellation()
         _ = try prepareIsolatedFileToken(homeDirectory: trimmedHome, expectedEmail: normalizedExpected)
 
-        let logBefore = cliLogIdentity(homeDirectory: trimmedHome)
-        let result: UsageCommandResult
-        if let usageRunner {
-            result = try await usageRunner(binaryPath, trimmedHome, true)
-        } else {
-            result = try await runCLICommand(
-                binaryPath: binaryPath,
-                homeDirectory: trimmedHome,
-                timeout: 20,
-                onAuthorizationURL: nil
-            )
-        }
-        if result.authRequired {
-            throw resolveUsageAuthError(
-                stdout: result.stdoutData,
-                stderr: result.stderrData,
-                homeDirectory: trimmedHome,
-                logBefore: logBefore
-            )
-        }
-        if result.timedOut {
-            throw AntigravityCLIError.commandFailed(L10n.tr("读取额度超时，请重试。"))
-        }
-        guard result.exitCode == 0 else {
-            let detail = Self.cleanErrorOutput(result.stderrData, fallback: result.stdoutData)
-                ?? "exit code \(result.exitCode)"
-            if Self.containsAuthenticationPrompt(detail)
-                || detail.localizedCaseInsensitiveContains("unauthenticated") {
-                throw resolveUsageAuthError(
+        var successResult: UsageCommandResult?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            let canRetry = attempt == 0
+            let logBefore = cliLogIdentity(homeDirectory: trimmedHome)
+            let result: UsageCommandResult
+            if let usageRunner {
+                result = try await usageRunner(binaryPath, trimmedHome, true)
+            } else {
+                result = try await runCLICommand(
+                    binaryPath: binaryPath,
+                    homeDirectory: trimmedHome,
+                    timeout: 20,
+                    onAuthorizationURL: nil
+                )
+            }
+            if result.authRequired {
+                let err = resolveUsageAuthError(
                     stdout: result.stdoutData,
                     stderr: result.stderrData,
                     homeDirectory: trimmedHome,
                     logBefore: logBefore
                 )
+                if canRetry, case .commandFailed = err {
+                    try await Task.sleep(for: .milliseconds(450))
+                    continue
+                }
+                throw err
             }
-            throw AntigravityCLIError.commandFailed(detail)
+            if result.timedOut {
+                if canRetry {
+                    try await Task.sleep(for: .milliseconds(450))
+                    continue
+                }
+                throw AntigravityCLIError.commandFailed(L10n.tr("读取额度超时，请重试。"))
+            }
+            guard result.exitCode == 0 else {
+                let detail = Self.cleanErrorOutput(result.stderrData, fallback: result.stdoutData)
+                    ?? "exit code \(result.exitCode)"
+                if Self.containsAuthenticationPrompt(detail)
+                    || detail.localizedCaseInsensitiveContains("unauthenticated") {
+                    let err = resolveUsageAuthError(
+                        stdout: result.stdoutData,
+                        stderr: result.stderrData,
+                        homeDirectory: trimmedHome,
+                        logBefore: logBefore
+                    )
+                    if canRetry, case .commandFailed = err {
+                        try await Task.sleep(for: .milliseconds(450))
+                        continue
+                    }
+                    throw err
+                }
+                if let friendly = Self.friendlyTransientNetworkError(from: detail) {
+                    if canRetry {
+                        try await Task.sleep(for: .milliseconds(450))
+                        continue
+                    }
+                    throw AntigravityCLIError.commandFailed(friendly)
+                }
+                throw AntigravityCLIError.commandFailed(detail)
+            }
+            successResult = result
+            break
+        }
+        guard let result = successResult else {
+            throw AntigravityCLIError.commandFailed(L10n.tr("网络连接中途断开，请检查网络或代理后重试。"))
         }
 
         let refreshedEmail = syncRefreshedFileTokenToKeychainStore(

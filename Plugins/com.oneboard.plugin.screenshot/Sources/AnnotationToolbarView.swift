@@ -544,19 +544,26 @@ private struct ToolbarIconHoverHighlight: ViewModifier {
 final class AnnotationResultWindowManager {
     static let shared = AnnotationResultWindowManager()
     private var panel: NSPanel?
+    private var previousExternalApplication: NSRunningApplication?
 
     private init() {}
 
-    func close() {
+    func close(restoreFocus: Bool = true) {
+        let hadPanel = panel != nil
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         panel?.close()
         panel = nil
+        if hadPanel {
+            PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: restoreFocus, previous: previous)
+        }
     }
 
     /// 在截图窗口右侧（或左侧）显示结果
     func show(title: String, text: String, relativeTo sourceFrame: NSRect? = nil) {
+        close(restoreFocus: false)
         let hostingView = NSHostingView(rootView: AnnotationResultView(title: title, text: text) { [weak self] in
-            self?.panel?.close()
-            self?.panel = nil
+            self?.close(restoreFocus: true)
         })
 
         let panel = NSPanel(
@@ -595,8 +602,9 @@ final class AnnotationResultWindowManager {
             FloatingWindowManager.positionAtTopRight(panel, offset: 28)
         }
 
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+        PluginAuxiliaryWindowFocus.postWillActivate()
         panel.makeKeyAndOrderFront(nil)
-        self.panel?.close()
         self.panel = panel
     }
 }

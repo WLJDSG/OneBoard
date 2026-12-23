@@ -2,6 +2,17 @@
 
 本文件记录 OneBoard 每个正式版本的变更内容；发版脚本会自动提取对应版本段落同步至 GitHub Release Notes。
 
+## [1.0.38] - 2026-12-23
+
+### 新增与优化
+
+- MCP 受控能力由 68 项扩展至 120 项（零默认导出）：新增共享契约 `min_provider_version` 分动作版本约束，接入日程/待办/剪贴板/暂存原生签名动作（`calendar 1.0.12`、`todo 1.0.6`、`clipboard 1.0.12`、`file-staging 1.0.13`）、9 项主题设计工具（`oneboard_theme_schema`/`get`/`draft_patch`/`import_asset`/`save`/`preview`/`validate`/`apply`/`catalog`）以及知识库、截图、文件、访达、启动器、AI、应用、抓包、滚动、宿主设置/菜单/小组件等真实业务能力，保留全部受限能力安全边界；同步更新动作基线、本地化与自动化测试。
+- 外观与主题新增「快速换肤 / 精细画布」模式、浅深主色独立编辑、卡片质感与图标/菜单弹窗预览；主题工坊内置 `oneboard-theme-designer` AI 主题设计 Skill，可一键安装到已检测的 Agent 客户端或自定义目录。
+
+### 修复
+
+- 统一宿主与全部插件窗口的会话协调、后台屏蔽、焦点恢复及权限发起方快照：新增 `WindowSessionCoordinator` 与受保护窗口基类 `OneBoardManagedWindow`/`OneBoardManagedPanel`，任一常驻窗口可见或最小化时保持 Dock 形态且互不拉起；未固定瞬态弹窗互斥并统一支持快捷键 Toggle、`Esc` 与点外部首击穿透；焦点恢复升级为 macOS 15 协作式 `NSApp.yieldActivation(to:)` + `activate(from:options:)`，补齐 `UpdatePromptWindow`、`FinderServices`、`MenuBarManager`、`OptionHoldBindingsPanel` 与 `QuickLaunchBindings` 协同，修复关闭翻译等辅助窗口或授权完成后误拉起后台设置窗的问题。
+
 ## [1.0.37] - 2026-12-23
 
 ### 新增与优化

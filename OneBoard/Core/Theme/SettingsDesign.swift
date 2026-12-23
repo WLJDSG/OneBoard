@@ -230,7 +230,7 @@ public extension Notification.Name {
     static let oneBoardLiveCanvasRequestRefresh = Notification.Name("OneBoardLiveCanvasRequestRefresh")
 }
 
-public enum LiveCanvasElementKind: String, Hashable, Sendable {
+public enum LiveCanvasElementKind: String, CaseIterable, Hashable, Sendable {
     case windowBackground
     case pluginSlot
     case sidebarContainer
@@ -623,15 +623,29 @@ public struct SettingsStickerLayerOverlay: View {
                         .opacity(sticker.opacity)
                         .scaleEffect(x: sticker.flipHorizontal ? -1 : 1, y: sticker.flipVertical ? -1 : 1)
                         .rotationEffect(.degrees(sticker.rotation))
-                        .position(
-                            x: CGFloat(sticker.xRatio) * canvasSize.width,
-                            y: CGFloat(sticker.yRatio) * canvasSize.height
-                        )
+                        .position(stickerPosition(for: sticker, in: canvasSize))
                         .liveCanvasTarget(id: "sticker:\(sticker.id)", kind: .sticker, label: sticker.name)
                 }
             }
             .frame(width: canvasSize.width, height: canvasSize.height)
             .allowsHitTesting(false)
+        }
+    }
+
+    private func stickerPosition(for sticker: OneBoardCanvasSticker, in size: CGSize) -> CGPoint {
+        let halfW = CGFloat(sticker.width) * 0.5
+        let inset = CGFloat(sticker.safeInset ?? 64.0)
+        switch sticker.anchor ?? .ratio {
+        case .ratio:
+            return CGPoint(x: CGFloat(sticker.xRatio) * size.width, y: CGFloat(sticker.yRatio) * size.height)
+        case .topLeft:
+            return CGPoint(x: 16 + halfW, y: inset + halfW * 0.65)
+        case .topRight:
+            return CGPoint(x: size.width - 16 - halfW, y: inset + halfW * 0.65)
+        case .bottomLeft:
+            return CGPoint(x: 16 + halfW, y: size.height - inset - halfW * 0.65)
+        case .bottomRight:
+            return CGPoint(x: size.width - 16 - halfW, y: size.height - inset - halfW * 0.65)
         }
     }
 
@@ -746,7 +760,11 @@ public struct SettingsForm<Content: View>: View {
         let resolvedInset = inset ?? density.pageInset
         let sectionSpacing = density.sectionSpacing * CGFloat(style.cardSpacingScale)
         let activePageID = pageID ?? envPageID
-        ScrollView {
+            let bg = themeManager.effectiveTheme.background
+            let hasBottomMascot = bg.mascotRelativePath != nil
+                && (bg.mascotPlacement == .bottomRight || bg.mascotPlacement == .bottomLeft)
+            let bottomPadding = hasBottomMascot ? max(28, CGFloat(bg.mascotSize) * 0.65) : 28
+            return ScrollView {
             Group(sections: content) { sections in
                 let indexedSections = Array(sections.enumerated())
                 if layout == .twoColumn {
@@ -772,7 +790,7 @@ public struct SettingsForm<Content: View>: View {
             }
             .padding(.horizontal, resolvedInset)
             .padding(.top, 8)
-            .padding(.bottom, 28)
+            .padding(.bottom, bottomPadding)
         }
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()

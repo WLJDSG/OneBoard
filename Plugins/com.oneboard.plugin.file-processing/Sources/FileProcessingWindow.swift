@@ -3,20 +3,20 @@ import SwiftUI
 import QuickLookThumbnailing
 
 @MainActor
-final class FileProcessingWindowManager {
+final class FileProcessingWindowManager: NSObject, NSWindowDelegate {
     static let shared = FileProcessingWindowManager()
     private var window: NSWindow?
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     func show() {
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
         if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
             return
         }
-        let window = NSWindow(
+        let window = PluginManagedWindow(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 440),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -28,17 +28,39 @@ final class FileProcessingWindowManager {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.minSize = NSSize(width: 620, height: 380)
         window.contentView = NSHostingView(rootView: FileProcessingView(model: .shared))
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.window = window
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "FileProcessingWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
+    }
+
+    func toggleFromShortcut() {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow {
+            window.orderOut(nil)
+            PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+            return
+        }
+        show()
     }
 
     func close() {
-        window?.close()
+        guard let current = window else { return }
         window = nil
+        current.delegate = nil
+        current.close()
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closedWindow = notification.object as? NSWindow, closedWindow === window else { return }
+        window = nil
+        closedWindow.delegate = nil
+        PluginAuxiliaryWindowFocus.endPresentation(window: closedWindow, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(closedWindow)
     }
 
 }
@@ -65,7 +87,8 @@ struct FileProcessingView: View {
             footer
         }
         .frame(minWidth: 620, minHeight: 380)
-        .background(SettingsPalette.canvas)
+        .font(pluginThemeFont(size: 13))
+        .background(PluginBackdrop())
         .tint(SettingsPalette.accent)
         .buttonStyle(SettingsActionStyle())
         .dropDestination(for: URL.self) { urls, _ in
@@ -98,9 +121,9 @@ struct FileProcessingView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            FileToolBadge(size: 28)
+            SettingsBadgeIcon(symbol: "square.stack.3d.up.fill", color: SettingsPalette.accent, size: 28, targetID: "menuTool.files")
             Text(L10n.tr("文件处理"))
-                .font(.system(size: 14, weight: .semibold))
+                .font(pluginThemeFont(size: 14, weight: .semibold))
             if !model.inputs.isEmpty {
                 Text("\(selectedURLs.count)/\(model.inputs.count)")
                     .font(.system(size: 10.5, weight: .medium))

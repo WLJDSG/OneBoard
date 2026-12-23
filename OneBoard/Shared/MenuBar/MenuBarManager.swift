@@ -25,8 +25,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     var gatewayAppDeactivateObserver: NSObjectProtocol?
     var mainMenuPanel: NSPanel?
     var mainMenuGlobalMouseMonitor: Any?
+    var mainMenuLocalMouseMonitor: Any?
+    var mainMenuLocalKeyMonitor: Any?
     var mainMenuAppDeactivateObserver: NSObjectProtocol?
-    private var mainMenuPreviousApplication: NSRunningApplication?
     private var themeObserver: NSObjectProtocol?
 
     override init() { super.init() }
@@ -116,6 +117,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             created.contentView = hostingView
             panel = created
             mainMenuPanel = created
+            WindowSessionCoordinator.shared.register(
+                window: created,
+                role: .transientPopover,
+                windowID: "MainMenuPanel",
+                dismissHandler: { [weak self] in
+                    self?.closeMainMenuPanel(restoreFocus: false)
+                }
+            )
         }
 
         if let anchor, let anchorWindow = anchor.window {
@@ -129,16 +138,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             FloatingWindowManager.positionAtTopRight(panel)
         }
 
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            mainMenuPreviousApplication = front
-        } else {
-            mainMenuPreviousApplication = nil
-        }
-
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        WindowSessionCoordinator.shared.beginPresentation(for: panel, role: .transientPopover, activateApp: true)
 
         if mainMenuAppDeactivateObserver == nil {
             mainMenuAppDeactivateObserver = NotificationCenter.default.addObserver(
@@ -148,7 +148,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard self?.activeMenu == nil else { return }
-                    self?.closeMainMenuPanel()
+                    self?.closeMainMenuPanel(restoreFocus: false)
                 }
             }
         }
@@ -160,38 +160,60 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
                     let mouse = NSEvent.mouseLocation
                     if !NSPointInRect(mouse, panel.frame),
                        !MenuBarSubmenuCoordinator.shared.isMouseInsideAnyPanel(point: mouse) {
-                        self.closeMainMenuPanel()
+                        self.closeMainMenuPanel(restoreFocus: false)
                     }
                 }
+            }
+        }
+
+        if mainMenuLocalMouseMonitor == nil {
+            mainMenuLocalMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self, let panel = self.mainMenuPanel, panel.isVisible, self.activeMenu == nil else { return event }
+                let mouse = NSEvent.mouseLocation
+                if event.window !== panel,
+                   !NSPointInRect(mouse, panel.frame),
+                   !MenuBarSubmenuCoordinator.shared.isMouseInsideAnyPanel(point: mouse),
+                   event.window?.level != .popUpMenu {
+                    self.closeMainMenuPanel(restoreFocus: false)
+                }
+                return event
+            }
+        }
+
+        if mainMenuLocalKeyMonitor == nil {
+            mainMenuLocalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let panel = self.mainMenuPanel, panel.isVisible, event.keyCode == 53 else { return event }
+                if let inputClient = panel.firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                    return event
+                }
+                self.closeMainMenuPanel(restoreFocus: true)
+                return nil
             }
         }
     }
 
     @MainActor func closeMainMenuPanel(restoreFocus: Bool = false) {
-        let previous = mainMenuPreviousApplication
-        mainMenuPreviousApplication = nil
+        let panel = mainMenuPanel
         MenuBarSubmenuCoordinator.shared.closeAll()
-        mainMenuPanel?.orderOut(nil)
+        panel?.orderOut(nil)
         if let monitor = mainMenuGlobalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             mainMenuGlobalMouseMonitor = nil
+        }
+        if let monitor = mainMenuLocalMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mainMenuLocalMouseMonitor = nil
+        }
+        if let monitor = mainMenuLocalKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            mainMenuLocalKeyMonitor = nil
         }
         if let observer = mainMenuAppDeactivateObserver {
             NotificationCenter.default.removeObserver(observer)
             mainMenuAppDeactivateObserver = nil
         }
-        NotificationCenter.default.post(
-            name: .oneBoardDidCloseAuxiliaryWindow,
-            object: nil,
-            userInfo: ["restoreFocus": restoreFocus]
-        )
-        if restoreFocus,
-           NSApp.isActive,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow == nil,
-           let previous,
-           !previous.isTerminated {
-            previous.activate(options: [])
+        if let panel {
+            WindowSessionCoordinator.shared.endPresentation(for: panel, restoreFocus: restoreFocus)
         }
     }
 

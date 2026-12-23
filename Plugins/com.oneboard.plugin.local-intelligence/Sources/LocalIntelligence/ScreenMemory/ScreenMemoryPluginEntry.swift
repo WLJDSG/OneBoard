@@ -117,6 +117,20 @@ public final class OneBoardScreenMemoryPluginEntry: NSObject, OneBoardNativePlug
     @MainActor public func performAction(_ action: String, payloadJSON: String?) -> String? {
         guard active else { return nil }
         switch action {
+        case "toggleWindow":
+            var initialTab: ScreenMemoryWindowTab = .qa
+            if let payloadJSON,
+               let data = payloadJSON.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let rawTab = (dict["initialTab"] as? String) ?? (dict["tab"] as? String)
+                switch rawTab {
+                case "knowledge": initialTab = .knowledge
+                case "files": initialTab = .files
+                default: initialTab = .qa
+                }
+            }
+            ScreenMemoryWindowManager.shared.toggleFromShortcut(initialTab: initialTab)
+            return #"{"ok":true}"#
         case "openWindow":
             var query = ""
             var autoAsk = false

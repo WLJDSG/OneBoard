@@ -27,6 +27,9 @@ public final class OneBoardAppUninstallerPluginEntry: NSObject, OneBoardNativePl
 
     public func performAction(_ action: String, payloadJSON: String?) -> String? {
         switch action {
+        case "toggleApplicationManager":
+            ApplicationManager.shared.toggleFromShortcut()
+            return "ok"
         case "openApplicationManager":
             if let payloadJSON {
                 guard let payload = try? JSONDecoder().decode([String: String].self, from: Data(payloadJSON.utf8)),

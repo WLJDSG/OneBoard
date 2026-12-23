@@ -425,5 +425,6 @@ extension FileStagingViewModel: NSSharingServiceDelegate {
         isSharing = false
         sharingService = nil
         hoverState = NotchShelfHoverState()
+        PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: true)
     }
 }

@@ -45,6 +45,34 @@ struct PanelTool: RawRepresentable, Hashable, Identifiable, Sendable {
     var id: String { rawValue }
     static let remoteID = "com.oneboard.plugin.remote-desktop"
 
+    var themeIconTargetID: String { "menuTool.\(id)" }
+
+    var fallbackThemeIconTargetID: String? {
+        switch self {
+        case .clipboard: return "history"
+        case .todo: return "schedule"
+        case .files: return "files"
+        case .apps: return "appManager"
+        case .history: return "screenshotHistory"
+        case .search, .launchpad: return "launcher"
+        case .gateway: return "gateway"
+        case .remote: return "plugin:com.oneboard.plugin.remote-desktop:remoteDesktop"
+        case .knowledge: return "intelligence"
+        case .memory: return "plugin:com.oneboard.plugin.screen-memory:screenMemory"
+        default: return nil
+        }
+    }
+
+    @MainActor func resolvedThemeIconTargetID(using manager: OneBoardThemeManager = .shared) -> String {
+        if manager.customIcon(for: themeIconTargetID) != nil {
+            return themeIconTargetID
+        }
+        if let fallback = fallbackThemeIconTargetID, manager.customIcon(for: fallback) != nil {
+            return fallback
+        }
+        return themeIconTargetID
+    }
+
     @MainActor var info: (title: String, icon: String, tint: Color, detail: String, plugin: String) {
         if let tool = QuickLaunchBindings.catalog.panels[id], self == .apps || id.hasPrefix(QuickLaunchBindings.featurePrefix) {
             return (tool.title, tool.symbol, tool.color, tool.detail.isEmpty && self == .apps ? L10n.tr("卸载与清理") : tool.detail, tool.plugin)

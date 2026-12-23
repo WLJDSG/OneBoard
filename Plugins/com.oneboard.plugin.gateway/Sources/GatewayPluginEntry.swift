@@ -10,6 +10,8 @@ final class GatewaySwitcherPanelController {
     private var panel: PluginFloatingPanel?
     private var deactivateObserver: NSObjectProtocol?
     private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var localKeyMonitor: Any?
     private var previousExternalApplication: NSRunningApplication?
 
     func toggle() {
@@ -22,24 +24,26 @@ final class GatewaySwitcherPanelController {
 
     func show() {
         if let panel, panel.isVisible {
-            panel.makeKeyAndOrderFront(nil)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
             return
         }
 
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousExternalApplication = front
-        } else {
-            previousExternalApplication = nil
-        }
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
 
         let size = GatewaySwitcherPanelLayout.size(for: GatewayViewModel.shared.profiles.count)
         let floatingPanel = PluginFloatingPanel.makeFloating(size: size, rootView: GatewaySwitcherPanelView())
         floatingPanel.positionAtTopRight()
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        floatingPanel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         panel = floatingPanel
+        PluginAuxiliaryWindowFocus.registerWindow(
+            floatingPanel,
+            role: .transientPopover,
+            windowID: "GatewaySwitcherPanel",
+            dismissHandler: { [weak self] in
+                guard !GatewayViewModel.shared.isSwitching else { return }
+                self?.close(restoreFocus: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: floatingPanel, role: .transientPopover, activateApp: true)
 
         deactivateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -52,40 +56,61 @@ final class GatewaySwitcherPanelController {
             }
         }
 
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             guard !GatewayViewModel.shared.isSwitching else { return }
             if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
                 self.close(restoreFocus: false)
             }
         }
+
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel, panel.isVisible else { return event }
+            guard !GatewayViewModel.shared.isSwitching else { return event }
+            if event.window !== panel,
+               event.window?.level != .popUpMenu,
+               !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
+                self.close(restoreFocus: false)
+            }
+            return event
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let panel = self.panel, event.window === panel, event.keyCode == 53 else { return event }
+            guard !GatewayViewModel.shared.isSwitching else { return event }
+            if let inputClient = panel.firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                return event
+            }
+            self.close(restoreFocus: true)
+            return nil
+        }
     }
 
     func close(restoreFocus: Bool = false) {
         let previous = previousExternalApplication
         previousExternalApplication = nil
-        panel?.close()
+        let old = panel
         panel = nil
+        old?.close()
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
+        }
+        if let monitor = localMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMonitor = nil
+        }
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            localKeyMonitor = nil
         }
         if let observer = deactivateObserver {
             NotificationCenter.default.removeObserver(observer)
             deactivateObserver = nil
         }
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": restoreFocus]
-        )
-        if restoreFocus,
-           NSApp.isActive,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow == nil,
-           let previous,
-           !previous.isTerminated {
-            previous.activate(options: [])
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
         }
     }
 }

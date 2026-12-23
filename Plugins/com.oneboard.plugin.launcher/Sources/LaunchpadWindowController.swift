@@ -93,30 +93,27 @@ final class LaunchpadWindowController {
     private var previousApplication: NSRunningApplication?
 
     private func takeLaunchpadFocus(_ panel: NSWindow) {
-        if let app = NSWorkspace.shared.frontmostApplication,
-           app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousApplication = app
-        }
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        previousApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+        PluginAuxiliaryWindowFocus.registerWindow(
+            panel,
+            role: .transientPopover,
+            windowID: "Launchpad",
+            dismissHandler: { [weak self] in
+                self?.hide(animated: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
     }
 
     private func orderOutAndRestoreFocus() {
         let previous = previousApplication
         previousApplication = nil
         let ownedFocus = NSApp.isActive && window?.isKeyWindow == true
-        window?.orderOut(nil)
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": ownedFocus]
-        )
-        // A search result or an explicit app switch takes precedence over dismissal.
-        guard ownedFocus, NSApp.isActive, let previous, !previous.isTerminated,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-              NSApp.keyWindow == nil || NSApp.keyWindow === window else { return }
-        previous.activate(options: [])
+        let current = window
+        current?.orderOut(nil)
+        if let current {
+            PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: ownedFocus, previous: previous)
+        }
     }
 
     private var backdropLayer: CALayer?

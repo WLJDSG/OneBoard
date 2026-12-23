@@ -163,6 +163,54 @@ struct AntigravityKeychainTokenStore: AntigravityKeychainTokenStoring {
         return AntigravityCLIService.parseISO8601(raw)
     }
 
+    /// 从纯 JSON 凭据文件中解析 `token.refresh_token`。
+    static func refreshToken(fromRawJSONData data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nested = json["token"] as? [String: Any],
+              let raw = nested["refresh_token"] as? String else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 判断外部钥匙串传入的 token 是否应覆盖本地隔离目录已保存的 token。
+    /// 避免系统钥匙串中已过期的旧 access_token 反向覆盖独立文件模式刚刚续期的新凭据。
+    static func shouldOverwriteStoredToken(_ storedEncoded: String?, with incomingEncoded: String) -> Bool {
+        guard let storedEncoded else { return true }
+        if storedEncoded == incomingEncoded { return false }
+        guard let incomingRaw = rawJSONData(fromEncodedToken: incomingEncoded),
+              isValidRawJSONCredential(incomingRaw) else {
+            return false
+        }
+        guard let storedRaw = rawJSONData(fromEncodedToken: storedEncoded),
+              isValidRawJSONCredential(storedRaw) else {
+            return true
+        }
+        if let storedEmail = email(fromRawJSONData: storedRaw),
+           let incomingEmail = email(fromRawJSONData: incomingRaw),
+           storedEmail.caseInsensitiveCompare(incomingEmail) != .orderedSame {
+            return true
+        }
+        if let storedRefresh = refreshToken(fromRawJSONData: storedRaw),
+           let incomingRefresh = refreshToken(fromRawJSONData: incomingRaw),
+           storedRefresh != incomingRefresh {
+            return true
+        }
+        let storedExpiry = expiryDate(fromRawJSONData: storedRaw)
+        let incomingExpiry = expiryDate(fromRawJSONData: incomingRaw)
+        switch (storedExpiry, incomingExpiry) {
+        case let (storedDate?, incomingDate?):
+            return incomingDate > storedDate
+        case (nil, _?):
+            return true
+        case (_?, nil):
+            return false
+        case (nil, nil):
+            return false
+        }
+    }
+
     /// 判断纯 JSON 凭据文件是否包含有效结构（字典且含 `token` 对象）。
     static func isValidRawJSONCredential(_ data: Data) -> Bool {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

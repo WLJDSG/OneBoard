@@ -28,12 +28,13 @@ final class LiveTextOCRWindowManager {
     private weak var overlayView: ImageAnalysisOverlayView?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
+    private var previousExternalApplication: NSRunningApplication?
 
     private init() {}
 
     @discardableResult
     func show(image: NSImage, relativeTo sourceFrame: NSRect?, fallbackText: String? = nil) -> UUID? {
-        close()
+        close(restoreFocus: false)
 
         guard ImageAnalyzer.isSupported else {
             OCRBubbleWindowManager.shared.show(text: fallbackText ?? "", relativeTo: sourceFrame)
@@ -97,10 +98,10 @@ final class LiveTextOCRWindowManager {
             FloatingWindowManager.centerWindow(panel)
         }
 
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         self.panel = panel
+        PluginAuxiliaryWindowFocus.registerWindow(panel, role: .referenceFloating, windowID: "LiveTextOCRPanel")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .referenceFloating, activateApp: true)
         return currentSessionID
     }
 
@@ -109,7 +110,9 @@ final class LiveTextOCRWindowManager {
         state?.fallbackText = text
     }
 
-    func close() {
+    func close(restoreFocus: Bool = true) {
+        let previous = previousExternalApplication
+        previousExternalApplication = nil
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
@@ -121,8 +124,13 @@ final class LiveTextOCRWindowManager {
         overlayView = nil
         sessionID = nil
         state = nil
-        panel?.close()
+        let old = panel
+        old?.close()
         panel = nil
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
+        }
     }
 }
 
@@ -201,7 +209,7 @@ private struct LiveTextOCRView: View {
 
                 Button {
                     let text = resolvedText
-                    onClose()
+                    LiveTextOCRWindowManager.shared.close(restoreFocus: false)
                     if !text.isEmpty {
                         TranslationPanelWindowManager.shared.show(sourceText: OCRTextReflow.normalizeForTranslation(text))
                     }

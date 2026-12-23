@@ -56,6 +56,44 @@ private func createImage(_ number: Int) -> Data {
     return output as Data
 }
 
+private func createLargeImage(at url: URL) throws {
+    let width = 3200
+    let height = 2800
+    let bytesPerRow = width * 4
+    var pixels = [UInt8](repeating: 255, count: bytesPerRow * height)
+    var state: UInt32 = 0x1234_5678
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+        state ^= state << 13
+        state ^= state >> 17
+        state ^= state << 5
+        pixels[i] = UInt8(truncatingIfNeeded: state)
+        pixels[i + 1] = UInt8(truncatingIfNeeded: state >> 8)
+        pixels[i + 2] = UInt8(truncatingIfNeeded: state >> 16)
+        pixels[i + 3] = 255
+    }
+    let context = pixels.withUnsafeMutableBytes { raw -> CGContext in
+        CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    }
+    // 顶部白底横幅放置清晰大字，其余区域保持高熵噪声以确保 PNG 文件 > 24 MB。
+    context.setFillColor(CGColor(gray: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: height - 520, width: width, height: 520))
+    let attributes: [NSAttributedString.Key: Any] = [
+        NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica-Bold" as CFString, 220, nil),
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
+    ]
+    context.textPosition = CGPoint(x: 160, y: height - 340)
+    let line = NSAttributedString(string: "LARGE IMAGE 2026", attributes: attributes)
+    CTLineDraw(CTLineCreateWithAttributedString(line as CFAttributedString), context)
+    guard let image = context.makeImage(),
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        fatalError("Failed to create large synthetic PNG")
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    precondition(CGImageDestinationFinalize(destination), "Failed to finalize large synthetic PNG")
+}
+
 private func syntheticFrame(_ lines: [String]) -> CGImage {
     let context = CGContext(data: nil, width: 1280, height: 400, bitsPerComponent: 8,
                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -193,6 +231,22 @@ struct Fixture {
             // 屏幕帧单独验收，不计入三张文件图片的耗时和内存。
             guard let client else { fatalError("Missing worker client") }
             try checkFrameRequests(client, file: images[1], expectedFile: outputs[1])
+            // 回归：> 24 MB 图片经流式缩略降采样后送独立进程识别，不放大 IPC 限制。
+            let largeURL = root.appendingPathComponent("large-sample.png")
+            try createLargeImage(at: largeURL)
+            let largeSize = (try largeURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            precondition(largeSize > ScreenMemoryImageIndex.byteLimit && largeSize <= ScreenMemoryImageIndex.maxFileSizeBytes,
+                         "Large fixture size out of range: \(largeSize)")
+            guard let payload = ScreenMemoryImageIndex.downsampledPayload(for: largeURL) else {
+                fatalError("downsampledPayload returned nil for >24MB image")
+            }
+            precondition(!payload.isEmpty && payload.count <= ScreenMemoryImageIndex.byteLimit,
+                         "Downsampled payload exceeded IPC limit: \(payload.count)")
+            guard let largeOutput = try client.analyze(payload) else {
+                fatalError("Worker failed to analyze downsampled large image")
+            }
+            precondition(largeOutput.hasPrefix("图片") && (largeOutput.contains("LARGE") || largeOutput.contains("2026")),
+                         "Unexpected large image OCR output: \(largeOutput)")
         }
     }
 }
@@ -281,6 +335,7 @@ def main():
                 raise RuntimeError(f"{mode} changed the OCR or classification output")
         print("PASS: PNG/JPEG exact output, invalid data, nil-path fallback, reuse, idle exit and restart", flush=True)
         print("PASS: exact screen OCR, blank frame and mixed file/frame requests in one worker", flush=True)
+        print("PASS: >24MB PNG downsampled below IPC limit and recognized by worker", flush=True)
         stall = work / "stall-once"
         marker = shlex.quote(str(work / "first-request"))
         stall.write_text(f'#!/bin/sh\nif [ ! -e {marker} ]; then\n  : > {marker}\n  exec {shlex.quote(str(runner))} stall\nfi\n'

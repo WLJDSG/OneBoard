@@ -86,8 +86,8 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     static let defaultChunkOverlap = 120
     static let maxChunksPerFile = maxDocumentChunksPerFile
     /// 单轮扫描候选文件上限（本机 / 网络存储分别限流，避免海量目录拖垮扫描）。
-    private static let maxCandidatesPerScan = 40_000
-    private static let maxNetworkCandidatesPerScan = 4_000
+    private static let maxCandidatesPerScan = 100_000
+    private static let maxNetworkCandidatesPerScan = 200_000
 
     /// 路径里出现这些系统/构建/依赖缓存标记（不区分大小写）才跳过，不拦截用户个人目录。
     static let excludedPathMarkers = [
@@ -361,6 +361,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
     private var waitingRequests = 0
     // 只在 scanLock 内读写。手动扫描、范围变更和定时补漏不受空闲整理节流影响。
     private var idleSchedule = IdleSchedule()
+    private var networkRootCursor = 0
     private var nextCleanup: (includeCode: Bool, due: TimeInterval)?
     private var imageRetries = FileRetryWindow()
     private var repairedPDFs = FileRetryWindow()
@@ -475,21 +476,27 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                 let paths = slice.compactMap { $0.isImage ? nil : $0.path }
                 if paths.isEmpty { cursor.documents = slice.endIndex; continue }
                 let metadata = try store.indexedMetadata(paths: paths)
-                let batchSlice = slice.filter { !$0.isImage }
-                let toParse = batchSlice.filter { file in
+                var nextCursor = slice.endIndex
+                var items: [Candidate] = []
+                let remainingBudget = max(0, end - indexed)
+                for idx in slice.indices {
+                    let file = batch[idx]
+                    guard !file.isImage, !Self.isRuntimeLog(file.path), file.modified.timeIntervalSince1970 > 0 else { continue }
                     let path = file.path
-                    guard !Self.isRuntimeLog(path), file.modified.timeIntervalSince1970 > 0 else { return false }
                     let ext = file.ext
                     let mtime = file.modified.timeIntervalSince1970
                     let previous = metadata[path]
                     let repairPDF = needPDFRescan && ext == "pdf" && previous?.count == 16
                     if !cursor.repairs.contains(path), let previous, abs(previous.time - mtime) < 1 {
-                        return repairPDF && (!automatic || !repairedPDFs.shouldWait(path, modified: mtime))
+                        guard repairPDF && (!automatic || !repairedPDFs.shouldWait(path, modified: mtime)) else { continue }
                     }
-                    return true
-                }.prefix(max(0, end - indexed))
-                if !toParse.isEmpty {
-                    let items = Array(toParse)
+                    if items.count >= remainingBudget {
+                        nextCursor = idx
+                        break
+                    }
+                    items.append(file)
+                }
+                if !items.isEmpty {
                     var extracted = [String?](repeating: nil, count: items.count)
                     extracted.withUnsafeMutableBufferPointer { buffer in
                         DispatchQueue.concurrentPerform(iterations: items.count) { idx in
@@ -527,7 +534,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                         indexed += 1
                     }
                 }
-                cursor.documents = slice.endIndex
+                cursor.documents = nextCursor
             }
             while imageAttempts < imageEnd, cursor.images < batch.count, !imagesPaused {
                 try Task.checkCancellation()
@@ -576,12 +583,27 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         let onlineNetworkRoots = networkRoots.filter { Self.isNetworkDirectoryOnline($0) }
         for dir in onlineNetworkRoots { Self.captureRemountURL(for: dir) }
         let offlineNetworkPrefixes = Set(networkRoots.map(\.path)).subtracting(onlineNetworkRoots.map(\.path))
-        let overlap = onlineNetworkRoots.contains { net in localRoots.contains { root in
+        let localOverlap = onlineNetworkRoots.contains { net in localRoots.contains { root in
             let left = root.standardizedFileURL.path + "/"
             let right = net.standardizedFileURL.path + "/"
             return left.hasPrefix(right) || right.hasPrefix(left)
         } }
-        var validPaths: Set<String> = fullList || overlap ? Set(local.files.map(\.path)) : []
+        let networkOverlap = onlineNetworkRoots.enumerated().contains { idx, first in
+            let left = first.standardizedFileURL.path + "/"
+            return onlineNetworkRoots.dropFirst(idx + 1).contains { second in
+                let right = second.standardizedFileURL.path + "/"
+                return left.hasPrefix(right) || right.hasPrefix(left)
+            }
+        }
+        let overlap = localOverlap || networkOverlap
+        var scanNetworkRoots = onlineNetworkRoots
+        if !fullList && scanNetworkRoots.count > 1 {
+            let start = networkRootCursor % scanNetworkRoots.count
+            scanNetworkRoots = Array(scanNetworkRoots[start...]) + Array(scanNetworkRoots[..<start])
+            networkRootCursor = (start + 1) % scanNetworkRoots.count
+        }
+        let trackValidPaths = fullList || overlap
+        var validPaths: Set<String> = trackValidPaths ? Set(local.files.map(\.path)) : []
         let localCount = local.files.count
         let localPending = cursor.documents < localCount || cursor.images < localCount
         if !localPending { local.files = [] }
@@ -589,20 +611,30 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
         let localPaused = imagesPaused
         imagesPaused = false
         var batch: [Candidate] = []
+        var networkBatchSize = min(256, max(32, limit))
         func flushNetwork() throws {
             guard !batch.isEmpty else { return }
+            let beforeDocs = indexed
+            let beforeAttempts = imageAttempts
             var next = BatchCursor()
             prioritizeRepairs(&batch, cursor: &next)
             try indexBatch(batch, cursor: &next, until: limit, imageEnd: imageLimit)
             batch.removeAll(keepingCapacity: true)
+            if indexed == beforeDocs && imageAttempts == beforeAttempts {
+                networkBatchSize = 256
+            } else {
+                networkBatchSize = min(256, max(32, limit))
+            }
         }
-        let complete = try Self.enumerateCandidates(in: onlineNetworkRoots,
+        let complete = try Self.enumerateCandidates(in: scanNetworkRoots,
             maxCandidates: Self.maxNetworkCandidatesPerScan, shouldYield: shouldYield, network: true) { file in
-            guard validPaths.insert(file.path).inserted else { return true }
+            if trackValidPaths {
+                guard validPaths.insert(file.path).inserted else { return true }
+            }
             if imageAttempts >= imageLimit && file.isImage { return fullList || indexed < limit }
             if indexed < limit {
                 batch.append(file)
-                if batch.count == 32 { try flushNetwork() }
+                if batch.count >= networkBatchSize { try flushNetwork() }
             }
             return fullList || indexed < limit
         }
@@ -665,6 +697,25 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
             && (PluginHostBridge.context?.allowsBackgroundImageAnalysis?() ?? true)
     }
 
+    /// 流式分块计算大文件 SHA-256，避免将 24 MB～100 MB 原图整份读入内存。
+    private static func streamingFileDigest(url: URL, expectedSize: Int) -> Data? {
+        guard let fileHandle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fileHandle.close() }
+        var hasher = SHA256()
+        var totalBytes = 0
+        while true {
+            let chunk: Data? = autoreleasepool {
+                try? fileHandle.read(upToCount: 65_536)
+            }
+            guard let chunk, !chunk.isEmpty else { break }
+            totalBytes += chunk.count
+            if totalBytes > expectedSize { return nil }
+            hasher.update(data: chunk)
+        }
+        guard totalBytes == expectedSize else { return nil }
+        return Data(hasher.finalize())
+    }
+
     /// 扫描、FSEvents 和 Finder 共用单通道，不在内存中排队保留解码图。
     func indexImage(_ file: URL, modifiedAt: TimeInterval, snapshot: ScreenMemoryStore.FileIndexSnapshot? = nil) throws -> Bool {
         guard canAnalyzeImages, imageLock.try() else { return false }
@@ -675,13 +726,29 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                   let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
                   values.isRegularFile == true, values.isSymbolicLink != true,
                   values.ubiquitousItemDownloadingStatus != .notDownloaded,
-                  let size = values.fileSize, size > 0, size <= ScreenMemoryImageIndex.byteLimit,
-                  let fileHandle = try? FileHandle(forReadingFrom: file) else { return false }
-            defer { try? fileHandle.close() }
-            guard let data = try? fileHandle.read(upToCount: size + 1), data.count == size else { return false }
-            let digest = Data(SHA256.hash(data: data))
-            let existing = try store.indexedImageText(digest: digest)
-            guard let text = existing ?? (try? ScreenMemoryVisionOCR.analyzer.analyze(data)), canAnalyzeImages else { return false }
+                  let size = values.fileSize, size > 0, size <= ScreenMemoryImageIndex.maxFileSizeBytes else { return false }
+            let digest: Data
+            let existing: String?
+            let payload: Data
+            if size <= ScreenMemoryImageIndex.byteLimit {
+                guard let fileHandle = try? FileHandle(forReadingFrom: file) else { return false }
+                defer { try? fileHandle.close() }
+                guard let data = try? fileHandle.read(upToCount: size + 1), data.count == size else { return false }
+                digest = Data(SHA256.hash(data: data))
+                existing = try store.indexedImageText(digest: digest)
+                payload = data
+            } else {
+                guard let fileDigest = Self.streamingFileDigest(url: file, expectedSize: size) else { return false }
+                digest = fileDigest
+                existing = try store.indexedImageText(digest: digest)
+                if existing != nil {
+                    payload = Data()
+                } else {
+                    guard let downsampled = ScreenMemoryImageIndex.downsampledPayload(for: file) else { return false }
+                    payload = downsampled
+                }
+            }
+            guard let text = existing ?? (try? ScreenMemoryVisionOCR.analyzer.analyze(payload)), canAnalyzeImages else { return false }
             return try store.saveFileChunks(path: path, fileName: file.lastPathComponent, modifiedAt: modifiedAt,
                                             chunks: [text], imageDigest: digest, snapshot: snapshot)
         }
@@ -1117,7 +1184,7 @@ final class ScreenMemoryFileIndexer: @unchecked Sendable {
                         guard !previous.excludes(name: item.lastPathComponent.lowercased(), ext: ext) else { continue }
                         if ScreenMemoryImageIndex.extensions.contains(ext) {
                             guard images < maxCandidates else { complete = false; continue }
-                            guard size <= ScreenMemoryImageIndex.byteLimit else { continue }
+                            guard size <= ScreenMemoryImageIndex.maxFileSizeBytes else { continue }
                             images += 1
                         } else { count += 1 }
                         if try !visit(Candidate(path: path, modified: values.contentModificationDate ?? .distantPast, ext: ext)) { return false }

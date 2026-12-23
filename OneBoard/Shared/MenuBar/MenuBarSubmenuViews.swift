@@ -198,13 +198,13 @@ private struct MenuBarLevel2SubmenuView: View {
                 let rows = VStack(spacing: 2) {
                     ForEach(tools) { tool in
                         if tool == .newFile {
-                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon) {
+                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon, targetID: tool.resolvedThemeIconTargetID()) {
                                 if let anchor = MenuBarManager.shared.mainMenuPanel?.contentView {
                                     coordinator.openLevel2(.desktopNewFile, anchor: anchor)
                                 }
                             }
                         } else {
-                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon) { tool.run() }
+                            SubmenuActionRow(title: tool.info.title, icon: tool.info.icon, targetID: tool.resolvedThemeIconTargetID()) { tool.run() }
                                 .help(QuickLaunchBindings.featureOwner(tool.id) ?? tool.info.title)
                         }
                     }
@@ -536,23 +536,36 @@ struct FileExtensionBadgeIcon: View {
 private struct SubmenuActionRow: View {
     let title: String
     let icon: String?
+    var targetID: String? = nil
+    var tint: Color = FeaturePalette.accent
     var isSelected: Bool = false
     var destructive: Bool = false
     let action: () -> Void
 
     @State private var hovered = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
+        let _ = themeManager.revision
+        let hasCustomIcon = targetID.flatMap { themeManager.customIcon(for: $0) } != nil
         Button(action: action) {
             HStack(spacing: 8) {
-                if let icon {
+                if hasCustomIcon, let targetID {
+                    OneBoardCustomIconView(
+                        targetID: targetID,
+                        defaultSymbol: icon ?? "circle",
+                        defaultColor: tint,
+                        size: 16
+                    )
+                    .frame(width: 16)
+                } else if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(destructive ? .red : (isSelected ? FeaturePalette.accent : .secondary))
                         .frame(width: 16)
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(OneBoardFontResolver.font(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(destructive ? .red : (isSelected ? FeaturePalette.accent : FeaturePalette.text))
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -580,8 +593,10 @@ private struct SubmenuBranchRow: View {
 
     @State private var hovered = false
     @State private var anchorView: NSView?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
+        let _ = themeManager.revision
         Button {
             if let anchorView { onHoverOpen(anchorView) }
         } label: {
@@ -591,7 +606,7 @@ private struct SubmenuBranchRow: View {
                     .foregroundStyle(isActive ? FeaturePalette.accent : .secondary)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+                    .font(OneBoardFontResolver.font(size: 12, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(isActive ? FeaturePalette.accent : FeaturePalette.text)
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right")
@@ -625,14 +640,16 @@ private struct SubmenuVendorActionRow: View {
     let action: () -> Void
 
     @State private var hovered = false
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
+        let _ = themeManager.revision
         Button(action: action) {
             HStack(spacing: 8) {
                 AIVendorBrandIcon(brand: brand, size: 15)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(OneBoardFontResolver.font(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? FeaturePalette.accent : FeaturePalette.text)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -665,8 +682,10 @@ private struct SubmenuVendorBranchRow: View {
 
     @State private var hovered = false
     @State private var anchorView: NSView?
+    @ObservedObject private var themeManager = OneBoardThemeManager.shared
 
     var body: some View {
+        let _ = themeManager.revision
         Button {
             if let anchorView { onHoverOpen(anchorView) }
         } label: {
@@ -674,7 +693,7 @@ private struct SubmenuVendorBranchRow: View {
                 AIVendorBrandIcon(brand: brand, size: 15)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+                    .font(OneBoardFontResolver.font(size: 12, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(isActive ? FeaturePalette.accent : FeaturePalette.text)
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right")

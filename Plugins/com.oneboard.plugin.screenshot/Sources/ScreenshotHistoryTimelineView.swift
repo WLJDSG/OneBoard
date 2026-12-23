@@ -94,6 +94,7 @@ final class ScreenshotHistoryTimelineWindowManager {
     let timelineState = ScreenshotHistoryTimelineState()
     var panel: NSPanel?
     var globalMouseMonitor: Any?
+    var localMouseMonitor: Any?
     var localKeyMonitor: Any?
     var localWheelMonitor: HorizontalWheelScrollMonitor?
     private var previousExternalApplication: NSRunningApplication?
@@ -123,7 +124,7 @@ final class ScreenshotHistoryTimelineWindowManager {
         ScreenshotHistoryStore.shared.reload()
         if let panel, panel.isVisible {
             timelineState.syncSelection()
-            panel.makeKeyAndOrderFront(nil)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
             return
         }
 
@@ -174,21 +175,32 @@ final class ScreenshotHistoryTimelineWindowManager {
         panel.hasShadow = false
         panel.contentView = hostingView
 
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousExternalApplication = front
-        } else {
-            previousExternalApplication = nil
-        }
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         self.panel = panel
+        PluginAuxiliaryWindowFocus.registerWindow(
+            panel,
+            role: .transientPopover,
+            windowID: "ScreenshotHistoryTimeline",
+            dismissHandler: { [weak self] in
+                self?.close(restoreFocus: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             if !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
                 self.close(restoreFocus: false)
             }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel, panel.isVisible else { return event }
+            if event.window !== panel,
+               event.window?.level != .popUpMenu,
+               !NSPointInRect(NSEvent.mouseLocation, panel.frame) {
+                self.close(restoreFocus: false)
+            }
+            return event
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
@@ -229,14 +241,19 @@ final class ScreenshotHistoryTimelineWindowManager {
     }
 
     func close(restoreFocus: Bool = true) {
+        let old = panel
         let previous = previousExternalApplication
         previousExternalApplication = nil
-        panel?.close()
-        panel?.contentView = nil
+        old?.close()
+        old?.contentView = nil
         panel = nil
         if let globalMouseMonitor {
             NSEvent.removeMonitor(globalMouseMonitor)
             self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
         }
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
@@ -246,18 +263,9 @@ final class ScreenshotHistoryTimelineWindowManager {
             localWheelMonitor.invalidate()
             self.localWheelMonitor = nil
         }
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": restoreFocus]
-        )
-        if restoreFocus,
-           NSApp.isActive,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow == nil,
-           let previous,
-           !previous.isTerminated {
-            previous.activate(options: [])
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
         }
     }
 }
@@ -364,11 +372,11 @@ struct ScreenshotHistoryTimelineView: View {
                     state.filter = item
                 } label: {
                     Text(L10n.tr(item.rawValue))
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? FeaturePalette.text : Color.primary.opacity(0.84))
+                        .font(pluginThemeFont(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? FeaturePalette.accent : Color.primary.opacity(0.84))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(isSelected ? Color.primary.opacity(0.14) : Color.clear, in: Capsule())
+                        .background(isSelected ? FeaturePalette.accent.opacity(0.16) : Color.clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -390,7 +398,7 @@ struct ScreenshotHistoryTimelineView: View {
                         AnnotationVectorIcon(kind: .clear, size: 12)
                         if confirmClear {
                             Text(L10n.tr("确认清空"))
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(pluginThemeFont(size: 10.5, weight: .semibold))
                         }
                     }
                     .foregroundStyle(Color.red.opacity(0.88))

@@ -12,46 +12,50 @@ public final class AppUninstallerWindowManager: NSObject, NSWindowDelegate {
     }
 
     func show(result: AppUninstallScanResult) {
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        close()
+        close(restoreFocus: false)
 
         let contentView = AppUninstallerPopupView(result: result) { [weak self] in
             self?.close()
         }
         let hosting = NSHostingView(rootView: contentView)
-        let window = NSPanel(
+        let window = PluginManagedPanel(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = PluginHostBridge.localize("应用卸载残留清理")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isFloatingPanel = true
-        window.level = .floating
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.isFloatingPanel = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = hosting
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.panel = window
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "AppUninstallerPanel")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
     }
 
-    func close() {
-        panel?.orderOut(nil)
-        panel?.delegate = nil
-        panel?.contentView = nil
+    func close(restoreFocus: Bool = true) {
+        guard let current = panel else { return }
         panel = nil
+        current.delegate = nil
+        current.orderOut(nil)
+        current.contentView = nil
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: restoreFocus)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
     }
 
     public func windowWillClose(_ notification: Notification) {
-        panel?.delegate = nil
-        panel?.contentView = nil
+        guard let current = panel, (notification.object as? NSWindow) === current else { return }
         panel = nil
+        current.delegate = nil
+        current.contentView = nil
+        PluginAuxiliaryWindowFocus.endPresentation(window: current, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
     }
 }
 

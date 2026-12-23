@@ -154,6 +154,7 @@ final class ScreenshotViewModel: ObservableObject {
     private var activeLongCapture: LongScreenshotCaptureService?
     private let pngWriter = ScreenshotPNGWriter()
     private var pendingWrites = 0
+    private var captureExternalApplication: NSRunningApplication?
 
     /// 截图窗口（含图片和标注）
     private var annotationWindow: NSPanel?
@@ -181,7 +182,8 @@ final class ScreenshotViewModel: ObservableObject {
         }
         NSApp.keyWindow?.makeFirstResponder(nil)
         resetRecognitionState()
-        closeActiveScreenshotSession()
+        closeActiveScreenshotSession(restoreFocus: false)
+        captureExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         guard let result = await captureService.captureRegion() else {
             AppLogger.screenshot.error("[ScreenshotViewModel] 截图取消或失败")
             return
@@ -222,7 +224,8 @@ final class ScreenshotViewModel: ObservableObject {
     func openHistoryRecordForEditing(_ record: ScreenshotHistoryRecord) {
         guard let baseImage = ScreenshotHistoryStore.shared.baseImage(for: record) else { return }
         resetRecognitionState()
-        closeActiveScreenshotSession()
+        closeActiveScreenshotSession(restoreFocus: false)
+        captureExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let targetSize = record.displaySize
         let origin = CGPoint(
@@ -353,11 +356,10 @@ final class ScreenshotViewModel: ObservableObject {
             x: min(max(imageOrigin.x, visibleFrame.minX), visibleFrame.maxX - imageWinWidth),
             y: min(max(imageOrigin.y, visibleFrame.minY), visibleFrame.maxY - imageWinHeight)
         ))
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        imageWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-
+        captureExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         self.annotationWindow = imageWindow
+        PluginAuxiliaryWindowFocus.registerWindow(imageWindow, role: .referenceFloating, windowID: "ScreenshotAnnotationWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: imageWindow, role: .referenceFloating, activateApp: true)
 
         // 工具栏独立悬浮窗：固定外框高度，仅在内部锚定主工具栏，避免点击标注切换样式条时窗口抖动闪烁
         let shadowPadding: CGFloat = 16
@@ -513,20 +515,32 @@ final class ScreenshotViewModel: ObservableObject {
         toolbarPanel = nil
     }
 
-    func closeActiveScreenshotSession() {
+    func closeActiveScreenshotSession(restoreFocus: Bool = true) {
+        let hadSession = activeLongCapture != nil || annotationWindow != nil || toolbarPanel != nil || pinnedEditor != nil
+        let previous = captureExternalApplication
+        if restoreFocus {
+            captureExternalApplication = nil
+        }
         if let service = activeLongCapture {
             activeLongCapture = nil
             service.cancel()
             isProcessing = false
         }
+        let oldAnnotationWindow = annotationWindow
         pinnedEditor?.close()
         pinnedEditor = nil
         captureService.closeOverlay()
         closeAnnotationWindows()
         OCRBubbleWindowManager.shared.close()
-        LiveTextOCRWindowManager.shared.close()
-        AnnotationResultWindowManager.shared.close()
+        LiveTextOCRWindowManager.shared.close(restoreFocus: false)
+        AnnotationResultWindowManager.shared.close(restoreFocus: false)
         // 翻译为独立工具窗口，新截图只清理截图会话，不关闭或取消翻译。
+        if let oldAnnotationWindow {
+            PluginAuxiliaryWindowFocus.endPresentation(window: oldAnnotationWindow, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(oldAnnotationWindow)
+        } else if hadSession {
+            PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: restoreFocus, previous: previous)
+        }
     }
 
     // MARK: - 操作
@@ -555,7 +569,11 @@ final class ScreenshotViewModel: ObservableObject {
         panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.screenSaverWindow)) + 3)
         NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
         NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK ? panel.url : nil
+        let response = panel.runModal()
+        if annotationWindow == nil {
+            PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: true, previous: captureExternalApplication)
+        }
+        return response == .OK ? panel.url : nil
     }
 
     private func showSaveError(_ error: Error) {
@@ -717,7 +735,8 @@ final class ScreenshotViewModel: ObservableObject {
             AppLogger.screenshot.warning("[ScreenshotViewModel] 无法读取图片文件: \(url.path)")
             return
         }
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+        captureExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
+        PluginAuxiliaryWindowFocus.postWillActivate()
         NSApp.activate(ignoringOtherApps: true)
         if translate {
             Task { [weak self] in
@@ -806,8 +825,12 @@ final class ScreenshotViewModel: ObservableObject {
         )
     }
 
-    /// 翻译当前前台应用中选中的文字
+    /// 翻译当前前台应用中选中的文字（焦点在翻译窗内或无新选区且已打开时则收起）
     func translateSelectedText() async {
+        if TranslationPanelWindowManager.shared.isKeyWindow {
+            TranslationPanelWindowManager.shared.closePanel(restoreFocus: true)
+            return
+        }
         isProcessing = true
         ocrResult = ""
         translationResult = ""
@@ -820,7 +843,15 @@ final class ScreenshotViewModel: ObservableObject {
                 if let text = await readSelectedTextViaAccessibility(), !text.isEmpty { return text }
                 return await SelectedTextReader.readSelectedText()
             },
-            translate: { if !Task.isCancelled { TranslationPanelWindowManager.shared.show(sourceText: $0) } }
+            translate: {
+                guard !Task.isCancelled else { return }
+                if $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   TranslationPanelWindowManager.shared.isVisible {
+                    TranslationPanelWindowManager.shared.closePanel(restoreFocus: true)
+                    return
+                }
+                TranslationPanelWindowManager.shared.show(sourceText: $0)
+            }
         )
     }
 

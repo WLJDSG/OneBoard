@@ -135,7 +135,7 @@ final class TopAcrylicClipboardWindowManager {
 
     func show(onClose: @escaping () -> Void) {
         if let panel, panel.isVisible {
-            panel.makeKeyAndOrderFront(nil)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
             return
         }
         ClipboardPopoverHostController.shared.capturePasteTarget()
@@ -162,9 +162,15 @@ final class TopAcrylicClipboardWindowManager {
         )
         panel.setFrame(frame, display: false)
 
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.registerWindow(
+            panel,
+            role: .transientPopover,
+            windowID: "TopAcrylicClipboard",
+            dismissHandler: { [weak self] in
+                self?.close(notify: true, restoreFocus: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
         panel.makeFirstResponder(nil)
         DispatchQueue.main.async { [weak panel] in
             if panel?.firstResponder is NSTextView {
@@ -240,18 +246,12 @@ final class TopAcrylicClipboardWindowManager {
         } else {
             onCloseCallback = nil
         }
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": restoreFocus]
-        )
-        if restoreFocus,
-           NSApp.isActive,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow == nil,
-           let previous = ClipboardPopoverHostController.shared.lastExternalApplication,
-           !previous.isTerminated {
-            previous.activate(options: [])
+        if let panel {
+            PluginAuxiliaryWindowFocus.endPresentation(
+                window: panel,
+                restoreFocus: restoreFocus,
+                previous: ClipboardPopoverHostController.shared.lastExternalApplication
+            )
         }
     }
 

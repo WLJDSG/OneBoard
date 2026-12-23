@@ -30,6 +30,7 @@ enum PluginHostBridge {{
 struct Status {{
     var progress = ScreenMemoryIndexProgress()
     var hitCount: Int?
+    var isScanningFiles = false
     struct Scheduler {{ var isRunningBatch = false }}
     var idleScheduler = Scheduler()
     {status}
@@ -41,20 +42,31 @@ var row = Status()
 row.check("暂无记忆")
 row.progress = ScreenMemoryIndexProgress(totalFrames: 100, indexedFileCount: 4534, factCount: 18,
                                          vectorDone: 7, vectorPending: 93)
-row.check("18 条知识 · 4534 份文件 · 语义索引中 7%")
+row.check("18 条知识 · 4534 份文件 · 已入库向量索引 7%")
 row.idleScheduler.isRunningBatch = true
-row.check("18 条知识 · 4534 份文件 · 语义索引中 7%")
+row.check("18 条知识 · 4534 份文件 · 已入库向量索引 7%")
 row.idleScheduler.isRunningBatch = false
 PluginHostBridge.english = true
-row.check("18 facts · 4534 files · Semantic indexing 7%")
+row.check("18 facts · 4534 files · Indexing vectors 7%")
+PluginHostBridge.english = false
+row.isScanningFiles = true
+row.check("18 条知识 · 4534 份文件 · 扫描文件中 · 已入库向量 7%")
+PluginHostBridge.english = true
+row.check("18 facts · 4534 files · Scanning files · Vectors 7%")
 PluginHostBridge.english = false
 row.hitCount = 3
 row.check("命中 3 条 · 18 条知识 · 4534 份文件")
 row.hitCount = nil
+row.progress.vectorPending = 0
+row.check("18 条知识 · 4534 份文件 · 扫描文件中…")
+PluginHostBridge.english = true
+row.check("18 facts · 4534 files · Scanning files…")
+PluginHostBridge.english = false
+row.isScanningFiles = false
 row.progress.totalFrames = 1000
 row.progress.vectorDone = 999
 row.progress.vectorPending = 1
-row.check("18 条知识 · 4534 份文件 · 语义索引中 99%")
+row.check("18 条知识 · 4534 份文件 · 已入库向量索引 99%")
 row.progress.vectorDone = 1000
 row.progress.vectorPending = 0
 row.check("18 条知识 · 4534 份文件")

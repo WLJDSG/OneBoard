@@ -2,51 +2,41 @@ import AppKit
 import Foundation
 import SwiftUI
 
-final class ClipboardPopoverHostController {
+final class ClipboardPopoverHostController: NSObject, NSWindowDelegate {
     static let shared = ClipboardPopoverHostController()
-    private var panel: PluginFloatingPanel?
+    private var panel: PluginManagedPanel?
     private(set) var lastExternalApplication: NSRunningApplication?
     @MainActor private(set) var localTarget: ClipboardLocalPasteTarget?
 
     @MainActor
     func capturePasteTarget() {
         let front = NSWorkspace.shared.frontmostApplication
-        if let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        let isOwnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            || (Bundle.main.bundleIdentifier != nil && front?.bundleIdentifier == Bundle.main.bundleIdentifier)
+        if let front, !isOwnApp {
             lastExternalApplication = front
             localTarget = nil
         } else {
-            lastExternalApplication = nil
+            lastExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
             localTarget = ClipboardLocalPasteTarget(window: NSApp.keyWindow)
         }
     }
 
     @MainActor
     func closeAll() {
+        let hadPanel = panel?.isVisible == true
         panel?.orderOut(nil)
         TopAcrylicClipboardWindowManager.shared.close(restoreFocus: false)
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": false]
-        )
+        if hadPanel {
+            PluginAuxiliaryWindowFocus.postDidClose(restoreFocus: false, previous: lastExternalApplication)
+        }
     }
 
     @MainActor
     func togglePopover() {
         if let panel, panel.isVisible {
             panel.orderOut(nil)
-            NotificationCenter.default.post(
-                name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-                object: nil,
-                userInfo: ["restoreFocus": true]
-            )
-            if NSApp.isActive,
-               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-               NSApp.keyWindow == nil,
-               let previous = lastExternalApplication,
-               !previous.isTerminated {
-                previous.activate(options: [])
-            }
+            PluginAuxiliaryWindowFocus.endPresentation(window: panel, restoreFocus: true, previous: lastExternalApplication)
             return
         }
         openPopover()
@@ -61,30 +51,34 @@ final class ClipboardPopoverHostController {
         if let panel {
             panel.contentView = hosting
             panel.center()
-            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .persistent, activateApp: true)
             return
         }
-        let created = PluginFloatingPanel(
+        let created = PluginManagedPanel(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
-        created.isFloatingPanel = true
-        created.level = .floating
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        created.isFloatingPanel = false
+        created.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         created.backgroundColor = .clear
         created.isOpaque = false
+        created.isReleasedWhenClosed = false
+        created.delegate = self
         created.contentView = hosting
         created.center()
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        created.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.panel = created
+        PluginAuxiliaryWindowFocus.registerWindow(created, role: .persistent, windowID: "ClipboardBrowserPanel")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: created, role: .persistent, activateApp: true)
+    }
+
+    @MainActor
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow, closed === panel else { return }
+        PluginAuxiliaryWindowFocus.endPresentation(window: closed, restoreFocus: true, previous: lastExternalApplication)
     }
 }
 
@@ -171,6 +165,8 @@ private struct ClipboardRetentionSettingsSection: View {
 
 @objc(OneBoardClipboardPluginEntry)
 public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginEntryPoint {
+    @MainActor private let automation = PluginAutomationTasks()
+
     public required override init() {
         super.init()
     }
@@ -187,8 +183,22 @@ public final class OneBoardClipboardPluginEntry: NSObject, OneBoardNativePluginE
 
     @MainActor
     public func deactivate() {
+        automation.cancelAll()
         PasteboardMonitor.shared.stop()
         ClipboardPopoverHostController.shared.closeAll()
+    }
+
+    @MainActor
+    public func performAutomation(_ id: String, requestJSON: String, beginCommit: @escaping @Sendable () -> Bool,
+                                  completion: @escaping @Sendable (String) -> Void) {
+        automation.start(id, completion: completion) {
+            try await ClipboardAutomationService.shared.perform(requestJSON, beginCommit: beginCommit)
+        }
+    }
+
+    @MainActor
+    public func cancelAutomation(_ id: String) {
+        automation.cancel(id)
     }
 
     @MainActor

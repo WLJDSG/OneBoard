@@ -85,9 +85,7 @@ final class CommandPaletteWindowController {
     }
 
     func show() {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let previousApp = (frontmost?.processIdentifier == ownPID) ? nil : frontmost
+        let previousApp = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         previousApplication = previousApp
 
         viewModel.prepareForDisplay(previousApp: previousApp)
@@ -95,9 +93,15 @@ final class CommandPaletteWindowController {
         let panel = ensurePanel()
         positionOnActiveScreen(panel)
 
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.registerWindow(
+            panel,
+            role: .transientPopover,
+            windowID: "CommandPalette",
+            dismissHandler: { [weak self] in
+                self?.hide(restoreFocus: false)
+            }
+        )
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
         viewModel.requestSearchFocus()
         claimSearchFocus(in: panel)
         installMonitors()
@@ -139,18 +143,8 @@ final class CommandPaletteWindowController {
             qlPanel.orderOut(nil)
         }
         panel?.orderOut(nil)
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": restoreFocus]
-        )
-        if restoreFocus,
-           NSApp.isActive,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow == nil,
-           let previous,
-           !previous.isTerminated {
-            previous.activate(options: [])
+        if let panel {
+            PluginAuxiliaryWindowFocus.endPresentation(window: panel, restoreFocus: restoreFocus, previous: previous)
         }
     }
 

@@ -480,6 +480,16 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    public enum Anchor: String, Codable, CaseIterable, Identifiable, Sendable {
+        case ratio
+        case topLeft
+        case topRight
+        case bottomLeft
+        case bottomRight
+
+        public var id: String { rawValue }
+    }
+
     public var id: String
     public var name: String
     public var kind: Kind
@@ -498,6 +508,8 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
     public var layer: Layer
     public var isVisible: Bool
     public var isLocked: Bool
+    public var anchor: Anchor?
+    public var safeInset: Double?
 
     public init(
         id: String = UUID().uuidString,
@@ -517,7 +529,9 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
         shadowRadius: Double = 0,
         layer: Layer = .aboveContent,
         isVisible: Bool = true,
-        isLocked: Bool = false
+        isLocked: Bool = false,
+        anchor: Anchor? = nil,
+        safeInset: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -537,6 +551,8 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
         self.layer = layer
         self.isVisible = isVisible
         self.isLocked = isLocked
+        self.anchor = anchor
+        self.safeInset = safeInset.map { min(200.0, max(0.0, $0)) }
     }
 
     private static func normalizedOptionalHex(_ value: String?) -> String? {
@@ -547,7 +563,7 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, value, xRatio, yRatio, width, rotation, opacity
         case flipHorizontal, flipVertical, colorHex, backgroundHex, cornerRadius, shadowRadius
-        case layer, isVisible, isLocked
+        case layer, isVisible, isLocked, anchor, safeInset
     }
 
     public init(from decoder: Decoder) throws {
@@ -570,6 +586,8 @@ public struct OneBoardCanvasSticker: Codable, Identifiable, Hashable, Sendable {
         self.layer = (try? c.decodeIfPresent(Layer.self, forKey: .layer)) ?? .aboveContent
         self.isVisible = (try? c.decodeIfPresent(Bool.self, forKey: .isVisible)) ?? true
         self.isLocked = (try? c.decodeIfPresent(Bool.self, forKey: .isLocked)) ?? false
+        self.anchor = try? c.decodeIfPresent(Anchor.self, forKey: .anchor)
+        self.safeInset = (try? c.decodeIfPresent(Double.self, forKey: .safeInset)).map { min(200.0, max(0.0, $0)) }
     }
 }
 
@@ -591,6 +609,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
     public var topAccentHex: String?
     public var cornerBadge: String?
     public var accentHex: String?
+    public var darkBackgroundHex: String?
+    public var darkBackgroundEndHex: String?
+    public var darkBorderColorHex: String?
+    public var darkTextColorHex: String?
+    public var darkAccentHex: String?
     public var isHidden: Bool
 
     public init(
@@ -610,6 +633,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         topAccentHex: String? = nil,
         cornerBadge: String? = nil,
         accentHex: String? = nil,
+        darkBackgroundHex: String? = nil,
+        darkBackgroundEndHex: String? = nil,
+        darkBorderColorHex: String? = nil,
+        darkTextColorHex: String? = nil,
+        darkAccentHex: String? = nil,
         isHidden: Bool = false
     ) {
         self.backgroundHex = Self.normalizedOptional(backgroundHex)
@@ -628,6 +656,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         self.topAccentHex = Self.normalizedOptional(topAccentHex)
         self.cornerBadge = Self.normalizedOptional(cornerBadge)
         self.accentHex = Self.normalizedOptional(accentHex)
+        self.darkBackgroundHex = Self.normalizedOptional(darkBackgroundHex)
+        self.darkBackgroundEndHex = Self.normalizedOptional(darkBackgroundEndHex)
+        self.darkBorderColorHex = Self.normalizedOptional(darkBorderColorHex)
+        self.darkTextColorHex = Self.normalizedOptional(darkTextColorHex)
+        self.darkAccentHex = Self.normalizedOptional(darkAccentHex)
         self.isHidden = isHidden
     }
 
@@ -637,7 +670,62 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
             && textColorHex == nil && fontScale == nil && shadowOpacity == nil
             && shadowRadius == nil && shadowColorHex == nil && paddingScale == nil
             && topAccentHex == nil && cornerBadge == nil && accentHex == nil
+            && darkBackgroundHex == nil && darkBackgroundEndHex == nil
+            && darkBorderColorHex == nil && darkTextColorHex == nil && darkAccentHex == nil
             && !isHidden
+    }
+
+    public var hasDarkOverrides: Bool {
+        darkBackgroundHex != nil || darkBackgroundEndHex != nil
+            || darkBorderColorHex != nil || darkTextColorHex != nil || darkAccentHex != nil
+    }
+
+    public func resolvedBackgroundHex(for colorScheme: ColorScheme) -> String? {
+        colorScheme == .dark ? (darkBackgroundHex ?? backgroundHex) : backgroundHex
+    }
+
+    public func resolvedBackgroundEndHex(for colorScheme: ColorScheme) -> String? {
+        colorScheme == .dark ? (darkBackgroundEndHex ?? backgroundEndHex) : backgroundEndHex
+    }
+
+    public func resolvedBorderColorHex(for colorScheme: ColorScheme) -> String? {
+        colorScheme == .dark ? (darkBorderColorHex ?? borderColorHex) : borderColorHex
+    }
+
+    public func resolvedTextColorHex(for colorScheme: ColorScheme) -> String? {
+        colorScheme == .dark ? (darkTextColorHex ?? textColorHex) : textColorHex
+    }
+
+    public func resolvedAccentHex(for colorScheme: ColorScheme) -> String? {
+        colorScheme == .dark ? (darkAccentHex ?? accentHex) : accentHex
+    }
+
+    public func resolved(forDark isDark: Bool) -> OneBoardElementStyleOverride {
+        guard isDark, hasDarkOverrides else { return self }
+        return OneBoardElementStyleOverride(
+            backgroundHex: darkBackgroundHex ?? backgroundHex,
+            backgroundEndHex: darkBackgroundEndHex ?? backgroundEndHex,
+            opacity: opacity,
+            blur: blur,
+            cornerRadius: cornerRadius,
+            borderColorHex: darkBorderColorHex ?? borderColorHex,
+            borderWidth: borderWidth,
+            textColorHex: darkTextColorHex ?? textColorHex,
+            fontScale: fontScale,
+            shadowOpacity: shadowOpacity,
+            shadowRadius: shadowRadius,
+            shadowColorHex: shadowColorHex,
+            paddingScale: paddingScale,
+            topAccentHex: topAccentHex,
+            cornerBadge: cornerBadge,
+            accentHex: darkAccentHex ?? accentHex,
+            darkBackgroundHex: darkBackgroundHex,
+            darkBackgroundEndHex: darkBackgroundEndHex,
+            darkBorderColorHex: darkBorderColorHex,
+            darkTextColorHex: darkTextColorHex,
+            darkAccentHex: darkAccentHex,
+            isHidden: isHidden
+        )
     }
 
     public var propertyCount: Int {
@@ -658,6 +746,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         if topAccentHex != nil { count += 1 }
         if cornerBadge != nil { count += 1 }
         if accentHex != nil { count += 1 }
+        if darkBackgroundHex != nil { count += 1 }
+        if darkBackgroundEndHex != nil { count += 1 }
+        if darkBorderColorHex != nil { count += 1 }
+        if darkTextColorHex != nil { count += 1 }
+        if darkAccentHex != nil { count += 1 }
         if isHidden { count += 1 }
         return count
     }
@@ -681,6 +774,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
             topAccentHex: topAccentHex ?? base.topAccentHex,
             cornerBadge: cornerBadge ?? base.cornerBadge,
             accentHex: accentHex ?? base.accentHex,
+            darkBackgroundHex: darkBackgroundHex ?? base.darkBackgroundHex,
+            darkBackgroundEndHex: darkBackgroundEndHex ?? base.darkBackgroundEndHex,
+            darkBorderColorHex: darkBorderColorHex ?? base.darkBorderColorHex,
+            darkTextColorHex: darkTextColorHex ?? base.darkTextColorHex,
+            darkAccentHex: darkAccentHex ?? base.darkAccentHex,
             isHidden: isHidden || base.isHidden
         )
     }
@@ -694,7 +792,9 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         case backgroundHex, backgroundEndHex, opacity, blur, cornerRadius
         case borderColorHex, borderWidth, textColorHex, fontScale
         case shadowOpacity, shadowRadius, shadowColorHex, paddingScale
-        case topAccentHex, cornerBadge, accentHex, isHidden
+        case topAccentHex, cornerBadge, accentHex
+        case darkBackgroundHex, darkBackgroundEndHex, darkBorderColorHex, darkTextColorHex, darkAccentHex
+        case isHidden
     }
 
     public init(from decoder: Decoder) throws {
@@ -715,6 +815,11 @@ public struct OneBoardElementStyleOverride: Codable, Hashable, Sendable {
         self.topAccentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .topAccentHex))
         self.cornerBadge = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .cornerBadge))
         self.accentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .accentHex))
+        self.darkBackgroundHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .darkBackgroundHex))
+        self.darkBackgroundEndHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .darkBackgroundEndHex))
+        self.darkBorderColorHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .darkBorderColorHex))
+        self.darkTextColorHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .darkTextColorHex))
+        self.darkAccentHex = Self.normalizedOptional(try? c.decodeIfPresent(String.self, forKey: .darkAccentHex))
         self.isHidden = (try? c.decodeIfPresent(Bool.self, forKey: .isHidden)) ?? false
     }
 }

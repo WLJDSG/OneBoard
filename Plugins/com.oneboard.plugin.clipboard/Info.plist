@@ -15,9 +15,17 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.11</string>
+	<string>1.0.12</string>
 	<key>CFBundleVersion</key>
-	<string>12</string>
+	<string>13</string>
+	<key>OneBoardAutomationVersion</key>
+	<integer>1</integer>
+	<key>OneBoardAutomationActions</key>
+	<array>
+		<string>clipboard.items</string>
+		<string>clipboard.copy</string>
+		<string>clipboard.pin</string>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>

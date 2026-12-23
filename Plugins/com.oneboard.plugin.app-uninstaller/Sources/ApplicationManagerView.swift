@@ -70,7 +70,8 @@ struct ApplicationManagerView: View {
             }.frame(maxWidth: .infinity)
         }
         .frame(minWidth: 900, minHeight: 530)
-        .buttonStyle(.plain).tint(tint).background(Color(nsColor: .controlBackgroundColor))
+        .font(pluginThemeFont(size: 13))
+        .buttonStyle(.plain).tint(tint).background(PluginBackdrop())
         .disabled(model.working)
         .onChange(of: model.selection?.id) { _, _ in permissions = false }
         .onChange(of: model.result?.app.bundleID) { _, id in

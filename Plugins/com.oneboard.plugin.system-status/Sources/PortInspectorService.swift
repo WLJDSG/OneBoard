@@ -278,11 +278,13 @@ enum PortInspectorService {
         }
         alert.addButton(withTitle: L10n.tr("取消"))
 
-        NotificationCenter.default.post(name: Notification.Name("OneBoardWillActivateAuxiliaryWindow"), object: nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.beginPermissionFlow(originWindow: NSApp.keyWindow)
         let response = alert.runModal()
         let clickedIndex = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        guard clickedIndex >= 0, clickedIndex < alert.buttons.count else { return }
+        guard clickedIndex >= 0, clickedIndex < alert.buttons.count else {
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
+            return
+        }
         let title = alert.buttons[clickedIndex].title
 
         if title == L10n.tr("结束进程") {
@@ -292,6 +294,7 @@ enum PortInspectorService {
             } catch {
                 showError(error)
             }
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
         } else if title == L10n.tr("重启进程") {
             Task {
                 do {
@@ -301,11 +304,16 @@ enum PortInspectorService {
                     await MainActor.run { showError(error) }
                 }
             }
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
         } else if title == L10n.tr("复制命令") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.command, forType: .string)
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
         } else if title == L10n.tr("打开目录"), !entry.cwd.isEmpty {
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: false)
             NSWorkspace.shared.open(URL(fileURLWithPath: entry.cwd))
+        } else {
+            PluginAuxiliaryWindowFocus.completePermissionFlow(restoreOrigin: true)
         }
     }
 

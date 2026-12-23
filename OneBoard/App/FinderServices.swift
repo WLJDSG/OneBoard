@@ -168,8 +168,14 @@ final class FinderServices: NSObject {
         let location = NSEvent.mouseLocation
         DispatchQueue.main.async { [self] in
             defer { showing = false }
+            NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
             NSApp.activate(ignoringOtherApps: true)
             menu.popUp(positioning: nil, at: location, in: nil)
+            NotificationCenter.default.post(
+                name: .oneBoardDidCloseAuxiliaryWindow,
+                object: nil,
+                userInfo: ["restoreFocus": true]
+            )
         }
     }
 

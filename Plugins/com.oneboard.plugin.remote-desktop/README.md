@@ -1,6 +1,6 @@
-# 远程桌面 0.1.0
+# 远程桌面 0.1.1
 
-此插件在本地独立进程中运行远程桌面。双方连接后交换显示名，已配对设备按原有身份和权限更新名称。单台设备控制整个桌面时，可信共享显示 OneBoard 普通窗口，继续排除独立远程授权窗口。当前为开发验证版，未上架。移动端工程见 [OneBoardMobile](../../OneBoardMobile/)，方案和阶段验收见[远程桌面方案](../../docs/架构与技术/远程桌面方案.md)。
+此插件在本地独立进程中运行远程桌面。双方连接后交换显示名，已配对设备按原有身份和权限更新名称。单台设备控制整个桌面时，可信共享显示 OneBoard 普通窗口，继续排除独立远程授权窗口。局域网插件已发布，移动主控仍为开发版。移动端工程见 [OneBoardMobile](../../OneBoardMobile/)，方案和阶段验收见[远程桌面方案](../../docs/架构与技术/远程桌面方案.md)。
 
 - [manifest.json](manifest.json) 注册插件权限和设置入口。
 - [Info.plist](Info.plist) 定义原生插件入口。
@@ -60,7 +60,7 @@ Mac 上同一时刻只有一台设备可操作，其他设备只能观看。已�
 
 ## 插件装配与权限边界
 
-`com.oneboard.plugin.remote-desktop` 0.1.0，插件 API 2，最低宿主 1.0.28。独立引擎和插件内的引擎复用同一份界面、[会话代码](Engine/Shared/)、[Rust 内核](../../CoreRust/crates/oneboard-remote/)和锁定版本的 WebRTC。
+`com.oneboard.plugin.remote-desktop` 0.1.1，插件 API 2，最低宿主 1.0.28。独立引擎和插件内的引擎复用同一份界面、[会话代码](Engine/Shared/)、[Rust 内核](../../CoreRust/crates/oneboard-remote/)和锁定版本的 WebRTC。
 
 | 渠道 | 装配依据、影响与替代 |
 | --- | --- |

@@ -5,29 +5,29 @@ import WebKit
 
 /// 网页离线双模阅读器窗口管理器（纯净阅读 / 原始快照，全离线禁网渲染）。
 @MainActor
-final class WebArchiveReaderWindowManager {
+final class WebArchiveReaderWindowManager: NSObject, NSWindowDelegate {
     static let shared = WebArchiveReaderWindowManager()
 
     private var window: NSWindow?
     private let viewModel = WebArchiveReaderViewModel()
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     func open(indexFileURL: URL) {
         viewModel.load(indexFileURL: indexFileURL)
 
         let targetWindow = ensureWindow()
         targetWindow.title = viewModel.title.isEmpty ? L10n.tr("离线阅读器") : viewModel.title
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        targetWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        PluginAuxiliaryWindowFocus.beginPresentation(window: targetWindow, role: .persistent, activateApp: true)
     }
 
     private func ensureWindow() -> NSWindow {
         if let existing = window {
             return existing
         }
-        let created = NSWindow(
+        let created = PluginManagedWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -35,11 +35,18 @@ final class WebArchiveReaderWindowManager {
         )
         created.minSize = NSSize(width: 640, height: 460)
         created.isReleasedWhenClosed = false
+        created.delegate = self
         created.titlebarAppearsTransparent = true
         created.center()
         created.contentView = NSHostingView(rootView: WebArchiveReaderRootView(viewModel: viewModel))
         self.window = created
+        PluginAuxiliaryWindowFocus.registerWindow(created, role: .persistent, windowID: "WebArchiveReaderWindow")
         return created
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow, closed === window else { return }
+        PluginAuxiliaryWindowFocus.endPresentation(window: closed, restoreFocus: true)
     }
 }
 

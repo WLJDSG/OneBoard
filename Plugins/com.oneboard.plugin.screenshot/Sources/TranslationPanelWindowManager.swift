@@ -47,9 +47,21 @@ final class TranslationPanelWindowManager {
     private var activeViewModel: TranslationPanelViewModel?
     private var panel: NSPanel?
     private var translationTask: Task<Void, Never>?
+    private var localKeyMonitor: Any?
     private var previousExternalApplication: NSRunningApplication?
 
+    var isVisible: Bool { panel?.isVisible == true }
+    var isKeyWindow: Bool { panel?.isKeyWindow == true && NSApp.isActive }
+
     private init() {}
+
+    func toggle(sourceText: String = "", relativeTo sourceFrame: NSRect? = nil) {
+        if isVisible {
+            closePanel(restoreFocus: true)
+        } else {
+            show(sourceText: sourceText, relativeTo: sourceFrame)
+        }
+    }
 
     func show(sourceText: String, relativeTo sourceFrame: NSRect? = nil) {
         show(viewModel: TranslationPanelViewModel(sourceText: sourceText), relativeTo: sourceFrame)
@@ -79,7 +91,7 @@ final class TranslationPanelWindowManager {
 
         let panel = TranslationPanel(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -89,6 +101,7 @@ final class TranslationPanelWindowManager {
         NotificationCenter.default.addObserver(panel, selector: #selector(TranslationPanel.finishPaste(_:)),
                                                name: NSMenu.didSendActionNotification, object: nil)
         panel.title = L10n.tr("翻译")
+        panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 520, height: 540)
         panel.maxSize = NSSize(width: 560, height: 800)
         panel.level = .floating
@@ -102,20 +115,15 @@ final class TranslationPanelWindowManager {
         panel.isMovableByWindowBackground = false
 
         position(panel, relativeTo: sourceFrame)
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousExternalApplication = front
-        } else {
-            previousExternalApplication = nil
-        }
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
+        previousExternalApplication = PluginAuxiliaryWindowFocus.capturePreviousExternalApplication()
         panel.animationBehavior = .none
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let finalOrigin = panel.frame.origin
         if !reduceMotion { panel.setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y - 8)) }
         panel.alphaValue = reduceMotion ? 1 : 0
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        self.panel = panel
+        PluginAuxiliaryWindowFocus.registerWindow(panel, role: .referenceFloating, windowID: "TranslationPanel")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .referenceFloating, activateApp: true)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = InterfaceMotion.panelDuration(presenting: true, reduceMotion: reduceMotion)
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
@@ -123,35 +131,35 @@ final class TranslationPanelWindowManager {
             panel.animator().setFrameOrigin(finalOrigin)
         }
 
-        self.panel = panel
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let panel = self.panel, event.window === panel, event.keyCode == 53 else { return event }
+            if let inputClient = panel.firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                return event
+            }
+            self.closePanel(restoreFocus: true)
+            return nil
+        }
 
         if automaticallyTranslate { startTranslation(for: viewModel) }
     }
 
     func closePanel(restoreFocus: Bool = true) {
-        let hadPanel = panel != nil
+        let old = panel
         let previous = previousExternalApplication
         previousExternalApplication = nil
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
         activeViewModel?.cancelTranslation()
         activeViewModel = nil
         translationTask?.cancel()
         translationTask = nil
-        panel?.close()
+        old?.close()
         panel = nil
-        if hadPanel {
-            NotificationCenter.default.post(
-                name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-                object: nil,
-                userInfo: ["restoreFocus": restoreFocus]
-            )
-            if restoreFocus,
-               NSApp.isActive,
-               NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-               NSApp.keyWindow == nil,
-               let previous,
-               !previous.isTerminated {
-                previous.activate(options: [])
-            }
+        if let old {
+            PluginAuxiliaryWindowFocus.endPresentation(window: old, restoreFocus: restoreFocus, previous: previous)
+            PluginAuxiliaryWindowFocus.unregisterWindow(old)
         }
     }
 

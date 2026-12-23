@@ -299,6 +299,12 @@ public enum OneBoardCSSCompiler {
             lines.append("[data-role=\"\(role)\"] {")
             serializeOverrideProperties(ov, into: &lines)
             lines.append("}")
+            if ov.hasDarkOverrides {
+                lines.append("")
+                lines.append("[data-role=\"\(role)\"][data-appearance=\"dark\"] {")
+                serializeDarkOverrideProperties(ov, into: &lines)
+                lines.append("}")
+            }
         }
 
         // L3 页面/插件 + 组件角色覆写
@@ -310,6 +316,12 @@ public enum OneBoardCSSCompiler {
                 lines.append("[data-page=\"\(pageID)\"][data-role=\"\(role)\"] {")
                 serializeOverrideProperties(ov, into: &lines)
                 lines.append("}")
+                if ov.hasDarkOverrides {
+                    lines.append("")
+                    lines.append("[data-page=\"\(pageID)\"][data-role=\"\(role)\"][data-appearance=\"dark\"] {")
+                    serializeDarkOverrideProperties(ov, into: &lines)
+                    lines.append("}")
+                }
             }
         }
 
@@ -321,6 +333,12 @@ public enum OneBoardCSSCompiler {
             lines.append("  name: \(sc.name);")
             serializeOverrideProperties(sc.override, into: &lines)
             lines.append("}")
+            if sc.override.hasDarkOverrides {
+                lines.append("")
+                lines.append(".ob-class-\(classID)[data-appearance=\"dark\"] {")
+                serializeDarkOverrideProperties(sc.override, into: &lines)
+                lines.append("}")
+            }
         }
 
         // L4 单元素局部覆写与样式类绑定
@@ -338,6 +356,12 @@ public enum OneBoardCSSCompiler {
                 serializeOverrideProperties(ov, into: &lines)
             }
             lines.append("}")
+            if let ov, ov.hasDarkOverrides {
+                lines.append("")
+                lines.append("[data-id=\"\(elementID)\"][data-appearance=\"dark\"] {")
+                serializeDarkOverrideProperties(ov, into: &lines)
+                lines.append("}")
+            }
         }
 
         // 自由装饰贴纸图层
@@ -358,6 +382,8 @@ public enum OneBoardCSSCompiler {
             if let v = sticker.backgroundHex { lines.append("  bg: \(v);") }
             if sticker.cornerRadius > 0.1 { lines.append("  radius-px: \(Int(sticker.cornerRadius.rounded()))px;") }
             if sticker.shadowRadius > 0.1 { lines.append("  shadow: \(Int(sticker.shadowRadius.rounded()))px;") }
+            if let anchor = sticker.anchor, anchor != .ratio { lines.append("  anchor: \(anchor.rawValue);") }
+            if let inset = sticker.safeInset { lines.append("  safe-inset: \(Int(inset.rounded()))px;") }
             lines.append("  layer: \(sticker.layer.rawValue);")
             if !sticker.isVisible { lines.append("  visible: false;") }
             if sticker.isLocked { lines.append("  locked: true;") }
@@ -476,6 +502,14 @@ public enum OneBoardCSSCompiler {
         if ov.isHidden { lines.append("  hidden: true;") }
     }
 
+    private static func serializeDarkOverrideProperties(_ ov: OneBoardElementStyleOverride, into lines: inout [String]) {
+        if let v = ov.darkBackgroundHex { lines.append("  bg: \(v);") }
+        if let v = ov.darkBackgroundEndHex { lines.append("  bg-end: \(v);") }
+        if let v = ov.darkBorderColorHex { lines.append("  border-color: \(v);") }
+        if let v = ov.darkTextColorHex { lines.append("  text: \(v);") }
+        if let v = ov.darkAccentHex { lines.append("  accent: \(v);") }
+    }
+
     private static func apply(
         selectorRaw: String,
         selectorLower: String,
@@ -487,20 +521,25 @@ public enum OneBoardCSSCompiler {
             return applyStickerProperty(stickerID: stickerID, property: property, value: value, to: &theme)
         }
         if selectorLower.hasPrefix(".ob-class-") {
-            let classID = String(selectorRaw.dropFirst(".ob-class-".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDark = selectorLower.contains("[data-appearance=\"dark\"]") || selectorLower.contains("[data-appearance='dark']")
+            let rawAfter = String(selectorRaw.dropFirst(".ob-class-".count))
+            let classID = rawAfter.split(separator: "[", maxSplits: 1).first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
             guard !classID.isEmpty else { return L10n.format("未知选择器：%@", selectorRaw) }
-            return applyStyleClassProperty(classID: classID, property: property, value: value, to: &theme)
+            return applyStyleClassProperty(classID: classID, property: property, value: value, isDark: isDark, to: &theme)
         }
         if selectorLower.contains("[data-page="), selectorLower.contains("[data-role="),
            let pageID = extractAttribute("data-page", from: selectorRaw),
            let role = extractAttribute("data-role", from: selectorRaw) {
-            return applyPageRoleOverrideProperty(pageID: pageID, role: role, property: property, value: value, to: &theme)
+            let isDark = selectorLower.contains("[data-appearance=\"dark\"]") || selectorLower.contains("[data-appearance='dark']")
+            return applyPageRoleOverrideProperty(pageID: pageID, role: role, property: property, value: value, isDark: isDark, to: &theme)
         }
         if selectorLower.hasPrefix("[data-role="), let role = extractAttribute("data-role", from: selectorRaw) {
-            return applyRoleOverrideProperty(role: role, property: property, value: value, to: &theme)
+            let isDark = selectorLower.contains("[data-appearance=\"dark\"]") || selectorLower.contains("[data-appearance='dark']")
+            return applyRoleOverrideProperty(role: role, property: property, value: value, isDark: isDark, to: &theme)
         }
         if selectorLower.hasPrefix("[data-id="), let elementID = extractDataID(from: selectorRaw) {
-            return applyElementOverrideProperty(elementID: elementID, property: property, value: value, to: &theme)
+            let isDark = selectorLower.contains("[data-appearance=\"dark\"]") || selectorLower.contains("[data-appearance='dark']")
+            return applyElementOverrideProperty(elementID: elementID, property: property, value: value, isDark: isDark, to: &theme)
         }
         if selectorLower.contains(":root") && selectorLower.contains("dark") {
             return applyPaletteProperty(property, value: value, to: &theme.dark)
@@ -933,7 +972,19 @@ public enum OneBoardCSSCompiler {
         }
     }
 
-    private static func applyOverrideProperty(_ property: String, value: String, to ov: inout OneBoardElementStyleOverride) -> String? {
+    private static func applyOverrideProperty(_ property: String, value: String, isDark: Bool = false, to ov: inout OneBoardElementStyleOverride) -> String? {
+        if isDark {
+            switch property {
+            case "bg": if let err = setOptionalHex(value, on: &ov.darkBackgroundHex) { return err }
+            case "bg-end": if let err = setOptionalHex(value, on: &ov.darkBackgroundEndHex) { return err }
+            case "border-color": if let err = setOptionalHex(value, on: &ov.darkBorderColorHex) { return err }
+            case "text": if let err = setOptionalHex(value, on: &ov.darkTextColorHex) { return err }
+            case "accent": if let err = setOptionalHex(value, on: &ov.darkAccentHex) { return err }
+            default:
+                return L10n.format("暗色覆写不支持属性：%@", property)
+            }
+            return nil
+        }
         switch property {
         case "bg": if let err = setOptionalHex(value, on: &ov.backgroundHex) { return err }
         case "bg-end": if let err = setOptionalHex(value, on: &ov.backgroundEndHex) { return err }
@@ -976,7 +1027,7 @@ public enum OneBoardCSSCompiler {
         return nil
     }
 
-    private static func applyElementOverrideProperty(elementID: String, property: String, value: String, to theme: inout OneBoardThemeDefinition) -> String? {
+    private static func applyElementOverrideProperty(elementID: String, property: String, value: String, isDark: Bool = false, to theme: inout OneBoardThemeDefinition) -> String? {
         if property == "class" {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed.lowercased() == "none" {
@@ -987,26 +1038,26 @@ public enum OneBoardCSSCompiler {
             return nil
         }
         var ov = theme.elementOverrides[elementID] ?? OneBoardElementStyleOverride()
-        if let err = applyOverrideProperty(property, value: value, to: &ov) {
+        if let err = applyOverrideProperty(property, value: value, isDark: isDark, to: &ov) {
             return err
         }
         theme.elementOverrides[elementID] = ov
         return nil
     }
 
-    private static func applyRoleOverrideProperty(role: String, property: String, value: String, to theme: inout OneBoardThemeDefinition) -> String? {
+    private static func applyRoleOverrideProperty(role: String, property: String, value: String, isDark: Bool = false, to theme: inout OneBoardThemeDefinition) -> String? {
         var ov = theme.roleOverrides[role] ?? OneBoardElementStyleOverride()
-        if let err = applyOverrideProperty(property, value: value, to: &ov) {
+        if let err = applyOverrideProperty(property, value: value, isDark: isDark, to: &ov) {
             return err
         }
         theme.roleOverrides[role] = ov
         return nil
     }
 
-    private static func applyPageRoleOverrideProperty(pageID: String, role: String, property: String, value: String, to theme: inout OneBoardThemeDefinition) -> String? {
+    private static func applyPageRoleOverrideProperty(pageID: String, role: String, property: String, value: String, isDark: Bool = false, to theme: inout OneBoardThemeDefinition) -> String? {
         var pageMap = theme.pageOverrides[pageID] ?? [:]
         var ov = pageMap[role] ?? OneBoardElementStyleOverride()
-        if let err = applyOverrideProperty(property, value: value, to: &ov) {
+        if let err = applyOverrideProperty(property, value: value, isDark: isDark, to: &ov) {
             return err
         }
         pageMap[role] = ov
@@ -1014,7 +1065,7 @@ public enum OneBoardCSSCompiler {
         return nil
     }
 
-    private static func applyStyleClassProperty(classID: String, property: String, value: String, to theme: inout OneBoardThemeDefinition) -> String? {
+    private static func applyStyleClassProperty(classID: String, property: String, value: String, isDark: Bool = false, to theme: inout OneBoardThemeDefinition) -> String? {
         var sc = theme.styleClasses[classID] ?? OneBoardThemeStyleClass(id: classID, name: classID)
         if property == "name" {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1022,7 +1073,7 @@ public enum OneBoardCSSCompiler {
             theme.styleClasses[classID] = sc
             return nil
         }
-        if let err = applyOverrideProperty(property, value: value, to: &sc.override) {
+        if let err = applyOverrideProperty(property, value: value, isDark: isDark, to: &sc.override) {
             return err
         }
         theme.styleClasses[classID] = sc
@@ -1066,6 +1117,12 @@ public enum OneBoardCSSCompiler {
             theme.stickers[idx].flipVertical = b
         case "color": if let err = setOptionalHex(value, on: &theme.stickers[idx].colorHex) { return err }
         case "bg": if let err = setOptionalHex(value, on: &theme.stickers[idx].backgroundHex) { return err }
+        case "anchor":
+            guard let a = OneBoardCanvasSticker.Anchor(rawValue: value) else { return L10n.format("不支持的 sticker anchor：%@", value) }
+            theme.stickers[idx].anchor = a
+        case "safe-inset":
+            guard let v = parseNumeric(value) else { return L10n.format("无效数值：%@", value) }
+            theme.stickers[idx].safeInset = min(200.0, max(0.0, v))
         case "radius-px":
             guard let v = parseNumeric(value) else { return L10n.format("无效数值：%@", value) }
             theme.stickers[idx].cornerRadius = min(40.0, max(0.0, v))

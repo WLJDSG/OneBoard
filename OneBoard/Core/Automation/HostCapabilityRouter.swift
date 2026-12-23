@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import IOKit.ps
+import SQLite3
 import Vision
 
 /// 宿主侧 MCP 能力路由器：覆盖全部非 `signedNative` 的宿主与 19 个官方插件能力。
@@ -10,6 +11,8 @@ import Vision
 public enum HostCapabilityRouter {
     /// 由 `OneBoardToolAccess.start()` 注入，用于在不引入 `OneBoardKit` 依赖的前提下打开设置页或切换外观。
     public static var uiAction: (@MainActor @Sendable (String, [String: Any]) -> Bool)?
+    /// 由 `OneBoardToolAccess.start()` 注入，用于在不引入 `OneBoardKit` 依赖的前提下调用主题、小组件、访达模板、菜单与设置等宿主服务。
+    public static var hostBridge: (@MainActor @Sendable (String, [String: Any]) throws -> [String: Any])?
 
     static func execute(
         tool: AutomationTool,
@@ -295,12 +298,72 @@ public enum HostCapabilityRouter {
         case "screenshot.translate":
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.screenshot", action: "openTranslationPanel", payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": "translate"]
+        case "screenshot.begin":
+            let mode = args["mode"] as? String ?? "area"
+            let actionMap = [
+                "area": "startAreaCapture",
+                "window": "startWindowCapture",
+                "fullscreen": "startFullScreenCapture",
+                "long": "startLongScreenshot",
+                "ocr": "startOCR",
+            ]
+            guard let mapped = actionMap[mode] else { throw AutomationFailure(.invalidInput) }
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.screenshot", action: mapped, payloadJSON: nil)
+            guard try parseActionReceipt(raw) else { throw AutomationFailure(.denied) }
+            guard let ref = AutomationJobRegistry.shared.create(
+                subject: subject, domain: domain, kind: "screenshot.\(mode)",
+                state: .waitingForUser, message: "等待用户完成交互截图", ttl: 300
+            ) else { throw AutomationFailure(.busy) }
+            result = ["sessionRef": ref, "mode": mode, "state": "waitingForUser"]
+        case "screenshot.result":
+            let ref = args["sessionRef"] as? String ?? ""
+            guard let status = AutomationJobRegistry.shared.status(ref: ref, subject: subject, domain: domain) else {
+                throw AutomationFailure(.denied)
+            }
+            result = status
+        case "screenshot.history":
+            let limit = max(1, min(50, args["limit"] as? Int ?? 20))
+            result = try screenshotHistoryMetadata(limit: limit)
+        case "screenshot.edit":
+            let path = try validatedLocalPath(args["path"] as? String ?? "", mustBeDirectory: false)
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.screenshot",
+                                          action: "openImageFile",
+                                          payloadJSON: jsonString(["path": path.path, "translate": false]))
+            result = ["opened": try parseActionReceipt(raw), "target": "screenshot-edit"]
+        case "screenshot.translate_preview":
+            let path = try validatedLocalPath(args["path"] as? String ?? "", mustBeDirectory: false)
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.screenshot",
+                                          action: "openImageFile",
+                                          payloadJSON: jsonString(["path": path.path, "translate": true]))
+            result = ["opened": try parseActionReceipt(raw), "target": "translate-preview"]
         case "file.archive_list":
             let path = try validatedLocalPath(args["path"] as? String ?? "", mustBeDirectory: nil)
             result = ["entries": try await listLocalPathOrArchive(path)]
         case "file.process_open":
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.file-processing", action: "openFileProcessing", payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": "file-processing"]
+        case "file.operations":
+            result = [
+                "operations": ["pack_zip", "copy_rename", "archive_list"],
+                "archiveFormats": ["zip", "tar", "tgz", "tar.gz", "tbz2", "txz"],
+            ]
+        case "file.plan":
+            let op = args["op"] as? String ?? ""
+            guard op == "pack_zip" || op == "copy_rename",
+                  let paths = args["paths"] as? [String], !paths.isEmpty,
+                  let outputName = args["outputName"] as? String else {
+                throw AutomationFailure(.invalidInput)
+            }
+            let safeName = (outputName as NSString).lastPathComponent
+            guard !safeName.isEmpty, safeName == outputName, !safeName.contains(".."), !safeName.contains("/") else {
+                throw AutomationFailure(.invalidInput)
+            }
+            let resolved = try paths.map { try validatedLocalPath($0, mustBeDirectory: nil) }
+            result = try createFilePlan(op: op, urls: resolved, outputName: safeName, subject: subject, domain: domain)
+        case "file.run":
+            let planRef = args["planRef"] as? String ?? ""
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            result = try await executeFilePlan(planRef: planRef, subject: subject, domain: domain)
         case "staging.open":
             if let paths = args["paths"] as? [String], !paths.isEmpty {
                 let safe = try paths.map { try validatedLocalPath($0, mustBeDirectory: nil).path }
@@ -330,6 +393,31 @@ public enum HostCapabilityRouter {
             result = pluginSummary(store, id: "com.oneboard.plugin.file-staging", detail: "局域网互传（不含设备令牌）")
         case "finder.status":
             result = pluginSummary(store, id: "com.oneboard.plugin.finder-enhancements", detail: "访达增强")
+        case "finder.state":
+            let enabled = store.canRunFeature("com.oneboard.plugin.finder-enhancements")
+            let extRegistered = (try? hostBridge?("finder.extensionRegistered", [:])["registered"] as? Bool) ?? false
+            result = ["pluginEnabled": enabled, "extensionRegistered": extRegistered]
+        case "finder.templates":
+            if let bridged = try? hostBridge?("finder.templates", [:]) {
+                result = bridged
+            } else {
+                result = ["templates": [["id": "txt", "title": "文本文档 (.txt)"], ["id": "md", "title": "Markdown (.md)"], ["id": "json", "title": "JSON (.json)"]]]
+            }
+        case "finder.preview":
+            let actionName = args["action"] as? String ?? ""
+            let paths = args["paths"] as? [String] ?? []
+            var validCount = 0
+            var invalidCount = 0
+            for raw in paths {
+                if (try? validatedLocalPath(raw, mustBeDirectory: nil)) != nil { validCount += 1 }
+                else { invalidCount += 1 }
+            }
+            result = [
+                "action": actionName,
+                "validCount": validCount,
+                "invalidCount": invalidCount,
+                "summary": "预览 \(actionName)：有效 \(validCount) 项，无效 \(invalidCount) 项（未执行副作用）。",
+            ]
         case "launcher.search":
             let query = (args["query"] as? String ?? "").lowercased()
             let limit = max(1, min(30, args["limit"] as? Int ?? 15))
@@ -344,6 +432,28 @@ public enum HostCapabilityRouter {
             let mapped = mode == "launchpad" ? "openLaunchpad" : "openCommandPalette"
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.launcher", action: mapped, payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": mode]
+        case "launcher.commands":
+            let query = (args["query"] as? String ?? "").lowercased()
+            let limit = max(1, min(30, args["limit"] as? Int ?? 15))
+            let allApps = installedApps(query: query.isEmpty ? nil : query, limit: nil)
+            let page = Array(allApps.prefix(limit))
+            let commands = page.map { app -> [String: Any] in
+                let token = issueScopedRef(prefix: "cmd", value: app.name, subject: subject, domain: domain)
+                return ["commandRef": token, "title": String(app.name.prefix(256)), "kind": "app", "provider": "launcher"]
+            }
+            result = ["commands": commands, "hasMore": allApps.count > limit]
+        case "launcher.reveal":
+            let ref = args["commandRef"] as? String ?? ""
+            guard let title = resolveScopedRef(ref, subject: subject, domain: domain) else {
+                throw AutomationFailure(.denied)
+            }
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.launcher", action: "openCommandPalette", payloadJSON: nil)
+            result = ["revealed": try parseActionReceipt(raw), "title": title]
+        case "launcher.layout":
+            let defaults = UserDefaults.standard
+            let pageCount = max(0, min(100, defaults.integer(forKey: "launcher.launchpadPageCount")))
+            let itemCount = max(0, min(5000, defaults.integer(forKey: "launcher.launchpadItemCount")))
+            result = ["available": true, "pageCount": pageCount, "itemCount": itemCount]
         case "knowledge.search":
             let query = args["query"] as? String ?? ""
             let limit = max(1, min(20, args["limit"] as? Int ?? 10))
@@ -357,6 +467,17 @@ public enum HostCapabilityRouter {
                                           action: "openWindow",
                                           payloadJSON: jsonString(["tab": "knowledge"]))
             result = ["opened": try parseActionReceipt(raw), "target": "knowledge"]
+        case "knowledge.index_status":
+            result = try knowledgeIndexStatus()
+        case "knowledge.files":
+            let query = args["query"] as? String ?? ""
+            let limit = max(1, min(30, args["limit"] as? Int ?? 10))
+            result = try knowledgeSearchFiles(query: query, limit: limit)
+        case "knowledge.index_preview":
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.local-intelligence",
+                                          action: "openWindow",
+                                          payloadJSON: jsonString(["tab": "files"]))
+            result = ["opened": try parseActionReceipt(raw), "target": "knowledge-files"]
         case "screen_memory.status":
             result = pluginSummary(store, id: "com.oneboard.plugin.screen-memory", detail: "屏幕记忆（未触发采集）")
         case "screen_memory.state":
@@ -378,6 +499,19 @@ public enum HostCapabilityRouter {
             let mapped = section == "accounts" ? "openAccounts" : "openModels"
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.ai-hub", action: mapped, payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": section]
+        case "ai.models":
+            let limit = max(1, min(50, args["limit"] as? Int ?? 20))
+            let raw = store.performAction(forPluginID: "com.oneboard.plugin.ai-hub", action: "listModels", payloadJSON: nil)
+            result = ["models": Self.parseWhitelistedAIModels(raw, limit: limit)]
+        case "ai.quota":
+            if let bridged = try? hostBridge?("ai.quota", [:]) {
+                result = bridged
+            } else {
+                result = ["available": false, "stale": true, "items": []]
+            }
+        case "ai.proxy_state":
+            let enabled = store.canRunFeature("com.oneboard.plugin.ai-hub")
+            result = ["pluginEnabled": enabled, "status": enabled ? "available" : "disabled"]
         case "system.status":
             let info = ProcessInfo.processInfo
             let memGB = max(1, Int(info.physicalMemory / (1024 * 1024 * 1024)))
@@ -417,18 +551,76 @@ public enum HostCapabilityRouter {
         case "theme.open":
             let ok = uiAction?("host.open", ["target": "appearance"]) ?? false
             result = ["opened": ok, "target": "appearance"]
+        case "theme.catalog":
+            guard let bridged = try hostBridge?("theme.catalog", [:]) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.preview":
+            guard let bridged = try hostBridge?("theme.preview", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.apply":
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            guard let bridged = try hostBridge?("theme.apply", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.validate":
+            let path = try validatedLocalPath(args["path"] as? String ?? "", mustBeDirectory: false)
+            guard let bridged = try hostBridge?("theme.validate", ["path": path.path]) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.get":
+            guard let bridged = try hostBridge?("theme.get", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.schema":
+            guard let bridged = try hostBridge?("theme.schema", [:]) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.draft_patch":
+            guard let bridged = try hostBridge?("theme.draft_patch", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.save":
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            guard let bridged = try hostBridge?("theme.save", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "theme.import_asset":
+            let sourcePath = try validatedLocalPath(args["sourcePath"] as? String ?? "", mustBeDirectory: false)
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            var forward = args
+            forward["sourcePath"] = sourcePath.path
+            guard let bridged = try hostBridge?("theme.import_asset", forward) else { throw AutomationFailure(.denied) }
+            result = bridged
         case "apps.list":
             let limit = max(1, min(100, args["limit"] as? Int ?? 50))
             result = ["apps": installedApps(query: nil, limit: limit).map(\.name)]
         case "apps.open":
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.app-uninstaller", action: "openApplicationManager", payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": "apps"]
+        case "apps.query":
+            let query = args["query"] as? String
+            let limit = max(1, min(50, args["limit"] as? Int ?? 20))
+            let offset = max(0, min(2000, args["offset"] as? Int ?? 0))
+            let all = installedApps(query: query, limit: nil)
+            let page = Array(all.dropFirst(offset).prefix(limit))
+            let items = page.map { app -> [String: Any] in
+                let bid = app.bundleID ?? ""
+                let token = issueScopedRef(prefix: "app", value: bid.isEmpty ? app.name : bid, subject: subject, domain: domain)
+                var obj: [String: Any] = ["appRef": token, "name": String(app.name.prefix(256))]
+                if !bid.isEmpty { obj["bundleID"] = String(bid.prefix(256)) }
+                return obj
+            }
+            result = ["apps": items, "totalCount": all.count, "hasMore": all.count > offset + limit]
+        case "apps.residue_preview":
+            let ref = args["appRef"] as? String ?? ""
+            guard let bundleID = resolveScopedRef(ref, subject: subject, domain: domain), !bundleID.isEmpty else {
+                throw AutomationFailure(.denied)
+            }
+            result = Self.previewAppResidue(bundleID: bundleID)
+        case "apps.helper_status":
+            let enabled = store.canRunFeature("com.oneboard.plugin.app-uninstaller")
+            let installed = FileManager.default.fileExists(atPath: "/Library/PrivilegedHelperTools/com.oneboard.uninstaller.helper")
+            result = ["pluginEnabled": enabled, "helperInstalled": installed]
         case "gateway.status":
             result = pluginSummary(store, id: "com.oneboard.plugin.gateway", detail: "网关（未修改系统路由）")
         case "gateway.health":
             let enabled = store.canRunFeature("com.oneboard.plugin.gateway")
             let raw = enabled ? store.performAction(forPluginID: "com.oneboard.plugin.gateway", action: "helperStatus", payloadJSON: nil) : nil
-            let available = raw.map { $0.contains("true") || $0.contains("installed") || $0.contains("ready") } ?? false
+            let available = Self.parseGatewayHelperAvailable(raw)
             result = [
                 "pluginEnabled": enabled,
                 "helperAvailable": available,
@@ -442,11 +634,13 @@ public enum HostCapabilityRouter {
         case "capture.state":
             let enabled = store.canRunFeature("com.oneboard.plugin.network-capture")
             let raw = enabled ? store.performAction(forPluginID: "com.oneboard.plugin.network-capture", action: "isActive", payloadJSON: nil) : nil
-            let active = raw.map { $0.lowercased().contains("true") } ?? false
+            let active = Self.parseCaptureActive(raw)
             result = ["pluginEnabled": enabled, "isActive": active]
         case "capture.open":
             let raw = store.performAction(forPluginID: "com.oneboard.plugin.network-capture", action: "show", payloadJSON: nil)
             result = ["opened": try parseActionReceipt(raw), "target": "network-capture"]
+        case "capture.summary":
+            result = Self.captureOfflineSummary()
         case "remote.status":
             result = pluginSummary(store, id: "com.oneboard.plugin.remote-desktop", detail: "远程桌面（未开启会话）")
         case "remote.state":
@@ -466,6 +660,26 @@ public enum HostCapabilityRouter {
             guard beginCommit() else { throw AutomationFailure(.denied) }
             _ = FeaturePluginRegistry.shared.setEnabled(enabled, for: "com.oneboard.plugin.mouse-scrolling")
             result = ["enabled": store.canRunFeature("com.oneboard.plugin.mouse-scrolling")]
+        case "scrolling.settings":
+            result = Self.readScrollingSettings()
+        case "scrolling.update":
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            result = try Self.updateScrollingSettings(args: args, store: store)
+        case "host.settings_read":
+            guard let bridged = try hostBridge?("host.settings_read", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "host.settings_patch":
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            guard let bridged = try hostBridge?("host.settings_patch", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "host.menu_update":
+            guard beginCommit() else { throw AutomationFailure(.denied) }
+            guard let bridged = try hostBridge?("host.menu_update", args) else { throw AutomationFailure(.denied) }
+            result = bridged
+        case "host.widget_snapshot":
+            let kind = args["kind"] as? String ?? ""
+            guard let bridged = try hostBridge?("host.widget_snapshot", ["kind": kind]) else { throw AutomationFailure(.denied) }
+            result = bridged
         default:
             throw AutomationFailure(.denied)
         }
@@ -473,6 +687,302 @@ public enum HostCapabilityRouter {
         let payload: [String: Any] = ["result": result]
         let data = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)
         return String(decoding: data, as: UTF8.self)
+    }
+
+    // MARK: - Scoped Refs & Deep Business Helpers
+
+    private struct ScopedRefEntry {
+        let subject: UUID
+        let domain: UUID
+        let value: String
+        let expiresAt: Date
+    }
+
+    private struct FilePlanEntry {
+        let subject: UUID
+        let domain: UUID
+        let op: String
+        let urls: [URL]
+        let outputName: String
+        let expiresAt: Date
+    }
+
+    private static var scopedRefs: [String: ScopedRefEntry] = [:]
+    private static var filePlans: [String: FilePlanEntry] = [:]
+    private static var scrollingRevision: Int = 0
+
+    static func issueScopedRef(prefix: String, value: String, subject: UUID, domain: UUID, ttl: TimeInterval = 600) -> String {
+        let now = Date()
+        scopedRefs = scopedRefs.filter { $0.value.expiresAt > now }
+        let token = "\(prefix)_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
+        scopedRefs[token] = ScopedRefEntry(subject: subject, domain: domain, value: value, expiresAt: now.addingTimeInterval(ttl))
+        if scopedRefs.count > 512, let oldest = scopedRefs.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
+            scopedRefs.removeValue(forKey: oldest)
+        }
+        return token
+    }
+
+    static func resolveScopedRef(_ token: String, subject: UUID, domain: UUID) -> String? {
+        guard let entry = scopedRefs[token], entry.expiresAt > Date(),
+              entry.subject == subject, entry.domain == domain else { return nil }
+        return entry.value
+    }
+
+    static func parseWhitelistedAIModels(_ raw: String?, limit: Int) -> [[String: String]] {
+        guard let raw, let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        // 白名单仅保留模型名与分组名，严禁透传 id / profile / accountID / key / endpoint。
+        return arr.prefix(max(1, min(50, limit))).compactMap { item in
+            guard let name = item["title"] as? String, !name.isEmpty else { return nil }
+            let group = (item["group"] as? String) ?? ""
+            return ["name": String(name.prefix(128)), "group": String(group.prefix(128))]
+        }
+    }
+
+    static func previewAppResidue(bundleID: String) -> [String: Any] {
+        let fm = FileManager.default
+        let lib = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
+        let categories = ["Preferences", "Caches", "Application Support", "Saved Application State", "Logs"]
+        var results: [[String: Any]] = []
+        var grandTotal: Int64 = 0
+        for cat in categories {
+            let dir = lib.appendingPathComponent(cat, isDirectory: true)
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) else {
+                continue
+            }
+            let matching = entries.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(bundleID) }
+            guard !matching.isEmpty else { continue }
+            var bytes: Int64 = 0
+            for item in matching {
+                let vals = try? item.resourceValues(forKeys: [.fileSizeKey])
+                bytes += Int64(vals?.fileSize ?? 0)
+            }
+            grandTotal += bytes
+            results.append(["category": cat, "itemCount": matching.count, "totalBytes": max(0, bytes)])
+        }
+        return ["bundleID": String(bundleID.prefix(256)), "categories": results, "totalBytes": max(0, grandTotal)]
+    }
+
+    private struct ScrollingConfigDTO: Codable {
+        var enabled: Bool = false
+        var smooth: Bool = true
+        var reverse: Bool = false
+        var minimumStep: Double = 25.0
+        var speed: Double = 1.0
+        var duration: Double = 0.35
+    }
+
+    static func readScrollingSettings(defaults: UserDefaults = .standard) -> [String: Any] {
+        let cfg: ScrollingConfigDTO
+        if let data = defaults.data(forKey: "mouseScrollConfiguration"),
+           let decoded = try? JSONDecoder().decode(ScrollingConfigDTO.self, from: data) {
+            cfg = decoded
+        } else {
+            cfg = ScrollingConfigDTO()
+        }
+        return [
+            "enabled": cfg.enabled,
+            "smooth": cfg.smooth,
+            "reverse": cfg.reverse,
+            "minimumStep": max(1, min(100, Int(cfg.minimumStep.rounded()))),
+            "speedTenths": max(1, min(50, Int((cfg.speed * 10.0).rounded()))),
+            "durationMs": max(100, min(2000, Int((cfg.duration * 1000.0).rounded()))),
+            "revision": scrollingRevision,
+        ]
+    }
+
+    static func updateScrollingSettings(args: [String: Any], store: InstalledPluginStore,
+                                        defaults: UserDefaults = .standard) throws -> [String: Any] {
+        guard let expected = args["expectedRevision"] as? Int, expected == scrollingRevision else {
+            throw AutomationFailure(.conflict)
+        }
+        var cfg: ScrollingConfigDTO
+        if let data = defaults.data(forKey: "mouseScrollConfiguration"),
+           let decoded = try? JSONDecoder().decode(ScrollingConfigDTO.self, from: data) {
+            cfg = decoded
+        } else {
+            cfg = ScrollingConfigDTO()
+        }
+        if let v = args["smooth"] as? Bool { cfg.smooth = v }
+        if let v = args["reverse"] as? Bool { cfg.reverse = v }
+        if let v = args["minimumStep"] as? Int { cfg.minimumStep = Double(max(1, min(100, v))) }
+        if let v = args["speedTenths"] as? Int { cfg.speed = Double(max(1, min(50, v))) / 10.0 }
+        if let v = args["durationMs"] as? Int { cfg.duration = Double(max(100, min(2000, v))) / 1000.0 }
+        if let data = try? JSONEncoder().encode(cfg) {
+            defaults.set(data, forKey: "mouseScrollConfiguration")
+        }
+        scrollingRevision += 1
+        _ = store.performAction(forPluginID: "com.oneboard.plugin.mouse-scrolling", action: "refresh", payloadJSON: nil)
+        return readScrollingSettings(defaults: defaults)
+    }
+
+    private static func createFilePlan(op: String, urls: [URL], outputName: String,
+                                       subject: UUID, domain: UUID) throws -> [String: Any] {
+        let now = Date()
+        filePlans = filePlans.filter { $0.value.expiresAt > now }
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("OneBoardMCPOutputs", isDirectory: true)
+        let targetURL = outDir.appendingPathComponent(outputName)
+        let conflict = FileManager.default.fileExists(atPath: targetURL.path)
+        let ref = "plan_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
+        filePlans[ref] = FilePlanEntry(subject: subject, domain: domain, op: op, urls: urls,
+                                       outputName: outputName, expiresAt: now.addingTimeInterval(300))
+        return ["planRef": ref, "op": op, "inputCount": urls.count, "outputName": outputName, "conflict": conflict]
+    }
+
+    private static func executeFilePlan(planRef: String, subject: UUID, domain: UUID) async throws -> [String: Any] {
+        guard let plan = filePlans.removeValue(forKey: planRef),
+              plan.expiresAt > Date(), plan.subject == subject, plan.domain == domain else {
+            throw AutomationFailure(.denied)
+        }
+        let fm = FileManager.default
+        let outDir = fm.temporaryDirectory.appendingPathComponent("OneBoardMCPOutputs/\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+        guard let jobRef = AutomationJobRegistry.shared.create(
+            subject: subject, domain: domain, kind: "file.\(plan.op)",
+            state: .running, message: "正在执行 \(plan.op)", tempDirectory: outDir, ttl: 600
+        ) else { throw AutomationFailure(.busy) }
+
+        let destURL = outDir.appendingPathComponent(plan.outputName)
+        if plan.op == "pack_zip" {
+            let args = ["-j", destURL.path] + plan.urls.map(\.path)
+            let res = ProcessRunner.run(executablePath: "/usr/bin/zip", arguments: args, timeout: 10)
+            if res.exitCode == 0 && fm.fileExists(atPath: destURL.path) {
+                AutomationJobRegistry.shared.update(ref: jobRef, state: .succeeded, progress: 100, message: "打包完成")
+                return ["jobRef": jobRef, "state": "succeeded", "outputFile": plan.outputName]
+            }
+            AutomationJobRegistry.shared.update(ref: jobRef, state: .failed, progress: 0, message: "打包失败")
+            return ["jobRef": jobRef, "state": "failed"]
+        } else if plan.op == "copy_rename", let first = plan.urls.first {
+            do {
+                try fm.copyItem(at: first, to: destURL)
+                AutomationJobRegistry.shared.update(ref: jobRef, state: .succeeded, progress: 100, message: "复制重命名完成")
+                return ["jobRef": jobRef, "state": "succeeded", "outputFile": plan.outputName]
+            } catch {
+                AutomationJobRegistry.shared.update(ref: jobRef, state: .failed, progress: 0, message: "复制重命名失败")
+                return ["jobRef": jobRef, "state": "failed"]
+            }
+        }
+        AutomationJobRegistry.shared.update(ref: jobRef, state: .failed, progress: 0, message: "不支持的操作")
+        return ["jobRef": jobRef, "state": "failed"]
+    }
+
+    private static func knowledgeIndexStatus() throws -> [String: Any] {
+        let dbURL = AppStoragePaths.applicationSupportRoot.appendingPathComponent("ScreenMemory/screen_memory.db")
+        guard FileManager.default.fileExists(atPath: dbURL.path) else {
+            return ["factCount": 0, "indexedFileCount": 0, "databaseAvailable": false, "status": "uninitialized"]
+        }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            return ["factCount": 0, "indexedFileCount": 0, "databaseAvailable": false, "status": "error"]
+        }
+        defer { sqlite3_close(db) }
+        func count(_ sql: String) -> Int {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+        // 严格仅统计事实表与文件索引（sourceType=1），零读取屏幕记忆帧（sourceType=0/2）。
+        let factCount = count("SELECT COUNT(*) FROM memory_facts WHERE isActive = 1")
+        let fileCount = count("SELECT COUNT(*) FROM memory_frames WHERE sourceType = 1")
+        return ["factCount": factCount, "indexedFileCount": fileCount, "databaseAvailable": true, "status": "ready"]
+    }
+
+    private static func knowledgeSearchFiles(query: String, limit: Int) throws -> [String: Any] {
+        let dbURL = AppStoragePaths.applicationSupportRoot.appendingPathComponent("ScreenMemory/screen_memory.db")
+        guard FileManager.default.fileExists(atPath: dbURL.path) else {
+            return ["files": [], "status": "uninitialized"]
+        }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            return ["files": [], "status": "error"]
+        }
+        defer { sqlite3_close(db) }
+        let sql = """
+            SELECT windowTitle, urlOrPath, substr(COALESCE(ocrText, ''), 1, 240)
+            FROM memory_frames
+            WHERE sourceType = 1 AND (windowTitle LIKE ? OR urlOrPath LIKE ? OR ocrText LIKE ?)
+            ORDER BY capturedAt DESC LIMIT ?
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return ["files": [], "status": "error"]
+        }
+        defer { sqlite3_finalize(stmt) }
+        let pattern = "%\(query)%"
+        for idx in Int32(1)...Int32(3) {
+            sqlite3_bind_text(stmt, idx, pattern, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }
+        sqlite3_bind_int(stmt, 4, Int32(max(1, min(30, limit))))
+        var files: [[String: Any]] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let title = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+            let path = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+            let snippet = sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? ""
+            files.append([
+                "title": String(title.prefix(256)),
+                "pathName": String((path as NSString).lastPathComponent.prefix(256)),
+                "snippet": String(snippet.prefix(320)),
+            ])
+        }
+        return ["files": files, "status": "ready"]
+    }
+
+    private static func screenshotHistoryMetadata(limit: Int) throws -> [String: Any] {
+        let indexURL = AppStoragePaths.applicationSupportRoot.appendingPathComponent("ScreenshotHistory/index.json")
+        guard FileManager.default.fileExists(atPath: indexURL.path) else {
+            return ["items": [], "status": "uninitialized"]
+        }
+        guard let data = try? Data(contentsOf: indexURL),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return ["items": [], "status": "error"]
+        }
+        let iso = ISO8601DateFormatter()
+        let items: [[String: Any]] = arr.prefix(max(1, min(50, limit))).compactMap { rec in
+            guard let id = rec["id"] as? String else { return nil }
+            let ts = (rec["createdAt"] as? NSNumber).map { iso.string(from: Date(timeIntervalSinceReferenceDate: $0.doubleValue)) }
+                ?? (rec["createdAt"] as? String) ?? ""
+            let w = (rec["pixelWidth"] as? NSNumber)?.intValue ?? 0
+            let h = (rec["pixelHeight"] as? NSNumber)?.intValue ?? 0
+            let isLong = (rec["isLongScreenshot"] as? Bool) ?? false
+            let mediaType = (rec["mediaType"] as? String) ?? "screenshot"
+            let layers = (rec["layers"] as? [Any]) ?? []
+            return [
+                "id": String(id.prefix(128)),
+                "createdAt": String(ts.prefix(64)),
+                "width": max(0, min(50000, w)),
+                "height": max(0, min(50000, h)),
+                "isLongScreenshot": isLong,
+                "mediaType": String(mediaType.prefix(32)),
+                "hasAnnotations": !layers.isEmpty,
+            ]
+        }
+        return ["items": items, "status": "ready"]
+    }
+
+    private static func captureOfflineSummary() -> [String: Any] {
+        let dbURL = AppStoragePaths.applicationSupportRoot.appendingPathComponent("NetworkCapture/capture.db")
+        guard FileManager.default.fileExists(atPath: dbURL.path) else {
+            return ["sessionCount": 0, "requestCount": 0, "status": "uninitialized"]
+        }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            return ["sessionCount": 0, "requestCount": 0, "status": "error"]
+        }
+        defer { sqlite3_close(db) }
+        func count(_ sql: String) -> Int {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+        return [
+            "sessionCount": count("SELECT COUNT(*) FROM capture_sessions"),
+            "requestCount": count("SELECT COUNT(*) FROM capture_records"),
+            "status": "ready",
+        ]
     }
 
     // MARK: - Helpers
@@ -704,7 +1214,14 @@ public enum HostCapabilityRouter {
     }
 
     static func parseActionReceipt(_ raw: String?) throws -> Bool {
-        guard let raw, let data = raw.data(using: .utf8),
+        guard let raw else {
+            throw AutomationFailure(.denied)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "ok" {
+            return true
+        }
+        guard let data = trimmed.data(using: .utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AutomationFailure(.denied)
         }
@@ -715,6 +1232,28 @@ public enum HostCapabilityRouter {
             throw AutomationFailure(.denied)
         }
         return ok
+    }
+
+    static func parseCaptureActive(_ raw: String?) -> Bool {
+        guard let raw, let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let active = dict["active"] as? Bool else {
+            return false
+        }
+        return active
+    }
+
+    static func parseGatewayHelperAvailable(_ raw: String?) -> Bool {
+        guard let raw, let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        if let installed = dict["installed"] as? Bool { return installed }
+        if let ready = dict["ready"] as? Bool { return ready }
+        if let status = dict["status"] as? String {
+            return status == "installed" || status == "ready" || status == "running"
+        }
+        return false
     }
 
     private static let passwordManagerBundleIDs: Set<String> = [

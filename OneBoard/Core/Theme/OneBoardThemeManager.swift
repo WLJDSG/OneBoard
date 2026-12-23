@@ -305,7 +305,8 @@ public final class OneBoardThemeManager: ObservableObject {
     public func resolvedOverride(
         elementID: String? = nil,
         role: String? = nil,
-        pageID: String? = nil
+        pageID: String? = nil,
+        isDark: Bool? = nil
     ) -> OneBoardElementStyleOverride? {
         let theme = effectiveTheme
         var merged = OneBoardElementStyleOverride()
@@ -349,7 +350,9 @@ public final class OneBoardThemeManager: ObservableObject {
             hasAny = true
         }
 
-        return hasAny && !merged.isEmpty ? merged : nil
+        guard hasAny && !merged.isEmpty else { return nil }
+        let resolvedDark = isDark ?? (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        return merged.resolved(forDark: resolvedDark)
     }
 
     public func elementOverride(for elementID: String?) -> OneBoardElementStyleOverride? {
@@ -381,6 +384,54 @@ public final class OneBoardThemeManager: ObservableObject {
 
     public func customIcon(for targetID: String) -> OneBoardCustomIconSpec? {
         effectiveTheme.customIcons[targetID]
+    }
+
+    public func renderCustomIconImage(for targetID: String, size: CGFloat = 18) -> NSImage? {
+        guard let custom = customIcon(for: targetID) else { return nil }
+        let clamped = max(12, min(128, size))
+        switch custom.kind {
+        case .sfSymbol:
+            var cfg = NSImage.SymbolConfiguration(pointSize: clamped * 0.80, weight: .medium)
+            let hasColor = custom.colorHex.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+            if hasColor, let hex = custom.colorHex {
+                let tint = OneBoardThemeColorParser.nsColor(fromHex: hex, fallback: .labelColor)
+                cfg = cfg.applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
+            }
+            if let img = NSImage(systemSymbolName: custom.value, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
+                img.isTemplate = !hasColor
+                return img
+            }
+            return nil
+        case .emoji:
+            let emoji = custom.value
+            let image = NSImage(size: NSSize(width: clamped, height: clamped), flipped: false) { rect in
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: clamped * 0.78)]
+                let attr = NSAttributedString(string: emoji, attributes: attrs)
+                let s = attr.size()
+                attr.draw(at: NSPoint(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2))
+                return true
+            }
+            image.isTemplate = false
+            return image
+        case .image:
+            guard let loaded = loadAssetImage(relativePath: custom.value, themeID: effectiveTheme.id) else {
+                return nil
+            }
+            let resized = NSImage(size: NSSize(width: clamped, height: clamped), flipped: false) { rect in
+                loaded.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                return true
+            }
+            resized.isTemplate = false
+            return resized
+        }
+    }
+
+    public func themeAssetDirectoryURL(for themeID: String? = nil) -> URL? {
+        if draftTheme != nil, (themeID == nil || themeID == draftTheme?.id), let staging = draftStagingDirectoryURL {
+            return staging
+        }
+        let targetThemeID = themeID ?? effectiveTheme.id
+        return themeDirectoriesByID[targetThemeID]
     }
 
     public func resolveAssetURL(relativePath: String, themeID: String? = nil) -> URL? {

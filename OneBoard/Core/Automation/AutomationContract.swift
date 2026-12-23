@@ -1,18 +1,18 @@
 import Foundation
 
 /// 只保留调用方可以看到的错误。插件自定义消息、原始输入和系统路径不跨过边界。
-struct AutomationFailure: Error, Equatable, Sendable {
-    enum Code: String, Sendable {
+public struct AutomationFailure: Error, Equatable, Sendable {
+    public enum Code: String, Sendable {
         case invalidInput = "INVALID_INPUT", denied = "DENIED", permissionRequired = "PERMISSION_REQUIRED"
         case pluginDisabled = "PLUGIN_DISABLED", conflict = "CONFLICT", busy = "BUSY"
         case cancelled = "CANCELLED", timeout = "TIMEOUT", outcomeUnknown = "OUTCOME_UNKNOWN"
     }
 
-    let code: Code
-    let line: Int?
-    let column: Int?
+    public let code: Code
+    public let line: Int?
+    public let column: Int?
 
-    init(_ code: Code, line: Int? = nil, column: Int? = nil) {
+    public init(_ code: Code, line: Int? = nil, column: Int? = nil) {
         self.code = code
         self.line = line
         self.column = column

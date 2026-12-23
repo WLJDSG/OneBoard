@@ -62,6 +62,7 @@ enum ScreenMemorySourceFilter: String, CaseIterable, Identifiable {
 final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
     static let shared = ScreenMemoryWindowManager()
     var window: NSWindow?
+    private var activeTab: ScreenMemoryWindowTab?
 
     private override init() {
         super.init()
@@ -75,8 +76,13 @@ final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
     ) {
         guard IntelligenceServices.knowledge || IntelligenceServices.memory else { return }
         guard initialTab == .qa || IntelligenceServices.knowledge else { return }
+        if let existing = window, activeTab == initialTab, initialQuery.isEmpty, focusFrameID == nil, !autoAsk {
+            PluginAuxiliaryWindowFocus.beginPresentation(window: existing, role: .persistent, activateApp: true)
+            return
+        }
         close()
-        let window = NSWindow(
+        activeTab = initialTab
+        let window = PluginManagedWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1020, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -100,31 +106,40 @@ final class ScreenMemoryWindowManager: NSObject, NSWindowDelegate {
         hostingView.sizingOptions = []
         window.contentView = hostingView
         window.center()
-        NotificationCenter.default.post(name: .oneBoardWillActivateAuxiliaryWindow, object: nil)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.window = window
+        PluginAuxiliaryWindowFocus.registerWindow(window, role: .persistent, windowID: "ScreenMemoryWindow")
+        PluginAuxiliaryWindowFocus.beginPresentation(window: window, role: .persistent, activateApp: true)
+    }
+
+    func toggleFromShortcut(initialTab: ScreenMemoryWindowTab = .qa) {
+        if let window, window.isVisible, NSApp.isActive, window.isKeyWindow, activeTab == initialTab {
+            window.orderOut(nil)
+            PluginAuxiliaryWindowFocus.endPresentation(window: window, restoreFocus: true)
+            return
+        }
+        show(initialTab: initialTab)
     }
 
     func close() {
-        window?.delegate = nil
-        window?.contentView = nil
-        window?.close()
+        guard let current = window else { return }
+        current.delegate = nil
+        current.contentView = nil
+        current.close()
+        PluginAuxiliaryWindowFocus.unregisterWindow(current)
         window = nil
+        activeTab = nil
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let closedWindow = notification.object as? NSWindow, closedWindow === window else { return }
         closedWindow.delegate = nil
         window = nil
+        activeTab = nil
         DispatchQueue.main.async {
             closedWindow.contentView = nil
         }
-        NotificationCenter.default.post(
-            name: Notification.Name("OneBoardDidCloseAuxiliaryWindow"),
-            object: nil,
-            userInfo: ["restoreFocus": true]
-        )
+        PluginAuxiliaryWindowFocus.endPresentation(window: closedWindow, restoreFocus: true)
+        PluginAuxiliaryWindowFocus.unregisterWindow(closedWindow)
     }
 }
 

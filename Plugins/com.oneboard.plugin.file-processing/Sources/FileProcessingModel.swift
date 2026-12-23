@@ -45,6 +45,10 @@ public final class OneBoardFileProcessingPluginEntry: NSObject, OneBoardNativePl
         FileProcessingWindowManager.shared.close()
     }
     @MainActor public func performAction(_ action: String, payloadJSON: String?) -> String? {
+        if action == "toggleFromShortcut" {
+            FileProcessingWindowManager.shared.toggleFromShortcut()
+            return "{\"ok\":true}"
+        }
         guard action == "openFileProcessing" else { return nil }
         struct Input: Decodable {
             let paths: [String]
