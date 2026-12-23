@@ -55,6 +55,24 @@ extension RemoteSession {
         savedPeers.first { $0.id == link.cloudID && $0.host == hosting }
     }
 
+    /// Resolves a paired peer for either a reconnected session (`cloudID`) or a
+    /// completed first-pairing session (`pairing.finished && pairing.channel`).
+    func pairedDevice(for link: RemoteLink) -> SavedRemote? {
+        if let id = link.cloudID {
+            return savedPeers.first { $0.id == id && $0.host == hosting }
+        }
+        if link.pairing.finished, let channel = link.pairing.channel {
+            return savedPeers.first { $0.id == channel && $0.host == hosting }
+        }
+        return nil
+    }
+
+    func matchedConnectedLink(for peer: SavedRemote) -> RemoteLink? {
+        links.first {
+            $0.connected && ($0.cloudID == peer.id || ($0.pairing.finished && $0.pairing.channel == peer.id))
+        }
+    }
+
     func proveIdentity(_ packet: SignalPacket, _ link: RemoteLink) {
         guard !hosting, let binding = known(link), packet.kind == .binding,
               packet.session == link.uuid, !link.approved, link.authentication == nil,
@@ -78,20 +96,26 @@ extension RemoteSession {
     }
 
     func offerWorker(_ url: URL, to peer: SavedRemote) {
-        guard hosting, let link = links.first(where: { $0.cloudID == peer.id && $0.connected }),
+        guard hosting, let link = matchedConnectedLink(for: peer),
               WorkerTransport.validatedHost(url) != nil else { status = "请先连接已配对的设备"; return }
-        saveWorker(url,link: link, publish: true)
+        saveWorker(url, link: link, publish: true)
     }
     func saveWorker(_ url: URL, link: RemoteLink, publish: Bool) {
-        guard let device = known(link), WorkerTransport.validatedHost(url) != nil else { return }
-        link.savingTask = Task { [weak self,weak link] in
+        guard let device = pairedDevice(for: link), WorkerTransport.validatedHost(url) != nil else { return }
+        link.savingTask = Task { [weak self, weak link, pairingVault] in
             do {
-                let peers = try await RemoteVault.shared.update(device.id,worker: url)
+                let peers = try await pairingVault.update(device.id, worker: url)
                 guard let self, let link, self.active(link), !Task.isCancelled else { return }
                 self.savedPeers = peers
-                if publish { link.send(.init(kind:.worker, value:url.absoluteString)) }
+                if publish { link.send(.init(kind: .worker, value: url.absoluteString)) }
                 self.status = "已保存个人邀请服务"
             } catch { self?.status = "邀请服务未保存" }
+        }
+    }
+    func clearWorkerEndpoint(_ endpoint: URL) {
+        Task { [weak self, pairingVault] in
+            guard let peers = try? await pairingVault.clearWorker(endpoint: endpoint), let self else { return }
+            self.savedPeers = peers
         }
     }
 }

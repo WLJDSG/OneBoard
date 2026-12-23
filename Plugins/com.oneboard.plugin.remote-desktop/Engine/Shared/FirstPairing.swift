@@ -78,7 +78,15 @@ extension RemoteSession {
         }
     }
 
+    func markFirstFrameDisplayed() {
+        guard !hosting, let link = viewer, link.connected else { return }
+        let now = ContinuousClock.now
+        link.timing.mark(.firstFrameDecoded, attemptID: link.attemptID, at: now)
+        link.timing.mark(.firstFrameDisplayed, attemptID: link.attemptID, at: now)
+    }
+
     func sendInvitation(_ link: RemoteLink, session: UUID, name: String) {
+        link.timing.begin(attemptID: link.attemptID, hosting: false)
         let packet = SignalPacket(session: session, kind: .invite, value: name)
         guard link.cloudID == nil else { link.pipe.send(packet); return }
         link.savingTask = Task { [weak self,weak link,pairingVault] in
@@ -189,7 +197,7 @@ extension RemoteSession {
         let displayID = display.flatMap(RemoteMacSession.identifier)
         let policy = Self.firstAccess(display: displayID, capture: capture.canResume && RemoteMacSession.usable,
                                       input: RemoteMacInput.hasAccess,
-                                      wideArea: (link.pairing.supportsCloud && CloudMailbox.isConfigured) || known?.worker != nil)
+                                      wideArea: (link.pairing.supportsCloud && CloudMailbox.isConfigured) || WorkerTransport.defaultEndpoint != nil || known?.worker != nil)
         link.savingTask = Task { [weak self,weak link,pairingVault] in
             do {
                 let list = try await pairingVault.remember(remote: key, name: name, host: true, firstGrant: policy)

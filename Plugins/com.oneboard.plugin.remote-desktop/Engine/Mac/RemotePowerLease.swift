@@ -19,6 +19,7 @@ final class RemotePowerLease: ObservableObject {
     @Published private(set) var awayUntil: Date?
     private(set) var awayHours = 0
     private(set) var preventsIdle = false
+    private(set) var preventsDisplaySleep = false
 
     static var pluggedIn: Bool {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -37,10 +38,11 @@ final class RemotePowerLease: ObservableObject {
 
     /// In-memory standby has its own deadline, bounded by the selected device's grant.
     /// The optional power assertion can be dropped independently when AC is removed.
-    func startAway(hours: Int, until: Date, preventIdle: Bool, expired: @escaping () -> Void) -> Bool {
+    func startAway(hours: Int, until: Date, preventIdle: Bool, preventDisplaySleep: Bool = false, expired: @escaping () -> Void) -> Bool {
         guard deadline == nil, [1, 8, 24].contains(hours),
               schedule(until: min(until, Date().addingTimeInterval(Double(hours) * 3600)),
-                       preventIdle: preventIdle) else { return false }
+                       preventIdle: preventIdle,
+                       preventDisplaySleep: preventIdle && preventDisplaySleep) else { return false }
         self.expired = expired
         awayHours = hours
         awayUntil = deadline
@@ -48,7 +50,7 @@ final class RemotePowerLease: ObservableObject {
         return awayUntil != nil
     }
 
-    private func schedule(until: Date, preventIdle: Bool) -> Bool {
+    private func schedule(until: Date, preventIdle: Bool, preventDisplaySleep: Bool = false) -> Bool {
         guard until.timeIntervalSinceNow.isFinite, until > Date() else { return false }
         if preventIdle {
             guard let source = IOPSNotificationCreateRunLoopSource({ _ in
@@ -63,6 +65,7 @@ final class RemotePowerLease: ObservableObject {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
         preventsIdle = preventIdle
+        preventsDisplaySleep = preventIdle && preventDisplaySleep
         deadline = until
         let timer = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.finish() }
@@ -85,8 +88,11 @@ final class RemotePowerLease: ObservableObject {
         guard duration > 0 else { finish(); return }
         var token = IOPMAssertionID()
         // The OS turns off the assertion even if our main queue is unavailable at expiration.
+        let assertionType = preventsDisplaySleep
+            ? kIOPMAssertPreventUserIdleDisplaySleep
+            : kIOPMAssertPreventUserIdleSystemSleep
         let status = IOPMAssertionCreateWithDescription(
-            kIOPMAssertPreventUserIdleSystemSleep as CFString, "OneBoard 远程桌面" as CFString,
+            assertionType as CFString, "OneBoard 远程桌面" as CFString,
             nil, nil, nil, duration, kIOPMAssertionTimeoutActionTurnOff as CFString, &token
         )
         guard status == kIOReturnSuccess else { finish(); return }
@@ -117,6 +123,7 @@ final class RemotePowerLease: ObservableObject {
         releaseAssertion()
         expired = nil
         preventsIdle = false
+        preventsDisplaySleep = false
         awayHours = 0
         awayUntil = nil
     }

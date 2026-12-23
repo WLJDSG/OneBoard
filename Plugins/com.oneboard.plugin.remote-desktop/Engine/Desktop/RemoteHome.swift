@@ -5,33 +5,66 @@ import SwiftUI
 @MainActor
 struct RemoteHome: View {
     @ObservedObject var session: RemoteSession
-    @State private var path: [Page] = []
-    @State private var titleInset: CGFloat = 0
+    @State private var selectedSection: Section = .overview
+    @State private var activeSheet: ActiveSheet?
     @State private var notice = ""
     @State private var confirmStop = false
     @State private var deferredMac: SavedRemote?
     @State private var restoreStandby = false
     @State private var showingNearby = false
 
-    enum Page: Hashable {
-        case home, add, preferences, trusted, history, advanced, service, access(String), away, check(String?)
+    enum Section: String, CaseIterable, Identifiable {
+        case overview
+        case awayAndCheck
+        case crossNetwork
+        case preferences
+        case history
+
+        var id: String { rawValue }
+
         var title: String {
             switch self {
-            case .home: "远程桌面"
-            case .add: "添加设备"
-            case .preferences: "设置"
-            case .trusted: "可信设备"
+            case .overview: "设备概览"
+            case .awayAndCheck: "外出与自检"
+            case .crossNetwork: "跨网服务"
+            case .preferences: "安全与偏好"
             case .history: "连接记录"
-            case .advanced: "高级设置"
-            case .service: "Cloudflare 邀请"
-            case .access: "设备权限"
-            case .away: "外出模式"
-            case .check: "出门前自检"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .overview: "管理本机远程状态与已配对设备"
+            case .awayAndCheck: "配置限时防休眠待机并验证出门前连接就绪状态"
+            case .crossNetwork: "已内置自动跨网直连，高级用户可按需自定义"
+            case .preferences: "管理黑屏遮罩、自动锁屏与启动恢复行为"
+            case .history: "查看最近 30 天的连接、授权与断开记录"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .overview: "desktopcomputer"
+            case .awayAndCheck: "suitcase.fill"
+            case .crossNetwork: "network"
+            case .preferences: "shield.lefthalf.filled"
+            case .history: "clock.arrow.circlepath"
             }
         }
     }
 
-    private var page: Page { path.last ?? .home }
+    enum ActiveSheet: Identifiable, Equatable {
+        case add
+        case access(String)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .access(let peerID): "access-\(peerID)"
+            }
+        }
+    }
+
     private var pending: RemoteLink? {
         guard session.hosting else { return nil }
         return session.links.first { link in
@@ -41,6 +74,14 @@ struct RemoteHome: View {
             return device.access == nil
         }
     }
+
+    private var pendingApprovalBinding: Binding<RemoteLink?> {
+        Binding(
+            get: { pending },
+            set: { _ in }
+        )
+    }
+
     private var activeLinks: [RemoteLink] {
         guard session.hosting else { return [] }
         return session.links.filter { link in
@@ -50,12 +91,15 @@ struct RemoteHome: View {
                 (link.pairing.choice == .trust && link.pairing.result != .desktop && link.pairing.result != .document && link.pairing.result != .view)
         }
     }
+
     private var accepting: Bool {
         session.hosting && (session.waiting || session.expires != nil || !session.links.isEmpty)
     }
+
     private var canSwitch: Bool {
         session.accessWork == nil && !session.connecting && !session.connected && session.links.allSatisfy { session.isIdleMailbox($0) }
     }
+
     private var trusted: [SavedRemote] { session.savedPeers.filter { $0.host && $0.access?.live == true } }
 
     var body: some View {
@@ -63,23 +107,37 @@ struct RemoteHome: View {
             if session.connected && !session.hosting {
                 NativeDesktop(session: session).frame(minWidth: 750, idealWidth: 1060, minHeight: 480, idealHeight: 690)
             } else {
-                panel
+                splitShell
             }
         }
-        .onAppear { if !session.hosting { session.ensureQuickBrowser() } }
+        .sheet(item: pendingApprovalBinding) { link in
+            RemoteSheetChrome(title: "连接请求", subtitle: "核对设备身份后决定是否允许控制桌面", width: 540, showClose: false) {
+                RemoteApproval(session: session, link: link)
+            }
+            .frame(minHeight: 280, maxHeight: 520)
+            .interactiveDismissDisabled(true)
+        }
+        .onAppear {
+            if !session.hosting { session.ensureQuickBrowser() }
+        }
         .onChange(of: pending?.id) { _, id in
             if id != nil {
                 notice = ""
-                path.removeAll()
+                activeSheet = nil
                 NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
             }
         }
+        .onChange(of: selectedSection) { _, section in
+            notice = ""
+            prepare(section)
+        }
         .onChange(of: session.connected) { _, connected in
             if connected {
-                if !session.hosting || page == .add { path.removeAll() }
+                if !session.hosting || activeSheet == .add { activeSheet = nil }
                 notice = ""
+            } else {
+                resumeViewerRoleIfNeeded()
             }
-            else { resumeViewerRoleIfNeeded() }
         }
         .onChange(of: session.connecting) { _, connecting in
             if !connecting && !session.connected { resumeViewerRoleIfNeeded() }
@@ -108,112 +166,271 @@ struct RemoteHome: View {
         }
     }
 
-    private var panel: some View {
-        VStack(spacing: 0) {
-            titlebar
-            if session.connected && session.hosting { liveBar }
-            if let pending {
-                // Authorization must never inherit the invitation's transient loading height.
-                RemoteApproval(session: session, link: pending)
-                    .frame(width: 524, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, session.connected ? 14 : 4)
-                    .padding(.bottom, 22)
-            } else {
-                RemotePageScroll {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if session.connecting && !session.hosting {
-                            connectionProgress
-                        } else {
-                            if page == .home {
-                                ForEach(activeLinks) { link in
-                                    RemoteActiveConnection(session: session, link: link)
-                                }
-                            }
-                            if !notice.isEmpty && page != .add {
-                                Text(notice).font(.callout).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .task(id: notice) {
-                                        do { try await Task.sleep(for: .seconds(7)) } catch { return }
-                                        notice = ""
-                                    }
-                            }
-                            destination
-                        }
-                    }
-                    .frame(width: 524, alignment: .leading)
-                    .padding(.horizontal, 22)
-                    .padding(.top, session.connected ? 14 : 4)
-                    .padding(.bottom, 22)
-                }
-                .id(page)
-            }
+    private var splitShell: some View {
+        HStack(spacing: 0) {
+            sidebar
+            detailPane
         }
-        .frame(width: 568)
+        .frame(minWidth: 720, idealWidth: 780, minHeight: 500, idealHeight: 560)
         .font(.system(size: 14))
         .tint(RemotePalette.accent)
         .background(RemotePalette.canvas.ignoresSafeArea())
-        // A hidden title bar still contributes to the window's fitting size on macOS.
-        // Reuse its area for the header and subtract that same inset from the panel.
-        .padding(.bottom, -titleInset)
         .ignoresSafeArea(.container, edges: .top)
-        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { inset in
-            // The first layout can report a partial inset. Keep the largest whole-point
-            // measurement so shrinking to the approval card cannot feed back into padding.
-            guard inset.isFinite else { return }
-            let measured = min(46, inset.rounded(.up))
-            if measured > titleInset { titleInset = measured }
+        .sheet(item: $activeSheet, onDismiss: handleSheetDismiss) { sheet in
+            switch sheet {
+            case .add:
+                RemoteSheetChrome(title: "添加设备", subtitle: "扫码、输入六位配对码或连接附近 Mac", closeTitle: "完成", width: 540, onClose: { activeSheet = nil }) {
+                    RemoteAddDevice(session: session, nearby: $showingNearby, onInvite: invite, onNearby: browseNearby)
+                }
+                .frame(minHeight: 330, maxHeight: 460)
+            case .access(let id):
+                RemoteSheetChrome(title: "设备权限", subtitle: "管理信任状态、有效期与文件接收", closeTitle: "关闭", width: 540, onClose: { activeSheet = nil }) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let peer = session.savedPeers.first(where: { $0.id == id }) {
+                            if peer.host {
+                                RemoteAccess(session: session, device: peer, onDone: { activeSheet = nil })
+                            }
+                            RemotePeerOptions(session: session, device: peer, onDone: { activeSheet = nil })
+                        } else {
+                            Text("设备已移除").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(minHeight: 280, maxHeight: 540)
+            }
         }
     }
 
-    private var titlebar: some View {
-        HStack {
-            if pending == nil && !session.connecting {
-                if !path.isEmpty {
-                    RemoteArrow(symbol: "chevron.left", title: "返回", action: back)
-                        .padding(.leading, 83)
-                }
-                Spacer()
-                if page == .home {
-                    RemoteArrow(symbol: "gearshape", title: "设置") { navigate(.preferences) }
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Leave the top 38pt empty exclusively for macOS window traffic lights.
+            Spacer().frame(height: 38)
+
+            HStack(spacing: 10) {
+                RemoteIcon("display.2")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("远程桌面")
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 7, height: 7)
+                        Text(localStatus)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 16)
+
+            VStack(spacing: 4) {
+                ForEach(Section.allCases) { section in
+                    RemoteSidebarItem(
+                        symbol: section.symbol,
+                        title: section.title,
+                        selected: selectedSection == section,
+                        badgeText: sidebarBadge(for: section),
+                        dotColor: sidebarDot(for: section)
+                    ) {
+                        selectedSection = section
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+
+            Spacer(minLength: 12)
+
+            Text("可信设备 \(trusted.count) 台")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
         }
-        .padding(.trailing, 14)
-        .frame(maxWidth: .infinity).frame(height: 46)
-        .overlay {
-            Text(pending != nil ? "连接请求" : session.connecting ? "连接 Mac" : page.title)
-                .font(.system(size: 16, weight: .semibold)).allowsHitTesting(false)
+        .frame(width: 204)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(RemotePalette.sidebarSurface, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RemotePalette.stroke).allowsHitTesting(false))
+        .padding(.leading, 10)
+        .padding(.vertical, 10)
+    }
+
+    private var detailPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if session.connected && session.hosting {
+                liveBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+            }
+            if selectedSection == .overview {
+                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title, subtitle: selectedSection.subtitle) {
+                    Button { openAddSheet() } label: {
+                        Label("添加设备", systemImage: "plus")
+                    }
+                    .buttonStyle(RemotePrimaryButton())
+                    .disabled(!(canSwitch || session.mayInvite))
+                }
+            } else {
+                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title, subtitle: selectedSection.subtitle)
+            }
+            Divider()
+                .opacity(0.6)
+                .padding(.horizontal, 24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if session.connecting && !session.hosting {
+                        connectionProgress
+                    }
+                    if !notice.isEmpty && activeSheet != .add {
+                        Text(notice)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .task(id: notice) {
+                                do { try await Task.sleep(for: .seconds(7)) } catch { return }
+                                notice = ""
+                            }
+                    }
+                    sectionContent
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+            }
+            .hideAppKitScrollIndicators()
+            .id(selectedSection)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private var sectionContent: some View {
+        switch selectedSection {
+        case .overview:
+            overviewContent
+        case .awayAndCheck:
+            RemoteAway(
+                session: session,
+                showsPreflightLink: false,
+                onCheck: { _ in },
+                onManage: openAccessSheet,
+                onAdd: openAddSheet
+            )
+            Divider().padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteSectionHeader("出门前自检")
+                DepartureCheck(
+                    session: session,
+                    onManage: openAccessSheet,
+                    onAdd: openAddSheet,
+                    onAway: nil,
+                    onEnable: enableAccess,
+                    onAdvanced: { selectedSection = .crossNetwork }
+                )
+            }
+        case .crossNetwork:
+            RemoteCrossNetworkView(session: session)
+        case .preferences:
+            RemoteSecurityPreferencesView(session: session, enabled: access)
+        case .history:
+            RemoteHistoryView(session: session)
+        }
+    }
+
+    @ViewBuilder private var overviewContent: some View {
+        ForEach(activeLinks) { link in
+            RemoteActiveConnection(session: session, link: link)
+        }
+        RemoteCard {
+            HStack(spacing: 16) {
+                RemoteDeviceArt(name: Self.modelName, size: 112)
+                    .frame(width: 96, height: 74)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Self.modelName)
+                        .font(.system(size: 18, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 8, height: 8)
+                        Text("本机 · " + localStatus)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Toggle("远程访问", isOn: access)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            RemoteSectionHeader("我的设备")
+            if session.savedPeers.isEmpty {
+                RemoteCard {
+                    HStack {
+                        Label("尚未配对", systemImage: "display.2")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("添加设备", action: openAddSheet)
+                            .buttonStyle(RemotePrimaryButton())
+                            .disabled(!(canSwitch || session.mayInvite))
+                    }
+                    .padding(18)
+                    .frame(minHeight: 74)
+                }
+            } else {
+                devices(session.savedPeers.filter { !$0.host } + session.savedPeers.filter(\.host))
+            }
+        }
+        if !session.transferStatus.isEmpty {
+            Text(session.transferStatus)
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 
     private var liveBar: some View {
         let connected = session.links.filter(\.connected)
         return HStack(spacing: 10) {
-            Image(systemName: "rectangle.on.rectangle.fill").foregroundStyle(RemotePalette.accent)
+            Image(systemName: "rectangle.on.rectangle.fill")
+                .foregroundStyle(RemotePalette.accent)
             Button {
-                path.removeAll()
+                selectedSection = .overview
             } label: {
                 Text("正在共享屏幕 · " + (connected.count == 1 ? connected[0].name : "\(connected.count) 台设备"))
-                    .fontWeight(.medium).lineLimit(1)
-            }.buttonStyle(.plain)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
             Spacer()
-            if page != .home && connected.contains(where: { $0.requesting || $0.binding != nil }) {
+            if selectedSection != .overview && connected.contains(where: { $0.requesting || $0.binding != nil }) {
                 Button("处理请求") {
                     if session.expires != nil { session.endInvitation() }
-                    path.removeAll()
-                }.buttonStyle(RemotePrimaryButton())
+                    selectedSection = .overview
+                }
+                .buttonStyle(RemotePrimaryButton())
             }
             Button("停止共享") {
                 session.sharingInterrupted("共享已停止")
-                path.removeAll()
+                selectedSection = .overview
             }
-            .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(.red)
-            .padding(.horizontal, 12).frame(height: 30)
+            .buttonStyle(.plain)
+            .fontWeight(.semibold)
+            .foregroundStyle(.red)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
             .background(Color.red.opacity(0.10), in: .rect(cornerRadius: 8))
         }
-        .padding(.horizontal, 20).frame(height: 48)
-        .background(RemotePalette.accent.opacity(0.08))
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(RemotePalette.accent.opacity(0.08), in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(RemotePalette.accent.opacity(0.18)).allowsHitTesting(false))
     }
 
     private var connectionProgress: some View {
@@ -223,35 +440,28 @@ struct RemoteHome: View {
                 Text(session.status.isEmpty ? "正在连接…" : session.status)
                 Spacer()
                 Button("取消连接") { session.stop(); resumeViewerRoleIfNeeded() }
-            }.padding(18)
+                    .buttonStyle(RemoteSecondaryButton())
+            }
+            .padding(18)
         }
     }
 
-    @ViewBuilder private var destination: some View {
-        switch page {
-        case .home: dashboard
-        case .add:
-            RemoteAddDevice(session: session, nearby: $showingNearby, onInvite: invite,
-                            onNearby: browseNearby)
-        case .trusted:
-            if trusted.isEmpty {
-                empty("暂无可信设备", action: "添加设备") { navigate(.add) }
-            } else { devices(trusted) }
-        case .access(let id):
-            if let peer = session.savedPeers.first(where: { $0.id == id }) {
-                if peer.host { RemoteAccess(session: session, device: peer, onDone: back) }
-                RemotePeerOptions(session: session, device: peer, onDone: back)
-            } else { Text("设备已移除").foregroundStyle(.secondary) }
-        case .away:
-            RemoteAway(session: session, onCheck: { navigate(.check($0?.id)) },
-                       onManage: manage, onAdd: { navigate(.add) }, onDone: back)
-        case .check(let id):
-            DepartureCheck(session: session, onManage: manage, onAdd: { navigate(.add) },
-                           onAway: { navigate(.away) }, onEnable: enableAccess,
-                           onAdvanced: { navigate(.advanced) }, initialPeerID: id)
-        case .preferences, .advanced, .service, .history:
-            RemotePreferences(session: session, page: page, enabled: access, onNavigate: navigate)
-        }
+    private var statusDotColor: Color {
+        if !accepting { return .secondary }
+        if session.waiting && (!session.capture.canResume || !RemoteMacSession.usable) { return .orange }
+        return .green
+    }
+
+    private func sidebarBadge(for section: Section) -> String? {
+        guard section == .overview, !session.savedPeers.isEmpty else { return nil }
+        return "\(session.savedPeers.count)"
+    }
+
+    private func sidebarDot(for section: Section) -> Color? {
+        guard section == .awayAndCheck else { return nil }
+        if session.power.awayUntil != nil { return .green }
+        if DepartureCheck.summary(session).contains("需处理") { return .orange }
+        return nil
     }
 
     private var access: Binding<Bool> {
@@ -262,45 +472,46 @@ struct RemoteHome: View {
         })
     }
 
-    private func manage(_ device: SavedRemote) { navigate(.access(device.id)) }
-
-    private func navigate(_ destination: Page) {
-        guard !session.connecting, pending == nil else { return }
+    private func openAddSheet() {
+        guard !session.connecting, pending == nil, (canSwitch || session.mayInvite) else { return }
         notice = ""
-        if let previous = path.firstIndex(of: destination) {
-            path = Array(path.prefix(through: previous))
-        } else { path.append(destination) }
-        prepare(destination)
+        showingNearby = false
+        activeSheet = .add
+        invite()
     }
 
-    private func prepare(_ destination: Page) {
-        switch destination {
-        case .add:
-            showingNearby = false
-            invite()
-        case .away, .access:
+    private func openAccessSheet(_ device: SavedRemote) {
+        guard !session.connecting, pending == nil else { return }
+        notice = ""
+        if !session.hosting && canSwitch {
+            session.stopBrowsing()
+            session.hosting = true
+        }
+        activeSheet = .access(device.id)
+    }
+
+    private func handleSheetDismiss() {
+        if session.expires != nil { session.endInvitation() }
+        session.pairingCode = ""
+        session.browseIfIdle()
+    }
+
+    private func prepare(_ section: Section) {
+        switch section {
+        case .awayAndCheck:
             if !session.hosting && canSwitch {
                 session.stopBrowsing()
                 session.hosting = true
             }
-        case .home:
+        case .overview:
             session.browseIfIdle()
-        default: break
+        default:
+            break
         }
-    }
-
-    private func back() {
-        if page == .add {
-            if session.expires != nil { session.endInvitation() }
-            session.pairingCode = ""
-        }
-        notice = ""
-        _ = path.popLast()
-        prepare(page)
     }
 
     private func enableAccess() {
-        guard !trusted.isEmpty else { navigate(.add); return }
+        guard !trusted.isEmpty else { openAddSheet(); return }
         guard canSwitch else { return }
         session.stopBrowsing()
         session.hosting = true
@@ -373,75 +584,18 @@ struct RemoteHome: View {
         return "已关闭"
     }
 
-    @ViewBuilder private var dashboard: some View {
-        HStack(spacing: 16) {
-            RemoteDeviceArt(name: Self.modelName, size: 128).frame(width: 106, height: 84)
-            VStack(alignment: .leading, spacing: 7) {
-                Text(Self.modelName).font(.system(size: 20, weight: .semibold))
-                HStack(spacing: 6) {
-                    Circle().fill(!accepting ? Color.secondary : (session.waiting && (!session.capture.canResume ||
-                        !RemoteMacSession.usable)) ? .orange : .green).frame(width: 8, height: 8)
-                    Text("本机 · " + localStatus).font(.system(size: 13)).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            Toggle("远程访问", isOn: access).toggleStyle(.switch).fixedSize()
-                .font(.system(size: 13, weight: .medium))
-        }.padding(.leading, 7).padding(.trailing, 12)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("我的设备").font(.system(size: 15, weight: .semibold))
-                Spacer()
-                if canSwitch || session.mayInvite {
-                    Button { navigate(.add) } label: {
-                        Label("添加设备", systemImage: "plus.circle.fill")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(RemotePalette.accent)
-                    }.buttonStyle(.plain).frame(height: 26)
-                }
-            }.padding(.horizontal, 4)
-            if session.savedPeers.isEmpty {
-                RemoteCard {
-                    Label("尚未配对", systemImage: "display.2")
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 84)
-                }
-            } else {
-                devices(session.savedPeers.filter { !$0.host } + session.savedPeers.filter(\.host))
-            }
-        }
-        HStack(spacing: 12) {
-            RemoteAwayShortcut(power: session.power) { navigate(.away) }
-            let result = DepartureCheck.summary(session)
-            RemoteShortcut(symbol: result.contains("需处理") ? "exclamationmark.triangle.fill" : "checkmark.shield.fill",
-                           title: "出门前自检", value: result, warning: result.contains("需处理")) {
-                navigate(.check(nil))
-            }
-        }
-        if !session.transferStatus.isEmpty { Text(session.transferStatus).font(.callout) }
-    }
-
     private func devices(_ list: [SavedRemote]) -> some View {
         RemoteCard {
             ForEach(list) { peer in
                 if peer.id != list.first?.id { Divider().padding(.leading, 81) }
-                HStack(spacing: 12) {
-                    Button { manage(peer) } label: {
-                        HStack(spacing: 14) {
-                            RemoteDeviceArt(name: peer.name, size: peer.host ? 48 : 60).frame(width: 52)
-                            VStack(alignment: .leading, spacing: 4) {
-                                let name = peer.displayName + (list.filter { $0.name == peer.name }.count > 1
-                                    ? " · " + String(peer.id.suffix(4)) : "")
-                                Text(name).font(.system(size: 15, weight: .medium)).lineLimit(1)
-                                Text(deviceStatus(peer)).font(.system(size: 12)).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 2)
-                            if peer.host { RemoteChevron() }
-                        }.frame(height: 70).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("设备权限")
-                    if !peer.host {
-                        Button("连接") { connect(peer) }.buttonStyle(RemotePrimaryButton())
-                            .controlSize(.large).disabled(!canSwitch)
-                    }
-                }.padding(.leading, 15).padding(.trailing, 18)
+                let displayName = peer.displayName + (list.filter { $0.name == peer.name }.count > 1
+                    ? " · " + String(peer.id.suffix(4)) : "")
+                RemoteDeviceRow(peer: peer,
+                                displayName: displayName,
+                                statusText: deviceStatus(peer),
+                                canConnect: canSwitch,
+                                onManage: { openAccessSheet(peer) },
+                                onConnect: { connect(peer) })
             }
         }
     }
@@ -455,67 +609,47 @@ struct RemoteHome: View {
         guard access.live else { return "授权已到期" }
         return access.mode == .timed ? "限时授权" : "已信任"
     }
-
-    private func empty(_ title: String, action: String, perform: @escaping () -> Void) -> some View {
-        RemoteCard {
-            HStack {
-                Text(title).foregroundStyle(.secondary)
-                Spacer()
-                Button(action, action: perform)
-            }.padding(18)
-        }
-    }
 }
 
-/// A late measurement from a dismissed invitation must not resize the next page.
-/// Keep the height in the view whose identity changes with the navigation route.
-private struct RemotePageScroll<Content: View>: View {
-    @ViewBuilder let content: Content
-    @State private var height: CGFloat = 380
+private struct RemoteDeviceRow: View {
+    let peer: SavedRemote
+    let displayName: String
+    let statusText: String
+    let canConnect: Bool
+    let onManage: () -> Void
+    let onConnect: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let available = (NSScreen.main?.visibleFrame.height ?? 800) - 170
-        ScrollView {
-            content
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { height = $0 }
-        }
-        .hideAppKitScrollIndicators()
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(height, max(280, min(690, available))))
-    }
-}
-
-private struct RemoteAwayShortcut: View {
-    @ObservedObject var power: RemotePowerLease
-    var action: () -> Void
-    var body: some View {
-        let value = power.awayUntil.map { "待机至 " + $0.formatted(date: .omitted, time: .shortened) }
-        RemoteShortcut(symbol: "suitcase.fill", title: "外出模式", value: value ?? "限时待机", action: action)
-    }
-}
-
-private struct RemoteShortcut: View {
-    let symbol: String
-    let title: String
-    let value: String
-    var warning = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            RemoteCard {
-                HStack(spacing: 12) {
-                    Image(systemName: symbol).font(.system(size: 21, weight: .medium))
-                        .foregroundStyle(warning ? .orange : RemotePalette.accent).frame(width: 30)
+        HStack(spacing: 12) {
+            Button(action: onManage) {
+                HStack(spacing: 14) {
+                    RemoteDeviceArt(name: peer.name, size: peer.host ? 48 : 60).frame(width: 52)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.system(size: 14, weight: .medium))
-                        Text(value).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(displayName).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
+                        Text(statusText).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 4)
-                    RemoteChevron()
-                }.padding(.horizontal, 17).frame(height: 72).contentShape(Rectangle())
+                    Spacer(minLength: 2)
+                    if peer.host { RemoteChevron() }
+                }
+                .frame(height: 68)
+                .contentShape(Rectangle())
             }
-        }.buttonStyle(.plain)
+            .buttonStyle(.plain)
+            .help("设备权限")
+            if !peer.host {
+                Button("连接", action: onConnect)
+                    .buttonStyle(RemotePrimaryButton())
+                    .disabled(!canConnect)
+            }
+        }
+        .padding(.leading, 15)
+        .padding(.trailing, 18)
+        .background(hovered ? RemotePalette.secondaryFill.opacity(0.65) : .clear)
+        .onHover { inside in
+            if reduceMotion { hovered = inside }
+            else { withAnimation(.easeOut(duration: 0.15)) { hovered = inside } }
+        }
     }
 }

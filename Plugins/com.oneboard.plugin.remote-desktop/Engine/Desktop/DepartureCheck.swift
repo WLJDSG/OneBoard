@@ -114,16 +114,45 @@ struct DepartureCheck: View {
     @State private var checked: Date?
     @State private var records: [String: ManualCheckResult] = [:]
     private static let historyKey = "oneboard.remote.preflight.v1"
+    static let historyUpdatedNotification = Notification.Name("com.oneboard.remote.preflightUpdated")
     private static var latest = readHistory()
+
+    static func shouldAutoRecordPass(verified: Bool,
+                                     approved: Bool,
+                                     connected: Bool,
+                                     hasAutomaticGrant: Bool,
+                                     hasEncodedFrame: Bool,
+                                     route: String) -> Bool {
+        verified && approved && connected && hasAutomaticGrant && hasEncodedFrame &&
+            !route.isEmpty && route != "正在协商"
+    }
+
+    static func recordAutomaticPass(peerID: String, issued: UInt64, external: Bool, route: String) {
+        guard Bundle.main.bundleIdentifier != nil,
+              !peerID.isEmpty, !route.isEmpty, route != "正在协商" else { return }
+        let key = peerID + (external ? ".external" : ".nearby") + ".connection"
+        var updated = latest
+        updated[key] = ManualCheckResult(date: Date(), state: .passed,
+                                         summary: route + " · 已自动验证",
+                                         details: nil, issued: issued, route: route)
+        let kept = updated.filter { recent($0.value.date) }
+            .sorted { $0.value.date > $1.value.date }
+            .prefix(128)
+        latest = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        if let data = try? JSONEncoder().encode(latest) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+        NotificationCenter.default.post(name: historyUpdatedNotification, object: nil)
+    }
 
     private var devices: [SavedRemote] { session.savedPeers.filter(\.host) }
     private var peer: SavedRemote? { devices.first { $0.id == peerID } }
-    private var wide: Bool { CloudMailbox.isConfigured || peer?.worker != nil }
-    private var wideAllowed: Bool { wide && peer?.access?.live == true && peer?.access?.wideArea == true }
+    private var wide: Bool { RemoteSession.hasCrossNetworkSignaling || peer?.worker != nil }
+    private var wideAllowed: Bool { wide && RemoteSession.allowsCrossNetwork(peer?.access) }
 
     private func liveLink(external: Bool) -> RemoteLink? {
         guard let access = peer?.access, access.live, session.hosting, session.waiting,
-              !external || access.wideArea else { return nil }
+              !external || RemoteSession.allowsCrossNetwork(access) else { return nil }
         return session.links.first {
             $0.cloudID == peerID && $0.verified && $0.approved && $0.connected &&
             $0.automatic == access && $0.wan == external && $0.route != "正在协商" && !$0.route.isEmpty
@@ -147,7 +176,7 @@ struct DepartureCheck: View {
     // nor a permissions refresh proves a previously saved device can reconnect.
     static func connection(_ records: [String: ManualCheckResult], peer: SavedRemote?,
                            external: Bool, now: Date = Date()) -> ManualCheckResult? {
-        guard let peer, let access = peer.access, access.live, !external || access.wideArea,
+        guard let peer, let access = peer.access, access.live, !external || RemoteSession.allowsCrossNetwork(access),
               let result = records[peer.id + (external ? ".external" : ".nearby") + ".connection"],
               result.issued == access.issued, recent(result.date, now: now) else { return nil }
         return result
@@ -226,10 +255,13 @@ struct DepartureCheck: View {
         VStack(alignment: .leading, spacing: 16) {
             overview(eval, checked: checked)
             if !eval.issues.isEmpty {
-                RemoteCard {
-                    ForEach(eval.issues, id: \.rawValue) { issue in
-                        if issue != eval.issues.first { Divider().padding(.leading, 18) }
-                        action(for: issue, grantStatus: eval.grantStatus)
+                VStack(alignment: .leading, spacing: 8) {
+                    RemoteSectionHeader("待处理项")
+                    RemoteCard {
+                        ForEach(eval.issues, id: \.rawValue) { issue in
+                            if issue != eval.issues.first { Divider().padding(.leading, 18) }
+                            action(for: issue, grantStatus: eval.grantStatus)
+                        }
                     }
                 }
             }
@@ -260,6 +292,9 @@ struct DepartureCheck: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .init("com.oneboard.remote.powerSourceChanged"))) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: Self.historyUpdatedNotification)) { _ in
+            records = Self.latest
+        }
     }
 
     private func overview(_ eval: Evaluation, checked: Date?) -> some View {
@@ -313,7 +348,7 @@ struct DepartureCheck: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("防休眠提醒（可选）").font(.system(size: 13.5, weight: .medium))
                     Text(RemotePowerLease.pluggedIn
-                         ? "Mac 闲置后可能会休眠，外出长连建议开启外出待机"
+                         ? (onAway == nil ? "Mac 闲置后可能会休眠，可在上方开启外出待机" : "Mac 闲置后可能会休眠，外出长连建议开启外出待机")
                          : "不影响当前连接；接通电源后可开启防休眠待机")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -409,10 +444,7 @@ struct DepartureCheck: View {
             return trialStatusText(remote, fallback: "用流量测试")
         }()
         return VStack(alignment: .leading, spacing: 8) {
-            Text("试连与说明")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
+            RemoteSectionHeader("试连与说明")
             RemoteCard {
                 trialRow("wifi", "同网试连", nearbyStatus.0, valueColor: nearbyStatus.1,
                          isExpanded: expanded == .nearby) {
@@ -450,20 +482,8 @@ struct DepartureCheck: View {
 
     private func trialRow(_ symbol: String, _ title: String, _ value: String, valueColor: Color,
                           isExpanded: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 13) {
-                RemoteIcon(symbol)
-                Text(title).font(.system(size: 14))
-                Spacer(minLength: 8)
-                Text(value)
-                    .font(.system(size: 12.5, weight: valueColor == .secondary ? .regular : .medium))
-                    .foregroundStyle(valueColor)
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 12)
-            }.padding(.horizontal, 18).frame(minHeight: 50).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        TrialRowButton(symbol: symbol, title: title, value: value, valueColor: valueColor,
+                       isExpanded: isExpanded, action: action)
     }
 
     @ViewBuilder
@@ -500,7 +520,7 @@ struct DepartureCheck: View {
                     }
                 }
             } else if external && !wide {
-                Text("如需在外面用手机流量连接，请先在高级设置配置跨网服务。")
+                Text("如需在外面用手机流量连接，请先前往「跨网服务」配置邀请服务。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -508,7 +528,7 @@ struct DepartureCheck: View {
                     Button("收起") { expanded = nil }.buttonStyle(RemoteSecondaryButton())
                     Spacer()
                     if let onAdvanced {
-                        Button("前往设置", action: onAdvanced).buttonStyle(RemoteSecondaryButton())
+                        Button("前往跨网服务", action: onAdvanced).buttonStyle(RemoteSecondaryButton())
                     }
                 }
             } else if external && !wideAllowed {
@@ -525,8 +545,8 @@ struct DepartureCheck: View {
                 }
             } else {
                 Text(external
-                     ? "关闭手机 Wi-Fi，用蜂窝网络连接这台 Mac，核对实际媒体路径与动态画面。"
-                     : "用已配对设备在同一 Wi-Fi 下连接这台 Mac，确认能看到实时画面。")
+                     ? "关闭手机 Wi-Fi，用蜂窝网络免确认重连本机，确认路径与画面后会自动通过验证。"
+                     : "用已配对设备在同一 Wi-Fi 下免确认重连本机，收到画面后会自动通过验证（也可在此手动确认）。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -697,5 +717,42 @@ struct DepartureCheck: View {
         records = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
         Self.latest = records
         if let data = try? JSONEncoder().encode(records) { UserDefaults.standard.set(data, forKey: Self.historyKey) }
+    }
+}
+
+private struct TrialRowButton: View {
+    let symbol: String
+    let title: String
+    let value: String
+    let valueColor: Color
+    let isExpanded: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 13) {
+                RemoteIcon(symbol)
+                Text(title).font(.system(size: 14))
+                Spacer(minLength: 8)
+                Text(value)
+                    .font(.system(size: 12.5, weight: valueColor == .secondary ? .regular : .medium))
+                    .foregroundStyle(valueColor)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 12)
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 48)
+            .background(hovered ? RemotePalette.secondaryFill.opacity(0.65) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if reduceMotion { hovered = inside }
+            else { withAnimation(.easeOut(duration: 0.15)) { hovered = inside } }
+        }
     }
 }

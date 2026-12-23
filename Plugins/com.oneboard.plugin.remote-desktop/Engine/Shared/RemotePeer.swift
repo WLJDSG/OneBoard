@@ -27,8 +27,27 @@ final class RemotePeer: NSObject {
     private let wan: Bool
     private let usingWorker: Bool
     var directICEServers: [String] {
-        // Public IPv6 and other routable host candidates need no external address lookup.
-        wan && usingWorker ? ["stun:stun.cloudflare.com:3478"] : []
+        // Free public STUN enables IPv4 srflx hole punching on WAN (CloudKit and Worker)
+        // while keeping LAN strictly local with no external lookup.
+        wan ? ["stun:stun.cloudflare.com:3478"] : []
+    }
+
+    /// Anonymized ICE candidate pair summary containing only candidate types and address family.
+    /// Never includes raw IP addresses, ports or hostnames.
+    nonisolated static func candidateRouteSummary(localType: String?, remoteType: String?, localAddress: String?) -> String {
+        let allowedTypes: Set<String> = ["host", "srflx", "prflx", "relay"]
+        let local = localType.flatMap { allowedTypes.contains($0.lowercased()) ? $0.lowercased() : nil } ?? "unknown"
+        let remote = remoteType.flatMap { allowedTypes.contains($0.lowercased()) ? $0.lowercased() : nil } ?? "unknown"
+        let family: String
+        if let localAddress, !localAddress.isEmpty {
+            family = localAddress.contains(":") ? "IPv6" : "IPv4"
+        } else {
+            family = "未知地址族"
+        }
+        if local == "relay" || remote == "relay" {
+            return "relay · \(family)"
+        }
+        return "\(local)/\(remote) · \(family)"
     }
     private nonisolated let slots = PacketSlots()
     private var connection: RTCPeerConnection?
@@ -66,6 +85,7 @@ final class RemotePeer: NSObject {
     var onEvent: (Data) -> Void = { _ in }
     var onFile: (Data) -> Void = { _ in }
     var onRoute: (String) -> Void = { _ in }
+    var onRouteDetail: (String) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
     var buffered: UInt64 { files?.bufferedAmount ?? .max }
 
@@ -318,20 +338,30 @@ final class RemotePeer: NSObject {
                   let a = pair.values["localCandidateId"] as? String, let b = pair.values["remoteCandidateId"] as? String,
                   let local = stats[a], let remote = stats[b] else { return }
             let relay = [local,remote].contains { ($0.values["candidateType"] as? String) == "relay" }
+            let localType = local.values["candidateType"] as? String
+            let remoteType = remote.values["candidateType"] as? String
             let address = local.values["address"] as? String
+            let detail = Self.candidateRouteSummary(localType: localType, remoteType: remoteType, localAddress: address)
             DispatchQueue.main.async {
                 guard let self, let pc, self.connection === pc else { return }
                 if relay {
                     guard self.usingGrant, self.keepsSignaling else { self.fail("未允许的中继路径"); return }
+                    self.onRouteDetail(detail)
                     self.onRoute("Cloudflare 加密中继")
                     return
                 }
                 if self.usingGrant, self.ready { self.retryDirect() }
                 let flags: UInt32 = self.wan ? 6 | (address?.contains(":") == true ? 8 : 16) : 5
                 switch ob_remote_route_v1(flags) {
-                case 1: self.onRoute("局域网直连")
-                case 2: self.onRoute("IPv6 直连")
-                case 3: self.onRoute(address == nil ? "直连" : "IPv4 直连")
+                case 1:
+                    self.onRouteDetail(detail)
+                    self.onRoute("局域网直连")
+                case 2:
+                    self.onRouteDetail(detail)
+                    self.onRoute("IPv6 直连")
+                case 3:
+                    self.onRouteDetail(detail)
+                    self.onRoute(address == nil ? "直连" : "IPv4 直连")
                 default: self.fail("连接路径不可用")
                 }
             }

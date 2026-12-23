@@ -21,6 +21,7 @@ struct RemoteAddDevice: View {
                 }
             if nearby { neighbors } else { invitation }
         }
+        .frame(maxWidth: .infinity)
         .onDisappear {
             if session.expires != nil { session.endInvitation() }
         }
@@ -89,6 +90,7 @@ struct RemoteAddDevice: View {
                             session.pauseStandby(userInitiated: true)
                             onNearby()
                         }
+                        .buttonStyle(RemoteSecondaryButton())
                     }
                 }.padding(18)
             }
@@ -117,6 +119,7 @@ struct RemoteAddDevice: View {
                         Text("OneBoard · " + device.name.suffix(6)).fontWeight(.medium)
                         Spacer()
                         Button("连接") { session.quickConnect(device) }
+                            .buttonStyle(RemoteSecondaryButton())
                             .disabled(!RemoteShortCode.valid(session.pairingCode))
                     }.padding(.horizontal, 18).padding(.vertical, 5)
                 }

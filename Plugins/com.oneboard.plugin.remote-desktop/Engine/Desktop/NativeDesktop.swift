@@ -313,6 +313,7 @@ private final class DesktopCanvas: NSView, RTCVideoViewDelegate, NSTextInputClie
             self.media = size
             self.pan = .zero
             self.needsLayout = true
+            self.session?.markFirstFrameDisplayed()
         }
     }
 

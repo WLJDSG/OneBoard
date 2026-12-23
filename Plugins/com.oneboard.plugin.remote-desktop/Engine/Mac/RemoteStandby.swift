@@ -69,7 +69,7 @@ extension RemoteSession {
                     self.status = "待命已开启，请保持 Mac 已登录且未锁定。"
                     self.resumeStandby()
                     if let policy, let limit = policy.awayDeadline {
-                        self.status = policy.wideArea ? "外出模式已开启，锁屏后需在 Mac 上解锁。" : "外出模式已开启，当前只允许同网连接。"
+                        self.status = Self.allowsCrossNetwork(policy) ? "外出模式已开启，锁屏后需在 Mac 上解锁。" : "外出模式已开启，当前只允许同网连接。"
                         if policy.preventIdle == true { self.keepAwake(owner:peer.id,until:limit) }
                     }
                 } else {
@@ -160,9 +160,9 @@ extension RemoteSession {
         }
         for device in allowed.prefix(3) {
             if standby[device.id] == nil && standbyWork[device.id] == nil { listenSaved(device) }
-            guard expires == nil, device.access?.wideArea == true, links.count < 3, !links.contains(where: { $0.cloudID == device.id })
+            guard expires == nil, Self.allowsCrossNetwork(device.access), links.count < 3, !links.contains(where: { $0.cloudID == device.id })
             else { continue }
-            if device.worker != nil || CloudMailbox.isConfigured {
+            if resolvedWorkerURL(for: device) != nil || CloudMailbox.isConfigured {
                 let link = add(name: device.name, cloudID: device.id)
                 startCloud(link,device:device)
             }
@@ -230,7 +230,7 @@ extension RemoteSession {
             NSApp?.requestUserAttention(.informationalRequest)
             return
         }
-        guard waiting, !link.wan || policy.wideArea, policy.permissions(verified:link.verified) & 1 != 0,
+        guard waiting, !link.wan || Self.allowsCrossNetwork(policy), policy.permissions(verified:link.verified) & 1 != 0,
               let id = RemoteMacSession.display(for:policy.display), capture.canResume,
               display == nil || display == id, !links.contains(where: { $0.approved && !$0.connected }),
               authorize(link) else { remove(link,"授权已失效或共享显示器不可用"); return }
@@ -248,6 +248,7 @@ extension RemoteSession {
         record(link,"已验证无人值守授权")
         if display == id { startMedia(link); return }
         let source = RemoteFrames()
+        attachFrameTimingCallbacks(source, for: link)
         frames = source
         capture.resume(displayID:id,onFrame:{ [weak source] pixel,time in source?.push(pixel,time:time) },
             onReady:{ [weak self,weak link] actual in
@@ -257,6 +258,8 @@ extension RemoteSession {
                     return
                 }
                 self.display = actual
+                link.timing.mark(.pickerCompleted, attemptID: link.attemptID)
+                self.syncPrivacyCurtain()
                 self.startMedia(link)
             }, onStop:{ [weak self] _ in
                 self?.sharingInterrupted("系统已停止共享")

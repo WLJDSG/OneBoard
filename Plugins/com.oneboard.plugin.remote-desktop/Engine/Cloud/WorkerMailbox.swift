@@ -218,7 +218,7 @@ private final class WorkerLink {
         defer { requests -= 1 }
         let token = try await authentication.value
         guard members[id] != nil else { throw CancellationError() }
-        return try await transport.request(path, method: method, body: body, using: token)
+        return try await transport.request(path, method: method, body: body, using: token, deviceID: device)
     }
 
     private func connect() {
@@ -232,7 +232,7 @@ private final class WorkerLink {
                 let ticket = try await login.value
                 try Task.checkCancellation()
                 guard let self, !members.isEmpty else { return }
-                let socket = try transport.socket(using: ticket)
+                let socket = try transport.socket(using: ticket, deviceID: device)
                 stream = socket
                 rotate(before: ticket.expiresAt)
                 drain()

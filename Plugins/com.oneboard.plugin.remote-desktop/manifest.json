@@ -1,20 +1,20 @@
 {
   "id": "com.oneboard.plugin.remote-desktop",
   "name": "远程桌面",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.28",
   "kind": "nativeBundle",
   "entry": "RemoteDesktop.bundle",
   "author": "OneBoard",
-  "summary": "在局域网内从另一台 Mac 或移动开发版连接，经本机授权后控制整个桌面。",
+  "summary": "内置免配置同网与蜂窝跨网端到端加密直连，经本机授权后流畅控制 Mac 桌面。",
   "category": "systemEnhancement",
   "icon": "display.2",
   "permissions": ["localNetwork", "network", "screenRecording", "accessibility", "filesystem.selected"],
   "highlights": [
-    "同一局域网发现 Mac，使用配对码或扫码请求连接",
-    "手机和平板可直接点按和双指缩放画面，同时使用触控板。Mac 使用本机键盘、鼠标和触控板",
-    "查看、控制和接收文件可分别授权，外出前可检查设备和连接状态"
+    "可信设备自动支持局域网与蜂窝跨网直连，无需自建服务或手动开启开关",
+    "手机和平板可直接点按和双指缩放画面，同时使用触控板；Mac 使用本机键鼠",
+    "支持可选黑屏隐私遮罩、外出限时防睡眠待机与自动接收文件授权"
   ],
   "usageSteps": [
     "在要共享的 Mac 上打开远程桌面，点「添加设备」",

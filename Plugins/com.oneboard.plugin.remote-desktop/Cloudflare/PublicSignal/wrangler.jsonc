@@ -1,0 +1,19 @@
+{
+  "name": "oneboard-remote-signal",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [
+      { "name": "SIGNAL_HUB", "class_name": "SignalHub" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SignalHub"] }
+  ],
+  "vars": {
+    "RELAY_POLICY": "disabled"
+  }
+}

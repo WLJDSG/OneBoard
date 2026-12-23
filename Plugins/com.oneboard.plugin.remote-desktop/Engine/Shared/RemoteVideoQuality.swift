@@ -110,42 +110,66 @@ final class RemoteFrames: @unchecked Sendable {
         let source: RTCVideoSource
         private let capturer: RTCVideoCapturer
         private let resize: @MainActor (Output) -> Void
+        private let onFirstEncoded: (@Sendable () -> Void)?
         private let lock = NSLock()
         private var size: (Int32, Int32)?
         private var pending = false
+        private var reportedFirstEncoded = false
 
-        @MainActor fileprivate init(resize: @escaping @MainActor (Output) -> Void) {
+        @MainActor fileprivate init(resize: @escaping @MainActor (Output) -> Void,
+                                     onFirstEncoded: (@Sendable () -> Void)? = nil) {
             self.resize = resize
+            self.onFirstEncoded = onFirstEncoded
             source = RemotePeer.factory.videoSource()
             capturer = RTCVideoCapturer(delegate: source)
         }
 
         fileprivate func push(_ frame: RTCVideoFrame) {
             let dimensions = (frame.width, frame.height)
-            let send = lock.withLock {
-                guard !pending else { return false }
+            let (send, notifyFirst) = lock.withLock { () -> (Bool, Bool) in
+                guard !pending else { return (false, false) }
                 if let size {
-                    guard dimensions != size else { return true }
+                    guard dimensions != size else {
+                        let first = !reportedFirstEncoded
+                        if first { reportedFirstEncoded = true }
+                        return (true, first)
+                    }
                     pending = true
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         self.resize(self)
                     }
-                    return false
+                    return (false, false)
                 }
                 size = dimensions
                 source.adaptOutputFormat(toWidth: frame.width, height: frame.height, fps: RemoteVideoQuality.rate(width: Int(frame.width), height: Int(frame.height)))
-                return true
+                let first = !reportedFirstEncoded
+                if first { reportedFirstEncoded = true }
+                return (true, first)
             }
-            if send { source.capturer(capturer, didCapture: frame) }
+            if send {
+                source.capturer(capturer, didCapture: frame)
+                if notifyFirst { onFirstEncoded?() }
+            }
         }
     }
     private let lock = NSLock()
     private var outputs: [(output: Output, quality: RemoteVideoQuality)] = []
     private let scalers = RemoteVideoQuality.allCases.map { _ in RemoteVideoScaler() }
+    private var capturedCallback: (@Sendable () -> Void)?
+    private var encodedCallback: (@Sendable () -> Void)?
+    private var reportedFirstCaptured = false
+
+    func setFirstFrameCallbacks(onCaptured: (@Sendable () -> Void)?, onEncoded: (@Sendable () -> Void)?) {
+        lock.withLock {
+            capturedCallback = onCaptured
+            encodedCallback = onEncoded
+        }
+    }
 
     @MainActor func attach(quality: RemoteVideoQuality, resize: @escaping @MainActor (Output) -> Void) -> Output? {
-        let output = Output(resize: resize)
+        let onEncoded = lock.withLock { encodedCallback }
+        let output = Output(resize: resize, onFirstEncoded: onEncoded)
         return lock.withLock {
             guard outputs.count < 3 else { return nil }
             outputs.append((output, quality))
@@ -166,7 +190,17 @@ final class RemoteFrames: @unchecked Sendable {
 
     func push(_ pixel: CVPixelBuffer, time: CMTime) {
         guard time.isNumeric else { return }
-        let current = lock.withLock { outputs }
+        let (current, firstCaptured) = lock.withLock { () -> ([(output: Output, quality: RemoteVideoQuality)], (@Sendable () -> Void)?) in
+            let fire: (@Sendable () -> Void)?
+            if !reportedFirstCaptured {
+                reportedFirstCaptured = true
+                fire = capturedCallback
+            } else {
+                fire = nil
+            }
+            return (outputs, fire)
+        }
+        if let firstCaptured { firstCaptured() }
         let ns = CMTimeConvertScale(time, timescale: 1_000_000_000, method: .default).value
         let width = CVPixelBufferGetWidth(pixel), height = CVPixelBufferGetHeight(pixel)
         for (index, quality) in RemoteVideoQuality.allCases.enumerated() {

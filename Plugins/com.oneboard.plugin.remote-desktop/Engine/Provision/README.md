@@ -6,9 +6,9 @@
 - [CloudflareProvisioner.swift](CloudflareProvisioner.swift) 管理一次配置流程，检查部署许可、限制并发，完成或离开配置窗口时清除内存授权。
 - [CloudflareTransport.swift](CloudflareTransport.swift) 请求账户列表、已存在的 workers.dev 子域和订阅，按授权创建邀请服务，禁止重定向、Cookies 和本地缓存。
 - [InvitationPackage.swift](InvitationPackage.swift) 在后台核对固定的脚本文件和 SHA-256 摘要，生成带所有者绑定的 SQLite 迁移与邀请模板。中继始终关闭。
-- [PersonalServiceStore.swift](PersonalServiceStore.swift) 在本机钥匙串保存部署的账户、签名公钥标识、版本和地址，拒绝跨账户混用及覆盖已有绑定。
+- [PersonalServiceStore.swift](PersonalServiceStore.swift) 在本机钥匙串保存部署的账户、签名公钥标识、版本和地址（支持 OAuth 自动部署及 `manual: true` 自部署个人 Worker 绑定与解除绑定），拒绝跨账户混用及覆盖已有绑定。
 - [PersonalServiceDevices.swift](PersonalServiceDevices.swift) 校验本机保存的公钥和配对关系，登记单台设备或在用户确认后请求云侧撤权。收到撤权回执后再移除本机记录。
-- [PersonalServiceView.swift](PersonalServiceView.swift) 在被控 Mac 上提供登录、账户核验、部署确认和单台已配对设备授权。缺少配置时说明当前可用范围及中继开通条件。
+- [PersonalServiceView.swift](PersonalServiceView.swift) 在被控 Mac 上提供登录、账户核验、部署确认、免 OAuth 手动绑定自部署 Worker、解除绑定和单台已配对设备授权（支持首次配对会话内同步）。缺少配置时说明当前可用范围及中继开通条件。
 - [check.sh](check.sh) 生成临时本地用例，验证回调替换、模板校验、未配置与未授权分支。执行 `bash Plugins/com.oneboard.plugin.remote-desktop/Engine/Provision/check.sh`，不需要真实账户。
 
 ## 受信配置

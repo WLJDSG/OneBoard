@@ -224,6 +224,16 @@ actor RemoteVault {
         try write(store)
         return store.peers
     }
+    func clearWorker(endpoint: URL) throws -> [SavedRemote] {
+        guard var store = try read() else { return [] }
+        var changed = false
+        for i in store.peers.indices where store.peers[i].worker == endpoint {
+            store.peers[i].worker = nil
+            changed = true
+        }
+        if changed { try write(store) }
+        return store.peers
+    }
     func forget(_ peer: SavedRemote) throws -> [SavedRemote] {
         guard var store = try read() else { return [] }
         store.peers.removeAll { $0.id == peer.id }

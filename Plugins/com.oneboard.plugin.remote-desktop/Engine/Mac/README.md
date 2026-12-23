@@ -8,11 +8,12 @@
 | [RemoteStandby.swift](RemoteStandby.swift) | 按设备核对签名、显示器和授权期限，管理待命监听、撤权、到期回收与本机连接记录 |
 | [RemoteMacCapture.swift](RemoteMacCapture.swift) | 系统单屏选择器、已授权显示器恢复、按桌面授权与观看人数切换宿主窗口过滤、放大时调整采集分辨率、SCStream 的 NV12 帧回调、暂停期间的旧帧丢弃与会话中断清理 |
 | [RemoteMacSession.swift](RemoteMacSession.swift) | 核对完整显示器 UUID、当前用户、控制台、安全输入和显示器状态，监听睡眠、锁屏、空间和用户切换 |
-| [RemotePowerLease.swift](RemotePowerLease.swift) | 管理外出待机截止时间、电源变化和可选的防系统闲置睡眠请求 |
+| [RemotePowerLease.swift](RemotePowerLease.swift) | 管理外出待机截止时间、电源变化和可选的防系统闲置睡眠／保持屏幕唤醒请求 |
 | [RemoteMacInput.swift](RemoteMacInput.swift) | 仅在当前租约内调用的物理键码、文本、指针和抬键接口，文稿事件限定目标 PID，桌面动作按授权和前台状态校验 |
 | [RemoteApplications.swift](RemoteApplications.swift) | 维护五款文稿应用的固定 ID、标准安装位置、Apple 签名要求和本地化名称，启动前复核当前用户授权 |
 | [RemoteMacTarget.swift](RemoteMacTarget.swift) | 前台应用、辅助功能焦点、窗口身份、显示器范围与命中区域检查 |
-| [RemoteAutoLock.swift](RemoteAutoLock.swift) | 最后一个已批准共享断开且本机无近期本地操作时，按用户开关异步请求熄屏 |
+| [RemoteAutoLock.swift](RemoteAutoLock.swift) | 最后一个已批准共享断开后，按用户开关异步请求熄屏（远端刚注入输入时延迟复核，避免误跳过） |
+| [RemotePrivacyCurtain.swift](RemotePrivacyCurtain.swift) | 可选的全屏黑屏隐私遮罩（“远程操作中，请勿关机”），从采集排除，本机 `⌃⌥Esc` 退出 |
 | [RemoteHostBridge.swift](RemoteHostBridge.swift) | 读取宿主已注册速启键，按本地绑定触发，联动快捷搜索、启动台和文件暂存 |
 
 ## 集成与验收

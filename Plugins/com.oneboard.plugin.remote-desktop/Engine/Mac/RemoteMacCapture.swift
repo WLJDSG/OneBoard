@@ -12,6 +12,8 @@ enum RemoteMacCaptureError: Error {
 @MainActor
 final class RemoteMacCapture {
     var canFollowSpace: (() -> Bool)? { didSet { refreshHostVisibility() } }
+    var onExclusionUpdated: (() -> Void)?
+    var excludesEngineWindows: Bool { started && excludedProcesses.contains(getpid()) }
     private let screenCheck = RemoteScreenCheck()
     var canResume: Bool { screenCheck.allowed() }
     typealias Frame = @Sendable (CVPixelBuffer, CMTime) -> Void
@@ -313,7 +315,42 @@ final class RemoteMacCapture {
                 notify?(id)
                 guard self.output === observer else { return }
                 self.updateVisibility()
+                if self.baseFilter == nil, RemotePrivacyCurtain.isEnabled, CGPreflightScreenCaptureAccess() {
+                    self.installEngineExclusion(displayID: id, observer: observer, capture: capture)
+                }
             }
+        }
+    }
+
+    private func installEngineExclusion(displayID: CGDirectDisplayID,
+                                        observer: RemoteDisplayOutput,
+                                        capture: SCStream) {
+        lookup?.cancel()
+        lookup = Task { [weak self, weak observer, weak capture] in
+            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            guard let self, let observer, let capture, self.output === observer, self.stream === capture,
+                  !Task.isCancelled, let content,
+                  let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+            self.lookup = nil
+            let local = content.applications.filter {
+                $0.processID == getpid() || $0.bundleIdentifier == "com.oneboard.mac"
+            }
+            let engine = local.filter { $0.processID == getpid() }
+            guard !engine.isEmpty else { return }
+            let base = SCContentFilter(display: display, excludingApplications: local, exceptingWindows: [])
+            let desktop = SCContentFilter(display: display, excludingApplications: engine, exceptingWindows: [])
+            let follow = self.canFollowSpace?() == true
+            do {
+                try await capture.updateContentFilter(follow ? desktop : base)
+            } catch {
+                return
+            }
+            guard self.output === observer, self.stream === capture, !Task.isCancelled else { return }
+            self.excludedProcesses = Set(local.map(\.processID))
+            self.baseFilter = base
+            self.desktopFilter = desktop
+            self.showingHost = follow
+            self.onExclusionUpdated?()
         }
     }
 

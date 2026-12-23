@@ -129,6 +129,26 @@ enum Loopback {
         precondition(!RemoteWake.eligible(again[0]))
         let preserved = try await vault.resolveReceipt(channel: pending.id, session: session, result: .failed)
         precondition(preserved.count == 1 && !RemoteWake.eligible(preserved[0]))
+        // Option A: first-pairing Worker sync helper + clearWorker preserves LAN pairing/trust.
+        let workerURL = URL(string: "https://oneboard-remote.example.workers.dev")!
+        let otherWorkerURL = URL(string: "https://other-worker.example.workers.dev")!
+        let hostForWorker = RemoteSession(videoPreferences: nil)
+        hostForWorker.hosting = true
+        let withTrust = try await host.update(id, access: view)
+        hostForWorker.savedPeers = withTrust
+        let pairedLink = hostForWorker.add(name: "test", cloudID: nil)
+        pairedLink.connected = true
+        pairedLink.pairing.identify(key)
+        pairedLink.pairing.channel = id
+        pairedLink.pairing.finished = true
+        precondition(hostForWorker.pairedDevice(for: pairedLink)?.id == id)
+        precondition(hostForWorker.matchedConnectedLink(for: withTrust[0]) === pairedLink)
+        _ = try await host.update(id, worker: workerURL)
+        let clearedOther = try await host.clearWorker(endpoint: otherWorkerURL)
+        precondition(clearedOther[0].worker == workerURL && clearedOther[0].access == view)
+        let clearedMatching = try await host.clearWorker(endpoint: workerURL)
+        precondition(clearedMatching[0].worker == nil && clearedMatching[0].access == view)
+        hostForWorker.stop()
         print("PASS first approval: scoped receipt, partial permissions, explicit promotion, legacy, expired and revoked")
     }
     #endif

@@ -1,5 +1,58 @@
 # 远程桌面验证记录
 
+## 2026-12-24 远程桌面 0.2.0（官方插件 1.0.27）发布前整理
+
+将内置免配置跨网直连设为所有已信任与新信任设备的默认能力（不再要求用户开启「允许跨网直连」开关），并新增纯蜂窝网络 `NWPathMonitor` 直连快路径与旧 Bonjour 缓存连接失败自动回退跨网机制。
+
+- macOS 隐私黑屏遮罩上的硬件鼠标指针属于 WindowServer 合成层边界：`CGDisplayHideCursor` 仅对前台激活进程生效且会被系统重置，为避免引入私有 SkyLight SPI（`SetsCursorInBackground`）影响远程采集与系统稳定性，保留远端正常采集与本机系统指针显示。
+- 已同步提升插件版本至 `0.2.0`（`CFBundleVersion=3`），准备运行离线+Bonjour 回归、Mac/iPhone 安装与官方插件增量发布 `v1.0.27`。
+
+## 2026-12-24 模式 A：已部署公共加密信令 Worker 并内置「一个开关」
+
+已部署多用户隔离的免费信令 Worker [PublicSignal/](../Cloudflare/PublicSignal/README.md) 到 `https://oneboard-remote-signal.ublic-ignal.workers.dev`（Version `be5f6512-364f-4ff6-8873-0d5d7da1371f`，SQLite Durable Object `SIGNAL_HUB`，`RELAY_POLICY=disabled`，0 元不绑卡），并内置为 `WorkerTransport.defaultEndpoint`。未改动宿主源码，未启用 TURN 中继，未重置权限或清除配对数据。
+
+| 检查项 | 结果与核验 |
+| --- | --- |
+| `PublicSignal/service.test.mjs` | `node --test` 3/3 通过（健康检查、Ed25519 自证鉴权、防重放、多用户 DO 隔离、离线积压、确认删除、90s TTL 清理） |
+| `ONEBOARD_CHECK_DISCOVERY=1 bash Verification/check.sh` | 退出码 `0`，零警告（含 `builtInSignalingHost` 格式校验与全部 Rust/Wasm/Provision/Relay/Loopback/Standby/Bonjour） |
+| Mac 插件签名构建与本机安装 | `build.sh` 通过；已覆盖安装 `~/Library/Application Support/OneBoard/Plugins/com.oneboard.plugin.remote-desktop/RemoteDesktop.bundle`（`TeamIdentifier=2P7R7KYFWG`，内嵌 `OneBoardRemote` SHA-256 `44305885b0ea33dc6987db4f8e50d391eef8349db91cf38b37f0bcfcf8a80f01`），二进制含 `oneboard-remote-signal.ublic-ignal.workers.dev`、`已就绪（内置）`、`离开同一 Wi-Fi 后通过蜂窝网络直连` 与 `仅本机黑屏，按 ⌃⌥Esc 退出`；宿主 `/Applications/OneBoard.app` PID `34263` 已重启核对 |
+| iPhone 18 Pro Max 覆盖安装 | `xcodebuild`（`DEVELOPMENT_TEAM=2P7R7KYFWG`、`REMOTE_USE_CLOUD=NO`）构建通过；`otool -L` 无构建机路径与 `liboneboard_remote.dylib`；`codesign --verify --strict --deep` 通过；二进制含 `oneboard-remote-signal.ublic-ignal.workers.dev`；`devicectl` 覆盖安装成功 |
+| 线上 Worker HTTPS 探活 | `GET /v1/health` 返回 `{"version":1,"mode":"public-signal","relay":"disabled"}`；临时 Ed25519 密钥实测 `POST /v1/challenges` + `POST /v1/sessions` 签发 5 分钟 Bearer 票据（`tokenLen=43`、`ttlMs=299619`）通过 |
+
+## 2026-12-24 真机安装基线（iPhone 18 Pro Max + Mac）
+
+未卸载旧应用、未重置系统权限、未清除钥匙串配对数据。
+
+| 端 | 结果与核验 |
+| --- | --- |
+| Mac 宿主与插件 | `/Applications/OneBoard.app` 为 **1.0.39**（PID `29523`，`lsof` 指向 `/Applications/OneBoard.app/Contents/MacOS/OneBoard`）。已覆盖安装 `~/Library/Application Support/OneBoard/Plugins/com.oneboard.plugin.remote-desktop/RemoteDesktop.bundle`（深度签名与 `TeamIdentifier=2P7R7KYFWG` 通过）；内嵌 `OneBoardRemote` SHA-256 为 `325874e0c7f5951a7ba29b508dcb02308259b9cd43def687dcc106a8d5dd6d22`，二进制已确认含 `远程操作中，请勿关机`、`绑定自部署个人 Worker`、`remote.privacyCurtain` 与 `deploy-personal.sh` |
+| iPhone 18 Pro Max | `bash core.sh aarch64-apple-ios` 构建静态库（21 MB）→ `xcodebuild`（`DEVELOPMENT_TEAM=2P7R7KYFWG`、`REMOTE_USE_CLOUD=NO`）签名成功；`otool -L` 确认无构建机路径与 `liboneboard_remote.dylib`、`codesign --verify --strict --deep` 通过、`OneBoardCloudSyncAvailable = NO`；已通过 `devicectl` 覆盖安装 `com.oneboard.mobile`（Personal Team 描述文件 7 天过期） |
+
+## 2026-12-24 方案 A：免 OAuth 手动绑定个人 Cloudflare Worker
+
+在无付费 Apple 开发者账号（无法使用 CloudKit）且未配置官方 OAuth 客户端的前提下，实现手动绑定自部署免费 Cloudflare 邀请 Worker（`RELAY_POLICY=disabled`，仅加密信令，不启用 TURN 中继）。
+
+| 检查项 | 命令与结果 | 适用范围 |
+| --- | --- | --- |
+| 部署脚本预检 | `bash Plugins/com.oneboard.plugin.remote-desktop/Cloudflare/deploy-personal.sh --dry-run ...` 退出码 `0` | 校验 32 位 hex 参数、43 位 base64url 公钥、Worker 名称与 8 个暂存文件，固定 `RELAY_POLICY=disabled`（未联系 Cloudflare） |
+| 全量离线与真实 Bonjour 回归 | `ONEBOARD_CHECK_DISCOVERY=1 nice -n 10 bash Plugins/com.oneboard.plugin.remote-desktop/Verification/check.sh` 退出码 `0` | 新增 `ProvisionChecks` 手动绑定/规范化/`manualAccountID`/OAuth 前缀隔离断言，`Loopback` 首次配对会话同步辅助（`pairedDevice` / `matchedConnectedLink`）与 `clearWorker` 保留同网信任断言 |
+| Mac 插件签名构建 | `nice -n 10 bash Plugins/com.oneboard.plugin.remote-desktop/build.sh` 退出码 `0` | 深度签名与 Team ID 校验通过；产物 `.build-work/remote/Distribution/com.oneboard.plugin.remote-desktop-0.1.0.obplugin.zip`（SHA-256 `4e7bf19040524f0d7c1b612eeb201bebea58dd6901bd75b5eaa090dfcadf7a06`）与 `OneBoardRemote-macOS-arm64.zip`（SHA-256 `3b14c8d0c312fea0fe9589cd2f36cd16f3a0cfc24bbc473a4bfc6ae09025049f`） |
+| iOS 模拟器编译 | `xcodebuild -scheme OneBoardMobile -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build` 退出码 `0`（`** BUILD SUCCEEDED **`） | 确认共享层 `SavedRemote.swift`、`DeviceAccess.swift` 改动兼容 iOS |
+
+**待实机与真实账号验证**：需由用户本人使用免费 Cloudflare 账号执行 `deploy-personal.sh` 部署并在 Mac 插件绑定、授权手机后，在蜂窝网络下实测信令送达、IPv6/STUN 直连与解除绑定。
+
+## 2026-12-24 接续开发与离线验证
+
+基线：`main` HEAD `fd33fbc`，本机 `/Applications/OneBoard.app` 为 **1.0.38**（`TeamIdentifier=2P7R7KYFWG`），远控插件清单为 **0.1.1**。未替换宿主应用，未执行公开发布、云端部署或系统安全设置修改。
+
+| 检查项 | 命令与结果 | 适用范围 |
+| --- | --- | --- |
+| 全量离线与真实 Bonjour 回归 | `ONEBOARD_CHECK_DISCOVERY=1 nice -n 10 bash Plugins/com.oneboard.plugin.remote-desktop/Verification/check.sh` 退出码 `0`（零警告） | Rust（`pairing` 1、`authority` 10、`budget` 3、`pairing` 集成 4）、Node/Wasm 12/12、Provision、Relay、`ShortCodeChecks`（含已消费短码防重放）、`PolicyChecks`（含 `RemoteFrameTiming`、WAN STUN 与脱敏候选摘要、`RemotePrivacyCurtain` 真值表、`RemoteAutoLock` 远端输入后延迟复核）、`Loopback`（三种就绪顺序、冷启动 1080p、2560×1600 缩放恢复、双观看端独立码率、主动交还控制）、`StandbyChecks`（含双设备撤权隔离、`endInvitation()` 不停待命）及真实 Bonjour `DiscoveryChecks` |
+| Mac 插件签名构建 | `nice -n 10 bash Plugins/com.oneboard.plugin.remote-desktop/build.sh` 退出码 `0`，严格深度签名与 Team ID 校验通过 | 产物位于 `.build-work/remote/Distribution/com.oneboard.plugin.remote-desktop-0.1.0.obplugin.zip`（SHA-256 `936bfa220b630065b36d5a1e6abec6cd3464cb388d7f2438863eaec1db80bcd6`）与 `OneBoardRemote-macOS-arm64.zip`（SHA-256 `c971ff72886b3ecef1820cc94a42da625d42e1d95c4945e67cb438878dbee22e`） |
+| iOS 模拟器编译 | `bash core.sh aarch64-apple-ios-sim`、`xcodegen generate`、`xcodebuild -scheme OneBoardMobile -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build` 退出码 `0`（`** BUILD SUCCEEDED **`） | 验证任务 30（`CustomMobileShortcut` / `MobileShortcutEditor`）及共享层新增 `RemoteFrameTiming`、`RemotePeer` 改动在 iOS 18+ 模拟器上可编译 |
+
+**待真机与外部条件验收**　无付费 Apple 开发者账号（任务 15 阻塞）。以下均待真机复核：任务 01/03 窗口实点截图、04–09 配对与反控/画质/撤权、隐私黑屏遮罩（排除采集、`⌃⌥Esc` 退出）、外出保持屏幕唤醒与断开熄屏锁定延迟复核、任务 30 手机键盘与自定义组合键交互。
+
 ## CloudKit 直连准备
 
 当前开发团队的 iOS 自动签名请求返回 Personal Team 不支持 iCloud，本机没有支持共享容器的双端描述文件。启用 `REMOTE_USE_CLOUD=YES` 的无签名 iOS 编译通过，不能安装该构建作真机验收。

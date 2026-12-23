@@ -1,6 +1,6 @@
 # 个人邀请与 TURN 服务
 
-这里是远程桌面的个人 Cloudflare Worker 模板，负责已配对设备的邀请、账户级预算与短期中继凭证管理。画面、按键和文件不经过 Worker。
+这里包含远程桌面的 Cloudflare Worker 模板：面向普通用户内置的**多用户公共加密信令** [PublicSignal/](PublicSignal/)（零注册、Ed25519 自证身份、每设备独立 SQLite Durable Object，`RELAY_POLICY=disabled`），以及供单人账户使用的个人 Worker 模板（含账户级预算与可选 TURN 凭证管理）。画面、按键和文件不经过 Worker。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -13,6 +13,7 @@
 | [turn.mjs](turn.mjs) | 仅调用指定的 Cloudflare 凭证签发、撤销 API，过滤 RTC 服务地址 |
 | [policy.mjs](policy.mjs) | 源码模式下关闭中继，避免缺少共享策略时误发凭证 |
 | [stage.mjs](stage.mjs) | 在仓库构建缓存里组合模板与 Rust Wasm，不访问账户或部署 |
+| [deploy-personal.sh](deploy-personal.sh) | 免 OAuth 自部署个人免费邀请 Worker 脚本（固定 `RELAY_POLICY=disabled`，支持 `--dry-run` 预检） |
 | [service.test.mjs](service.test.mjs) | 在内存 SQLite 上运行离线测试，生成临时设备密钥并注入本地 TURN 测试响应 |
 
 ## 离线验证
@@ -31,6 +32,13 @@ node Plugins/com.oneboard.plugin.remote-desktop/Cloudflare/stage.mjs
 ONEBOARD_INVITATION_ONLY=1 node --test Plugins/com.oneboard.plugin.remote-desktop/Cloudflare/service.test.mjs
 node Plugins/com.oneboard.plugin.remote-desktop/Cloudflare/stage.mjs --invitation-only
 ```
+
+### 免 OAuth 自部署免费个人邀请 Worker（方案 A）
+
+1. 在 Mac 上打开「OneBoard 远程桌面 → 设置 → 高级设置 → Cloudflare 邀请」，点击**「复制部署命令」**。
+2. 在本机终端执行复制的命令（首次运行按 `npx wrangler` 提示登录自己的免费 Cloudflare 账号，无需绑卡；默认 `RELAY_POLICY=disabled`）。也可先加 `--dry-run` 本地校验。
+3. 将终端输出的 `https://<名称>.<子域>.workers.dev` 填入设置页并点击**「验证并绑定」**。本机会用 Ed25519 挑战登录核验 Worker 所有权。
+4. 与 iPhone 同网连接时，在同一页面点击「授权这台设备…」，Mac 登记公钥后直接同步 Worker 地址到手机（首次配对会话内即可同步，无需重连）。随后在「设备权限」中开启「允许跨网直连」。
 
 ## 部署边界
 

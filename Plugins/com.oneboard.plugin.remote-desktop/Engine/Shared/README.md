@@ -11,6 +11,7 @@
 - [RemoteSignaling.swift](RemoteSignaling.swift) 通过局域网 TLS 预共享密钥或加密邮箱传递短时协商消息。
 - [RemotePeer.swift](RemotePeer.swift) 连接 H.264 视频轨道、输入通道与独立文件通道，按设备暂停和恢复发送，核对 ICE 路径。
 - [RemoteVideoQuality.swift](RemoteVideoQuality.swift) 定义 720p、1080p 和局域网放大时临时使用的高清尺寸及码率上限，将一次采集的画面按各观看端的偏好送入独立编码轨道。
+- [RemoteFrameTiming.swift](RemoteFrameTiming.swift) 按单次尝试序号和单调时钟记录单端首帧各阶段耗时，防止取消、重连或旧回调污染。
 - [RemoteControl.swift](RemoteControl.swift) 将原生事件与配对确认传给已连接设备，按控制代次同步速启键位、图标和搜索指令。
 - [RemoteTransfer.swift](RemoteTransfer.swift) 执行二进制分片、背压、路径限制、摘要核验、隔离标记和不覆盖写入。
 - [RemoteWake.swift](RemoteWake.swift) 用户主动连接可信设备时限时请求系统 Bonjour 按需唤醒。

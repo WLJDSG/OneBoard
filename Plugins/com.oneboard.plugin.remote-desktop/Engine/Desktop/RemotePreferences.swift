@@ -3,122 +3,68 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
-struct RemotePreferences: View {
+struct RemoteSecurityPreferencesView: View {
     @ObservedObject var session: RemoteSession
-    let page: RemoteHome.Page
     @Binding var enabled: Bool
-    let onNavigate: (RemoteHome.Page) -> Void
     @State private var login = false
     @State private var busy = false
-    @State private var relayInfo = false
-    @State private var service = "正在检查"
     @State private var lockOnDisconnect = RemoteAutoLock.isEnabled
+    @State private var privacyCurtain = RemotePrivacyCurtain.isEnabled
 
     private var inset: some View { Divider().padding(.leading, 65) }
 
-    @ViewBuilder var body: some View {
-        switch page {
-        case .preferences:
-            RemoteCard {
-                HStack(spacing: 13) {
-                    RemoteIcon("display")
-                    Text("远程访问")
-                    Spacer()
-                    Toggle("远程访问", isOn: $enabled).labelsHidden().toggleStyle(.switch)
-                }.frame(height: 49).padding(.horizontal, 18)
-                inset
-                RemoteRow("suitcase", "外出模式", value: "限时待机") { onNavigate(.away) }
-                inset
-                HStack(spacing: 13) {
-                    RemoteIcon("lock")
-                    Text("断开后熄屏锁定")
-                    Spacer()
-                    Toggle("断开后熄屏锁定", isOn: Binding(
-                        get: { lockOnDisconnect },
-                        set: { enabled in
-                            lockOnDisconnect = enabled
-                            RemoteAutoLock.isEnabled = enabled
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }.frame(height: 49).padding(.horizontal, 18)
-            }
-            RemoteCard {
-                let count = session.savedPeers.filter { $0.host && $0.access?.live == true }.count
-                RemoteRow("checkmark.shield", "可信设备", value: "\(count) 台") { onNavigate(.trusted) }
-                inset
-                RemoteRow("clock.arrow.circlepath", "连接记录") { onNavigate(.history) }
-            }
-            RemoteCard { RemoteRow("slider.horizontal.3", "高级设置") { onNavigate(.advanced) } }
-        case .advanced: advanced
-        case .service: PersonalServiceView(session: session)
-        case .history: history
-        default: EmptyView()
-        }
-    }
-
-    @ViewBuilder private var advanced: some View {
-        RemoteCard {
-            RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
-            inset
-            RemoteRow("network", "Cloudflare 邀请", value: service) { onNavigate(.service) }
-            inset
-            RemoteRow("arrow.triangle.branch", "备用中继", value: "未开放") { relayInfo.toggle() }
-            if relayInfo {
-                Text("当前仅直连。启用中继前需确认流量限额和计费方式。")
-                    .foregroundStyle(.secondary).font(.callout)
-                    .padding(.horizontal, 18).padding(.bottom, 14)
-            }
-        }
-        .task {
-            do { service = try await PersonalServiceStore.shared.load() == nil ? "未配置" : "已配置" }
-            catch { service = "无法读取" }
-        }
-        RemoteCard {
-            if ProcessInfo.processInfo.arguments.contains("--oneboard-parent") {
-                HStack(spacing: 13) {
-                    RemoteIcon("power")
-                    Text("随 OneBoard 启动恢复待命")
-                    Spacer()
-                    Toggle("随 OneBoard 启动恢复待命", isOn: Binding(get: { login }, set: { changeHostAutoResume($0) }))
-                        .toggleStyle(.switch).labelsHidden().disabled(busy || (!login && !session.waiting))
-                }.frame(height: 49).padding(.horizontal, 18)
-                    .onAppear { login = StandbyRestoreMarker.load().autoResume }
-                inset
-            } else {
-                HStack(spacing: 13) {
-                    RemoteIcon("power")
-                    Text("登录后恢复待命")
-                    Spacer()
-                    Toggle("登录后恢复待命", isOn: Binding(get: { login }, set: { changeLogin($0) }))
-                        .toggleStyle(.switch).labelsHidden().disabled(busy || (!login && !session.waiting))
-                }.frame(height: 49).padding(.horizontal, 18)
-                    .onAppear { login = SMAppService.mainApp.status == .enabled &&
-                        UserDefaults.standard.bool(forKey: "remote.resumeAfterLogin") }
-                inset
-            }
-            RemoteRow("waveform.path.ecg", "连接诊断") { onNavigate(.check(nil)) }
-        }
-    }
-
-    private var history: some View {
-        RemoteCard {
-            if session.history.isEmpty {
-                Text("暂无连接记录").foregroundStyle(.secondary).padding(18)
-            }
-            ForEach(session.history) { item in
-                if item.id != session.history.first?.id { inset }
-                HStack(spacing: 13) {
-                    RemoteDeviceArt(name: item.name, size: 36)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).lineLimit(1)
-                        Text(item.action).font(.callout).foregroundStyle(.secondary)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteSectionHeader("访问与启动")
+                RemoteCard {
+                    RemoteToggleRow("display", "远程访问", isOn: $enabled)
+                    inset
+                    if ProcessInfo.processInfo.arguments.contains("--oneboard-parent") {
+                        RemoteToggleRow("power", "随 OneBoard 启动恢复待命",
+                                        isOn: Binding(get: { login }, set: { changeHostAutoResume($0) }),
+                                        disabled: busy || (!login && !session.waiting))
+                    } else {
+                        RemoteToggleRow("power", "登录后恢复待命",
+                                        isOn: Binding(get: { login }, set: { changeLogin($0) }),
+                                        disabled: busy || (!login && !session.waiting))
                     }
-                    Spacer()
-                    Text(item.timestamp.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(.horizontal, 18).frame(minHeight: 58)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteSectionHeader("隐私与安全")
+                RemoteCard {
+                    RemoteToggleRow("eye.slash", "远程操作时黑屏遮罩",
+                                    subtitle: "仅本机黑屏，按 ⌃⌥Esc 退出",
+                                    isOn: Binding(
+                                        get: { privacyCurtain },
+                                        set: { value in
+                                            privacyCurtain = value
+                                            RemotePrivacyCurtain.isEnabled = value
+                                            session.syncPrivacyCurtain()
+                                        }
+                                    ))
+                    inset
+                    RemoteToggleRow("lock", "断开后熄屏锁定",
+                                    subtitle: "锁屏后需在 Mac 上解锁",
+                                    isOn: Binding(
+                                        get: { lockOnDisconnect },
+                                        set: { value in
+                                            lockOnDisconnect = value
+                                            RemoteAutoLock.isEnabled = value
+                                        }
+                                    ))
+                }
+            }
+        }
+        .onAppear {
+            privacyCurtain = RemotePrivacyCurtain.isEnabled
+            lockOnDisconnect = RemoteAutoLock.isEnabled
+            if ProcessInfo.processInfo.arguments.contains("--oneboard-parent") {
+                login = StandbyRestoreMarker.load().autoResume
+            } else {
+                login = SMAppService.mainApp.status == .enabled &&
+                    UserDefaults.standard.bool(forKey: "remote.resumeAfterLogin")
             }
         }
     }
@@ -143,9 +89,109 @@ struct RemotePreferences: View {
                 if enabled { try SMAppService.mainApp.register() }
                 else { try await SMAppService.mainApp.unregister() }
                 login = enabled && SMAppService.mainApp.status == .enabled
-                UserDefaults.standard.set(enabled,forKey:"remote.resumeAfterLogin")
+                UserDefaults.standard.set(enabled, forKey: "remote.resumeAfterLogin")
                 if enabled && !login { session.status = "请在系统设置里允许登录项。" }
             } catch { session.status = "未能更新登录项，请检查应用位置和系统设置。" }
+        }
+    }
+}
+
+@MainActor
+struct RemoteCrossNetworkView: View {
+    @ObservedObject var session: RemoteSession
+    @State private var showAdvanced = WorkerTransport.defaultEndpoint == nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if WorkerTransport.defaultEndpoint != nil {
+                RemoteCard {
+                    HStack(alignment: .top, spacing: 14) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(.green)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("内置跨网直连已就绪")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("可信设备在同网和蜂窝网络下会自动建立端到端加密直连，无需额外配置或手动开启。媒体流不经中继。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(18)
+                }
+                DisclosureGroup("高级选项：自建邀请服务与状态", isExpanded: $showAdvanced) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        PersonalServiceView(session: session)
+                        VStack(alignment: .leading, spacing: 8) {
+                            RemoteSectionHeader("其他邀请通道")
+                            RemoteCard {
+                                RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
+                            }
+                        }
+                    }
+                    .padding(.top, 12)
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .task {
+                    if (try? await PersonalServiceStore.shared.load()) != nil {
+                        showAdvanced = true
+                    }
+                }
+            } else {
+                PersonalServiceView(session: session)
+                VStack(alignment: .leading, spacing: 8) {
+                    RemoteSectionHeader("其他邀请通道")
+                    RemoteCard {
+                        RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+struct RemoteHistoryView: View {
+    @ObservedObject var session: RemoteSession
+
+    private var inset: some View { Divider().padding(.leading, 65) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RemoteSectionHeader("最近 30 天（最多 80 条）")
+            RemoteCard {
+                if session.history.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 22))
+                            .foregroundStyle(.tertiary)
+                        Text("暂无连接记录")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("连接、授权与断开记录会显示在这里")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                }
+                ForEach(session.history) { item in
+                    if item.id != session.history.first?.id { inset }
+                    HStack(spacing: 13) {
+                        RemoteDeviceArt(name: item.name, size: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Text(item.action).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(item.timestamp.formatted(date: .abbreviated, time: .shortened))
+                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    }.padding(.horizontal, 18).frame(minHeight: 56)
+                }
+            }
         }
     }
 }
@@ -167,17 +213,22 @@ struct RemotePeerOptions: View {
                 }.padding(.horizontal, 18).frame(height: 80)
                 if let wake = device.wakeOnDemand {
                     Divider().padding(.leading, 65)
-                    Toggle("按需唤醒", isOn: Binding(get: { wake }, set: { session.configureWake(device, enabled: $0) }))
-                        .toggleStyle(.switch).padding(18)
+                    RemoteToggleRow("bolt.horizontal", "按需唤醒",
+                                    subtitle: "同网连接时尝试唤醒睡眠中的 Mac",
+                                    isOn: Binding(get: { wake }, set: { session.configureWake(device, enabled: $0) }))
                 }
             }
         }
         HStack {
             Button("忘记设备", role: .destructive) { forgetting = true }
-                .buttonStyle(.plain).foregroundStyle(.red)
+                .buttonStyle(.plain)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.red)
             Spacer()
-            if device.host && device.access == nil && (CloudMailbox.isConfigured || device.worker != nil) {
-                Button("允许跨网 10 分钟") { session.listenCloud(device); onDone() }.disabled(!session.mayInvite)
+            if device.host && device.access == nil && (RemoteSession.hasCrossNetworkSignaling || device.worker != nil) {
+                Button("允许跨网 10 分钟") { session.listenCloud(device); onDone() }
+                    .buttonStyle(RemoteSecondaryButton())
+                    .disabled(!session.mayInvite)
             }
         }.padding(.horizontal, 4)
         .alert("忘记「\(device.name)」？", isPresented: $forgetting) {

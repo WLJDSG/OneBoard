@@ -37,6 +37,8 @@ struct RemoteEvent: Codable {
 final class RemoteLink: Identifiable {
     let id: UInt64
     var uuid: UUID?
+    var attemptID: UInt64 = 0
+    var timing = RemoteFrameTiming()
     var challenge: Data?
     var authentication: LAContext?
     var verified = false
@@ -52,6 +54,8 @@ final class RemoteLink: Identifiable {
     var name: String
     var receivedName = false
     var route = "正在协商"
+    var routeDetail = ""
+    var recordedTrial = false
     let cloudID: String?
     var approved = false
     var connected = false
@@ -253,6 +257,10 @@ final class RemoteSession: ObservableObject {
     var authority = ob_remote_create()
     private var nextID: UInt64 = 0
     private var browser: NWBrowser?
+    #if !REMOTE_POLICY_TESTS && !REMOTE_EPHEMERAL_VAULT && !ONEBOARD_REMOTE_UI_TESTS
+    private nonisolated(unsafe) var pathMonitor: NWPathMonitor?
+    private var currentPath: NWPath?
+    #endif
     private var poll: Task<Void,Never>?
     #if REMOTE_POLICY_TESTS || REMOTE_EPHEMERAL_VAULT
     let pairingVault = RemoteVault()
@@ -276,6 +284,7 @@ final class RemoteSession: ObservableObject {
     let power = RemotePowerLease()
     var powerOwner: String?
     let capture = RemoteMacCapture()
+    let privacyCurtain = RemotePrivacyCurtain()
     let input = RemoteMacInput()
     var display: CGDirectDisplayID?
     var listener: NWListener?
@@ -294,10 +303,34 @@ final class RemoteSession: ObservableObject {
         videoQuality = RemoteVideoQuality(rawValue: quality) ?? .p1080
         #if os(macOS)
         history = AccessRecord.load()
+        capture.onExclusionUpdated = { [weak self] in
+            self?.syncPrivacyCurtain()
+        }
+        privacyCurtain.onLocalDismiss = {
+            NSApp?.activate(ignoringOtherApps: true)
+            NSApp?.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        }
         #endif
-        if Bundle.main.bundleIdentifier != nil { reloadPeers() }
+        if Bundle.main.bundleIdentifier != nil {
+            reloadPeers()
+            #if !REMOTE_POLICY_TESTS && !REMOTE_EPHEMERAL_VAULT && !ONEBOARD_REMOTE_UI_TESTS
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                DispatchQueue.main.async {
+                    self?.currentPath = path
+                }
+            }
+            pathMonitor = monitor
+            monitor.start(queue: .main)
+            #endif
+        }
     }
-    deinit { ob_remote_destroy(authority) }
+    deinit {
+        #if !REMOTE_POLICY_TESTS && !REMOTE_EPHEMERAL_VAULT && !ONEBOARD_REMOTE_UI_TESTS
+        pathMonitor?.cancel()
+        #endif
+        ob_remote_destroy(authority)
+    }
 
     private var zoomDetail = false
     private var requestedQuality: RemoteVideoQuality { zoomDetail ? .p1080 : videoQuality }
@@ -426,8 +459,42 @@ final class RemoteSession: ObservableObject {
         stopBrowsing()
         link.pipe.start(NWConnection(to: device.endpoint, using: material.parameters()))
     }
+    static var hasCrossNetworkSignaling: Bool {
+        CloudMailbox.isConfigured || WorkerTransport.defaultEndpoint != nil
+    }
+
+    static func allowsCrossNetwork(_ access: DeviceAccess?,
+                                   builtInAvailable: Bool = WorkerTransport.defaultEndpoint != nil) -> Bool {
+        guard let access, access.live else { return false }
+        return access.wideArea || builtInAvailable
+    }
+
+    static func shouldPreferDirectWAN(usesWifi: Bool,
+                                      usesWired: Bool,
+                                      usesCellular: Bool,
+                                      hasCrossNetwork: Bool) -> Bool {
+        hasCrossNetwork && usesCellular && !usesWifi && !usesWired
+    }
+
+    func resolvedWorkerURL(for device: SavedRemote) -> URL? {
+        device.worker ?? WorkerTransport.defaultEndpoint
+    }
+
     func connectCloud(_ device: SavedRemote, userInitiated: Bool = true) {
         guard !device.host, !hosting, links.isEmpty else { return }
+        let canUseWAN = CloudMailbox.isConfigured || resolvedWorkerURL(for: device) != nil
+        #if !REMOTE_POLICY_TESTS && !REMOTE_EPHEMERAL_VAULT && !ONEBOARD_REMOTE_UI_TESTS
+        if let path = currentPath,
+           Self.shouldPreferDirectWAN(usesWifi: path.usesInterfaceType(.wifi),
+                                      usesWired: path.usesInterfaceType(.wiredEthernet),
+                                      usesCellular: path.usesInterfaceType(.cellular),
+                                      hasCrossNetwork: canUseWAN) {
+            stopBrowsing()
+            guard let link = newViewer(name: device.name, cloudID: device.id) else { return }
+            startCloud(link, device: device)
+            return
+        }
+        #endif
         if browser == nil { browse() }
         let waking = userInitiated && savedPeers.contains(where: {
             $0.id == device.id && $0.wakeOnDemand == true && !$0.host
@@ -437,7 +504,7 @@ final class RemoteSession: ObservableObject {
             self.wake.cancel()
             if let endpoint {
                 self.startCloud(link,device:device,local:endpoint)
-            } else if CloudMailbox.isConfigured || device.worker != nil {
+            } else if canUseWAN {
                 self.startCloud(link,device:device)
             } else {
                 self.remove(link, "没有找到已配对的 Mac，请确认它正在同网待命。")
@@ -472,14 +539,16 @@ final class RemoteSession: ObservableObject {
                 let material = try await pairingVault.material(for: device)
                 guard let self, let link, self.active(link), !Task.isCancelled else { return }
                 if let local {
+                    link.fallbackDevice = device
                     link.pipe.start(NWConnection(to:local,using:material.parameters()))
                     return
                 }
                 link.wan = true
                 link.fallbackDevice = device
+                let workerURL = self.resolvedWorkerURL(for: device)
                 let route = Self.nextCrossNetworkTransport(
                     cloudConfigured: CloudMailbox.isConfigured,
-                    hasWorker: device.worker != nil,
+                    hasWorker: workerURL != nil,
                     triedCloud: link.triedCloud,
                     triedWorker: link.triedWorker,
                     declinedOrRevoked: false
@@ -488,7 +557,7 @@ final class RemoteSession: ObservableObject {
                     link.triedCloud = true
                     link.usingWorker = false
                     link.pipe.startCloud(material, host: self.hosting)
-                } else if route == .worker, let url = device.worker {
+                } else if route == .worker, let url = workerURL {
                     let key = try await pairingVault.identity().signer
                     guard self.active(link), !Task.isCancelled else { return }
                     link.triedWorker = true
@@ -528,6 +597,8 @@ final class RemoteSession: ObservableObject {
         if !hosting { recovery.cancel(); pairingResult = nil }
         nextID += 1
         let link = RemoteLink(id: nextID, name: name, cloudID: cloudID)
+        link.attemptID = nextID
+        link.timing.begin(attemptID: link.attemptID, hosting: hosting)
         links.append(link)
         link.pipe.received = { [weak self,weak link] packet in
             if let link, self?.active(link) == true { self?.receive(packet, link) }
@@ -538,10 +609,23 @@ final class RemoteSession: ObservableObject {
             // video track or channel callbacks arrive. Keep waiting for WebRTC.
             if kind == .transportClosed, link.approved, !link.wan,
                link.peer?.canFinishWithoutSignaling == true { return }
+            if !link.wan, !link.approved, let device = link.fallbackDevice,
+               Self.nextCrossNetworkTransport(
+                   cloudConfigured: CloudMailbox.isConfigured,
+                   hasWorker: self.resolvedWorkerURL(for: device) != nil,
+                   triedCloud: link.triedCloud,
+                   triedWorker: link.triedWorker,
+                   declinedOrRevoked: false
+               ) != nil {
+                self.status = "同网未连通，正在切换跨网直连…"
+                self.deadline(link, seconds: 90)
+                self.startCloud(link, device: device)
+                return
+            }
             if link.wan, !link.approved, let device = link.fallbackDevice,
                let backup = Self.nextCrossNetworkTransport(
                    cloudConfigured: CloudMailbox.isConfigured,
-                   hasWorker: device.worker != nil,
+                   hasWorker: self.resolvedWorkerURL(for: device) != nil,
                    triedCloud: link.triedCloud,
                    triedWorker: link.triedWorker,
                    declinedOrRevoked: false
@@ -623,6 +707,7 @@ final class RemoteSession: ObservableObject {
         }
         if !hosting, !link.approved, packet.kind == .accept {
             guard (link.cloudID == nil || link.verified), authorize(link) else { remove(link,"无法建立观看会话"); return }
+            link.timing.mark(.approved, attemptID: link.attemptID)
             if let name = Self.cleanName(packet.value) { link.name = name }
             if link.cloudID == nil { link.pairing.decide(packet.pairingChoice) }
             startMedia(link)
@@ -673,12 +758,63 @@ final class RemoteSession: ObservableObject {
         return "对方已取消连接"
     }
 
+    #if os(macOS)
+    func syncPrivacyCurtain() {
+        let hasApproved = links.contains { $0.approved }
+        privacyCurtain.update(hosting: hosting,
+                              hasApprovedViewer: hasApproved,
+                              displayID: display,
+                              excludesEngineWindows: capture.excludesEngineWindows)
+    }
+
+    func attachFrameTimingCallbacks(_ source: RemoteFrames, for link: RemoteLink) {
+        let attempt = link.attemptID
+        source.setFirstFrameCallbacks(onCaptured: { [weak self, weak link] in
+            Task { @MainActor in
+                guard let self, let link, self.active(link) else { return }
+                link.timing.mark(.firstCapturedFrame, attemptID: attempt)
+            }
+        }, onEncoded: { [weak self, weak link] in
+            Task { @MainActor in
+                guard let self, let link, self.active(link) else { return }
+                link.timing.mark(.firstEncodedFrame, attemptID: attempt)
+                self.recordVerifiedTrialIfReady(link)
+            }
+        })
+    }
+
+    func recordVerifiedTrialIfReady(_ link: RemoteLink) {
+        #if !REMOTE_EPHEMERAL_VAULT
+        guard hosting, waiting, !link.recordedTrial, active(link),
+              let peer = known(link), let access = peer.access, access.live,
+              link.automatic == access, !link.wan || Self.allowsCrossNetwork(access),
+              DepartureCheck.shouldAutoRecordPass(
+                  verified: link.verified,
+                  approved: link.approved,
+                  connected: link.connected,
+                  hasAutomaticGrant: link.automatic != nil,
+                  hasEncodedFrame: link.timing.instant(for: .firstEncodedFrame) != nil,
+                  route: link.route
+              ) else { return }
+        link.recordedTrial = true
+        DepartureCheck.recordAutomaticPass(peerID: peer.id,
+                                           issued: access.issued,
+                                           external: link.wan,
+                                           route: link.route)
+        #endif
+    }
+    #endif
+
     func authorize(_ link: RemoteLink) -> Bool {
         guard active(link), !link.approved, link.uuid != nil, event(OB_REMOTE_ALLOW_VIEW,link) == 1,
               ob_remote_begin_ice_v1(authority,link.id,1) == 1 else { return false }
         link.approved = true
         #if os(macOS)
-        if hosting { capture.refreshHostVisibility() }
+        RemoteAutoLock.cancelPendingLock()
+        if hosting {
+            capture.refreshHostVisibility()
+            syncPrivacyCurtain()
+        }
         #endif
         return true
     }
@@ -693,16 +829,26 @@ final class RemoteSession: ObservableObject {
         peer.onRoute = { [weak self,weak link] route in
             link?.route = route
             self?.route = route
+            #if os(macOS)
+            if let link { self?.recordVerifiedTrialIfReady(link) }
+            #endif
+        }
+        peer.onRouteDetail = { [weak link] detail in
+            link?.routeDetail = detail
         }
         peer.opened = { [weak self,weak link] in
             guard let self, let link, self.active(link) else { return }
             #if os(macOS)
             if link.automatic != nil && !self.permitted(link,1) { self.remove(link,"授权已失效"); return }
             #endif
+            link.timing.mark(.connected, attemptID: link.attemptID)
             link.deadline?.cancel()
             link.connected = true
             self.connecting = false
             self.connected = true
+            #if os(macOS)
+            self.recordVerifiedTrialIfReady(link)
+            #endif
             self.status = self.hosting ? "共享中，切换到其他应用即可显示画面。" : "已连接 · 仅观看"
             // Either side may open its channels first. The later callback will
             // trigger a request even if an early event was ignored by its peer.
@@ -808,6 +954,7 @@ final class RemoteSession: ObservableObject {
     }
     func remove(_ link: RemoteLink, _ reason: String) {
         guard active(link) else { return }
+        link.timing.disconnect(attemptID: link.attemptID)
         if !hosting { wake.cancel(); recovery.disconnected(link) }
         if link.discovery != nil { stopBrowsing() }
         links.removeAll { $0 === link }
@@ -819,13 +966,22 @@ final class RemoteSession: ObservableObject {
         if granting == link.id { cancelGrant() }
         if receiving == link.id { receiving = nil; capture.setLocallyPaused(false) }
         if hosting && !links.contains(where: { $0.approved }) {
+            privacyCurtain.hide()
+            privacyCurtain.resetDismissal()
             capture.stop()
             display = nil
             frames = nil
         }
         if hosting && link.approved {
             let remaining = links.filter(\.approved).count
-            RemoteAutoLock.triggerIfNeeded(wasApprovedHost: true, remainingApprovedLinks: remaining)
+            RemoteAutoLock.triggerIfNeeded(
+                wasApprovedHost: true,
+                remainingApprovedLinks: remaining,
+                lastRemoteInputAge: input.lastRemoteInputAge,
+                hasActiveViewers: { [weak self] in
+                    self?.links.contains(where: \.approved) == true
+                }
+            )
         }
         #endif
         link.close()
@@ -860,6 +1016,8 @@ final class RemoteSession: ObservableObject {
         pauseStandby()
         endInvitation()
         cancelGrant()
+        privacyCurtain.hide()
+        privacyCurtain.resetDismissal()
         capture.stop()
         input.revoke()
         display = nil

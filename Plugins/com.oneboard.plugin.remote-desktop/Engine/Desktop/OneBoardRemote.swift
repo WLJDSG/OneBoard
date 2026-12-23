@@ -135,6 +135,7 @@ final class RemoteAppDelegate: NSObject, NSApplicationDelegate {
         }
         expiry?.cancel()
         parent?.cancel()
+        Self.session.privacyCurtain.hide()
         Self.session.stop()
     }
 }
@@ -148,8 +149,8 @@ struct OneBoardRemote: App {
             RemoteWindowHost(session: session)
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .defaultSize(width: 568, height: 480)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 780, height: 560)
         .commands {
             CommandGroup(after:.windowArrangement) {
                 Button("停止远程桌面") { session.pauseStandby(userInitiated: true); session.stop() }.keyboardShortcut(".",modifiers:[.command,.shift])

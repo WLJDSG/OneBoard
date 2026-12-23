@@ -250,6 +250,14 @@ enum PolicyChecks {
                                                    displayAvailable: true, powerActive: true, pluggedIn: true, records: history, now: now)
         try check(evalARenewed.localResult == nil && evalARenewed.remoteResult == nil, "grant renewal invalidates previous trial results")
 
+        // Auto-record pass guard: requires verified trusted session, real route and encoded frame.
+        try check(!DepartureCheck.shouldAutoRecordPass(verified: true, approved: true, connected: true, hasAutomaticGrant: false, hasEncodedFrame: true, route: "局域网直连"), "manual/QR session must not auto-record")
+        try check(!DepartureCheck.shouldAutoRecordPass(verified: false, approved: true, connected: true, hasAutomaticGrant: true, hasEncodedFrame: true, route: "局域网直连"), "unverified session must not auto-record")
+        try check(!DepartureCheck.shouldAutoRecordPass(verified: true, approved: true, connected: true, hasAutomaticGrant: true, hasEncodedFrame: false, route: "局域网直连"), "no encoded frame must not auto-record")
+        try check(!DepartureCheck.shouldAutoRecordPass(verified: true, approved: true, connected: true, hasAutomaticGrant: true, hasEncodedFrame: true, route: "正在协商"), "unresolved route must not auto-record")
+        try check(!DepartureCheck.shouldAutoRecordPass(verified: true, approved: true, connected: true, hasAutomaticGrant: true, hasEncodedFrame: true, route: ""), "empty route must not auto-record")
+        try check(DepartureCheck.shouldAutoRecordPass(verified: true, approved: true, connected: true, hasAutomaticGrant: true, hasEncodedFrame: true, route: "局域网直连"), "verified trusted session with route and frame auto-records")
+
         // Task 19: Distinguish LAN and WAN transport/cancel failures.
         try check(RemoteSession.classifyTransportFailure(wan: false, usingWorker: false, approved: false, message: "").contains("同网"), "LAN empty failure")
         try check(RemoteSession.classifyTransportFailure(wan: false, usingWorker: false, approved: true, message: "reset").contains("同网连接失败：reset"), "LAN detail preserved")
@@ -274,16 +282,34 @@ enum PolicyChecks {
         try check(PresentationAction.black.keyCodes == [11], "Keynote black chord")
         try check(PresentationAction.exit.keyCodes == [53], "Keynote exit chord")
 
-        // Task 36: Cross-network primary/backup invitation fallback.
+        // Task 36: Cross-network primary/backup invitation fallback & public STUN on WAN.
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: true, hasWorker: true, triedCloud: false, triedWorker: false, declinedOrRevoked: false) == .cloud, "CloudKit preferred first")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: true, hasWorker: true, triedCloud: true, triedWorker: false, declinedOrRevoked: false) == nil, "no provider switch after CloudKit failure")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: false, hasWorker: true, triedCloud: true, triedWorker: false, declinedOrRevoked: false) == nil, "no fallback after account loss")
-        try check(RemotePeer(id: UUID(), host: false, wan: true).directICEServers.isEmpty, "CloudKit direct has no external STUN")
-        try check(RemotePeer(id: UUID(), host: true, wan: true, usingWorker: true).directICEServers.count == 1, "existing worker route")
+        try check(RemotePeer(id: UUID(), host: false, wan: false).directICEServers.isEmpty, "LAN has no external STUN")
+        try check(RemotePeer(id: UUID(), host: false, wan: true).directICEServers == ["stun:stun.cloudflare.com:3478"], "CloudKit WAN enables free public STUN")
+        try check(RemotePeer(id: UUID(), host: true, wan: true, usingWorker: true).directICEServers == ["stun:stun.cloudflare.com:3478"], "Worker WAN enables free public STUN")
+        try check(RemotePeer.candidateRouteSummary(localType: "srflx", remoteType: "host", localAddress: "203.0.113.10") == "srflx/host · IPv4", "anonymized IPv4 srflx route")
+        try check(RemotePeer.candidateRouteSummary(localType: "host", remoteType: "host", localAddress: "2001:db8::1") == "host/host · IPv6", "anonymized IPv6 host route")
+        try check(RemotePeer.candidateRouteSummary(localType: "relay", remoteType: "prflx", localAddress: "198.51.100.2") == "relay · IPv4", "anonymized relay route")
+        try check(!RemotePeer.candidateRouteSummary(localType: "srflx", remoteType: "srflx", localAddress: "192.0.2.99").contains("192.0.2.99"), "route summary must not leak IP")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: true, hasWorker: true, triedCloud: true, triedWorker: true, declinedOrRevoked: false) == nil, "stop when both fail")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: true, hasWorker: true, triedCloud: true, triedWorker: false, declinedOrRevoked: true) == nil, "never fallback after decline or revoke")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: false, hasWorker: true, triedCloud: false, triedWorker: false, declinedOrRevoked: false) == .worker, "worker-only configuration")
         try check(RemoteSession.nextCrossNetworkTransport(cloudConfigured: true, hasWorker: false, triedCloud: true, triedWorker: false, declinedOrRevoked: false) == nil, "cloud-only does not fallback")
+
+        // Built-in automatic cross-network & cellular direct fast-path policy checks.
+        let liveLanOnlyGrant = DeviceAccess(mode: .trusted, grants: 1, display: "disp-1", issued: nowMs, expires: 0, wideArea: false)
+        try check(!RemoteSession.allowsCrossNetwork(liveLanOnlyGrant, builtInAvailable: false), "LAN-only grant stays LAN-only without built-in signaling")
+        try check(RemoteSession.allowsCrossNetwork(liveLanOnlyGrant, builtInAvailable: true), "live grant automatically enables built-in cross-network")
+        try check(!RemoteSession.allowsCrossNetwork(expiredGrant, builtInAvailable: true), "expired grant never allowed over built-in cross-network")
+        try check(!RemoteSession.allowsCrossNetwork(nil, builtInAvailable: true), "nil grant never allowed over built-in cross-network")
+        try check(RemoteSession.shouldPreferDirectWAN(usesWifi: false, usesWired: false, usesCellular: true, hasCrossNetwork: true), "cellular-only skips Bonjour cache for direct WAN")
+        try check(!RemoteSession.shouldPreferDirectWAN(usesWifi: true, usesWired: false, usesCellular: true, hasCrossNetwork: true), "Wi-Fi + cellular still probes LAN first")
+        try check(!RemoteSession.shouldPreferDirectWAN(usesWifi: false, usesWired: true, usesCellular: true, hasCrossNetwork: true), "wired + cellular still probes LAN first")
+        try check(!RemoteSession.shouldPreferDirectWAN(usesWifi: false, usesWired: false, usesCellular: true, hasCrossNetwork: false), "cellular-only without cross-network cannot force WAN")
+
+        try checkFrameTiming()
 
         try checkShortcutEvents()
         // Task 29: Desktop-only actions allowlist and key chords.
@@ -296,12 +322,23 @@ enum PolicyChecks {
         try check(DesktopAction.appSwitcher.keyCodes == [55, 48], "App switcher chord")
         try check(DesktopAction(rawValue: "invalid") == nil, "unknown desktop action rejected")
 
-        // Task 26: Auto-lock on disconnect safety boundaries.
+        // Task 26: Auto-lock on disconnect safety boundaries (including remote-input grace defer).
         try check(!RemoteAutoLock.shouldTriggerLock(enabled: false, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 10), "disabled auto-lock")
         try check(!RemoteAutoLock.shouldTriggerLock(enabled: true, wasApprovedHost: false, remainingApprovedLinks: 0, idleSeconds: 10), "viewer must not lock")
         try check(!RemoteAutoLock.shouldTriggerLock(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 1, idleSeconds: 10), "do not lock while other viewer connected")
         try check(!RemoteAutoLock.shouldTriggerLock(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 1.0), "do not lock active local user")
         try check(RemoteAutoLock.shouldTriggerLock(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 5.0), "lock when enabled, last viewer gone, local idle")
+        try check(RemoteAutoLock.decide(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 0.4, lastRemoteInputAge: 0.4) == .deferCheck(2.85), "defer lock after recent remote input")
+        try check(RemoteAutoLock.decide(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 0.4, lastRemoteInputAge: 5.0) == .skip, "skip lock when local user acted after remote input")
+        try check(RemoteAutoLock.decide(enabled: true, wasApprovedHost: true, remainingApprovedLinks: 0, idleSeconds: 0.4, lastRemoteInputAge: nil) == .skip, "skip lock when no remote input and local active")
+
+        // Privacy curtain guard truth table.
+        try check(!RemotePrivacyCurtain.shouldShow(enabled: false, hosting: true, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: false), "curtain disabled")
+        try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: false, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: false), "curtain viewer role")
+        try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: false, excludesEngineWindows: true, locallyDismissed: false), "curtain no viewer")
+        try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: false, locallyDismissed: false), "curtain requires stream exclusion")
+        try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: true), "curtain locally dismissed")
+        try check(RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: false), "curtain active when all conditions met")
 
         // Task 32: File staging path containment.
         let downloads = URL(fileURLWithPath: "/tmp/oneboard-downloads-test", isDirectory: true)
@@ -309,6 +346,37 @@ enum PolicyChecks {
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/other.txt", inDownloadsDir: downloads), "outside OneBoard Remote denied")
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/OneBoard Remote/../secret.txt", inDownloadsDir: downloads), "path traversal denied")
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/OneBoard Remote", inDownloadsDir: downloads), "root directory denied")
+    }
+
+    private static func checkFrameTiming() throws {
+        let base = ContinuousClock.now
+        var viewer = RemoteFrameTiming()
+        viewer.begin(attemptID: 1, hosting: false, at: base)
+        try check(viewer.mark(.approved, attemptID: 1, at: base.advanced(by: .milliseconds(120))), "timing approved")
+        try check(viewer.mark(.connected, attemptID: 1, at: base.advanced(by: .milliseconds(350))), "timing connected")
+        try check(viewer.mark(.firstFrameDecoded, attemptID: 1, at: base.advanced(by: .milliseconds(1800))), "timing delayed first frame")
+        try check(viewer.mark(.firstFrameDisplayed, attemptID: 1, at: base.advanced(by: .milliseconds(1820))), "timing displayed")
+        try check(!viewer.mark(.firstFrameDisplayed, attemptID: 1, at: base.advanced(by: .milliseconds(2500))), "first frame must be one-shot")
+        let total = viewer.elapsedMs(from: .initiated, to: .firstFrameDisplayed) ?? -1
+        let connToDec = viewer.elapsedMs(from: .connected, to: .firstFrameDecoded) ?? -1
+        try check(abs(total - 1820) < 1.0 && abs(connToDec - 1450) < 1.0, "viewer timing deltas")
+
+        // Disconnect before first frame.
+        var dropped = RemoteFrameTiming()
+        dropped.begin(attemptID: 2, hosting: false, at: base)
+        try check(dropped.mark(.approved, attemptID: 2, at: base.advanced(by: .milliseconds(50))), "dropped approved")
+        dropped.disconnect(attemptID: 2, at: base.advanced(by: .milliseconds(900)))
+        try check(dropped.disconnectedBeforeFirstFrame && dropped.elapsedMs(from: .initiated, to: .firstFrameDisplayed) == nil, "disconnect before first frame")
+        try check(!dropped.mark(.firstFrameDisplayed, attemptID: 2, at: base.advanced(by: .milliseconds(1200))), "late frame after disconnect ignored")
+
+        // Late callback from old attempt must not pollute new attempt.
+        dropped.begin(attemptID: 3, hosting: true, at: base)
+        try check(!dropped.mark(.pickerCompleted, attemptID: 2, at: base.advanced(by: .milliseconds(10))), "stale attempt ignored")
+        try check(dropped.mark(.pickerCompleted, attemptID: 3, at: base.advanced(by: .milliseconds(100))), "host picker mark")
+        try check(dropped.mark(.firstCapturedFrame, attemptID: 3, at: base.advanced(by: .milliseconds(250))), "host capture mark")
+        try check(dropped.mark(.firstEncodedFrame, attemptID: 3, at: base.advanced(by: .milliseconds(290))), "host encode mark")
+        let pickToCap = dropped.elapsedMs(from: .pickerCompleted, to: .firstCapturedFrame) ?? -1
+        try check(abs(pickToCap - 150) < 1.0, "host timing delta")
     }
 
     private static func lockAndAway() throws {
@@ -378,6 +446,7 @@ enum PolicyChecks {
     private static func worker() throws {
         func host(_ value: String) -> String? { URL(string: value).flatMap(WorkerTransport.validatedHost) }
         try check(host("https://Signal-1.ACCount.workers.dev/") == "signal-1.account.workers.dev", "Worker host")
+        try check(host("https://" + WorkerTransport.builtInSignalingHost) == WorkerTransport.builtInSignalingHost, "built-in signaling host")
         for invalid in [
             "http://signal.account.workers.dev", "https://signal.account.workers.dev:443",
             "https://user@signal.account.workers.dev", "https://signal.account.workers.dev/path",

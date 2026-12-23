@@ -2,6 +2,14 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.27] - 2026-12-24
+
+### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.0）
+
+- 内置免配置跨网端到端加密直连（免费 Cloudflare 信令 + 公共 STUN，不启用 TURN 中继），所有已信任及新信任设备自动支持同网与蜂窝网络连接；移除主界面「允许跨网直连」开关，将自建邀请服务收拢至高级选项。
+- 新增纯蜂窝网络直连快路径与同网缓存失效自动回退跨网机制，避免蜂窝连接误走旧 Bonjour 缓存导致路径标签仍显示「局域网直连」。
+- 新增可选「远程操作时黑屏遮罩」（本机 `⌃⌥Esc` 退出，远端画面不受影响）、外出模式接电保持屏幕唤醒与断开后延迟自动锁屏复核，补齐首帧分段计时并优化 Mac 端界面与高级配置文案。
+
 ## [1.0.26] - 2026-12-24
 
 ### 截图与标注（`com.oneboard.plugin.screenshot` v1.0.22）

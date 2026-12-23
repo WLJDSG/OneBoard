@@ -69,7 +69,10 @@ struct RemoteAccess: View {
                     .frame(height: 82).padding(.horizontal, 18)
             }
             if editing || original != nil {
-                permissions
+                VStack(alignment: .leading, spacing: 8) {
+                    RemoteSectionHeader("授权范围")
+                    permissions
+                }
                 if !recording || !input {
                     Button(!recording ? "允许屏幕录制…" : "允许辅助功能…") {
                         session.capture.setLocallyPaused(true)
@@ -78,11 +81,14 @@ struct RemoteAccess: View {
                         session.capture.setLocallyPaused(false)
                         refresh()
                     }
+                    .buttonStyle(RemoteSecondaryButton())
                 }
                 HStack {
                     if original != nil {
                         Button("撤销信任", role: .destructive) { confirming = true }
-                            .buttonStyle(.plain).foregroundStyle(.red)
+                            .buttonStyle(.plain)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.red)
                     }
                     Spacer()
                     Button(original == nil ? "授权并开启待命" : ((original?.grants ?? 0) & 8) == 0 ? "允许控制整个桌面" : !session.waiting && changed ? "保存并开启远程访问" : "完成") {
@@ -98,7 +104,7 @@ struct RemoteAccess: View {
                         refresh()
                         display = screens.keys.sorted().first ?? ""
                         files = false
-                        wideArea = false
+                        wideArea = WorkerTransport.defaultEndpoint != nil || CloudMailbox.isConfigured || device.worker != nil
                         hours = 0
                         editing = true
                     }.buttonStyle(RemotePrimaryButton())
@@ -114,7 +120,7 @@ struct RemoteAccess: View {
             refresh()
             display = original?.display ?? screens.keys.sorted().first ?? ""
             files = (original?.grants ?? 0) & 4 != 0
-            wideArea = original?.wideArea == true
+            wideArea = original?.wideArea == true || WorkerTransport.defaultEndpoint != nil
             hours = original?.mode == .timed ? -1 : 0
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
@@ -135,22 +141,23 @@ struct RemoteAccess: View {
                     }.frame(width: 200)
                 }
             }
-            Divider().padding(.leading, 64)
+            Divider().padding(.leading, 65)
             AccessRow(symbol: "cursorarrow", title: "控制整个桌面") {
                 Text(original.map { $0.grants & 8 == 0 } == true ? "待确认" : "验证身份后连接")
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
-            Divider().padding(.leading, 64)
-            AccessRow(symbol: "tray.and.arrow.down", title: "自动接收文件") {
-                Toggle("自动接收文件", isOn: $files).toggleStyle(.switch).help("保存到“下载/OneBoard Remote”")
+            Divider().padding(.leading, 65)
+            RemoteToggleRow("tray.and.arrow.down", "自动接收文件",
+                            subtitle: "保存到下载/OneBoard Remote",
+                            isOn: $files)
+            if WorkerTransport.defaultEndpoint == nil && (device.worker != nil || CloudMailbox.isConfigured || original?.wideArea == true) {
+                Divider().padding(.leading, 65)
+                RemoteToggleRow("network", "允许跨网直连",
+                                subtitle: "离开同一 Wi-Fi 后通过蜂窝网络直连",
+                                isOn: $wideArea)
             }
-            if device.worker != nil || CloudMailbox.isConfigured || original?.wideArea == true {
-                Divider().padding(.leading, 64)
-                AccessRow(symbol: "network", title: "允许跨网直连") {
-                    Toggle("允许跨网直连", isOn: $wideArea).toggleStyle(.switch)
-                }
-            }
-            Divider().padding(.leading, 64)
+            Divider().padding(.leading, 65)
             AccessRow(symbol: "clock", title: "有效期") {
                 Picker("有效期", selection: $hours) {
                     if let date = original?.endDate {
@@ -205,18 +212,23 @@ struct RemoteAway: View {
     let onCheck: (SavedRemote?) -> Void
     let onManage: (SavedRemote) -> Void
     let onAdd: () -> Void
-    let onDone: () -> Void
+    let showsPreflightLink: Bool
+    let onDone: (() -> Void)?
     @ObservedObject private var power: RemotePowerLease
     @State private var owner = ""
     @State private var hours = 8
     @State private var preventIdle = true
+    @State private var preventDisplaySleep = false
+    @State private var privacyCurtain = RemotePrivacyCurtain.isEnabled
     @State private var message = ""
 
-    init(session: RemoteSession, onCheck: @escaping (SavedRemote?) -> Void,
+    init(session: RemoteSession, showsPreflightLink: Bool = true,
+         onCheck: @escaping (SavedRemote?) -> Void,
          onManage: @escaping (SavedRemote) -> Void, onAdd: @escaping () -> Void,
-         onDone: @escaping () -> Void) {
+         onDone: (() -> Void)? = nil) {
         self.session = session
         self.power = session.power
+        self.showsPreflightLink = showsPreflightLink
         self.onCheck = onCheck
         self.onManage = onManage
         self.onAdd = onAdd
@@ -233,85 +245,126 @@ struct RemoteAway: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let peer = selected {
-                HStack {
-                    AccessIdentity(device: peer, detail: detail(peer))
-                    if trusted.count > 1 {
-                        Picker("可信设备", selection: Binding(get: { peer.id }, set: { owner = $0 })) {
-                            ForEach(trusted) { item in
-                                Text(item.name + " · " + item.id.suffix(4)).tag(item.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    RemoteSectionHeader("待机设备")
+                    RemoteCard {
+                        HStack {
+                            AccessIdentity(device: peer, detail: detail(peer))
+                            if trusted.count > 1 {
+                                Picker("可信设备", selection: Binding(get: { peer.id }, set: { owner = $0 })) {
+                                    ForEach(trusted) { item in
+                                        Text(item.name + " · " + item.id.suffix(4)).tag(item.id)
+                                    }
+                                }.labelsHidden().frame(width: 152).disabled(running)
                             }
-                        }.labelsHidden().frame(width: 152).disabled(running)
+                        }.padding(.horizontal, 18).frame(height: 78)
                     }
-                }.padding(.horizontal, 12).frame(height: 72)
-                RemoteCard {
-                    AccessRow(symbol: "clock", title: "待机时长") {
-                        Picker("待机时长", selection: $hours) {
-                            ForEach([1, 8, 24], id: \.self) { Text("\($0) 小时").tag($0) }
-                        }.pickerStyle(.segmented).frame(width: 225).disabled(running)
-                    }.frame(minHeight: 55)
-                    Divider().padding(.leading, 64)
-                    AccessRow(symbol: "powerplug", title: "接电时防止闲置睡眠") {
-                        Toggle("接电时防止闲置睡眠", isOn: $preventIdle).toggleStyle(.switch).disabled(running)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    RemoteSectionHeader("待机选项")
+                    RemoteCard {
+                        AccessRow(symbol: "clock", title: "待机时长") {
+                            Picker("待机时长", selection: $hours) {
+                                ForEach([1, 8, 24], id: \.self) { Text("\($0) 小时").tag($0) }
+                            }.pickerStyle(.segmented).frame(width: 225).disabled(running)
+                        }.frame(minHeight: 54)
+                        Divider().padding(.leading, 65)
+                        RemoteToggleRow("powerplug", "接电时防止闲置睡眠",
+                                        isOn: $preventIdle, disabled: running)
+                        Divider().padding(.leading, 65)
+                        RemoteToggleRow("sun.max", "接电时保持屏幕唤醒",
+                                        subtitle: "防止待机期间自动锁屏",
+                                        isOn: $preventDisplaySleep,
+                                        disabled: running || !preventIdle)
+                        Divider().padding(.leading, 65)
+                        RemoteToggleRow("eye.slash", "远程操作时黑屏遮罩",
+                                        subtitle: "仅本机黑屏，按 ⌃⌥Esc 退出",
+                                        isOn: Binding(
+                                            get: { privacyCurtain },
+                                            set: { enabled in
+                                                privacyCurtain = enabled
+                                                RemotePrivacyCurtain.isEnabled = enabled
+                                                session.syncPrivacyCurtain()
+                                            }
+                                        ))
                     }
-                    Divider().padding(.leading, 64)
-                    RemoteRow("checkmark.shield", "出门前自检", value: DepartureCheck.summary(session, device: peer)) {
-                        onCheck(peer)
+                }
+                if showsPreflightLink {
+                    VStack(alignment: .leading, spacing: 8) {
+                        RemoteSectionHeader("出门准备")
+                        RemoteCard {
+                            RemoteRow("checkmark.shield", "出门前自检", value: DepartureCheck.summary(session, device: peer)) {
+                                onCheck(peer)
+                            }
+                        }
                     }
                 }
                 if !message.isEmpty {
-                    Text(message).foregroundStyle(.secondary)
+                    Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Text("屏幕可熄灭，锁屏后需在 Mac 上解锁。").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("开启屏幕唤醒与黑屏遮罩可避免待机期间触发系统锁屏；一旦系统锁屏仍需在 Mac 上解锁。")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                     Spacer()
                     if running {
-                        Button("结束待机") { stop() }
+                        Button("结束待机") { stop() }.buttonStyle(RemoteSecondaryButton())
                     } else if !session.waiting {
                         Button("开启远程访问") { session.resumeStandby() }.buttonStyle(RemotePrimaryButton())
                     } else if power.active {
-                        Button("结束现有防睡眠") { session.stopPowerLease() }
+                        Button("结束现有防睡眠") { session.stopPowerLease() }.buttonStyle(RemoteSecondaryButton())
                     } else {
                         Button(startTitle(peer)) { start(peer) }.buttonStyle(RemotePrimaryButton())
                     }
                 }.padding(.leading, 4)
             } else if running {
-                HStack {
-                    Text("待机设备授权已失效。")
-                    Spacer()
-                    Button("结束待机") { stop() }
+                RemoteCard {
+                    HStack {
+                        Text("待机设备授权已失效。").font(.system(size: 14))
+                        Spacer()
+                        Button("结束待机") { stop() }.buttonStyle(RemoteSecondaryButton())
+                    }.padding(18)
                 }
             } else {
                 let saved = session.savedPeers.filter(\.host)
-                HStack {
-                    Text(saved.isEmpty ? "先添加可信设备" : "选择要信任的设备")
-                        .font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                    Button("添加设备", action: onAdd).buttonStyle(.plain).foregroundStyle(RemotePalette.accent)
-                }.padding(.horizontal, 4)
-                RemoteCard {
-                    ForEach(saved) { peer in
-                        Button { onManage(peer) } label: {
-                            HStack {
-                                AccessIdentity(device: peer, detail: peer.access == nil ? "每次确认" : "授权已到期")
-                                Text("管理权限").font(.callout).foregroundStyle(.secondary)
-                                RemoteChevron()
-                            }.padding(.horizontal, 14).frame(height: 78).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Divider().padding(.leading, 64)
-                    }
-                    RemoteRow("checkmark.shield", "出门前自检", value: DepartureCheck.summary(session)) {
-                        onCheck(nil)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        RemoteSectionHeader(saved.isEmpty ? "先添加可信设备" : "选择要信任的设备")
+                        Spacer()
+                        Button("添加设备", action: onAdd)
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(RemotePalette.accent)
+                    }.padding(.trailing, 4)
+                    RemoteCard {
+                        ForEach(saved) { peer in
+                            if peer.id != saved.first?.id { Divider().padding(.leading, 65) }
+                            Button { onManage(peer) } label: {
+                                HStack {
+                                    AccessIdentity(device: peer, detail: peer.access == nil ? "每次确认" : "授权已到期")
+                                    Text("管理权限").font(.system(size: 13)).foregroundStyle(.secondary)
+                                    RemoteChevron()
+                                }.padding(.horizontal, 18).frame(height: 76).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                        if showsPreflightLink {
+                            if !saved.isEmpty { Divider().padding(.leading, 65) }
+                            RemoteRow("checkmark.shield", "出门前自检", value: DepartureCheck.summary(session)) {
+                                onCheck(nil)
+                            }
+                        }
                     }
                 }
                 Text("信任后可直接连接。外出时可选限时待机。")
-                    .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
         }
         .onAppear {
             if running {
                 hours = power.awayHours
                 preventIdle = power.preventsIdle
+                preventDisplaySleep = power.preventsDisplaySleep
             }
+            privacyCurtain = RemotePrivacyCurtain.isEnabled
         }
         .onChange(of: owner) { _, _ in message = "" }
     }
@@ -345,7 +398,8 @@ struct RemoteAway: View {
         }
         // Standby never writes a grant or changes the normal remote access switch.
         let end = policy.endDate ?? Date().addingTimeInterval(Double(hours) * 3600)
-        guard power.startAway(hours: hours, until: end, preventIdle: preventIdle, expired: { [weak session] in
+        guard power.startAway(hours: hours, until: end, preventIdle: preventIdle,
+                              preventDisplaySleep: preventIdle && preventDisplaySleep, expired: { [weak session] in
             session?.powerOwner = nil
             session?.status = "外出待机已结束"
         }) else {
@@ -354,12 +408,12 @@ struct RemoteAway: View {
         }
         session.powerOwner = peer.id
         session.status = preventIdle && !power.active ? "已开启待机，接通电源后防止闲置睡眠。" : "已开启外出待机"
-        onDone()
+        onDone?()
     }
 
     private func stop() {
         session.stopPowerLease()
         session.status = "外出待机已结束"
-        onDone()
+        onDone?()
     }
 }

@@ -416,6 +416,7 @@ struct MobileSurface: UIViewRepresentable {
                 guard size != viewport.media else { return }
                 let old = viewport.media
                 viewport.media = size
+                self.owner.session.markFirstFrameDisplayed()
                 if old.width == 0 || abs(old.width / max(1, old.height) - size.width / max(1, size.height)) > 0.02 {
                     self.endDrag()
                     viewport.endGesture()

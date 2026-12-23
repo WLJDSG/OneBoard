@@ -59,6 +59,11 @@ final class RemoteMacInput {
     private var heldButton: CGMouseButton?
     private var clicks = RemoteMacClicks()
     private var heldKeys = Set<CGKeyCode>()
+    private(set) var lastDeliveredUptime: TimeInterval?
+    var lastRemoteInputAge: TimeInterval? {
+        guard let lastDeliveredUptime else { return nil }
+        return max(0, ProcessInfo.processInfo.systemUptime - lastDeliveredUptime)
+    }
     private let source = CGEventSource(stateID: .privateState)
 
     #if REMOTE_EPHEMERAL_VAULT
@@ -204,8 +209,10 @@ final class RemoteMacInput {
     private func deliver(_ event: CGEvent, to pid: pid_t?) {
         if scope == .desktop {
             event.post(tap: .cghidEventTap)
+            lastDeliveredUptime = ProcessInfo.processInfo.systemUptime
         } else if let pid {
             event.postToPid(pid)
+            lastDeliveredUptime = ProcessInfo.processInfo.systemUptime
         }
     }
 
@@ -413,7 +420,8 @@ final class RemoteMacInput {
             let allowed: Bool
             if scope == .desktop {
                 let blocked = flags.contains([.maskCommand, .maskControl]) && Int(code) == kVK_ANSI_Q ||
-                    flags.contains([.maskCommand, .maskAlternate]) && Int(code) == kVK_Escape
+                    flags.contains([.maskCommand, .maskAlternate]) && Int(code) == kVK_Escape ||
+                    flags.contains([.maskControl, .maskAlternate]) && Int(code) == kVK_Escape
                 let functionKey = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
                                    kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12].contains(Int(code))
                 allowed = !blocked && (functionKey || Int(code) <= kVK_Escape || (kVK_Home...kVK_UpArrow).contains(Int(code)))

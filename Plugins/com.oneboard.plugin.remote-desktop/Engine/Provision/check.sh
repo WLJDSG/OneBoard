@@ -63,6 +63,25 @@ struct ProvisionChecks {
             try wrong.validate(owner: localID)
             fatalError("Wrong deployment")
         } catch PersonalServiceStore.Failure.identityChanged {}
+        // Option A: manual self-deployed Worker binding checks.
+        let manualAcct = PersonalServiceBinding.manualAccountID(for: localID)
+        precondition(manualAcct.utf8.count == 32 && manualAcct == PersonalServiceBinding.manualAccountID(for: localID))
+        let manualNormalized = PersonalServiceBinding.normalizedEndpoint(from: "  https://My-Remote.Example.workers.dev/  ")
+        precondition(manualNormalized?.absoluteString == "https://my-remote.example.workers.dev")
+        precondition(PersonalServiceBinding.normalizedEndpoint(from: "http://my-remote.example.workers.dev") == nil)
+        precondition(PersonalServiceBinding.normalizedEndpoint(from: "https://example.com") == nil)
+        precondition(PersonalServiceBinding.normalizedEndpoint(from: "https://my-remote.example.workers.dev/path") == nil)
+        let manualBinding = PersonalServiceBinding(accountID: manualAcct, ownerID: localID, endpoint: manualNormalized!, version: 1, manual: true)
+        try manualBinding.validate(owner: localID)
+        do {
+            try manualBinding.validate(owner: String(repeating: "3", count: 32))
+            fatalError("Manual binding accepted wrong owner")
+        } catch PersonalServiceStore.Failure.identityChanged {}
+        do {
+            let oauthWrongPrefix = PersonalServiceBinding(accountID: manualAcct, ownerID: localID, endpoint: manualNormalized!, version: 1)
+            try oauthWrongPrefix.validate(owner: localID)
+            fatalError("OAuth binding skipped prefix check")
+        } catch PersonalServiceStore.Failure.identityChanged {}
         do {
             _ = try await InvitationPackage.prepare(folder: folder, expectedHash: String(repeating: "0", count: 64),
                                                      accountID: account.id, ownerDeviceID: device, ownerPublicKey: owner)

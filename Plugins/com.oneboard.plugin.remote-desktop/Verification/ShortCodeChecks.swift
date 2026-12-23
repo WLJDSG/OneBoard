@@ -75,6 +75,8 @@ enum ShortCodeChecks {
         let correct = try await request(displayed, first)
         try require(correct?.code == material.code && correct?.channel == material.channel &&
                     host.testPort == nil && displayed.isEmpty, "single-use recovery failed")
+        let replayed = try await request(material.code, first)
+        try require(replayed == nil && displayed.isEmpty && host.testPort == nil, "consumed PIN accepted replay")
 
         let second = try await open()
         var other = second.name

@@ -11,6 +11,8 @@ final class RemoteMacCapture {
     func refreshHostVisibility() {}
     func setDetail(_ active: Bool, smooth: Bool) {}
     var canFollowSpace: (() -> Bool)?
+    var onExclusionUpdated: (() -> Void)?
+    var excludesEngineWindows: Bool { running }
     typealias Frame = @Sendable (CVPixelBuffer, CMTime) -> Void
     let canResume = true
     var acceptsPicker = false

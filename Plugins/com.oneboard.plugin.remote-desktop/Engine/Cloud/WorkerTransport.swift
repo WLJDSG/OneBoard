@@ -4,6 +4,16 @@ import Foundation
 /// All credentials are scoped to one verified personal deployment. No redirects,
 /// cookies, credential storage, URL tokens, or raw failure bodies leave this type.
 final class WorkerTransport: Sendable {
+    static let builtInSignalingHost = "oneboard-remote-signal.ublic-ignal.workers.dev"
+
+    static var defaultEndpoint: URL? {
+        #if REMOTE_POLICY_TESTS || REMOTE_EPHEMERAL_VAULT || ONEBOARD_REMOTE_UI_TESTS
+        return nil
+        #else
+        return URL(string: "https://" + builtInSignalingHost)
+        #endif
+    }
+
     let host: String
     private let endpoint: URL
     private let session: URLSession
@@ -61,7 +71,7 @@ final class WorkerTransport: Sendable {
 
     func login(deviceID: String, key: Curve25519.Signing.PrivateKey) async throws -> Ticket {
         let encoded = try JSONEncoder().encode(["deviceID": deviceID])
-        let data = try await request("/v1/challenges", body: encoded)
+        let data = try await request("/v1/challenges", body: encoded, deviceID: deviceID)
         let challenge = try JSONDecoder().decode(Challenge.self, from: data)
         let now = Self.now()
         guard challenge.nonce.utf8.count == 43, MailboxAddress.validID(challenge.nonce),
@@ -71,8 +81,14 @@ final class WorkerTransport: Sendable {
         let transcript = ["oneboard-v1", "POST", "/v1/sessions", host, deviceID, challenge.nonce]
             .joined(separator: "\n")
         let proof = try key.signature(for: Data(transcript.utf8)).remoteBase64URL
-        let signed = try JSONEncoder().encode(["deviceID": deviceID, "nonce": challenge.nonce, "proof": proof])
-        let response = try await request("/v1/sessions", body: signed)
+        let publicKey = key.publicKey.rawRepresentation.remoteBase64URL
+        let signed = try JSONEncoder().encode([
+            "deviceID": deviceID,
+            "nonce": challenge.nonce,
+            "publicKey": publicKey,
+            "proof": proof
+        ])
+        let response = try await request("/v1/sessions", body: signed, deviceID: deviceID)
         let ticket = try JSONDecoder().decode(Ticket.self, from: response)
         let received = Self.now()
         guard ticket.token.utf8.count == 43, MailboxAddress.validID(ticket.token),
@@ -83,7 +99,7 @@ final class WorkerTransport: Sendable {
     }
 
     func request(_ path: String, method: String = "POST", body: Data,
-                 using ticket: Ticket? = nil) async throws -> Data {
+                 using ticket: Ticket? = nil, deviceID: String? = nil) async throws -> Data {
         try Task.checkCancellation()
         guard body.count <= 8_192, path.utf8.count <= 200, path.hasPrefix("/v1/"),
               path.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
@@ -93,6 +109,9 @@ final class WorkerTransport: Sendable {
         var request = URLRequest(url: endpoint.appendingPathComponent(String(path.dropFirst())))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let deviceID {
+            request.setValue(deviceID, forHTTPHeaderField: "X-OneBoard-Device")
+        }
         request.httpBody = body
         if let ticket {
             guard ticket.expiresAt > Self.now() else { throw MailboxFailure.authRequired }
@@ -122,13 +141,16 @@ final class WorkerTransport: Sendable {
         }
     }
 
-    func socket(using ticket: Ticket) throws -> URLSessionWebSocketTask {
+    func socket(using ticket: Ticket, deviceID: String? = nil) throws -> URLSessionWebSocketTask {
         guard ticket.expiresAt > Self.now(),
               let endpoint = URL(string: "wss://" + host + "/v1/signals") else {
             throw MailboxFailure.authRequired
         }
         var request = URLRequest(url: endpoint)
         request.setValue("Bearer " + ticket.token, forHTTPHeaderField: "Authorization")
+        if let deviceID {
+            request.setValue(deviceID, forHTTPHeaderField: "X-OneBoard-Device")
+        }
         let task = session.webSocketTask(with: request)
         task.maximumMessageSize = 65_536
         task.resume()

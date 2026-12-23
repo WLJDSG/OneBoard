@@ -100,15 +100,16 @@ enum StandbyChecks {
         let directGrant = DeviceAccess(mode: .trusted, grants: 1, display: display,
                                        issued: now, expires: 0, wideArea: true)
         try await connect(host, grant: directGrant, key: signer)
-        print("PASS WAN-authorized host-candidate WebRTC loopback without STUN or relay")
+        print("PASS WAN-authorized WebRTC loopback with direct candidates (STUN enabled on WAN)")
 
         // Cross the real network framing layer in both directions with a fresh session.
         try await reconnectOverIPv6(host, grant: grant, material: reverse, key: signer)
+        try await checkMultiDeviceRevocationIsolation(host, display: display, grantA: grant, signerA: signer)
         let issued = DeviceAccess.now
         let shortGrant = DeviceAccess(mode: .timed, grants: 1, display: display,
                                       issued: issued, expires: issued + 8_000, wideArea: false, away: true, preventIdle: false)
         try await connect(host, grant: shortGrant, key: signer)
-        try require(host.capture.resumes == 4 && host.capture.manualRequests == 0, "unexpected picker or resume")
+        try require(host.capture.resumes == 6 && host.capture.manualRequests == 0, "unexpected picker or resume")
         try interruptedPicker(host, grant: grant, expired: shortGrant)
     }
 
@@ -292,6 +293,94 @@ enum StandbyChecks {
         try require(!host.connected && host.links.isEmpty && !host.capture.running, "pause did not stop sharing")
         host.waiting = true
         print("PASS trusted IPv6 loopback TLS, nonce, native WebRTC, view-only denial, pause")
+    }
+
+    // Task 09: Revoking device A must terminate A and reject A's old proof without
+    // affecting trusted device B, and endInvitation() must not stop standby.
+    private static func checkMultiDeviceRevocationIsolation(_ host: RemoteSession,
+                                                          display: String,
+                                                          grantA: DeviceAccess,
+                                                          signerA: Curve25519.Signing.PrivateKey) async throws {
+        let macB = RemoteIdentity()
+        let viewerB = RemoteIdentity()
+        let pairB = try macB.pair(with: viewerB.invitation)
+        let identityB = try viewerB.invitation
+        let signerB = try viewerB.signer
+        let grantB = DeviceAccess(mode: .trusted, grants: 1, display: display,
+                                  issued: DeviceAccess.now, expires: 0, wideArea: false)
+        let savedA = host.savedPeers[0]
+        host.savedPeers = [savedA, SavedRemote(id: pairB.channel, name: "Peer B", host: true,
+                                               remotePublic: identityB.prefix(32),
+                                               signingPublic: identityB.suffix(32),
+                                               access: grantB)]
+        defer {
+            host.savedPeers = [savedA]
+        }
+        // Calling endInvitation() while waiting must keep standby active.
+        host.endInvitation()
+        try require(host.waiting, "endInvitation stopped standby")
+
+        // Connect A and verify frames.
+        host.savedPeers[0].access = grantA
+        let (linkA, sessionA, challengeA) = try challenge(host)
+        let proofA = try signerA.signature(for: challengeA).base64EncodedString()
+        linkA.pipe.received(SignalPacket(session: sessionA, kind: .receipt, value: proofA))
+        try require(linkA.approved && host.active(linkA), "peer A approved")
+
+        // Revoke A while A is active; B must stay authorized.
+        host.savedPeers[0].access = nil
+        host.enforceAccess()
+        try require(!host.active(linkA) && host.savedPeers[1].access == grantB && host.waiting,
+                    "revoking A affected B or standby")
+
+        // A's old proof cannot auto-approve or start capture after revocation;
+        // it may only sit pending manual Mac approval.
+        let (relinkA, resessionA, rechallengeA) = try challenge(host)
+        let reproofA = try signerA.signature(for: rechallengeA).base64EncodedString()
+        relinkA.pipe.received(SignalPacket(session: resessionA, kind: .receipt, value: reproofA))
+        try require(relinkA.verified && !relinkA.approved && relinkA.peer == nil &&
+                    relinkA.automatic == nil && !host.capture.running && host.frames == nil,
+                    "revoked peer A auto-approved or started capture")
+        host.remove(relinkA, "test cleanup")
+
+        // B can still authenticate and receive synthetic H.264 frames.
+        let savedB = host.savedPeers[1]
+        let linkB = host.add(name: savedB.name, cloudID: savedB.id)
+        let sessionB = UUID()
+        linkB.pipe.received(SignalPacket(session: sessionB, kind: .invite))
+        guard let challengeB = linkB.challenge else { throw Failure("missing challenge for B") }
+        let proofB = try signerB.signature(for: challengeB).base64EncodedString()
+        linkB.pipe.received(SignalPacket(session: sessionB, kind: .receipt, value: proofB))
+        guard let senderB = linkB.peer, linkB.verified, linkB.approved else {
+            throw Failure("peer B denied after A was revoked")
+        }
+        let receiverB = RemotePeer(id: sessionB, host: false, wan: false)
+        var openedB = false
+        var videoB: RTCVideoTrack?
+        receiverB.opened = { openedB = true }
+        receiverB.track = { videoB = $0 }
+        receiverB.signal = { [weak linkB] packet in linkB?.pipe.received(packet) }
+        senderB.signal = { [weak receiverB] packet in receiverB?.receive(packet) }
+        receiverB.start(frames: nil)
+        defer { receiverB.close() }
+        for _ in 0..<200 {
+            if host.connected && openedB && videoB != nil { break }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        guard let trackB = videoB, openedB, linkB.connected else {
+            throw Failure("peer B media failed after A was revoked")
+        }
+        let rendererB = StandbyRenderer()
+        trackB.add(rendererB)
+        defer { trackB.remove(rendererB) }
+        for _ in 0..<100 {
+            try require(host.capture.emit(), "peer B capture stopped")
+            try await Task.sleep(for: .milliseconds(35))
+            if rendererB.count >= 2 { break }
+        }
+        try require(rendererB.count >= 2, "peer B frames missing after A was revoked")
+        host.remove(linkB, "test cleanup")
+        print("PASS multi-device revocation isolation: A revoked and blocked, B stays live")
     }
 
     private static func challenge(_ host: RemoteSession, wideArea: Bool = false) throws -> (RemoteLink, UUID, Data) {

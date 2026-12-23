@@ -97,7 +97,10 @@ struct RemoteApproval: View {
     private var footnote: String {
         let lock = link.name == "Mac" ? "锁屏可试同网屏幕共享。" : "需在 Mac 上解锁。"
         if saved?.access != nil { return "授权可在「设备权限」调整。" + lock }
-        let configured = (link.pairing.supportsCloud && CloudMailbox.isConfigured) || saved?.worker != nil
+        if WorkerTransport.defaultEndpoint != nil {
+            return "信任后可自动待命，同网与蜂窝网络均可直连。接收文件需确认。" + lock
+        }
+        let configured = RemoteSession.hasCrossNetworkSignaling || saved?.worker != nil
         let network = configured ? "跨网与唤醒待验证。" : "仅限同网，唤醒待验证。"
         return "信任后可自动待命。接收文件需确认。" + network + lock
     }
@@ -230,13 +233,13 @@ struct RemoteActiveConnection: View {
 
     private func receipt(_ result: PairingResult) -> some View {
         let peer = session.savedPeers.first { $0.host && link.pairing.matches($0) }
-        let wideArea = peer?.access?.wideArea == true &&
-            ((link.pairing.supportsCloud && CloudMailbox.isConfigured) || peer?.worker != nil)
+        let wideArea = RemoteSession.allowsCrossNetwork(peer?.access) &&
+            (RemoteSession.hasCrossNetworkSignaling || peer?.worker != nil)
         return VStack(alignment: .leading, spacing: 5) {
             Text(receiptTitle(result))
                 .font(.headline)
             if result == .view || result == .document || result == .desktop {
-                Text(wideArea ? "跨网直连需在异网验证。" : "当前授权仅限同网连接。")
+                Text(wideArea ? "同网与蜂窝网络均已支持自动直连。" : "当前授权仅限同网连接。")
                 Text(link.name == "Mac" ? "同网唤醒和系统屏幕共享解锁需试连。" : "同网唤醒需试连。锁屏后请在 Mac 上解锁。")
             } else if result == .saved {
                 Text("请在设备权限中检查待命条件。")

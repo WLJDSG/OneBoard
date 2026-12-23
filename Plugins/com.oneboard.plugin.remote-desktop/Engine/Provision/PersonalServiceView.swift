@@ -10,6 +10,9 @@ struct PersonalServiceView: View {
     @StateObject private var model = PersonalServiceModel()
     @State private var accountID = ""
     @State private var peerID = ""
+    @State private var manualURL = ""
+    @State private var copiedCommand = false
+    @State private var showDeployParams = false
     @State private var confirmation: Confirmation?
 
     init(session: RemoteSession) { self.session = session }
@@ -17,45 +20,68 @@ struct PersonalServiceView: View {
     private enum Confirmation: Identifiable {
         case deploy(CloudflareAccount)
         case register(SavedRemote)
+        case unbind(PersonalServiceBinding)
 
         var id: String {
             switch self {
             case .deploy(let account): return "account-" + account.id
             case .register(let peer): return "peer-" + peer.id
+            case .unbind(let service): return "unbind-" + (service.endpoint.host ?? service.accountID)
             }
         }
     }
 
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                if model.loaded {
-                    if let service = model.binding {
-                        deviceSettings(service)
-                    } else if model.canAuthorize {
-                        accountSettings
-                    } else {
-                        note("暂不支持登录 Cloudflare。")
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteSectionHeader("邀请服务")
+                RemoteCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if model.loaded {
+                            if let service = model.binding {
+                                deviceSettings(service)
+                            } else {
+                                if model.canAuthorize {
+                                    accountSettings
+                                    Divider()
+                                }
+                                manualSettings
+                            }
+                        }
+                        if let progress = model.progress {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(progress).font(.system(size: 13)).foregroundStyle(.secondary)
+                            }
+                        }
+                        if let message = model.message {
+                            note(message)
+                        }
                     }
+                    .padding(18)
+                    .disabled(model.progress != nil)
                 }
-                if let progress = model.progress {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(progress).font(.callout)
-                    }
-                }
-                if let message = model.message {
-                    note(message)
-                }
-                Divider()
-                Label("自动中继已关闭", systemImage: "arrow.triangle.branch").font(.body.weight(.medium))
-                note(model.relayDescription)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(6)
-            .disabled(model.progress != nil)
-        } label: {
-            Label("Cloudflare 备用邀请", systemImage: "cloud.sun.fill").font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteSectionHeader("备用中继")
+                RemoteCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 13) {
+                            RemoteIcon("arrow.triangle.branch")
+                            Text("自动中继已关闭").font(.system(size: 14, weight: .medium))
+                            Spacer()
+                            Text("仅直连").font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Text(verbatim: model.relayDescription)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 47)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                }
+            }
         }
         .onAppear { model.load() }
         .onDisappear { model.disconnect() }
@@ -66,7 +92,7 @@ struct PersonalServiceView: View {
         if model.accounts.isEmpty {
             note("使用个人账户传递加密邀请。配置需要脚本编辑权限，可能涉及账户里的其他 Worker。")
             Button("连接 Cloudflare") { model.signIn(from: NSApp.keyWindow) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(RemotePrimaryButton())
         } else {
             Picker("账户", selection: $accountID) {
                 Text("选择账户").tag("")
@@ -79,24 +105,95 @@ struct PersonalServiceView: View {
                     if let domain = readiness.workerSubdomain {
                         note("将在 \(domain).workers.dev 下新建个人邀请服务。")
                         Button("创建邀请服务…") { confirmation = .deploy(account) }
+                            .buttonStyle(RemotePrimaryButton())
                     } else {
                         note("无法确认 workers.dev 子域。请在 Cloudflare 检查子域设置和访问权限。")
                     }
                 } else {
                     Button("检查服务") { model.inspect(account) }
+                        .buttonStyle(RemoteSecondaryButton())
                 }
             }
             Button("结束本次授权") {
                 accountID = ""
                 model.disconnect()
             }
+            .buttonStyle(RemoteSecondaryButton())
+        }
+    }
+
+    @ViewBuilder private var manualSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 13) {
+                RemoteIcon("link.badge.plus")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("自部署个人 Worker").font(.system(size: 14, weight: .medium))
+                    Text("免费、无需绑卡，仅转发加密信令").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                note("1. 在本机终端使用你的免费 Cloudflare 账号部署邀请 Worker（不启用 TURN 中继）。")
+                note("2. 将部署输出的 https://<名称>.<子域>.workers.dev 地址填入下方并验证绑定。")
+            }
+            TextField("https://oneboard-remote.<你的子域>.workers.dev", text: $manualURL)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 13))
+            HStack(spacing: 10) {
+                Button("验证并绑定") {
+                    model.bindManual(rawURL: manualURL)
+                }
+                .buttonStyle(RemotePrimaryButton())
+                .disabled(manualURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.ownerDeviceID.isEmpty)
+                Button(copiedCommand ? "已复制部署命令" : "复制部署命令") {
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    board.setString(model.manualDeployCommand(), forType: .string)
+                    copiedCommand = true
+                }
+                .buttonStyle(RemoteSecondaryButton())
+                .disabled(model.ownerDeviceID.isEmpty || model.ownerPublicKey.isEmpty)
+            }
+            if !model.ownerDeviceID.isEmpty {
+                DisclosureGroup("查看本机公开部署参数", isExpanded: $showDeployParams) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        paramRow("ACCOUNT_ID", model.manualAccountID)
+                        paramRow("OWNER_DEVICE_ID", model.ownerDeviceID)
+                        paramRow("OWNER_PUBLIC_KEY", model.ownerPublicKey)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(RemotePalette.secondaryFill.opacity(0.65), in: .rect(cornerRadius: 8))
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func paramRow(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
         }
     }
 
     @ViewBuilder private func deviceSettings(_ service: PersonalServiceBinding) -> some View {
-        Text(verbatim: service.endpoint.host ?? "").font(.callout).textSelection(.enabled)
+        HStack(spacing: 13) {
+            RemoteIcon("network")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: service.endpoint.host ?? "").font(.system(size: 14, weight: .medium)).textSelection(.enabled)
+                Text(service.manual == true ? "已绑定自部署 Worker · 仅信令" : "已绑定个人邀请服务 · 仅信令")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("解除绑定…", role: .destructive) { confirmation = .unbind(service) }
+                .buttonStyle(RemoteSecondaryButton())
+                .foregroundStyle(.red)
+        }
+        Divider()
         let online = session.savedPeers.filter { peer in
-            session.hosting && peer.host && session.links.contains { $0.connected && $0.cloudID == peer.id }
+            session.hosting && peer.host && session.matchedConnectedLink(for: peer) != nil
         }
         if online.isEmpty {
             note("先向一台已配对设备共享本机，再授权它使用备用邀请。")
@@ -110,12 +207,18 @@ struct PersonalServiceView: View {
             if let peer = online.first(where: { $0.id == peerID }) {
                 if let address = peer.worker {
                     if address == service.endpoint {
+                        note("已绑定当前邀请服务。")
                         Button("重新发送服务地址") { session.offerWorker(address, to: peer) }
+                            .buttonStyle(RemoteSecondaryButton())
                     } else {
                         note("设备已绑定其他邀请服务。")
                     }
                 } else {
                     Button("授权这台设备…") { confirmation = .register(peer) }
+                        .buttonStyle(RemotePrimaryButton())
+                }
+                if !RemoteSession.allowsCrossNetwork(peer.access) {
+                    note("提示：请在「设备权限」中开启「允许跨网直连」以在蜂窝网络下生效。")
                 }
             }
         }
@@ -139,6 +242,12 @@ struct PersonalServiceView: View {
                          primaryButton: .default(Text("登记并发送地址")) {
                              model.register(peer, session: session)
                          }, secondaryButton: .cancel())
+        case .unbind(let service):
+            return Alert(title: Text("解除绑定个人邀请服务？"),
+                         message: Text("将从本机移除 \(service.endpoint.host ?? "") 的绑定，并清除已配对设备上关联的 Worker 地址。不会删除 Cloudflare 账户中的 Worker。"),
+                         primaryButton: .destructive(Text("解除绑定")) {
+                             model.unbind(session: session)
+                         }, secondaryButton: .cancel())
         }
     }
 }
@@ -152,6 +261,9 @@ private final class PersonalServiceModel: ObservableObject {
     @Published private(set) var loaded = false
     @Published private(set) var progress: String?
     @Published private(set) var message: String?
+    @Published private(set) var ownerDeviceID = ""
+    @Published private(set) var ownerPublicKey = ""
+    @Published private(set) var manualAccountID = ""
     private let provisioner: CloudflareProvisioner
     private var task: Task<Void, Never>?
     let canAuthorize: Bool
@@ -200,16 +312,68 @@ private final class PersonalServiceModel: ObservableObject {
         }
     }
 
+    func manualDeployCommand() -> String {
+        "bash Plugins/com.oneboard.plugin.remote-desktop/Cloudflare/deploy-personal.sh" +
+            " --account-id \(manualAccountID)" +
+            " --owner-device-id \(ownerDeviceID)" +
+            " --owner-public-key \(ownerPublicKey)"
+    }
+
     func load() {
         perform("正在读取邀请配置") { [self] in
+            let key = try await RemoteVault.shared.identity().signer
+            let pub = key.publicKey.rawRepresentation.remoteBase64URL
+            let owner = WorkerMailbox.deviceID(key.publicKey.rawRepresentation)
             let saved = try await PersonalServiceStore.shared.load()
             if let saved {
-                let key = try await RemoteVault.shared.identity().signer
-                try saved.validate(owner: WorkerMailbox.deviceID(key.publicKey.rawRepresentation))
+                try saved.validate(owner: owner)
             }
             try Task.checkCancellation()
+            ownerDeviceID = owner
+            ownerPublicKey = pub
+            manualAccountID = PersonalServiceBinding.manualAccountID(for: owner)
             binding = saved
             loaded = true
+        }
+    }
+
+    func bindManual(rawURL: String) {
+        guard binding == nil else { return }
+        guard let address = PersonalServiceBinding.normalizedEndpoint(from: rawURL) else {
+            message = "请输入有效的 https://<名称>.<子域>.workers.dev 地址。"
+            return
+        }
+        perform("正在验证 Worker 所有权") { [self] in
+            let signer = try await RemoteVault.shared.identity().signer
+            let owner = WorkerMailbox.deviceID(signer.publicKey.rawRepresentation)
+            let account = PersonalServiceBinding.manualAccountID(for: owner)
+            let result = PersonalServiceBinding(accountID: account, ownerID: owner, endpoint: address, version: 1, manual: true)
+            try result.validate(owner: owner)
+            guard let transport = WorkerTransport(baseURL: address) else { throw MailboxFailure.invalidBinding }
+            defer { transport.close() }
+            do {
+                _ = try await transport.login(deviceID: owner, key: signer)
+            } catch MailboxFailure.authRequired, MailboxFailure.revoked {
+                message = "Worker 拒绝了本机身份，请核对部署参数中的 ACCOUNT_ID、OWNER_DEVICE_ID 和 OWNER_PUBLIC_KEY。"
+                return
+            } catch {
+                message = "无法连接到该 Worker，请确认地址正确、已完成部署且当前网络可访问 workers.dev。"
+                return
+            }
+            try Task.checkCancellation()
+            try await PersonalServiceStore.shared.save(result, owner: owner)
+            binding = result
+            message = "已验证并绑定个人邀请服务。"
+        }
+    }
+
+    func unbind(session: RemoteSession) {
+        guard let service = binding else { return }
+        perform("正在解除绑定") { [self] in
+            try await PersonalServiceStore.shared.clear()
+            binding = nil
+            session.clearWorkerEndpoint(service.endpoint)
+            message = "已解除本机个人邀请服务绑定。"
         }
     }
 
@@ -258,15 +422,15 @@ private final class PersonalServiceModel: ObservableObject {
         guard let service = binding, session.hosting, peer.host,
               peer.worker == nil, peer.signingPublic.count == 32 else { return }
         perform("正在登记设备") { [self] in
-            guard let link = session.links.first(where: { $0.connected && $0.cloudID == peer.id }) else {
+            guard let link = session.matchedConnectedLink(for: peer) else {
                 throw MailboxFailure.invalidBinding
             }
             try await PersonalServiceDevices.register(peer, service: service) {
-                session.hosting && session.links.contains { $0 === link && $0.connected && $0.cloudID == peer.id }
+                session.hosting && session.links.contains { $0 === link && $0.connected }
             }
             try Task.checkCancellation()
             guard session.hosting,
-                  session.links.contains(where: { $0 === link && $0.connected && $0.cloudID == peer.id }) else {
+                  session.links.contains(where: { $0 === link && $0.connected }) else {
                 message = "公钥已登记。设备已断开，请重新连接后再发送服务地址。"
                 return
             }

@@ -98,7 +98,7 @@ extension RemoteSession {
         }
     }
     func listenCloud(_ device: SavedRemote) {
-        guard mayInvite, links.count < 3, (CloudMailbox.isConfigured || device.worker != nil), device.host else { return }
+        guard mayInvite, links.count < 3, (CloudMailbox.isConfigured || resolvedWorkerURL(for: device) != nil), device.host else { return }
         revoke()
         let link = add(name: device.name, cloudID: device.id)
         status = "等待已配对的设备，10 分钟后关闭。"
@@ -134,12 +134,15 @@ extension RemoteSession {
         }
         if display != nil { startMedia(link); return }
         let source = RemoteFrames()
+        attachFrameTimingCallbacks(source, for: link)
         frames = source
         status = "请在系统选择器中选择要共享的显示器"
         capture.present(onFrame: { [weak source] pixel, time in source?.push(pixel,time: time) },
             onReady: { [weak self,weak link] id in
                 guard let self, let link, self.active(link) else { return }
                 self.display = id
+                link.timing.mark(.pickerCompleted, attemptID: link.attemptID)
+                self.syncPrivacyCurtain()
                 self.startMedia(link)
             }, onStop: { [weak self] _ in
                 self?.sharingInterrupted("共享已停止，请检查屏幕录制权限或重新选择显示器。")
@@ -150,6 +153,8 @@ extension RemoteSession {
     /// that joined it. It never starts standby or changes the user's pause choice.
     func sharingInterrupted(_ reason: String) {
         guard hosting else { return }
+        privacyCurtain.hide()
+        privacyCurtain.resetDismissal()
         capture.stop()
         revoke()
         endInvitation()
