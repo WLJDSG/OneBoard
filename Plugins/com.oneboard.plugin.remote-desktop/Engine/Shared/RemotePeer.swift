@@ -60,6 +60,7 @@ final class RemotePeer: NSObject {
     private var sawTrack = false
     private var timeout: Task<Void,Never>?
     private var coordinator: RelayCoordinator?
+    private var selfHostedCoordinator: SelfHostedRelayCoordinator?
     private var generation: UInt64 = 1
     private var source: RemoteFrames?
     private var output: RemoteFrames.Output?
@@ -68,11 +69,14 @@ final class RemotePeer: NSObject {
     private(set) var quality = RemoteVideoQuality.p1080
     private(set) var videoBitrateLimit: Int?
     private var usingGrant = false
+    private var usingSelfHostedRelay = false
     private var transportLimit: Task<Void, Never>?
     private var disconnected: Task<Void, Never>?
     private var budgetStart = ContinuousClock.now
     private var eventBytes = 0
-    var keepsSignaling: Bool { coordinator?.signalingNeeded == true }
+    var keepsSignaling: Bool {
+        coordinator?.signalingNeeded == true || selfHostedCoordinator?.signalingNeeded == true
+    }
     // After exchanging both session descriptions, LAN ICE can finish with
     // the candidates it already has. The original media deadline stays armed.
     var canFinishWithoutSignaling: Bool {
@@ -98,9 +102,26 @@ final class RemotePeer: NSObject {
 
     func configureRelay(mailbox: WorkerMailbox, authorization: RelayCoordinator.Authorization?,
                         beginICE: @escaping (UInt64) -> Bool, willSwitch: @escaping () -> Void) {
-        guard wan, usingWorker, connection == nil, coordinator == nil, let authorization else { return }
+        guard wan, usingWorker, connection == nil, coordinator == nil, selfHostedCoordinator == nil,
+              let authorization else { return }
         coordinator = RelayCoordinator(mailbox: mailbox, authorization: authorization, peer: self,
                                        session: id, host: host, beginICE: beginICE, willSwitch: willSwitch)
+    }
+
+    func configureSelfHostedRelay(mailbox: WorkerMailbox?,
+                                  config: SelfHostedTurnConfig? = nil,
+                                  beginICE: @escaping (UInt64) -> Bool,
+                                  willSwitch: @escaping () -> Void) {
+        guard wan, connection == nil, coordinator == nil, selfHostedCoordinator == nil else { return }
+        selfHostedCoordinator = SelfHostedRelayCoordinator(
+            mailbox: mailbox,
+            config: config,
+            peer: self,
+            session: id,
+            host: host,
+            beginICE: beginICE,
+            willSwitch: willSwitch
+        )
     }
 
     func retryDirect() { coordinator?.retryDirect() }
@@ -111,6 +132,7 @@ final class RemotePeer: NSObject {
     }
 
     func relayStopped() { fail("无法确认中继授权或账户用量，连接已停止。") }
+    func fallbackRelayFailed() { fail("跨网直连及备用中继均未连通，请检查两端网络后重试。") }
 
     // Detach this sender only. The shared source and other viewers remain live.
     func setVideoPaused(_ paused: Bool) {
@@ -130,7 +152,7 @@ final class RemotePeer: NSObject {
     func start(frames: RemoteFrames?) {
         guard connection == nil, host == (frames != nil) else { return }
         source = frames
-        startTransport(grant: nil)
+        startTransport(urls: nil, username: nil, credential: nil, expiresAt: nil, selfHosted: false)
     }
 
     func replaceTransport(generation: UInt64, grant: RelayLease.Grant?) {
@@ -140,39 +162,55 @@ final class RemotePeer: NSObject {
         }
         tearDownTransport()
         self.generation = generation
-        startTransport(grant: grant)
+        startTransport(urls: grant?.urls, username: grant?.username, credential: grant?.credential,
+                       expiresAt: grant?.expiresAt, selfHosted: false)
     }
 
-    private func startTransport(grant: RelayLease.Grant?) {
+    func replaceTransport(generation: UInt64, selfHostedGrant: SelfHostedTurnGrant?) {
+        guard connection != nil, generation == self.generation + 1 else {
+            fallbackRelayFailed()
+            return
+        }
+        tearDownTransport()
+        self.generation = generation
+        startTransport(urls: selfHostedGrant?.urls, username: selfHostedGrant?.username,
+                       credential: selfHostedGrant?.credential, expiresAt: selfHostedGrant?.expiresAt,
+                       selfHosted: selfHostedGrant != nil)
+    }
+
+    private func startTransport(urls: [String]?, username: String?, credential: String?,
+                                expiresAt: Date?, selfHosted: Bool) {
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
         config.bundlePolicy = .maxBundle
         config.rtcpMuxPolicy = .require
         config.iceServers = directICEServers.map { RTCIceServer(urlStrings: [$0]) }
-        usingGrant = grant != nil
-        if let grant {
+        let hasRelay = urls != nil && username != nil && credential != nil
+        usingGrant = hasRelay
+        usingSelfHostedRelay = hasRelay && selfHosted
+        if let urls, let username, let credential {
             // Keep direct candidates available on each fresh gathering round.
-            config.iceServers += [RTCIceServer(urlStrings: grant.urls, username: grant.username,
-                                               credential: grant.credential)]
+            config.iceServers += [RTCIceServer(urlStrings: urls, username: username, credential: credential)]
             config.iceTransportPolicy = .all
         }
         guard let pc = Self.factory.peerConnection(with: config, constraints: constraints, delegate: self) else {
             close(); failed("无法建立视频通道"); return
         }
         connection = pc
-        if let grant {
-            let validFor = grant.expiresAt.timeIntervalSinceNow - 2
+        if hasRelay, let expiresAt {
+            let validFor = expiresAt.timeIntervalSinceNow - 2
             guard validFor > 0,
                   pc.setBweMinBitrateBps(nil, currentBitrateBps: nil, maxBitrateBps: 4_000_000) else {
                 relayStopped()
                 return
             }
-            // The lease manager can already hold a renewal while the previous
-            // transport is still negotiating. Enforce its own deadline as well.
-            transportLimit = Task { [weak self, weak pc = pc] in
-                do { try await Task.sleep(for: .seconds(validFor)) } catch { return }
-                guard let self, let pc, self.connection === pc, !Task.isCancelled else { return }
-                self.relayStopped()
+            if !selfHosted {
+                // Managed relay leases rotate before expiry; enforce the lease deadline locally.
+                transportLimit = Task { [weak self, weak pc = pc] in
+                    do { try await Task.sleep(for: .seconds(validFor)) } catch { return }
+                    guard let self, let pc, self.connection === pc, !Task.isCancelled else { return }
+                    self.relayStopped()
+                }
             }
         }
         let wait = keepsSignaling ? 20 : (wan ? 55 : 20)
@@ -279,7 +317,11 @@ final class RemotePeer: NSObject {
         guard packet.session == id, packet.generation == generation, let pc = connection else { return }
         if packet.kind == .relay {
             guard remoteSet else { return }
-            coordinator?.receive(packet)
+            if let coordinator {
+                coordinator.receive(packet)
+            } else {
+                selfHostedCoordinator?.receive(packet)
+            }
             return
         }
         let fields = packet.value.lowercased().split(whereSeparator: \.isWhitespace)
@@ -304,6 +346,7 @@ final class RemotePeer: NSObject {
                 self.remoteSet = true
                 for candidate in self.early { pc.add(candidate) { _ in } }
                 self.early.removeAll()
+                self.selfHostedCoordinator?.onRemoteDescriptionSet()
                 if !self.host { self.describe(offer: false) }
             }
         }
@@ -319,12 +362,16 @@ final class RemotePeer: NSObject {
         channel.delegate = self
         update()
     }
+    private var switchingRelay: Bool {
+        coordinator?.switching == true || selfHostedCoordinator?.switching == true
+    }
     private func update() {
-        guard connection != nil, coordinator?.switching != true else { return }
+        guard connection != nil, !switchingRelay else { return }
         if events?.readyState == .closed || files?.readyState == .closed { fail("数据通道已断开"); return }
         guard !ready, events?.readyState == .open, files?.readyState == .open, host || sawTrack else { return }
         ready = true
         timeout?.cancel()
+        if !usingGrant { selfHostedCoordinator?.markDirectConnected() }
         if host { applyVideoQuality(quality) }
         opened()
         readRoute()
@@ -345,12 +392,17 @@ final class RemotePeer: NSObject {
             DispatchQueue.main.async {
                 guard let self, let pc, self.connection === pc else { return }
                 if relay {
+                    if self.usingSelfHostedRelay {
+                        self.onRouteDetail(detail)
+                        self.onRoute("加密中继兜底")
+                        return
+                    }
                     guard self.usingGrant, self.keepsSignaling else { self.fail("未允许的中继路径"); return }
                     self.onRouteDetail(detail)
                     self.onRoute("Cloudflare 加密中继")
                     return
                 }
-                if self.usingGrant, self.ready { self.retryDirect() }
+                if self.usingGrant, !self.usingSelfHostedRelay, self.ready { self.retryDirect() }
                 let flags: UInt32 = self.wan ? 6 | (address?.contains(":") == true ? 8 : 16) : 5
                 switch ob_remote_route_v1(flags) {
                 case 1:
@@ -389,7 +441,7 @@ final class RemotePeer: NSObject {
     #endif
 
     @discardableResult func send(_ bytes: Data, file: Bool = false) -> Bool {
-        guard coordinator?.switching != true,
+        guard !switchingRelay,
               let ch = file ? files : events, ch.readyState == .open, bytes.count <= 16384,
               ch.bufferedAmount < (file ? 262144 : 65536) else { return false }
         if usingGrant {
@@ -407,6 +459,8 @@ final class RemotePeer: NSObject {
         tearDownTransport()
         coordinator?.stop()
         coordinator = nil
+        selfHostedCoordinator?.stop()
+        selfHostedCoordinator = nil
         source = nil
     }
     private func tearDownTransport() {
@@ -433,10 +487,11 @@ final class RemotePeer: NSObject {
         ready = false
         sawTrack = false
         usingGrant = false
+        usingSelfHostedRelay = false
         eventBytes = 0
     }
     private func iceFailure(_ reason: String) {
-        if remoteSet, coordinator?.iceFailed() == true { return }
+        if remoteSet, coordinator?.iceFailed() == true || selfHostedCoordinator?.iceFailed() == true { return }
         fail(reason)
     }
     private func fail(_ reason: String) {
@@ -447,6 +502,7 @@ final class RemotePeer: NSObject {
             tearDownTransport()
             failed(reason)
             coordinator?.stop()
+            selfHostedCoordinator?.stop()
             return
         }
         close()
@@ -525,7 +581,7 @@ extension RemotePeer: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         }
         DispatchQueue.main.async { [weak self, slots] in
             defer { slots.release() }
-            guard let self, self.connection != nil, self.coordinator?.switching != true else { return }
+            guard let self, self.connection != nil, !self.switchingRelay else { return }
             if channel === self.events { self.onEvent(buffer.data) }
             if channel === self.files, !self.usingGrant { self.onFile(buffer.data) }
         }

@@ -2,6 +2,14 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.29] - 2026-12-24
+
+### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.2）
+
+- 跨网信令接入免配置中转入口并支持 Worker 显式 `PROXY_HOST` 签名校验，解决国内纯蜂窝网络直连 `*.workers.dev` 受阻导致跨网连接失败的问题。
+- 新增零配置自动加密中继兜底（Worker 服务端 `POST /v1/turn-credentials` 签发 10 分钟短期 HMAC-SHA1 TURN 凭据，直连超时或失败时自动回退，不向客户端暴露静态密钥）：优先走局域网、IPv6 与 Cloudflare STUN 直连，直连不可达时平滑切换加密中继。
+- 精简远程桌面「安全与网络」备用中继展示为只读状态（「自动兜底 / 仅直连」），无需用户手动填写中继服务器信息。
+
 ## [1.0.28] - 2026-12-24
 
 ### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.1）

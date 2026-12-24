@@ -12,6 +12,8 @@ export const CHALLENGE_TTL_MS = 30_000;
 export const TICKET_TTL_MS = 300_000;
 export const SIGNAL_TTL_MS = 90_000;
 export const RATE_WINDOW_MS = 60_000;
+export const TURN_TTL_MS = 600_000;
+export const TURN_RATE_WINDOW_MS = 600_000;
 
 export class ServiceError extends Error {
   constructor(status, code) {
@@ -133,11 +135,44 @@ export async function readBoundedObject(request, limit = MAX_BODY_BYTES) {
   }
 }
 
+export async function issueTurnCredentials(deviceID, env, now = Date.now()) {
+  const host = typeof env?.TURN_HOST === "string" ? env.TURN_HOST.trim() : "";
+  const secret = typeof env?.TURN_SECRET === "string" ? env.TURN_SECRET.trim() : "";
+  if (!host || secret.length < 16) {
+    throw new ServiceError(503, "RELAY_UNAVAILABLE");
+  }
+  if (typeof env?.TURN_ALLOWED_DEVICES === "string" && env.TURN_ALLOWED_DEVICES.trim()) {
+    const allowed = env.TURN_ALLOWED_DEVICES.split(",").map(s => s.trim()).filter(Boolean);
+    ensure(allowed.includes(deviceID), 403, "RELAY_FORBIDDEN");
+  }
+  const rawPort = Number(env?.TURN_PORT ?? 3478);
+  const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 3478;
+  const expiresAt = now + TURN_TTL_MS;
+  const username = `${Math.floor(expiresAt / 1000)}:${deviceID.slice(0, 12)}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(username)));
+  const credential = btoa(String.fromCharCode(...sig));
+  return {
+    urls: [`turn:${host}:${port}?transport=udp`, `turn:${host}:${port}?transport=tcp`],
+    username,
+    credential,
+    expiresAt
+  };
+}
+
 export async function routePublicRequest(request, env) {
   try {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/v1/health") {
-      return json({ version: 1, mode: "public-signal", relay: "disabled" });
+      const hasTurn = typeof env?.TURN_HOST === "string" && env.TURN_HOST.trim().length > 0 &&
+        typeof env?.TURN_SECRET === "string" && env.TURN_SECRET.trim().length >= 16;
+      return json({ version: 1, mode: "public-signal", relay: hasTurn ? "fallback-turn" : "disabled" });
     }
     ensure(url.protocol === "https:" && !url.search && !request.headers.has("Origin"), 403, "NATIVE_CLIENT_REQUIRED");
 
@@ -151,16 +186,30 @@ export async function routePublicRequest(request, env) {
         ensure(headerDevice === deviceID, 400, "DEVICE_MISMATCH");
       }
       const stub = env.SIGNAL_HUB.get(env.SIGNAL_HUB.idFromName(deviceID));
+      const proxyHost = typeof env?.PROXY_HOST === "string" ? env.PROXY_HOST.trim().toLowerCase() : "";
+      const requestedProxy = (request.headers.get("X-OneBoard-Proxy-Host") || "").trim().toLowerCase();
+      const forwardHeaders = {
+        "Content-Type": "application/json",
+        "X-OneBoard-Device": deviceID,
+        "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "local"
+      };
+      if (proxyHost && requestedProxy === proxyHost) {
+        forwardHeaders["X-OneBoard-Signed-Host"] = proxyHost;
+      }
       const forward = new Request(url.toString(), {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-OneBoard-Device": deviceID,
-          "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "local"
-        },
+        headers: forwardHeaders,
         body: JSON.stringify(body)
       });
       return await stub.fetch(forward);
+    }
+
+    if (url.pathname === "/v1/turn-credentials") {
+      ensure(request.method === "POST", 405, "METHOD_NOT_ALLOWED");
+      ensure(typeof headerDevice === "string" && DEVICE_ID_RE.test(headerDevice), 400, "INVALID_DEVICE");
+      ensure(BEARER_RE.test(request.headers.get("Authorization") || ""), 401, "AUTH_REQUIRED");
+      const stub = env.SIGNAL_HUB.get(env.SIGNAL_HUB.idFromName(headerDevice));
+      return await stub.fetch(request);
     }
 
     if (url.pathname === "/v1/signals" && request.method === "GET" &&
@@ -210,17 +259,24 @@ export class SignalHubCore {
     return this.db.one("SELECT device FROM meta WHERE singleton=1")?.device ?? null;
   }
 
-  limit(bucket, max) {
+  limit(bucket, max, windowMs = RATE_WINDOW_MS) {
     const now = this.now();
     this.db.query("DELETE FROM rates WHERE bucket=? AND expires<=?", bucket, now);
     const existing = this.db.one("SELECT count FROM rates WHERE bucket=?", bucket);
     if (!existing) {
       ensure(this.db.one("SELECT count(*) AS n FROM rates").n < 256, 429, "RATE_LIMITED");
-      this.db.query("INSERT INTO rates VALUES(?, 1, ?)", bucket, now + RATE_WINDOW_MS);
+      this.db.query("INSERT INTO rates VALUES(?, 1, ?)", bucket, now + windowMs);
     } else {
       ensure(existing.count < max, 429, "RATE_LIMITED");
       this.db.query("UPDATE rates SET count=count+1 WHERE bucket=?", bucket);
     }
+  }
+
+  authorizeTurn(ticketHash, sourceKey) {
+    const deviceID = this.authenticate(ticketHash);
+    this.limit("turn-source:" + sourceKey, 12, TURN_RATE_WINDOW_MS);
+    this.limit("turn", 6, TURN_RATE_WINDOW_MS);
+    return deviceID;
   }
 
   challenge(deviceID, sourceKey) {

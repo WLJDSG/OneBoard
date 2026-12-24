@@ -1244,9 +1244,9 @@ struct RemoteDesktopSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("仅直连")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                        Text(snap.crossNetwork.fallbackRelayReady ? "自动兜底" : "仅直连")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(snap.crossNetwork.fallbackRelayReady ? PluginPalette.accent : .secondary)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)

@@ -512,6 +512,48 @@ enum PolicyChecks {
         for invalid in ["+//w", "-__w=", "!", "Zg==", "Zh"] {
             try check(Data(remoteBase64URL: invalid) == nil, "noncanonical base64url")
         }
+        // Self-hosted coturn config validation, ephemeral HMAC grant and ephemeral store
+        try check(SelfHostedTurnConfig.validatedHost("turn.example.com") == "turn.example.com", "public domain TURN host")
+        try check(SelfHostedTurnConfig.validatedHost("203.0.113.10") == "203.0.113.10", "public IPv4 TURN host")
+        for badHost in ["", "localhost", "nas.local", "127.0.0.1", "10.0.0.1", "169.254.169.254",
+                        "172.16.0.1", "192.168.1.1", "100.64.0.1", "https://turn.example.com"] {
+            try check(SelfHostedTurnConfig.validatedHost(badHost) == nil, "unsafe TURN host " + badHost)
+        }
+        let secret = "0123456789abcdef0123456789abcdef"
+        guard let turnConfig = SelfHostedTurnConfig(host: "203.0.113.10", port: 3478, secret: secret) else {
+            throw Failure(description: "valid self-hosted TURN config rejected")
+        }
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let grant = turnConfig.issueGrant(ttlSeconds: 600, now: fixedNow)
+        try check(grant.username == "1700000600:oneboard", "TURN ephemeral username")
+        try check(grant.urls == ["turn:203.0.113.10:3478?transport=udp", "turn:203.0.113.10:3478?transport=tcp"], "TURN URLs")
+        let validated = SelfHostedTurnGrant.validated(
+            urls: grant.urls,
+            username: grant.username,
+            credential: grant.credential,
+            expiresAtMs: Int64(grant.expiresAt.timeIntervalSince1970 * 1000),
+            nowMs: Int64(fixedNow.timeIntervalSince1970 * 1000)
+        )
+        try check(validated == grant, "validated TURN grant roundtrip")
+        try check(SelfHostedTurnGrant.validated(
+            urls: ["turn:192.168.1.1:3478?transport=udp"],
+            username: grant.username,
+            credential: grant.credential,
+            expiresAtMs: Int64(grant.expiresAt.timeIntervalSince1970 * 1000),
+            nowMs: Int64(fixedNow.timeIntervalSince1970 * 1000)
+        ) == nil, "reject private TURN grant")
+        try check(SelfHostedTurnGrant.validated(
+            urls: grant.urls,
+            username: grant.username,
+            credential: grant.credential,
+            expiresAtMs: Int64(fixedNow.timeIntervalSince1970 * 1000) + 10_000,
+            nowMs: Int64(fixedNow.timeIntervalSince1970 * 1000)
+        ) == nil, "reject near-expired TURN grant")
+        let turnBox = SelfHostedTurnStore.ephemeralBoxForTesting()
+        try turnBox.save(turnConfig)
+        try check(turnBox.load() == turnConfig, "ephemeral TURN store save/load")
+        turnBox.clear()
+        try check(turnBox.load() == nil, "ephemeral TURN store clear")
     }
 
     private static func files() throws {

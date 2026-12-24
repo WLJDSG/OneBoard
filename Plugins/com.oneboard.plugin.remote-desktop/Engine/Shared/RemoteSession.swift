@@ -914,21 +914,37 @@ final class RemoteSession: ObservableObject {
             link.pipe.send(SignalPacket(session: uuid, kind: .accept, value: Self.localDeviceName, pairingChoice: link.pairing.choice?.rawValue))
         }
         if let worker = link.pipe.worker {
-            // This build has no attestation from a complete account-usage reporter.
-            peer.configureRelay(mailbox:worker, authorization:relayAuthorization, beginICE:{ [weak self, weak link] generation in
-                guard let self, let link, self.active(link) else { return false }
-                return ob_remote_begin_ice_v1(self.authority,link.id,generation) == 1
-            }, willSwitch:{ [weak self,weak link] in
-                guard let self, let link, self.active(link) else { return }
-                link.transfer.cancel()
-                self.releaseAll()
-                self.controlling = false
-                self.confirmedVideoQuality = nil
-                #if os(macOS)
-                if self.controller == link.id { self.revoke() }
-                #endif
-                self.status = "正在重新建立连接"
-            })
+            if let relayAuthorization {
+                peer.configureRelay(mailbox: worker, authorization: relayAuthorization, beginICE: { [weak self, weak link] generation in
+                    guard let self, let link, self.active(link) else { return false }
+                    return ob_remote_begin_ice_v1(self.authority, link.id, generation) == 1
+                }, willSwitch: { [weak self, weak link] in
+                    guard let self, let link, self.active(link) else { return }
+                    link.transfer.cancel()
+                    self.releaseAll()
+                    self.controlling = false
+                    self.confirmedVideoQuality = nil
+                    #if os(macOS)
+                    if self.controller == link.id { self.revoke() }
+                    #endif
+                    self.status = "正在重新建立连接"
+                })
+            } else if link.wan {
+                peer.configureSelfHostedRelay(mailbox: hosting ? worker : nil, config: nil, beginICE: { [weak self, weak link] generation in
+                    guard let self, let link, self.active(link) else { return false }
+                    return ob_remote_begin_ice_v1(self.authority, link.id, generation) == 1
+                }, willSwitch: { [weak self, weak link] in
+                    guard let self, let link, self.active(link) else { return }
+                    link.transfer.cancel()
+                    self.releaseAll()
+                    self.controlling = false
+                    self.confirmedVideoQuality = nil
+                    #if os(macOS)
+                    if self.controller == link.id { self.revoke() }
+                    #endif
+                    self.status = "正在切换备用中继"
+                })
+            }
         }
         peer.start(frames: frames)
         let pending = link.pending

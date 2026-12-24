@@ -7,10 +7,12 @@ import {
   RATE_WINDOW_MS,
   SIGNAL_TTL_MS,
   TICKET_TTL_MS,
+  TURN_RATE_WINDOW_MS,
   ServiceError,
   SignalHubCore,
   ensure,
   failure,
+  issueTurnCredentials,
   json,
   readBoundedObject,
   routePublicRequest,
@@ -96,9 +98,20 @@ export class SignalHub extends DurableObject {
 
       if (url.pathname === "/v1/sessions" && request.method === "POST") {
         const body = await readBoundedObject(request);
-        const ticket = await this.core.session(url.hostname, body, sourceKey);
+        const signedHost = request.headers.get("X-OneBoard-Signed-Host") || url.hostname;
+        const ticket = await this.core.session(signedHost, body, sourceKey);
         await this.schedule(TICKET_TTL_MS);
         return json(ticket);
+      }
+
+      if (url.pathname === "/v1/turn-credentials" && request.method === "POST") {
+        const auth = BEARER_RE.exec(request.headers.get("Authorization") || "");
+        ensure(auth, 401, "AUTH_REQUIRED");
+        const hash = await sha256Base64URL(auth[1]);
+        const verifiedDevice = this.core.authorizeTurn(hash, sourceKey);
+        const creds = await issueTurnCredentials(verifiedDevice, this.env);
+        await this.schedule(TURN_RATE_WINDOW_MS);
+        return json(creds);
       }
 
       if (url.pathname === "/v1/signals" && request.method === "GET" &&

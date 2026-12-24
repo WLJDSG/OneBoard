@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign, createHash } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { SignalHubCore, routePublicRequest } from "./core.mjs";
+import { SignalHubCore, issueTurnCredentials, routePublicRequest } from "./core.mjs";
 
 function makeDB() {
   const sqlite = new DatabaseSync(":memory:");
@@ -191,4 +191,82 @@ test("missing X-OneBoard-Device on WebSocket upgrade is rejected", async () => {
   });
   const resp = await routePublicRequest(req, {});
   assert.equal(resp.status, 400);
+});
+
+test("health reports fallback-turn when configured and issueTurnCredentials signs RFC 8489 HMAC", async () => {
+  const env = { TURN_HOST: "203.0.113.10", TURN_PORT: "3478", TURN_SECRET: "0123456789abcdef0123456789abcdef" };
+  const resp = await routePublicRequest(new Request("https://oneboard-remote-signal.example.workers.dev/v1/health"), env);
+  assert.equal(resp.status, 200);
+  assert.deepEqual(await resp.json(), { version: 1, mode: "public-signal", relay: "fallback-turn" });
+
+  await assert.rejects(() => issueTurnCredentials("0123456789abcdef0123456789abcdef", {}), /RELAY_UNAVAILABLE/);
+
+  const now = 1_700_000_000_000;
+  const creds = await issueTurnCredentials("0123456789abcdef0123456789abcdef", env, now);
+  const expectedUser = `${Math.floor((now + 600_000) / 1000)}:0123456789ab`;
+  const expectedCred = createHmac("sha1", env.TURN_SECRET).update(expectedUser).digest("base64");
+  assert.deepEqual(creds.urls, ["turn:203.0.113.10:3478?transport=udp", "turn:203.0.113.10:3478?transport=tcp"]);
+  assert.equal(creds.username, expectedUser);
+  assert.equal(creds.credential, expectedCred);
+  assert.equal(creds.expiresAt, now + 600_000);
+});
+
+test("authorizeTurn enforces auth and per-device rate limit, route requires bearer token", async () => {
+  const host = "oneboard-remote-signal.example.workers.dev";
+  const dev = makeIdentity();
+  const hub = new SignalHubCore(makeDB(), async () => {});
+  const ch = hub.challenge(dev.deviceID, "src1");
+  const tk = await hub.session(host, {
+    deviceID: dev.deviceID,
+    nonce: ch.nonce,
+    publicKey: dev.pubB64,
+    proof: dev.signFields(["oneboard-v1", "POST", "/v1/sessions", host, dev.deviceID, ch.nonce])
+  }, "src1");
+  const hash = b64urlSha256(tk.token);
+
+  assert.throws(() => hub.authorizeTurn("x".repeat(43), "src1"), /AUTH_REQUIRED/);
+  for (let i = 0; i < 6; i++) {
+    assert.equal(hub.authorizeTurn(hash, "src1"), dev.deviceID);
+  }
+  assert.throws(() => hub.authorizeTurn(hash, "src1"), /RATE_LIMITED/);
+
+  const unauthResp = await routePublicRequest(
+    new Request("https://oneboard-remote-signal.example.workers.dev/v1/turn-credentials", {
+      method: "POST",
+      headers: { "X-OneBoard-Device": dev.deviceID }
+    }),
+    {}
+  );
+  assert.equal(unauthResp.status, 401);
+});
+
+test("routePublicRequest forwards X-OneBoard-Signed-Host only when matching env.PROXY_HOST", async () => {
+  let capturedSignedHost = null;
+  const fakeEnv = {
+    PROXY_HOST: "35-206-232-29.sslip.io",
+    SIGNAL_HUB: {
+      idFromName: id => id,
+      get: () => ({
+        fetch: async req => {
+          capturedSignedHost = req.headers.get("X-OneBoard-Signed-Host");
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+      })
+    }
+  };
+  const devID = "0123456789abcdef0123456789abcdef";
+  await routePublicRequest(new Request("https://oneboard-remote-signal.example.workers.dev/v1/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-OneBoard-Proxy-Host": "35-206-232-29.sslip.io" },
+    body: JSON.stringify({ deviceID: devID })
+  }), fakeEnv);
+  assert.equal(capturedSignedHost, "35-206-232-29.sslip.io");
+
+  capturedSignedHost = "sentinel";
+  await routePublicRequest(new Request("https://oneboard-remote-signal.example.workers.dev/v1/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-OneBoard-Proxy-Host": "evil.example.com" },
+    body: JSON.stringify({ deviceID: devID })
+  }), fakeEnv);
+  assert.equal(capturedSignedHost, null);
 });

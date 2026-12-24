@@ -4,7 +4,7 @@ import Foundation
 /// All credentials are scoped to one verified personal deployment. No redirects,
 /// cookies, credential storage, URL tokens, or raw failure bodies leave this type.
 final class WorkerTransport: Sendable {
-    static let builtInSignalingHost = "oneboard-remote-signal.ublic-ignal.workers.dev"
+    static let builtInSignalingHost = "35-206-232-29.sslip.io"
 
     static var defaultEndpoint: URL? {
         #if REMOTE_POLICY_TESTS || REMOTE_EPHEMERAL_VAULT || ONEBOARD_REMOTE_UI_TESTS
@@ -31,7 +31,9 @@ final class WorkerTransport: Sendable {
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/", let host = url.host?.lowercased(),
-              host.hasSuffix(".workers.dev"), host.utf8.count <= 253 else { return nil }
+              host.utf8.count <= 253 else { return nil }
+        if host == builtInSignalingHost { return host }
+        guard host.hasSuffix(".workers.dev") else { return nil }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count == 4 && labels.allSatisfy({ label in
             (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&

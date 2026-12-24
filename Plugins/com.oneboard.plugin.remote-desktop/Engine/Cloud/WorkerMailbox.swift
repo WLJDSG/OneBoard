@@ -87,7 +87,7 @@ final class WorkerMailbox: RemoteMailbox {
         let method: String
         switch path {
         case "/v1/usage": method = "PUT"
-        case "/v1/usage/unavailable", "/v1/relay/leases", "/v1/relay/status": method = "POST"
+        case "/v1/usage/unavailable", "/v1/relay/leases", "/v1/relay/status", "/v1/turn-credentials": method = "POST"
         default:
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count == 6, path.hasPrefix("/v1/relay/leases/"),

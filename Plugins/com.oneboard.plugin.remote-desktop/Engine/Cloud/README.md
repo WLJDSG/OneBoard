@@ -8,6 +8,7 @@
 - `WorkerTransport.swift` 校验个人 Worker 地址，完成一次性挑战签名、短票据请求和 WSS 握手。拒绝重定向，禁用持久化缓存和 Cookie。
 - `RelayLease.swift` 负责单次会话的本机费用同意、短期凭证、续签、状态复核和退出清理。
 - `RelayCoordinator.swift` 核对实号验收签名，协调配对双方在直连失败、凭证续期和恢复直连时切换 ICE 连接。
+- `SelfHostedTurnRelay.swift` 协调局域网、IPv6 与 Cloudflare STUN 直连优先策略；直连失败时自动向已鉴权的 `PublicSignal` Worker 领取 10 分钟临时 HMAC TURN 凭据并切换兜底（零用户配置，密钥不入仓库）。
 - `check-relay.sh` 用隔离的 HTTP 响应验证双方独立领证、重放、续签、撤销、用量失效及请求未完成时切回直连。
 
 ## 接入

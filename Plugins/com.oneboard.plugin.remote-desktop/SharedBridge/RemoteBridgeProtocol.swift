@@ -231,6 +231,7 @@ struct RemoteCrossNetworkDTO: Codable, Equatable {
     let deployCommand: String
     let canManualBind: Bool
     let onlinePeerIDs: [String]
+    let fallbackRelayReady: Bool
 }
 
 struct RemoteHistoryItemDTO: Codable, Identifiable, Equatable {

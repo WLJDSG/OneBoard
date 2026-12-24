@@ -833,13 +833,17 @@ final class RemoteBridgeAgent: ObservableObject {
         let onlinePeerIDs = session.savedPeers.filter { peer in
             session.hosting && peer.host && session.matchedConnectedLink(for: peer) != nil
         }.map(\.id)
+        let fallbackReady = WorkerTransport.defaultEndpoint != nil
+        let relayDesc = fallbackReady
+            ? "优先局域网、IPv6 与 Cloudflare STUN 直连，直连失败时自动切换加密中继"
+            : serviceModel.relayDescription
         let crossDTO = RemoteCrossNetworkDTO(
-            builtInReady: WorkerTransport.defaultEndpoint != nil,
+            builtInReady: fallbackReady,
             iCloudConfigured: CloudMailbox.isConfigured,
             loaded: serviceModel.loaded,
             boundHost: serviceModel.binding?.endpoint.host,
             boundIsManual: serviceModel.binding?.manual == true,
-            relayDescription: serviceModel.relayDescription,
+            relayDescription: relayDesc,
             progress: serviceModel.progress,
             message: serviceModel.message,
             ownerDeviceID: serviceModel.ownerDeviceID,
@@ -847,7 +851,8 @@ final class RemoteBridgeAgent: ObservableObject {
             manualAccountID: serviceModel.manualAccountID,
             deployCommand: serviceModel.manualDeployCommand(),
             canManualBind: !serviceModel.ownerDeviceID.isEmpty && !serviceModel.ownerPublicKey.isEmpty,
-            onlinePeerIDs: onlinePeerIDs
+            onlinePeerIDs: onlinePeerIDs,
+            fallbackRelayReady: fallbackReady
         )
 
         // History

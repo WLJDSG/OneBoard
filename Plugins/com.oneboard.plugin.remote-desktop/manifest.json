@@ -1,7 +1,7 @@
 {
   "id": "com.oneboard.plugin.remote-desktop",
   "name": "远程桌面",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "pluginApiVersion": 2,
   "minHostVersion": "1.0.28",
   "kind": "nativeBundle",
