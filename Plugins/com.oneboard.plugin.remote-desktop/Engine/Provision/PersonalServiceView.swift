@@ -253,7 +253,7 @@ struct PersonalServiceView: View {
 }
 
 @MainActor
-private final class PersonalServiceModel: ObservableObject {
+final class PersonalServiceModel: ObservableObject {
     @Published private(set) var accounts = [CloudflareAccount]()
     @Published private(set) var inspected: CloudflareAccount?
     @Published private(set) var readiness: CloudflareReadiness?

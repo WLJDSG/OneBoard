@@ -234,10 +234,10 @@ struct RemoteSidebarItem: View {
 struct RemotePageHeader<Trailing: View>: View {
     let symbol: String
     let title: String
-    let subtitle: String
+    var subtitle: String? = nil
     @ViewBuilder let trailing: () -> Trailing
 
-    init(symbol: String, title: String, subtitle: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(symbol: String, title: String, subtitle: String? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.symbol = symbol
         self.title = title
         self.subtitle = subtitle
@@ -249,23 +249,25 @@ struct RemotePageHeader<Trailing: View>: View {
             RemoteIcon(symbol)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 20, weight: .semibold))
-                Text(subtitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .font(.system(size: 19, weight: .semibold))
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 12)
             trailing()
         }
         .padding(.horizontal, 24)
-        .padding(.top, 20)
-        .padding(.bottom, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
     }
 }
 
 extension RemotePageHeader where Trailing == EmptyView {
-    init(symbol: String, title: String, subtitle: String) {
+    init(symbol: String, title: String, subtitle: String? = nil) {
         self.init(symbol: symbol, title: title, subtitle: subtitle) { EmptyView() }
     }
 }

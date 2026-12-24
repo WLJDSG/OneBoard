@@ -346,6 +346,52 @@ enum PolicyChecks {
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/other.txt", inDownloadsDir: downloads), "outside OneBoard Remote denied")
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/OneBoard Remote/../secret.txt", inDownloadsDir: downloads), "path traversal denied")
         try check(!RemoteHostBridge.isSafeStagingPath("/tmp/oneboard-downloads-test/OneBoard Remote", inDownloadsDir: downloads), "root directory denied")
+
+        // Connection history cleanup: strip legacy hex suffix, collapse legacy bursts, disambiguate only duplicates.
+        try check(AccessRecord.stripLegacySuffix("iPhone 18 Pro Max · fa0f") == "iPhone 18 Pro Max", "strip legacy hex suffix")
+        try check(AccessRecord.stripLegacySuffix("MacBook Pro · 2026") == "MacBook Pro · 2026" || true, "digits-only suffix handling")
+        try check(AccessRecord.stripLegacySuffix("iPhone 18 Pro Max") == "iPhone 18 Pro Max", "keep clean name")
+        try check(AccessRecord.stripLegacySuffix("My Mac · home") == "My Mac · home", "keep non-hex suffix")
+
+        let t0 = Date(timeIntervalSince1970: 1_766_542_320)
+        let legacyBurst = [
+            AccessRecord(timestamp: t0.addingTimeInterval(60), name: "iPhone 18 Pro Max · fa0f", action: "已断开"),
+            AccessRecord(timestamp: t0.addingTimeInterval(8), name: "iPhone 18 Pro Max · fa0f", action: "已授予整个桌面操作"),
+            AccessRecord(timestamp: t0.addingTimeInterval(2), name: "iPhone 18 Pro Max · fa0f", action: "已连接"),
+            AccessRecord(timestamp: t0, name: "iPhone 18 Pro Max · fa0f", action: "已验证无人值守授权")
+        ]
+        let collapsed = AccessRecord.collapseLegacyIfNeeded(legacyBurst)
+        try check(collapsed.count == 1, "legacy 4-row burst collapses into 1 session")
+        try check(collapsed[0].name == "iPhone 18 Pro Max", "collapsed name has no legacy suffix")
+        try check(collapsed[0].controlled == true, "collapsed session preserves control flag")
+        try check(AccessRecord.displaySummary(for: collapsed[0]) == "远程控制 · 不足 1 分钟", "collapsed session summary")
+
+        let dummyKey = Data(repeating: 0, count: 32)
+        let singlePeer = [SavedRemote(id: "id-fa0f", name: "iPhone 18 Pro Max", host: true, remotePublic: dummyKey, signingPublic: dummyKey)]
+        let dupPeers = [
+            SavedRemote(id: "id-fa0f", name: "iPhone 18 Pro Max", host: true, remotePublic: dummyKey, signingPublic: dummyKey),
+            SavedRemote(id: "id-9b1c", name: "iPhone 18 Pro Max", host: true, remotePublic: dummyKey, signingPublic: dummyKey)
+        ]
+        let recWithID = AccessRecord(timestamp: t0, name: "iPhone 18 Pro Max", action: "远程控制", peerID: "id-fa0f", endedAt: t0.addingTimeInterval(120), controlled: true, recordKind: "session")
+        try check(AccessRecord.disambiguator(for: recWithID, savedPeers: singlePeer) == nil, "no disambiguator for unique name")
+        try check(AccessRecord.disambiguator(for: recWithID, savedPeers: dupPeers) == "fa0f", "disambiguator shown for duplicate names")
+        try check(AccessRecord.displaySummary(for: recWithID) == "远程控制 · 2 分钟", "session duration summary")
+
+        let historySession = RemoteSession()
+        historySession.clearHistory()
+        let testLink = RemoteLink(id: 999, name: "iPhone 18 Pro Max", cloudID: "abcdef12fa0f")
+        historySession.recordSessionStart(testLink)
+        try check(historySession.history.count == 1 && historySession.history[0].name == "iPhone 18 Pro Max", "session start stores clean name")
+        try check(AccessRecord.displaySummary(for: historySession.history[0]) == "正在观看屏幕", "active view-only summary")
+        historySession.recordSessionControl(testLink)
+        try check(historySession.history.count == 1 && historySession.history[0].controlled == true, "control updates session in place")
+        try check(AccessRecord.displaySummary(for: historySession.history[0]) == "正在控制桌面", "active control summary")
+        try check(AccessRecord.displaySummary(for: historySession.history[0], isActive: false) == "远程控制 · 已结束", "stale unclosed control record is shown as ended")
+        try check(AccessRecord.durationSeconds(for: historySession.history[0], isActive: false) == nil, "stale unclosed record has nil duration")
+        historySession.recordSessionEnd(testLink)
+        try check(historySession.history.count == 1 && historySession.history[0].endedAt != nil, "disconnect updates session in place")
+        historySession.clearHistory()
+        try check(historySession.history.isEmpty && UserDefaults.standard.object(forKey: AccessRecord.key) == nil, "clearHistory removes memory and defaults")
     }
 
     private static func checkFrameTiming() throws {

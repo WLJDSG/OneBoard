@@ -110,6 +110,7 @@ extension ToolAccessController {
                 }
                 let args = try JSONDecoder().decode(Payload.self, from: Data(input.request.utf8)).arguments
                 let title: String
+                var details: [AccessConfirmationField] = []
                 let sync: ReminderStatus
                 let canRemember: Bool
                 let autoApproved: Bool
@@ -155,6 +156,7 @@ extension ToolAccessController {
                     autoApproved = false
                 } else if call.kind == .todoUpdate {
                     title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    details = Self.previewFields(for: call.tool, arguments: call.arguments)
                     let r = self.reminders()
                     guard r != .missingPermission else {
                         self.notice = L10n.tr("已开启提醒事项同步，请先在系统权限中允许访问提醒事项。")
@@ -167,6 +169,7 @@ extension ToolAccessController {
                     struct WeatherCheck: Decodable { let allowLocation: Bool? }
                     let w = (try? JSONDecoder().decode(WeatherCheck.self, from: call.arguments))
                     title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    details = Self.previewFields(for: call.tool, arguments: call.arguments)
                     sync = .local
                     if w?.allowLocation == true {
                         canRemember = false
@@ -177,11 +180,13 @@ extension ToolAccessController {
                     }
                 } else if call.tool.descriptor.risk == "confirm" {
                     title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    details = Self.previewFields(for: call.tool, arguments: call.arguments)
                     sync = .local
                     canRemember = true
                     autoApproved = link.sessionApproved.contains(call.kind)
                 } else if call.tool.descriptor.risk == "high" {
                     title = Self.previewSummary(for: call.tool, arguments: call.arguments)
+                    details = Self.previewFields(for: call.tool, arguments: call.arguments)
                     sync = .local
                     canRemember = false
                     autoApproved = false
@@ -193,7 +198,7 @@ extension ToolAccessController {
                 call.digest = input.digest
                 self.preparing = nil
                 self.confirmation = AccessConfirmation(id: call.id, client: link.client, tool: call.kind, title: title,
-                                                       completed: args.completed, sync: sync == .synced,
+                                                       details: details, completed: args.completed, sync: sync == .synced,
                                                        canRemember: canRemember,
                                                        expires: Date().addingTimeInterval(60))
                 if autoApproved {
@@ -206,14 +211,113 @@ extension ToolAccessController {
     }
 
     static func previewSummary(for tool: AutomationTool, arguments: Data) -> String {
-        guard let obj = try? JSONSerialization.jsonObject(with: arguments) as? [String: Any], !obj.isEmpty else {
+        let fields = previewFields(for: tool, arguments: arguments)
+        guard !fields.isEmpty else {
             return tool.descriptor.actionId
         }
-        let pairs = obj.sorted(by: { $0.key < $1.key }).map { key, value in
-            let text = String(describing: value)
-            return "\(key): \(text.prefix(120))"
+        return fields.map { "\($0.label): \($0.value)" }.joined(separator: "\n")
+    }
+
+    static func previewFields(for tool: AutomationTool, arguments: Data) -> [AccessConfirmationField] {
+        guard let obj = try? JSONSerialization.jsonObject(with: arguments) as? [String: Any], !obj.isEmpty else {
+            return []
         }
-        return pairs.joined(separator: "\n")
+        var fields: [AccessConfirmationField] = []
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for key in obj.keys.sorted() {
+            let value = obj[key] as Any
+            let label = localizedPreviewLabel(for: key)
+            let isPathKey = (key == "paths" || key == "path" || key == "sourcePath")
+            if key == "paths", let array = value as? [Any] {
+                let strings = array.compactMap { $0 as? String }
+                if strings.count == array.count, !strings.isEmpty {
+                    let displayLimit = 5
+                    for (idx, raw) in strings.prefix(displayLimit).enumerated() {
+                        fields.append(AccessConfirmationField(
+                            id: "\(key).\(idx)",
+                            label: idx == 0 ? label : "",
+                            value: abbreviateHomePath(raw, home: home),
+                            isPath: true
+                        ))
+                    }
+                    if strings.count > displayLimit {
+                        fields.append(AccessConfirmationField(
+                            id: "\(key).more",
+                            label: "",
+                            value: L10n.format("… 共 %@ 项", String(strings.count)),
+                            isPath: false
+                        ))
+                    }
+                    continue
+                }
+            }
+            let formatted = formatPreviewValue(value, home: home, isPath: isPathKey)
+            fields.append(AccessConfirmationField(
+                id: key,
+                label: label,
+                value: formatted,
+                isPath: isPathKey && (value is String)
+            ))
+        }
+        return fields
+    }
+
+    private static func localizedPreviewLabel(for key: String) -> String {
+        switch key {
+        case "paths": return L10n.tr("文件")
+        case "path", "sourcePath": return L10n.tr("路径")
+        case "target": return L10n.tr("目标")
+        case "mode": return L10n.tr("模式")
+        case "query": return L10n.tr("关键词")
+        case "text": return L10n.tr("内容")
+        case "op": return L10n.tr("操作")
+        case "id": return L10n.tr("编号")
+        case "themeID": return L10n.tr("主题")
+        case "name": return L10n.tr("名称")
+        case "limit": return L10n.tr("上限")
+        case "stageRefs": return L10n.tr("暂存项")
+        default: return key
+        }
+    }
+
+    private static func abbreviateHomePath(_ raw: String, home: String) -> String {
+        if !home.isEmpty && raw.hasPrefix(home + "/") {
+            return "~/" + raw.dropFirst(home.count + 1)
+        }
+        return raw
+    }
+
+    private static func truncatePreviewText(_ text: String, maxLength: Int = 240) -> String {
+        if text.count <= maxLength { return text }
+        return String(text.prefix(maxLength)) + "…"
+    }
+
+    private static func formatPreviewValue(_ value: Any, home: String, isPath: Bool) -> String {
+        if value is NSNull { return "—" }
+        if let str = value as? String {
+            let normalized = isPath ? abbreviateHomePath(str, home: home) : str
+            return truncatePreviewText(normalized)
+        }
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num as CFTypeRef) == CFBooleanGetTypeID() {
+                return num.boolValue ? L10n.tr("是") : L10n.tr("否")
+            }
+            return num.stringValue
+        }
+        if let array = value as? [Any] {
+            if array.isEmpty { return "[]" }
+            let displayLimit = 5
+            let items = array.prefix(displayLimit).map { formatPreviewValue($0, home: home, isPath: isPath) }
+            if array.count > displayLimit {
+                return (items + [L10n.format("… 共 %@ 项", String(array.count))]).joined(separator: "\n")
+            }
+            return items.joined(separator: "\n")
+        }
+        if let dict = value as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys, .withoutEscapingSlashes]) {
+            return truncatePreviewText(String(decoding: data, as: UTF8.self))
+        }
+        return truncatePreviewText(String(describing: value))
     }
 
     public func resolve(_ id: UUID, allow: Bool, rememberSession: Bool = false) {

@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 struct RemoteSecurityPreferencesView: View {
     @ObservedObject var session: RemoteSession
-    @Binding var enabled: Bool
     @State private var login = false
     @State private var busy = false
     @State private var lockOnDisconnect = RemoteAutoLock.isEnabled
@@ -14,47 +13,41 @@ struct RemoteSecurityPreferencesView: View {
     private var inset: some View { Divider().padding(.leading, 65) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                RemoteSectionHeader("访问与启动")
-                RemoteCard {
-                    RemoteToggleRow("display", "远程访问", isOn: $enabled)
-                    inset
-                    if ProcessInfo.processInfo.arguments.contains("--oneboard-parent") {
-                        RemoteToggleRow("power", "随 OneBoard 启动恢复待命",
-                                        isOn: Binding(get: { login }, set: { changeHostAutoResume($0) }),
-                                        disabled: busy || (!login && !session.waiting))
-                    } else {
-                        RemoteToggleRow("power", "登录后恢复待命",
-                                        isOn: Binding(get: { login }, set: { changeLogin($0) }),
-                                        disabled: busy || (!login && !session.waiting))
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            RemoteSectionHeader("启动与隐私")
+            RemoteCard {
+                if ProcessInfo.processInfo.arguments.contains("--oneboard-parent") {
+                    RemoteToggleRow("power", "启动时自动待命",
+                                    subtitle: "打开 OneBoard 后自动恢复可信设备连接",
+                                    isOn: Binding(get: { login }, set: { changeHostAutoResume($0) }),
+                                    disabled: busy || (!login && !session.waiting))
+                } else {
+                    RemoteToggleRow("power", "登录后自动待命",
+                                    subtitle: "登录系统后自动恢复可信设备连接",
+                                    isOn: Binding(get: { login }, set: { changeLogin($0) }),
+                                    disabled: busy || (!login && !session.waiting))
                 }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                RemoteSectionHeader("隐私与安全")
-                RemoteCard {
-                    RemoteToggleRow("eye.slash", "远程操作时黑屏遮罩",
-                                    subtitle: "仅本机黑屏，按 ⌃⌥Esc 退出",
-                                    isOn: Binding(
-                                        get: { privacyCurtain },
-                                        set: { value in
-                                            privacyCurtain = value
-                                            RemotePrivacyCurtain.isEnabled = value
-                                            session.syncPrivacyCurtain()
-                                        }
-                                    ))
-                    inset
-                    RemoteToggleRow("lock", "断开后熄屏锁定",
-                                    subtitle: "锁屏后需在 Mac 上解锁",
-                                    isOn: Binding(
-                                        get: { lockOnDisconnect },
-                                        set: { value in
-                                            lockOnDisconnect = value
-                                            RemoteAutoLock.isEnabled = value
-                                        }
-                                    ))
-                }
+                inset
+                RemoteToggleRow("eye.slash", "隐私黑屏",
+                                subtitle: "远程操作时遮蔽本机画面，按 ⌃⌥Esc 退出",
+                                isOn: Binding(
+                                    get: { privacyCurtain },
+                                    set: { value in
+                                        privacyCurtain = value
+                                        RemotePrivacyCurtain.isEnabled = value
+                                        session.syncPrivacyCurtain()
+                                    }
+                                ))
+                inset
+                RemoteToggleRow("lock", "断开后锁屏",
+                                subtitle: "最后一台设备断开后自动锁定 Mac",
+                                isOn: Binding(
+                                    get: { lockOnDisconnect },
+                                    set: { value in
+                                        lockOnDisconnect = value
+                                        RemoteAutoLock.isEnabled = value
+                                    }
+                                ))
             }
         }
         .onAppear {
@@ -102,39 +95,39 @@ struct RemoteCrossNetworkView: View {
     @State private var showAdvanced = WorkerTransport.defaultEndpoint == nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
+            RemoteSectionHeader("跨网连接")
             if WorkerTransport.defaultEndpoint != nil {
                 RemoteCard {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(.green)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("内置跨网直连已就绪")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("可信设备在同网和蜂窝网络下会自动建立端到端加密直连，无需额外配置或手动开启。媒体流不经中继。")
-                                .font(.system(size: 12.5))
+                    HStack(spacing: 13) {
+                        RemoteIcon("network")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自动直连")
+                                .font(.system(size: 14, weight: .medium))
+                            Text("同网与蜂窝网络均支持加密直连")
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 0)
+                        Spacer()
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.green).frame(width: 7, height: 7)
+                            Text("已就绪")
+                                .font(.system(size: 12, weight: .medium))
+                        }
                     }
-                    .padding(18)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 56)
                 }
-                DisclosureGroup("高级选项：自建邀请服务与状态", isExpanded: $showAdvanced) {
-                    VStack(alignment: .leading, spacing: 18) {
+                DisclosureGroup("自建服务（高级）", isExpanded: $showAdvanced) {
+                    VStack(alignment: .leading, spacing: 14) {
                         PersonalServiceView(session: session)
-                        VStack(alignment: .leading, spacing: 8) {
-                            RemoteSectionHeader("其他邀请通道")
-                            RemoteCard {
-                                RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
-                            }
+                        RemoteCard {
+                            RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
                         }
                     }
-                    .padding(.top, 12)
+                    .padding(.top, 10)
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .task {
                     if (try? await PersonalServiceStore.shared.load()) != nil {
@@ -143,11 +136,8 @@ struct RemoteCrossNetworkView: View {
                 }
             } else {
                 PersonalServiceView(session: session)
-                VStack(alignment: .leading, spacing: 8) {
-                    RemoteSectionHeader("其他邀请通道")
-                    RemoteCard {
-                        RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
-                    }
+                RemoteCard {
+                    RemoteRow("icloud", "iCloud 邀请", value: CloudMailbox.isConfigured ? "已配置" : "未配置")
                 }
             }
         }
@@ -157,12 +147,23 @@ struct RemoteCrossNetworkView: View {
 @MainActor
 struct RemoteHistoryView: View {
     @ObservedObject var session: RemoteSession
+    @State private var confirmClear = false
 
     private var inset: some View { Divider().padding(.leading, 65) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            RemoteSectionHeader("最近 30 天（最多 80 条）")
+            HStack {
+                RemoteSectionHeader("最近 30 天")
+                Spacer()
+                if !session.history.isEmpty {
+                    Button("清空") { confirmClear = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 4)
+                }
+            }
             RemoteCard {
                 if session.history.isEmpty {
                     VStack(spacing: 8) {
@@ -170,28 +171,47 @@ struct RemoteHistoryView: View {
                             .font(.system(size: 22))
                             .foregroundStyle(.tertiary)
                         Text("暂无连接记录")
-                            .font(.system(size: 14, weight: .medium))
-                        Text("连接、授权与断开记录会显示在这里")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
+                    .padding(.vertical, 32)
                 }
+                let activeIDs = Set(session.links.compactMap(\.historyID))
                 ForEach(session.history) { item in
                     if item.id != session.history.first?.id { inset }
+                    let suffix = AccessRecord.disambiguator(for: item, savedPeers: session.savedPeers)
+                    let active = item.recordKind == "session" && item.endedAt == nil && activeIDs.contains(item.id)
                     HStack(spacing: 13) {
                         RemoteDeviceArt(name: item.name, size: 36)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                            Text(item.action).font(.system(size: 12)).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(item.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                                if let suffix {
+                                    Text(verbatim: suffix)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(RemotePalette.secondaryFill, in: .rect(cornerRadius: 4))
+                                }
+                            }
+                            Text(AccessRecord.displaySummary(for: item, isActive: active))
+                                .font(.system(size: 12))
+                                .foregroundStyle(active ? Color.green : .secondary)
                         }
                         Spacer()
-                        Text(item.timestamp.formatted(date: .abbreviated, time: .shortened))
+                        Text(AccessRecord.displayTime(item.timestamp))
                             .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                     }.padding(.horizontal, 18).frame(minHeight: 56)
                 }
             }
+        }
+        .alert("清空全部连接记录？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) { session.clearHistory() }
+        } message: {
+            Text("仅移除最近 30 天的本地记录，不影响已配对设备。")
         }
     }
 }

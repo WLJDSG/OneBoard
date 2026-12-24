@@ -1126,6 +1126,89 @@ final class FinderMenuController: NSObject {
         }
     }
 
+    nonisolated static func ejectVolumes(
+        _ volumes: [FinderAX.EjectableVolume],
+        inspectDisk: (URL) -> FinderAX.VolumeDiskInfo? = defaultInspectDisk,
+        runCommand: (_ executable: String, _ arguments: [String]) -> ProcessRunResult = defaultRunEjectCommand,
+        workspaceEject: (URL) throws -> Void = { try NSWorkspace.shared.unmountAndEjectDevice(at: $0) },
+        volumeExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> [(FinderAX.EjectableVolume, Error)] {
+        var detachedDevices: Set<String> = []
+        var errors: [(FinderAX.EjectableVolume, Error)] = []
+        for volume in volumes {
+            if !volumeExists(volume.url) && !detachedDevices.isEmpty {
+                continue
+            }
+            let diskInfo = volume.isLocal ? inspectDisk(volume.url) : nil
+            let plan = FinderAX.ejectPlan(for: volume, diskInfo: diskInfo)
+            do {
+                switch plan {
+                case .workspace(let url):
+                    try workspaceEject(url)
+                case .hdiutilDetach(let devices):
+                    let pending = devices.filter { !detachedDevices.contains($0) }
+                    if pending.isEmpty { continue }
+                    AppLogger.app.info("[FinderMenu] eject physical-store-detach via hdiutil target=\(pending.joined(separator: ","), privacy: .public)")
+                    for device in pending {
+                        let result = runCommand("/usr/bin/hdiutil", ["detach", device])
+                        if result.timedOut || result.exitCode != 0 {
+                            throw makeEjectError(result: result, tool: "hdiutil detach", device: device)
+                        }
+                        detachedDevices.insert(device)
+                    }
+                case .diskutilEject(let devices):
+                    let pending = devices.filter { !detachedDevices.contains($0) }
+                    if pending.isEmpty { continue }
+                    AppLogger.app.info("[FinderMenu] eject physical-store-detach via diskutil target=\(pending.joined(separator: ","), privacy: .public)")
+                    for device in pending {
+                        let result = runCommand("/usr/sbin/diskutil", ["eject", device])
+                        if result.timedOut || result.exitCode != 0 {
+                            throw makeEjectError(result: result, tool: "diskutil eject", device: device)
+                        }
+                        detachedDevices.insert(device)
+                    }
+                }
+            } catch {
+                errors.append((volume, error))
+            }
+        }
+        return errors
+    }
+
+    nonisolated private static func defaultInspectDisk(url: URL) -> FinderAX.VolumeDiskInfo? {
+        let result = ProcessRunner.run(
+            executablePath: "/usr/sbin/diskutil",
+            arguments: ["info", "-plist", url.path],
+            timeout: 10
+        )
+        guard !result.timedOut, result.exitCode == 0 else { return nil }
+        return FinderAX.parseVolumeDiskInfo(plistData: result.stdoutData)
+    }
+
+    nonisolated private static func defaultRunEjectCommand(executable: String, arguments: [String]) -> ProcessRunResult {
+        ProcessRunner.run(executablePath: executable, arguments: arguments, timeout: 15)
+    }
+
+    nonisolated private static func makeEjectError(result: ProcessRunResult, tool: String, device: String) -> NSError {
+        let stderr = result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stdout = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message: String
+        if !stderr.isEmpty {
+            message = stderr
+        } else if !stdout.isEmpty {
+            message = stdout
+        } else if result.timedOut {
+            message = "\(tool) \(device) timed out"
+        } else {
+            message = "\(tool) \(device) failed (exit \(result.exitCode))"
+        }
+        return NSError(
+            domain: "com.oneboard.finder.eject",
+            code: Int(result.exitCode),
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+
     @objc private func ejectSelection(_ sender: NSMenuItem) {
         guard let presenting, !presenting.ejectableVolumes.isEmpty,
               let window = presenting.window, let app = application,
@@ -1147,15 +1230,7 @@ final class FinderMenuController: NSObject {
         Task { [ejectQueue] in
             defer { _ = ejectQueue.dequeue() }
             let failures = await Task.detached(priority: .userInitiated) { () -> [(FinderAX.EjectableVolume, Error)] in
-                var errors: [(FinderAX.EjectableVolume, Error)] = []
-                for volume in volumes {
-                    do {
-                        try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
-                    } catch {
-                        errors.append((volume, error))
-                    }
-                }
-                return errors
+                FinderMenuController.ejectVolumes(volumes)
             }.value
             if !failures.isEmpty {
                 AppLogger.app.warning("[FinderMenu] eject failed count=\(failures.count, privacy: .public)")

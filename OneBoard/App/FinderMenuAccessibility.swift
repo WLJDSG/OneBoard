@@ -319,6 +319,27 @@ extension FinderAX {
     struct EjectableVolume: Equatable, Sendable {
         let url: URL
         let name: String
+        let isLocal: Bool
+
+        init(url: URL, name: String, isLocal: Bool = true) {
+            self.url = url
+            self.name = name
+            self.isLocal = isLocal
+        }
+    }
+
+    struct VolumeDiskInfo: Equatable, Sendable {
+        let deviceIdentifier: String?
+        let parentWholeDisk: String?
+        let busProtocol: String?
+        let apfsPhysicalStores: [String]
+        let isInternalMedia: Bool
+    }
+
+    enum VolumeEjectPlan: Equatable, Sendable {
+        case workspace(URL)
+        case hdiutilDetach(devices: [String])
+        case diskutilEject(devices: [String])
     }
 
     static func ejectableVolume(at url: URL) -> EjectableVolume? {
@@ -342,7 +363,7 @@ extension FinderAX {
             || values.volumeIsInternal == false
         guard ejectable else { return nil }
         let name = (values.volumeName?.isEmpty == false ? values.volumeName : nil) ?? standardized.lastPathComponent
-        return EjectableVolume(url: standardized, name: name)
+        return EjectableVolume(url: standardized, name: name, isLocal: values.volumeIsLocal != false)
     }
 
     static func ejectableVolumes(for urls: [URL]) -> [EjectableVolume] {
@@ -354,6 +375,77 @@ extension FinderAX {
             result.append(volume)
         }
         return result
+    }
+
+    static func wholeDiskIdentifier(from bsdName: String) -> String? {
+        var name = bsdName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("/dev/") {
+            name = String(name.dropFirst(5))
+        }
+        guard name.hasPrefix("disk") else { return nil }
+        var index = name.index(name.startIndex, offsetBy: 4)
+        let numberStart = index
+        while index < name.endIndex, name[index].isASCII, name[index].isNumber {
+            index = name.index(after: index)
+        }
+        guard index > numberStart else { return nil }
+        let whole = String(name[..<index])
+        while index < name.endIndex {
+            guard name[index] == "s" else { return nil }
+            index = name.index(after: index)
+            let sliceStart = index
+            while index < name.endIndex, name[index].isASCII, name[index].isNumber {
+                index = name.index(after: index)
+            }
+            guard index > sliceStart else { return nil }
+        }
+        return whole
+    }
+
+    static func parseVolumeDiskInfo(plistData: Data) -> VolumeDiskInfo? {
+        guard let dict = try? PropertyListSerialization.propertyList(
+            from: plistData,
+            options: [],
+            format: nil
+        ) as? [String: Any] else { return nil }
+        let deviceIdentifier = dict["DeviceIdentifier"] as? String
+        let parentWholeDisk = dict["ParentWholeDisk"] as? String
+        let busProtocol = dict["BusProtocol"] as? String
+        let apfsPhysicalStores = (dict["APFSPhysicalStores"] as? [[String: Any]] ?? [])
+            .compactMap { $0["APFSPhysicalStore"] as? String }
+        let isInternalMedia = (dict["OSInternalMedia"] as? Bool == true)
+            || (dict["Internal"] as? Bool == true)
+        return VolumeDiskInfo(
+            deviceIdentifier: deviceIdentifier,
+            parentWholeDisk: parentWholeDisk,
+            busProtocol: busProtocol,
+            apfsPhysicalStores: apfsPhysicalStores,
+            isInternalMedia: isInternalMedia
+        )
+    }
+
+    static func ejectPlan(for volume: EjectableVolume, diskInfo: VolumeDiskInfo?) -> VolumeEjectPlan {
+        guard volume.isLocal else { return .workspace(volume.url) }
+        guard let diskInfo, !diskInfo.isInternalMedia else { return .workspace(volume.url) }
+        var wholeDisks: [String] = []
+        var seen: Set<String> = []
+        for store in diskInfo.apfsPhysicalStores {
+            if let whole = wholeDiskIdentifier(from: store), seen.insert(whole).inserted {
+                wholeDisks.append(whole)
+            }
+        }
+        if wholeDisks.isEmpty,
+           let fallback = [diskInfo.parentWholeDisk, diskInfo.deviceIdentifier]
+            .compactMap({ $0.flatMap(wholeDiskIdentifier(from:)) })
+            .first {
+            wholeDisks.append(fallback)
+        }
+        guard !wholeDisks.isEmpty else { return .workspace(volume.url) }
+        let devices = wholeDisks.map { "/dev/\($0)" }
+        if diskInfo.busProtocol?.caseInsensitiveCompare("Disk Image") == .orderedSame {
+            return .hdiutilDetach(devices: devices)
+        }
+        return .diskutilEject(devices: devices)
     }
 
     // Finder's aggregate Trash often has no AXDocument. A title alone could be

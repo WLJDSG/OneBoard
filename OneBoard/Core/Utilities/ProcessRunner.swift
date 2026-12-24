@@ -6,6 +6,13 @@ public struct ProcessRunResult: Sendable {
     public let stderrData: Data
     public let timedOut: Bool
 
+    public init(exitCode: Int32, stdoutData: Data, stderrData: Data, timedOut: Bool) {
+        self.exitCode = exitCode
+        self.stdoutData = stdoutData
+        self.stderrData = stderrData
+        self.timedOut = timedOut
+    }
+
     public var stdoutString: String {
         String(data: stdoutData, encoding: .utf8) ?? ""
     }

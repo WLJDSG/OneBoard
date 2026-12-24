@@ -39,6 +39,7 @@ cp Info.plist "$bundle/Contents/"
 cp Engine/Info.plist "$contents/"
 ditto "$rtc/WebRTC.framework" "$contents/Frameworks/WebRTC.framework"
 cp "$vendor/LICENSE" "$contents/Resources/WebRTC-LICENSE"
+cp "$repo/OneBoard/Resources/AppIcon.icns" "$contents/Resources/AppIcon.icns"
 ditto "$cache/WorkerInvitation" "$contents/Resources/WorkerInvitation"
 base=(-sdk "$sdk" -swift-version 5 -parse-as-library -target "$arch-apple-macosx15.0" -O -j 4)
 nice -n 10 xcrun swiftc "${base[@]}" -module-name OneBoardRemote \
@@ -46,10 +47,10 @@ nice -n 10 xcrun swiftc "${base[@]}" -module-name OneBoardRemote \
   -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
   -import-objc-header "$repo/CoreRust/crates/oneboard-remote/include/oneboard_remote.h" \
   "$cache/Rust/$target/release/liboneboard_remote.a" \
-  Engine/{Cloud,Shared,Mac,Desktop,Provision}/*.swift -o "$contents/MacOS/OneBoardRemote"
+  SharedBridge/*.swift Engine/{Cloud,Shared,Mac,Desktop,Provision}/*.swift -o "$contents/MacOS/OneBoardRemote"
 nice -n 10 xcrun swiftc "${base[@]}" -module-name RemoteDesktopPlugin -Xlinker -bundle \
-  -framework AppKit -framework SwiftUI -framework Security \
-  ../_SDK/OneBoardPluginSDK.swift Sources/*.swift -o "$bundle/Contents/MacOS/RemoteDesktop"
+  -framework AppKit -framework SwiftUI -framework Security -framework UniformTypeIdentifiers -framework CoreImage \
+  ../_SDK/OneBoardPluginSDK.swift SharedBridge/*.swift Engine/Desktop/{RemoteDeviceArt,RemoteLandscape}.swift Sources/*.swift -o "$bundle/Contents/MacOS/RemoteDesktop"
 sign=(--force --timestamp=none --sign "$identity")
 codesign "${sign[@]}" "$contents/Frameworks/WebRTC.framework"
 appsign=(--options runtime)
@@ -96,7 +97,7 @@ fi
 mv "$bundle" "$out/"
 if [[ $# == 0 ]]; then
   cp manifest.json "$out/"
-  archive="$cache/Distribution/com.oneboard.plugin.remote-desktop-0.2.0.obplugin.zip"
+  archive="$cache/Distribution/com.oneboard.plugin.remote-desktop-0.2.1.obplugin.zip"
   ditto -c -k --sequesterRsrc --keepParent "$out" "$stage/package.zip"
   ditto -x -k "$stage/package.zip" "$stage/verify"
   codesign --verify --strict --deep "$stage/verify/com.oneboard.plugin.remote-desktop/RemoteDesktop.bundle"

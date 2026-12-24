@@ -3801,5 +3801,15 @@ public extension L10n {
         "安装到全部已检测到客户端 (%@)": "Install to All Detected Clients (%@)",
         "更多 Agent 客户端": "More Agent Clients",
         "选择自定义目录安装…": "Choose Custom Folder…",
+        "路径": "Path",
+        "目标": "Target",
+        "关键词": "Query",
+        "内容": "Content",
+        "上限": "Limit",
+        "暂存项": "Staged Items",
+        "是": "Yes",
+        "否": "No",
+        "高风险": "High Risk",
+        "… 共 %@ 项": "… %@ items total",
 ]
 }

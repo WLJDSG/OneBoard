@@ -338,15 +338,52 @@ public struct AccessRequest: Identifiable, Sendable {
     }
 }
 
+public struct AccessConfirmationField: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let label: String
+    public let value: String
+    public let isPath: Bool
+
+    public init(id: String, label: String, value: String, isPath: Bool = false) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.isPath = isPath
+    }
+}
+
 public struct AccessConfirmation: Identifiable, Sendable {
     public let id: UUID
     public let client: AccessClient
     public let tool: AccessTool
     public let title: String
+    public let details: [AccessConfirmationField]
     public let completed: Bool?
     public let sync: Bool
     public let canRemember: Bool
     public let expires: Date
+
+    public init(
+        id: UUID,
+        client: AccessClient,
+        tool: AccessTool,
+        title: String,
+        details: [AccessConfirmationField] = [],
+        completed: Bool?,
+        sync: Bool,
+        canRemember: Bool,
+        expires: Date
+    ) {
+        self.id = id
+        self.client = client
+        self.tool = tool
+        self.title = title
+        self.details = details
+        self.completed = completed
+        self.sync = sync
+        self.canRemember = canRemember
+        self.expires = expires
+    }
 }
 
 public struct AccessActivity: Identifiable, Codable, Sendable {

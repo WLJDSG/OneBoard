@@ -2,27 +2,208 @@ import AppKit
 import Network
 import CryptoKit
 
-struct AccessRecord: Identifiable, Codable {
+struct AccessRecord: Identifiable, Codable, Equatable {
     var id = UUID()
     var timestamp = Date()
-    let name: String
-    let action: String
+    var name: String
+    var action: String
+    var peerID: String? = nil
+    var endedAt: Date? = nil
+    var controlled: Bool? = nil
+    var recordKind: String? = nil // "session" for merged connection records
     static let key = "remote.connectionHistory.v1"
+
+    static func stripLegacySuffix(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let range = trimmed.range(of: #" · [0-9a-fA-F]{4}$"#, options: .regularExpression) else {
+            return trimmed
+        }
+        return String(trimmed[..<range.lowerBound])
+    }
+
+    static func collapseLegacyIfNeeded(_ rows: [AccessRecord]) -> [AccessRecord] {
+        // Input is newest-first (as stored).
+        var result: [AccessRecord] = []
+        let sortedOldestFirst = rows.sorted { $0.timestamp < $1.timestamp }
+        var openLegacyByName: [String: Int] = [:]
+
+        for raw in sortedOldestFirst {
+            if raw.recordKind == "session" {
+                var clean = raw
+                clean.name = stripLegacySuffix(raw.name)
+                result.append(clean)
+                continue
+            }
+            let cleanName = stripLegacySuffix(raw.name)
+            switch raw.action {
+            case "已验证无人值守授权":
+                continue
+            case "已连接":
+                let entry = AccessRecord(
+                    id: raw.id,
+                    timestamp: raw.timestamp,
+                    name: cleanName,
+                    action: "仅观看",
+                    peerID: raw.peerID,
+                    endedAt: nil,
+                    controlled: false,
+                    recordKind: "session"
+                )
+                result.append(entry)
+                openLegacyByName[cleanName] = result.count - 1
+            case "已授予整个桌面操作":
+                if let idx = openLegacyByName[cleanName],
+                   raw.timestamp.timeIntervalSince(result[idx].timestamp) <= 180 {
+                    result[idx].controlled = true
+                    result[idx].action = "远程控制"
+                } else {
+                    let entry = AccessRecord(
+                        id: raw.id,
+                        timestamp: raw.timestamp,
+                        name: cleanName,
+                        action: "远程控制",
+                        peerID: raw.peerID,
+                        endedAt: nil,
+                        controlled: true,
+                        recordKind: "session"
+                    )
+                    result.append(entry)
+                    openLegacyByName[cleanName] = result.count - 1
+                }
+            case "已断开":
+                if let idx = openLegacyByName[cleanName] {
+                    result[idx].endedAt = raw.timestamp
+                    openLegacyByName.removeValue(forKey: cleanName)
+                }
+            default:
+                var clean = raw
+                clean.name = cleanName
+                result.append(clean)
+            }
+        }
+        return Array(result.sorted { $0.timestamp > $1.timestamp }.prefix(80))
+    }
+
+    static func durationSeconds(for record: AccessRecord, isActive: Bool, now: Date = Date()) -> Int? {
+        guard record.recordKind == "session" else { return nil }
+        if let endedAt = record.endedAt {
+            return max(0, Int(endedAt.timeIntervalSince(record.timestamp).rounded()))
+        }
+        if isActive {
+            return max(0, Int(now.timeIntervalSince(record.timestamp).rounded()))
+        }
+        return nil
+    }
+
+    static func displaySummary(for record: AccessRecord, isActive: Bool = true) -> String {
+        guard record.recordKind == "session" else { return record.action }
+        let label = record.controlled == true ? "远程控制" : "仅观看"
+        guard let endedAt = record.endedAt else {
+            if isActive {
+                return record.controlled == true ? "正在控制桌面" : "正在观看屏幕"
+            }
+            return "\(label) · 已结束"
+        }
+        let seconds = max(0, Int(endedAt.timeIntervalSince(record.timestamp).rounded()))
+        let duration: String
+        if seconds < 60 {
+            duration = "不足 1 分钟"
+        } else if seconds < 3600 {
+            duration = "\(seconds / 60) 分钟"
+        } else {
+            let h = seconds / 3600
+            let m = (seconds % 3600) / 60
+            duration = m > 0 ? "\(h) 小时 \(m) 分钟" : "\(h) 小时"
+        }
+        return "\(label) · \(duration)"
+    }
+
+    static func displayTime(_ date: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let clock = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        if cal.isDate(date, inSameDayAs: now) {
+            return "今天 \(clock)"
+        }
+        if let yesterday = cal.date(byAdding: .day, value: -1, to: now),
+           cal.isDate(date, inSameDayAs: yesterday) {
+            return "昨天 \(clock)"
+        }
+        return date.formatted(.dateTime.month().day().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+
+    static func disambiguator(for record: AccessRecord, savedPeers: [SavedRemote]) -> String? {
+        guard let peerID = record.peerID, !peerID.isEmpty else { return nil }
+        let sameNameCount = savedPeers.filter { $0.name == record.name }.count
+        guard sameNameCount > 1 else { return nil }
+        return String(peerID.suffix(4))
+    }
+
     static func load() -> [Self] {
         guard let data = UserDefaults.standard.data(forKey: key), data.count <= 65536,
               let rows = try? JSONDecoder().decode([Self].self,from:data) else { return [] }
-        return Array(rows.filter { $0.timestamp.timeIntervalSinceNow > -30 * 86400 }.prefix(80))
+        let recent = Array(rows.filter { $0.timestamp.timeIntervalSinceNow > -30 * 86400 }.prefix(80))
+        return collapseLegacyIfNeeded(recent)
     }
 }
 
 extension RemoteSession {
-    func record(_ link: RemoteLink, _ action: String) {
-        let suffix = link.cloudID.map { " · " + String($0.suffix(4)) } ?? ""
-        history.insert(AccessRecord(name: String(link.name.prefix(32)) + suffix,action: action),at: 0)
+    private func persistHistory() {
         history = Array(history.filter { $0.timestamp.timeIntervalSinceNow > -30 * 86400 }.prefix(80))
         if let bytes = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(bytes,forKey: AccessRecord.key)
+            UserDefaults.standard.set(bytes, forKey: AccessRecord.key)
         }
+    }
+
+    func record(_ link: RemoteLink, _ action: String) {
+        history.insert(AccessRecord(name: String(link.name.prefix(32)), action: action, peerID: link.cloudID), at: 0)
+        persistHistory()
+    }
+
+    func recordSessionStart(_ link: RemoteLink) {
+        let entry = AccessRecord(
+            name: String(link.name.prefix(32)),
+            action: "仅观看",
+            peerID: link.cloudID,
+            endedAt: nil,
+            controlled: false,
+            recordKind: "session"
+        )
+        link.historyID = entry.id
+        history.insert(entry, at: 0)
+        persistHistory()
+    }
+
+    func recordSessionControl(_ link: RemoteLink) {
+        if let id = link.historyID, let idx = history.firstIndex(where: { $0.id == id }) {
+            history[idx].controlled = true
+            history[idx].action = "远程控制"
+            persistHistory()
+            return
+        }
+        let entry = AccessRecord(
+            name: String(link.name.prefix(32)),
+            action: "远程控制",
+            peerID: link.cloudID,
+            endedAt: nil,
+            controlled: true,
+            recordKind: "session"
+        )
+        link.historyID = entry.id
+        history.insert(entry, at: 0)
+        persistHistory()
+    }
+
+    func recordSessionEnd(_ link: RemoteLink) {
+        if let id = link.historyID, let idx = history.firstIndex(where: { $0.id == id }) {
+            history[idx].endedAt = Date()
+            link.historyID = nil
+            persistHistory()
+        }
+    }
+
+    func clearHistory() {
+        history = []
+        UserDefaults.standard.removeObject(forKey: AccessRecord.key)
     }
 
     /// Returning from device settings can precede the Keychain write that starts standby.
@@ -245,7 +426,6 @@ extension RemoteSession {
                 self.remove(link,"授权已到期")
             }
         }
-        record(link,"已验证无人值守授权")
         if display == id { startMedia(link); return }
         let source = RemoteFrames()
         attachFrameTimingCallbacks(source, for: link)
@@ -337,6 +517,6 @@ extension RemoteSession {
                 return self.mayFollowSpace(link)
             }
         }
-        record(link, "已授予整个桌面操作")
+        recordSessionControl(link)
     }
 }

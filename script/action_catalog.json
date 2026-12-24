@@ -869,7 +869,7 @@
       "symbol": "HostCapabilityRouter.execute",
       "verifiedOnly": false,
       "selectedItem": false,
-      "basicAccess": false,
+      "basicAccess": true,
       "rememberLocalCreation": false,
       "confirmEachWrite": false,
       "confirmSyncedWrite": false,
@@ -885,7 +885,7 @@
       "symbol": "HostCapabilityRouter.execute",
       "verifiedOnly": false,
       "selectedItem": false,
-      "basicAccess": false,
+      "basicAccess": true,
       "rememberLocalCreation": false,
       "confirmEachWrite": false,
       "confirmSyncedWrite": false,
@@ -2248,7 +2248,7 @@
       ]
     },
     "finder-enhancements": {
-      "version": "1.0.10",
+      "version": "1.0.12",
       "minHost": "1.0.33",
       "api": 2,
       "entry": [
@@ -2424,7 +2424,7 @@
       "capabilities": []
     },
     "remote-desktop": {
-      "version": "0.1.1",
+      "version": "0.2.1",
       "minHost": "1.0.28",
       "api": 2,
       "entry": [
@@ -2470,7 +2470,7 @@
       "capabilities": []
     },
     "screenshot": {
-      "version": "1.0.21",
+      "version": "1.0.22",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [

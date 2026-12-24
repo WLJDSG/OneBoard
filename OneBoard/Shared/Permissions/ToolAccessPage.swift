@@ -77,6 +77,17 @@ struct ToolAccessPage: View {
     }
 
     func countdown(_ end: Date) -> some View {
-        Text(end, style: .timer).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        HStack(spacing: 4) {
+            Image(systemName: "clock")
+                .font(.system(size: 10.5, weight: .medium))
+            Text(end, style: .timer)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(SettingsPalette.hover, in: Capsule())
+        .fixedSize()
     }
 }

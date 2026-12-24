@@ -1,21 +1,44 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>com.oneboard.remote.engine</string>
-    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
-    <key>CFBundleName</key><string>OneBoardRemote</string>
-    <key>CFBundleDisplayName</key><string>OneBoard 远程桌面</string>
-    <key>CFBundleExecutable</key><string>OneBoardRemote</string>
-    <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>LSMinimumSystemVersion</key><string>15.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSBonjourServices</key><array><string>_ob-remote._tcp</string></array>
-    <key>NSLocalNetworkUsageDescription</key><string>查找并连接局域网内已授权的远程桌面设备。</string>
-    <key>NSScreenCaptureUsageDescription</key><string>将你选择的显示器共享给已批准的设备。</string>
-    <key>NSAccessibilityUsageDescription</key><string>允许你授权的设备操作选定显示器上的前台文稿。</string>
-    <key>NSDownloadsFolderUsageDescription</key><string>接收已授权设备发送的文件，保存在下载文件夹的 OneBoard Remote 目录中。</string>
-    <key>OneBoardCloudSyncAvailable</key><false/>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>CFBundleDisplayName</key>
+	<string>OneBoard 远程桌面</string>
+	<key>CFBundleExecutable</key>
+	<string>OneBoardRemote</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.oneboard.remote.engine</string>
+	<key>CFBundleName</key>
+	<string>OneBoardRemote</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.1</string>
+	<key>CFBundleVersion</key>
+	<string>4</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>允许你授权的设备操作选定显示器上的前台文稿。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ob-remote._tcp</string>
+	</array>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>接收已授权设备发送的文件，保存在下载文件夹的 OneBoard Remote 目录中。</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>查找并连接局域网内已授权的远程桌面设备。</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>将你选择的显示器共享给已批准的设备。</string>
+	<key>OneBoardCloudSyncAvailable</key>
+	<false/>
+</dict>
+</plist>

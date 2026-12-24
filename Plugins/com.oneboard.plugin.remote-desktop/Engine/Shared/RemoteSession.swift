@@ -59,6 +59,7 @@ final class RemoteLink: Identifiable {
     let cloudID: String?
     var approved = false
     var connected = false
+    var historyID: UUID?
     var requesting = false
     var localDesktopConsent = false
     var beganControl = false
@@ -867,7 +868,7 @@ final class RemoteSession: ObservableObject {
             }
             if link.peer?.keepsSignaling != true { link.pipe.close() }
             #if os(macOS)
-            if self.hosting { self.record(link, "已连接") }
+            if self.hosting { self.recordSessionStart(link) }
             #endif
         }
         peer.onEvent = { [weak self,weak link] data in
@@ -962,7 +963,7 @@ final class RemoteSession: ObservableObject {
         event(OB_REMOTE_REMOVE_PEER,link)
         #if os(macOS)
         if hosting { capture.refreshHostVisibility() }
-        if hosting && link.connected { record(link, "已断开") }
+        if hosting && link.connected { recordSessionEnd(link) }
         if granting == link.id { cancelGrant() }
         if receiving == link.id { receiving = nil; capture.setLocallyPaused(false) }
         if hosting && !links.contains(where: { $0.approved }) {

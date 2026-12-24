@@ -107,46 +107,149 @@ extension ToolAccessPage {
 
     func confirmationCard(_ call: AccessConfirmation) -> some View {
         SettingsCard {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    SettingsBadgeIcon(
+                        symbol: call.client.verified ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
+                        color: call.client.verified ? SettingsPalette.accent : SettingsPalette.warning,
+                        size: 34
+                    )
                     clientLabel(call.client)
                     Spacer()
                     countdown(call.expires)
                 }
                 Divider()
-                heading(call.tool == .read
-                        ? L10n.tr("读取 1 条待办")
-                        : (call.tool == .create
-                           ? L10n.tr("新建 1 条待办")
-                           : (call.tool == .complete
-                              ? (call.completed.map { $0 ? L10n.tr("将 1 条待办标为已完成") : L10n.tr("将 1 条待办改为未完成") }
-                                 ?? L10n.tr("更改完成状态"))
-                              : call.tool.title)))
-                ScrollView {
-                    Text(verbatim: call.title).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true).padding(14)
-                }
-                .frame(minHeight: 70, maxHeight: 180).hideAppKitScrollIndicators()
-                .background(SettingsPalette.hover, in: RoundedRectangle(cornerRadius: 10))
-                Text(call.tool == .read
-                     ? L10n.tr("所选待办内容将返回给该客户端。")
-                     : ((call.tool == .create || call.tool == .complete)
-                        ? (call.sync ? L10n.tr("已开启提醒事项同步，变更可能同步到其他设备。") : L10n.tr("写入本地待办清单。"))
-                        : (call.canRemember ? L10n.tr("可在本次连接内记住此操作。") : L10n.tr("此操作属于敏感或高危操作，仅本次允许。"))))
-                    .foregroundStyle(.secondary)
-                HStack {
+                HStack(spacing: 10) {
+                    Image(systemName: call.tool.icon)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(SettingsPalette.accent)
+                        .frame(width: 28, height: 28)
+                        .background(SettingsPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    heading(call.tool == .read
+                            ? L10n.tr("读取 1 条待办")
+                            : (call.tool == .create
+                               ? L10n.tr("新建 1 条待办")
+                               : (call.tool == .complete
+                                  ? (call.completed.map { $0 ? L10n.tr("将 1 条待办标为已完成") : L10n.tr("将 1 条待办改为未完成") }
+                                     ?? L10n.tr("更改完成状态"))
+                                  : call.tool.title)))
                     Spacer()
-                    Button(L10n.tr("拒绝")) { model.resolve(call.id, allow: false) }
-                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("access.refuse")
-                    if call.canRemember {
-                        Button(L10n.tr("本次连接记住")) { model.resolve(call.id, allow: true, rememberSession: true) }
-                            .accessibilityIdentifier("access.allowSession")
+                    Text(call.canRemember ? L10n.tr("需确认") : L10n.tr("高风险"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(call.canRemember ? Color.secondary : SettingsPalette.warning)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            (call.canRemember ? SettingsPalette.hover : SettingsPalette.warning.opacity(0.12)),
+                            in: Capsule()
+                        )
+                }
+                confirmationPreview(call)
+                HStack(spacing: 8) {
+                    Label(
+                        call.tool == .read
+                            ? L10n.tr("所选待办内容将返回给该客户端。")
+                            : ((call.tool == .create || call.tool == .complete)
+                               ? (call.sync ? L10n.tr("已开启提醒事项同步，变更可能同步到其他设备。") : L10n.tr("写入本地待办清单。"))
+                               : (call.canRemember ? L10n.tr("可在本次连接内记住此操作。") : L10n.tr("此操作属于敏感或高危操作，仅本次允许。"))),
+                        systemImage: call.canRemember ? "info.circle" : "exclamationmark.triangle"
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    Spacer(minLength: 10)
+                    HStack(spacing: 8) {
+                        Button(L10n.tr("拒绝")) { model.resolve(call.id, allow: false) }
+                            .buttonStyle(SettingsActionStyle(prominent: false))
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("access.refuse")
+                        if call.canRemember {
+                            Button(L10n.tr("本次连接记住")) { model.resolve(call.id, allow: true, rememberSession: true) }
+                                .buttonStyle(SettingsActionStyle(prominent: false))
+                                .accessibilityIdentifier("access.allowSession")
+                        }
+                        Button(L10n.tr("允许一次")) { model.resolve(call.id, allow: true) }
+                            .buttonStyle(SettingsActionStyle(prominent: true))
+                            .accessibilityIdentifier("access.allowOnce")
                     }
-                    Button(L10n.tr("允许一次")) { model.resolve(call.id, allow: true) }
-                        .buttonStyle(SettingsActionStyle(prominent: true)).accessibilityIdentifier("access.allowOnce")
+                    .fixedSize()
                 }
             }.padding(16)
         }
+    }
+
+    @ViewBuilder
+    private func confirmationPreview(_ call: AccessConfirmation) -> some View {
+        ScrollView {
+            if !call.details.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(call.details) { field in
+                        if field.isPath {
+                            let url = URL(fileURLWithPath: field.value)
+                            let name = url.lastPathComponent.isEmpty ? field.value : url.lastPathComponent
+                            let parent = url.deletingLastPathComponent().path
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(field.label)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 52, alignment: .trailing)
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "doc")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(SettingsPalette.accent)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: name)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .textSelection(.enabled)
+                                        if !parent.isEmpty && parent != "." && parent != field.value {
+                                            Text(verbatim: parent)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(field.label)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 52, alignment: .trailing)
+                                Text(verbatim: field.value)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.primary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(verbatim: call.title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+            }
+        }
+        .frame(maxHeight: 160)
+        .hideAppKitScrollIndicators()
+        .background(SettingsPalette.hover.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SettingsPalette.border, lineWidth: 1)
+        )
     }
 }
 

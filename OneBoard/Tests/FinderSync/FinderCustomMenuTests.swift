@@ -958,4 +958,169 @@ extension FinderCustomMenuTests {
         try fm.createSymbolicLink(at: link, withDestinationURL: root)
         XCTAssertNil(FinderAX.ejectableVolume(at: link))
     }
+
+    func testEjectPlanAndPhysicalStoreDetach() throws {
+        XCTAssertEqual(FinderAX.wholeDiskIdentifier(from: "disk6s1"), "disk6")
+        XCTAssertEqual(FinderAX.wholeDiskIdentifier(from: "/dev/disk12s3s1"), "disk12")
+        XCTAssertEqual(FinderAX.wholeDiskIdentifier(from: "disk6"), "disk6")
+        for invalid in ["", "sda1", "../disk6", "disk6;id", "disk", "disk6s", "/dev/disk6/extra"] {
+            XCTAssertNil(FinderAX.wholeDiskIdentifier(from: invalid), invalid)
+        }
+
+        func makePlist(_ dict: [String: Any]) throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+        }
+
+        let localVolume = FinderAX.EjectableVolume(
+            url: URL(fileURLWithPath: "/Volumes/AstrBot", isDirectory: true),
+            name: "AstrBot",
+            isLocal: true
+        )
+        let networkVolume = FinderAX.EjectableVolume(
+            url: URL(fileURLWithPath: "/Volumes/Share", isDirectory: true),
+            name: "Share",
+            isLocal: false
+        )
+
+        let apfsDMGData = try makePlist([
+            "DeviceIdentifier": "disk7s1",
+            "ParentWholeDisk": "disk7",
+            "BusProtocol": "Disk Image",
+            "APFSPhysicalStores": [["APFSPhysicalStore": "disk6s1"]],
+            "OSInternalMedia": false
+        ])
+        let apfsDMGInfo = try XCTUnwrap(FinderAX.parseVolumeDiskInfo(plistData: apfsDMGData))
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: localVolume, diskInfo: apfsDMGInfo),
+            .hdiutilDetach(devices: ["/dev/disk6"])
+        )
+
+        let hfsDMGData = try makePlist([
+            "DeviceIdentifier": "disk6s1",
+            "ParentWholeDisk": "disk6",
+            "BusProtocol": "Disk Image",
+            "OSInternalMedia": false
+        ])
+        let hfsDMGInfo = try XCTUnwrap(FinderAX.parseVolumeDiskInfo(plistData: hfsDMGData))
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: localVolume, diskInfo: hfsDMGInfo),
+            .hdiutilDetach(devices: ["/dev/disk6"])
+        )
+
+        let usbAPFSData = try makePlist([
+            "DeviceIdentifier": "disk5s1",
+            "ParentWholeDisk": "disk5",
+            "BusProtocol": "USB",
+            "APFSPhysicalStores": [["APFSPhysicalStore": "disk4s2"]],
+            "OSInternalMedia": false
+        ])
+        let usbAPFSInfo = try XCTUnwrap(FinderAX.parseVolumeDiskInfo(plistData: usbAPFSData))
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: localVolume, diskInfo: usbAPFSInfo),
+            .diskutilEject(devices: ["/dev/disk4"])
+        )
+
+        let internalData = try makePlist([
+            "DeviceIdentifier": "disk3s5",
+            "ParentWholeDisk": "disk3",
+            "BusProtocol": "Apple Fabric",
+            "APFSPhysicalStores": [["APFSPhysicalStore": "disk0s2"]],
+            "OSInternalMedia": true
+        ])
+        let internalInfo = try XCTUnwrap(FinderAX.parseVolumeDiskInfo(plistData: internalData))
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: localVolume, diskInfo: internalInfo),
+            .workspace(localVolume.url)
+        )
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: networkVolume, diskInfo: apfsDMGInfo),
+            .workspace(networkVolume.url)
+        )
+        XCTAssertEqual(
+            FinderAX.ejectPlan(for: localVolume, diskInfo: nil),
+            .workspace(localVolume.url)
+        )
+
+        var commands: [(String, [String])] = []
+        var workspaceURLs: [URL] = []
+        let apfsErrors = FinderMenuController.ejectVolumes(
+            [localVolume],
+            inspectDisk: { _ in apfsDMGInfo },
+            runCommand: { executable, arguments in
+                commands.append((executable, arguments))
+                return ProcessRunResult(exitCode: 0, stdoutData: Data(), stderrData: Data(), timedOut: false)
+            },
+            workspaceEject: { workspaceURLs.append($0) },
+            volumeExists: { _ in true }
+        )
+        XCTAssertTrue(apfsErrors.isEmpty)
+        XCTAssertEqual(commands.count, 1)
+        XCTAssertEqual(commands[0].0, "/usr/bin/hdiutil")
+        XCTAssertEqual(commands[0].1, ["detach", "/dev/disk6"])
+        XCTAssertTrue(workspaceURLs.isEmpty)
+
+        let siblingVolume = FinderAX.EjectableVolume(
+            url: URL(fileURLWithPath: "/Volumes/AstrBotData", isDirectory: true),
+            name: "AstrBotData",
+            isLocal: true
+        )
+        var siblingCommands = 0
+        var existingPaths: Set<String> = [localVolume.url.path, siblingVolume.url.path]
+        let siblingErrors = FinderMenuController.ejectVolumes(
+            [localVolume, siblingVolume],
+            inspectDisk: { _ in apfsDMGInfo },
+            runCommand: { _, _ in
+                siblingCommands += 1
+                existingPaths.removeAll()
+                return ProcessRunResult(exitCode: 0, stdoutData: Data(), stderrData: Data(), timedOut: false)
+            },
+            workspaceEject: { _ in XCTFail("should not call workspaceEject") },
+            volumeExists: { existingPaths.contains($0.path) }
+        )
+        XCTAssertTrue(siblingErrors.isEmpty)
+        XCTAssertEqual(siblingCommands, 1)
+
+        var busyCommands: [[String]] = []
+        let busyMessage = "hdiutil: couldn't unmount - Resource busy"
+        let busyErrors = FinderMenuController.ejectVolumes(
+            [localVolume],
+            inspectDisk: { _ in apfsDMGInfo },
+            runCommand: { _, arguments in
+                busyCommands.append(arguments)
+                return ProcessRunResult(
+                    exitCode: 16,
+                    stdoutData: Data(),
+                    stderrData: Data(busyMessage.utf8),
+                    timedOut: false
+                )
+            },
+            workspaceEject: { _ in XCTFail("should not call workspaceEject") },
+            volumeExists: { _ in true }
+        )
+        XCTAssertEqual(busyErrors.count, 1)
+        XCTAssertEqual(busyErrors[0].1.localizedDescription, busyMessage)
+        XCTAssertEqual(busyCommands, [["detach", "/dev/disk6"]])
+        XCTAssertFalse(busyCommands[0].contains("-force"))
+
+        var inspectedNetwork = false
+        var networkCommands = 0
+        var networkWorkspace: [URL] = []
+        let networkErrors = FinderMenuController.ejectVolumes(
+            [networkVolume],
+            inspectDisk: { _ in
+                inspectedNetwork = true
+                return nil
+            },
+            runCommand: { _, _ in
+                networkCommands += 1
+                return ProcessRunResult(exitCode: 0, stdoutData: Data(), stderrData: Data(), timedOut: false)
+            },
+            workspaceEject: { networkWorkspace.append($0) },
+            volumeExists: { _ in true }
+        )
+        XCTAssertTrue(networkErrors.isEmpty)
+        XCTAssertFalse(inspectedNetwork)
+        XCTAssertEqual(networkCommands, 0)
+        XCTAssertEqual(networkWorkspace, [networkVolume.url])
+    }
 }

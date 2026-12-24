@@ -277,8 +277,8 @@ struct RemoteAway: View {
                                         isOn: $preventDisplaySleep,
                                         disabled: running || !preventIdle)
                         Divider().padding(.leading, 65)
-                        RemoteToggleRow("eye.slash", "远程操作时黑屏遮罩",
-                                        subtitle: "仅本机黑屏，按 ⌃⌥Esc 退出",
+                        RemoteToggleRow("eye.slash", "隐私黑屏",
+                                        subtitle: "远程操作时遮蔽本机画面，按 ⌃⌥Esc 退出",
                                         isOn: Binding(
                                             get: { privacyCurtain },
                                             set: { enabled in

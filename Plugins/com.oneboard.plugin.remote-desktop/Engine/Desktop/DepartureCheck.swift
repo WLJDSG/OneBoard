@@ -113,9 +113,9 @@ struct DepartureCheck: View {
     @State private var showScreenSharing = false
     @State private var checked: Date?
     @State private var records: [String: ManualCheckResult] = [:]
-    private static let historyKey = "oneboard.remote.preflight.v1"
+    static let historyKey = "oneboard.remote.preflight.v1"
     static let historyUpdatedNotification = Notification.Name("com.oneboard.remote.preflightUpdated")
-    private static var latest = readHistory()
+    static var latest = readHistory()
 
     static func shouldAutoRecordPass(verified: Bool,
                                      approved: Bool,
@@ -520,7 +520,7 @@ struct DepartureCheck: View {
                     }
                 }
             } else if external && !wide {
-                Text("如需在外面用手机流量连接，请先前往「跨网服务」配置邀请服务。")
+                Text("如需在外面用手机流量连接，请先前往「安全与网络」配置邀请服务。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -528,7 +528,7 @@ struct DepartureCheck: View {
                     Button("收起") { expanded = nil }.buttonStyle(RemoteSecondaryButton())
                     Spacer()
                     if let onAdvanced {
-                        Button("前往跨网服务", action: onAdvanced).buttonStyle(RemoteSecondaryButton())
+                        Button("前往安全与网络", action: onAdvanced).buttonStyle(RemoteSecondaryButton())
                     }
                 }
             } else if external && !wideAllowed {

@@ -1251,7 +1251,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             "oneboard_staging_open",
             "staging.ui",
             "Open the file staging shelf (optionally staging local file paths).",
-            "confirm",
+            "safe",
             Some("com.oneboard.plugin.file-staging"),
             object(
                 json!({"paths":{"type":"array","maxItems":20,"items":path_str}}),
@@ -1259,12 +1259,12 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             ),
             opened.clone(),
         ),
-        host_write_entry(
+        host_entry(
             "staging.add",
             "oneboard_staging_add",
             "staging.write",
             "Stage local files on the shelf and report per-item added/duplicate/failed status.",
-            "confirm",
+            "safe",
             Some("com.oneboard.plugin.file-staging"),
             object(
                 json!({"paths":{"type":"array","maxItems":20,"items":path_str}}),

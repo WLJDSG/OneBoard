@@ -381,7 +381,6 @@ public enum HostCapabilityRouter {
                 throw AutomationFailure(.invalidInput)
             }
             let safe = try paths.map { try validatedLocalPath($0, mustBeDirectory: nil).path }
-            guard beginCommit() else { throw AutomationFailure(.denied) }
             let stageRaw = store.performAction(forPluginID: "com.oneboard.plugin.file-staging",
                                                action: "stageFiles",
                                                payloadJSON: jsonString(["paths": safe]))

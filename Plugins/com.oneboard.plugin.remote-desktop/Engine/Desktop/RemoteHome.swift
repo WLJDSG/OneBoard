@@ -16,29 +16,17 @@ struct RemoteHome: View {
     enum Section: String, CaseIterable, Identifiable {
         case overview
         case awayAndCheck
-        case crossNetwork
-        case preferences
+        case securityAndNetwork
         case history
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .overview: "设备概览"
-            case .awayAndCheck: "外出与自检"
-            case .crossNetwork: "跨网服务"
-            case .preferences: "安全与偏好"
+            case .overview: "设备"
+            case .awayAndCheck: "外出待机"
+            case .securityAndNetwork: "安全与网络"
             case .history: "连接记录"
-            }
-        }
-
-        var subtitle: String {
-            switch self {
-            case .overview: "管理本机远程状态与已配对设备"
-            case .awayAndCheck: "配置限时防休眠待机并验证出门前连接就绪状态"
-            case .crossNetwork: "已内置自动跨网直连，高级用户可按需自定义"
-            case .preferences: "管理黑屏遮罩、自动锁屏与启动恢复行为"
-            case .history: "查看最近 30 天的连接、授权与断开记录"
             }
         }
 
@@ -46,8 +34,7 @@ struct RemoteHome: View {
             switch self {
             case .overview: "desktopcomputer"
             case .awayAndCheck: "suitcase.fill"
-            case .crossNetwork: "network"
-            case .preferences: "shield.lefthalf.filled"
+            case .securityAndNetwork: "shield.lefthalf.filled"
             case .history: "clock.arrow.circlepath"
             }
         }
@@ -175,7 +162,6 @@ struct RemoteHome: View {
         .font(.system(size: 14))
         .tint(RemotePalette.accent)
         .background(RemotePalette.canvas.ignoresSafeArea())
-        .ignoresSafeArea(.container, edges: .top)
         .sheet(item: $activeSheet, onDismiss: handleSheetDismiss) { sheet in
             switch sheet {
             case .add:
@@ -203,9 +189,6 @@ struct RemoteHome: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Leave the top 38pt empty exclusively for macOS window traffic lights.
-            Spacer().frame(height: 38)
-
             HStack(spacing: 10) {
                 RemoteIcon("display.2")
                 VStack(alignment: .leading, spacing: 2) {
@@ -224,6 +207,7 @@ struct RemoteHome: View {
                 }
             }
             .padding(.horizontal, 12)
+            .padding(.top, 14)
             .padding(.bottom, 16)
 
             VStack(spacing: 4) {
@@ -250,12 +234,13 @@ struct RemoteHome: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
         }
-        .frame(width: 204)
+        .frame(width: 196)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RemotePalette.sidebarSurface, in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RemotePalette.stroke).allowsHitTesting(false))
         .padding(.leading, 10)
-        .padding(.vertical, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     private var detailPane: some View {
@@ -266,7 +251,7 @@ struct RemoteHome: View {
                     .padding(.top, 14)
             }
             if selectedSection == .overview {
-                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title, subtitle: selectedSection.subtitle) {
+                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title) {
                     Button { openAddSheet() } label: {
                         Label("添加设备", systemImage: "plus")
                     }
@@ -274,7 +259,7 @@ struct RemoteHome: View {
                     .disabled(!(canSwitch || session.mayInvite))
                 }
             } else {
-                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title, subtitle: selectedSection.subtitle)
+                RemotePageHeader(symbol: selectedSection.symbol, title: selectedSection.title)
             }
             Divider()
                 .opacity(0.6)
@@ -320,20 +305,19 @@ struct RemoteHome: View {
             )
             Divider().padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 8) {
-                RemoteSectionHeader("出门前自检")
+                RemoteSectionHeader("出门前检查")
                 DepartureCheck(
                     session: session,
                     onManage: openAccessSheet,
                     onAdd: openAddSheet,
                     onAway: nil,
                     onEnable: enableAccess,
-                    onAdvanced: { selectedSection = .crossNetwork }
+                    onAdvanced: { selectedSection = .securityAndNetwork }
                 )
             }
-        case .crossNetwork:
+        case .securityAndNetwork:
+            RemoteSecurityPreferencesView(session: session)
             RemoteCrossNetworkView(session: session)
-        case .preferences:
-            RemoteSecurityPreferencesView(session: session, enabled: access)
         case .history:
             RemoteHistoryView(session: session)
         }
@@ -575,11 +559,11 @@ struct RemoteHome: View {
     private var localStatus: String {
         if session.connected { return "共享中" }
         if session.expires != nil { return "可配对" }
-        if session.waiting {
-            if !session.capture.canResume { return "需录屏权限" }
-            if !RemoteMacSession.usable { return "暂不可用" }
-            return "已待命"
-        }
+            if session.waiting {
+                if !session.capture.canResume { return "需录屏权限" }
+                if !RemoteMacSession.usable { return "暂不可用" }
+                return "待命中"
+            }
         if !session.links.isEmpty { return "等待连接" }
         return "已关闭"
     }

@@ -143,4 +143,45 @@ final class ToolAccessTests: XCTestCase {
         XCTAssertNil(pending.reminders)
         XCTAssertEqual(pending.approval.action, "host.set_appearance")
     }
+
+    @MainActor
+    func testPreviewFieldsFormatsChinesePathsBooleansAndTruncatesArraysSafely() throws {
+        let descriptor = AutomationTool.Descriptor(
+            name: "oneboard_staging_add",
+            actionId: "staging.add",
+            providerId: "host",
+            scope: "staging.write",
+            risk: "safe",
+            minHostVersion: "1.0.34",
+            minProviderVersion: "1.0.34",
+            execution: "host",
+            requiredPlugin: nil,
+            write: false,
+            contractVersion: 1,
+            timeoutMs: 10_000
+        )
+        let tool = AutomationTool(descriptor: descriptor, card: Data("{}".utf8))
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let chinesePaths = (1...6).map { "\(home)/办公/文档/方案-\($0).md" }
+        let payload: [String: Any] = [
+            "paths": chinesePaths,
+            "allowLocation": true,
+            "limit": 12,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+        let fields = ToolAccessController.previewFields(for: tool, arguments: data)
+        let summary = ToolAccessController.previewSummary(for: tool, arguments: data)
+
+        XCTAssertFalse(summary.contains("\\U"), "Summary must preserve UTF-8 instead of Foundation ASCII escapes")
+        XCTAssertTrue(summary.contains("办公/文档/方案-1.md"))
+        XCTAssertTrue(summary.contains("~/办公/文档/方案-1.md"))
+        XCTAssertTrue(summary.contains("是"))
+        XCTAssertTrue(summary.contains("12"))
+        XCTAssertTrue(summary.contains("6"))
+
+        let pathFields = fields.filter(\.isPath)
+        XCTAssertEqual(pathFields.count, 5)
+        XCTAssertEqual(pathFields.first?.value, "~/办公/文档/方案-1.md")
+        XCTAssertTrue(fields.contains { $0.id == "paths.more" })
+    }
 }
