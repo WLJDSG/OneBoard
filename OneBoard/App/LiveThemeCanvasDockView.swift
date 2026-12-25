@@ -582,7 +582,7 @@ struct LiveThemeCanvasDockView: View {
                 TextField("", text: scBinding.name).textFieldStyle(.roundedBorder).frame(width: 160)
             }
 
-            overrideFieldsSections(binding: scBinding.override)
+            overrideFieldsSections(binding: scBinding.override, capabilities: .all, kind: nil)
         }
     }
 
@@ -626,8 +626,18 @@ struct LiveThemeCanvasDockView: View {
                 .disabled(current.isEmpty)
             }
 
+            overrideFieldsSections(
+                binding: binding,
+                capabilities: target.kind.inspectorCapabilities,
+                kind: target.kind
+            )
+            .id("overrideFields:\(target.id):\(scope.rawValue)")
+
             if scope == .element {
-                InspectorCollapsibleSection(L10n.tr("复用样式类 (Style Class)"), defaultExpanded: true) {
+                InspectorCollapsibleSection(
+                    L10n.tr("复用样式类 (Style Class)"),
+                    defaultExpanded: boundClassID != nil
+                ) {
                     let allClasses = draft.styleClasses.values.sorted(by: { $0.name < $1.name })
                     HStack(spacing: 6) {
                         Menu {
@@ -691,133 +701,386 @@ struct LiveThemeCanvasDockView: View {
                         }
                     }
                 }
+                .id("styleClass:\(target.id):\(boundClassID ?? "")")
             }
-
-            overrideFieldsSections(binding: binding)
         }
     }
 
     @ViewBuilder
-    private func overrideFieldsSections(binding: Binding<OneBoardElementStyleOverride>) -> some View {
+    private func overrideFieldsSections(
+        binding: Binding<OneBoardElementStyleOverride>,
+        capabilities: LiveCanvasElementCapabilities,
+        kind: LiveCanvasElementKind?
+    ) -> some View {
         let current = binding.wrappedValue
-        InspectorCollapsibleSection(L10n.tr("填充、边框与圆角"), defaultExpanded: true) {
-            OptionalPrecisionColorRow(
-                label: L10n.tr("独立底色"),
-                hex: binding.backgroundHex,
-                fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
-            )
-            OptionalPrecisionColorRow(
-                label: L10n.tr("渐变尾色"),
-                hex: binding.backgroundEndHex,
-                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("不透明度"),
-                value: Binding(get: { current.opacity ?? 1.0 }, set: { var n = current; n.opacity = $0; binding.wrappedValue = n }),
-                range: 0.1...1.0,
-                step: 0.05,
-                defaultValue: 1.0,
-                format: { "\(Int(($0 * 100).rounded()))%" },
-                displayScale: 100
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("背景模糊度"),
-                value: Binding(get: { current.blur ?? 0.0 }, set: { var n = current; n.blur = $0; binding.wrappedValue = n }),
-                range: 0...24,
-                step: 1,
-                defaultValue: 0,
-                format: { "\(Int($0.rounded()))px" }
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("独立圆角"),
-                value: Binding(get: { current.cornerRadius ?? Double(InterfaceMetrics.cardRadius) }, set: { var n = current; n.cornerRadius = $0; binding.wrappedValue = n }),
-                range: 0...32,
-                step: 1,
-                defaultValue: Double(InterfaceMetrics.cardRadius),
-                format: { "\(Int($0.rounded()))px" }
-            )
-            OptionalPrecisionColorRow(
-                label: L10n.tr("边框颜色"),
-                hex: binding.borderColorHex,
-                fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("边框粗细"),
-                value: Binding(get: { current.borderWidth ?? draft.style.cardBorderWidth }, set: { var n = current; n.borderWidth = $0; binding.wrappedValue = n }),
-                range: 0...3.0,
-                step: 0.5,
-                defaultValue: draft.style.cardBorderWidth,
-                format: { String(format: "%.1fpx", $0) }
-            )
-        }
+        let isPureText = capabilities.contains(.textColor)
+            && !capabilities.contains(.backgroundFill)
+            && !capabilities.contains(.borderColor)
+            && !capabilities.contains(.accentColor)
+        let isButton = kind == .primaryButton || kind == .secondaryButton || kind == .button
+        let isCardOrContainer = kind == .settingsCard || kind == .subCard || kind == .themeSwatchCard
+            || kind == .pageHeaderBar || kind == .pluginSlot || kind == .sidebarContainer
 
-        InspectorCollapsibleSection(L10n.tr("文字、阴影与装饰"), defaultExpanded: true) {
-            OptionalPrecisionColorRow(
-                label: L10n.tr("文字颜色"),
-                hex: binding.textColorHex,
-                fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
-            )
-            OptionalPrecisionColorRow(
-                label: L10n.tr("强调色"),
-                hex: binding.accentHex,
-                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("字号缩放"),
-                value: Binding(get: { current.fontScale ?? 1.0 }, set: { var n = current; n.fontScale = $0; binding.wrappedValue = n }),
-                range: 0.75...1.5,
-                step: 0.05,
-                defaultValue: 1.0,
-                format: { "\(Int(($0 * 100).rounded()))%" },
-                displayScale: 100
-            )
-            PrecisionSliderRow(
-                title: L10n.tr("内边距缩放"),
-                value: Binding(get: { current.paddingScale ?? 1.0 }, set: { var n = current; n.paddingScale = $0; binding.wrappedValue = n }),
-                range: 0.6...1.6,
-                step: 0.05,
-                defaultValue: 1.0,
-                format: { "\(Int(($0 * 100).rounded()))%" },
-                displayScale: 100
-            )
-            OptionalPrecisionColorRow(
-                label: L10n.tr("顶部彩条色"),
-                hex: binding.topAccentHex,
-                fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent,
-                supportsOpacity: false
-            )
-            HStack {
-                Text(L10n.tr("右上角标")).font(.system(size: 11.5))
-                Spacer()
-                TextField(L10n.tr("例如 NEW / ✨"), text: Binding(
-                    get: { current.cornerBadge ?? "" },
-                    set: { var n = current; n.cornerBadge = $0.isEmpty ? nil : $0; binding.wrappedValue = n }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 120)
+        if isPureText {
+            InspectorCollapsibleSection(L10n.tr("文字与排版"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("文字颜色"),
+                    hex: binding.textColorHex,
+                    fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
+                )
+                if capabilities.contains(.fontScale) {
+                    fontScaleSlider(current: current, binding: binding)
+                }
+                if capabilities.contains(.opacity) {
+                    opacitySlider(current: current, binding: binding)
+                }
+                if capabilities.contains(.hideable) {
+                    hideToggle(binding: binding)
+                }
             }
-            PrecisionSliderRow(
-                title: L10n.tr("阴影强度"),
-                value: Binding(get: { current.shadowOpacity ?? draft.style.cardShadowOpacity }, set: { var n = current; n.shadowOpacity = $0; binding.wrappedValue = n }),
-                range: 0...0.45,
-                step: 0.02,
-                defaultValue: draft.style.cardShadowOpacity,
-                format: { "\(Int(($0 * 100).rounded()))%" },
-                displayScale: 100
+        } else if kind == .divider {
+            InspectorCollapsibleSection(L10n.tr("线条样式"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("线条颜色"),
+                    hex: binding.borderColorHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
+                )
+                PrecisionSliderRow(
+                    title: L10n.tr("线条粗细"),
+                    value: Binding(get: { current.borderWidth ?? 1.0 }, set: { var n = current; n.borderWidth = $0; binding.wrappedValue = n }),
+                    range: 0.5...4.0,
+                    step: 0.5,
+                    defaultValue: 1.0,
+                    format: { String(format: "%.1fpx", $0) }
+                )
+                if capabilities.contains(.opacity) {
+                    opacitySlider(current: current, binding: binding)
+                }
+                if capabilities.contains(.hideable) {
+                    hideToggle(binding: binding)
+                }
+            }
+        } else if kind == .toggle {
+            InspectorCollapsibleSection(L10n.tr("开关样式"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("开启强调色"),
+                    hex: binding.accentHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                )
+                if capabilities.contains(.opacity) {
+                    opacitySlider(current: current, binding: binding)
+                }
+                if capabilities.contains(.hideable) {
+                    hideToggle(binding: binding)
+                }
+            }
+        } else if kind == .icon {
+            InspectorCollapsibleSection(L10n.tr("图标样式"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("图标颜色"),
+                    hex: binding.accentHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                )
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("符号颜色"),
+                    hex: binding.textColorHex,
+                    fallbackHex: editingDarkPalette ? "#F3F4F6" : "#FFFFFF"
+                )
+                PrecisionSliderRow(
+                    title: L10n.tr("尺寸缩放"),
+                    value: Binding(get: { current.fontScale ?? 1.0 }, set: { var n = current; n.fontScale = $0; binding.wrappedValue = n }),
+                    range: 0.75...1.5,
+                    step: 0.05,
+                    defaultValue: 1.0,
+                    format: { "\(Int(($0 * 100).rounded()))%" },
+                    displayScale: 100
+                )
+                opacitySlider(current: current, binding: binding)
+                hideToggle(binding: binding)
+            }
+            InspectorCollapsibleSection(L10n.tr("底板与阴影（徽章图标）"), defaultExpanded: false) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("底板底色"),
+                    hex: binding.backgroundHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
+                )
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("渐变尾色"),
+                    hex: binding.backgroundEndHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                )
+                cornerRadiusSlider(current: current, binding: binding)
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("边框颜色"),
+                    hex: binding.borderColorHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
+                )
+                borderWidthSlider(current: current, binding: binding)
+                shadowSliders(current: current, binding: binding)
+            }
+        } else if isButton {
+            InspectorCollapsibleSection(L10n.tr("按钮文字"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("文字颜色"),
+                    hex: binding.textColorHex,
+                    fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
+                )
+                fontScaleSlider(current: current, binding: binding)
+            }
+            InspectorCollapsibleSection(L10n.tr("填充、边框与圆角"), defaultExpanded: true) {
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("独立底色"),
+                    hex: binding.backgroundHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
+                )
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("渐变尾色"),
+                    hex: binding.backgroundEndHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                )
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("强调色"),
+                    hex: binding.accentHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                )
+                cornerRadiusSlider(current: current, binding: binding)
+                OptionalPrecisionColorRow(
+                    label: L10n.tr("边框颜色"),
+                    hex: binding.borderColorHex,
+                    fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
+                )
+                borderWidthSlider(current: current, binding: binding)
+                opacitySlider(current: current, binding: binding)
+            }
+            InspectorCollapsibleSection(L10n.tr("间距与阴影"), defaultExpanded: false) {
+                paddingScaleSlider(current: current, binding: binding)
+                shadowSliders(current: current, binding: binding)
+                hideToggle(binding: binding)
+            }
+        } else {
+            let showTypographyFirstSection = !isCardOrContainer && (
+                capabilities.contains(.textColor)
+                    || capabilities.contains(.fontScale)
+                    || capabilities.contains(.accentColor)
             )
-            PrecisionSliderRow(
-                title: L10n.tr("阴影扩散"),
-                value: Binding(get: { current.shadowRadius ?? draft.style.cardShadowRadius }, set: { var n = current; n.shadowRadius = $0; binding.wrappedValue = n }),
-                range: 0...28,
-                step: 1,
-                defaultValue: draft.style.cardShadowRadius,
-                format: { "\(Int($0.rounded()))px" }
-            )
-            Toggle(L10n.tr("隐藏此元素"), isOn: binding.isHidden)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 11.5))
+            let showBoxSection = !capabilities.isDisjoint(with: [
+                .backgroundFill, .gradientEnd, .blur, .cornerRadius, .borderColor, .borderWidth
+            ])
+            let showCardTextColorInDecoration = isCardOrContainer && capabilities.contains(.textColor)
+            let showSpacingDecorationSection = showCardTextColorInDecoration || !capabilities.isDisjoint(with: [
+                .paddingScale, .topAccent, .cornerBadge, .shadow, .hideable
+            ])
+
+            if showTypographyFirstSection {
+                InspectorCollapsibleSection(L10n.tr("文字与交互色"), defaultExpanded: true) {
+                    if capabilities.contains(.textColor) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("文字颜色"),
+                            hex: binding.textColorHex,
+                            fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
+                        )
+                    }
+                    if capabilities.contains(.accentColor) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("强调色"),
+                            hex: binding.accentHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                        )
+                    }
+                    if capabilities.contains(.fontScale) {
+                        fontScaleSlider(current: current, binding: binding)
+                    }
+                }
+            }
+
+            if showBoxSection {
+                InspectorCollapsibleSection(L10n.tr("填充、边框与圆角"), defaultExpanded: true) {
+                    if capabilities.contains(.backgroundFill) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("独立底色"),
+                            hex: binding.backgroundHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.surface : draft.light.surface
+                        )
+                    }
+                    if capabilities.contains(.gradientEnd) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("渐变尾色"),
+                            hex: binding.backgroundEndHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                        )
+                    }
+                    if capabilities.contains(.opacity) {
+                        opacitySlider(current: current, binding: binding)
+                    }
+                    if capabilities.contains(.blur) {
+                        PrecisionSliderRow(
+                            title: L10n.tr("背景模糊度"),
+                            value: Binding(get: { current.blur ?? 0.0 }, set: { var n = current; n.blur = $0; binding.wrappedValue = n }),
+                            range: 0...24,
+                            step: 1,
+                            defaultValue: 0,
+                            format: { "\(Int($0.rounded()))px" }
+                        )
+                    }
+                    if capabilities.contains(.cornerRadius) {
+                        cornerRadiusSlider(current: current, binding: binding)
+                    }
+                    if capabilities.contains(.borderColor) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("边框颜色"),
+                            hex: binding.borderColorHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.border : draft.light.border
+                        )
+                    }
+                    if capabilities.contains(.borderWidth) {
+                        borderWidthSlider(current: current, binding: binding)
+                    }
+                }
+            }
+
+            if showSpacingDecorationSection {
+                InspectorCollapsibleSection(
+                    L10n.tr("间距、阴影与装饰"),
+                    defaultExpanded: kind == nil || kind == .settingsCard || kind == .subCard || kind == .themeSwatchCard
+                ) {
+                    if showCardTextColorInDecoration {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("文字颜色"),
+                            hex: binding.textColorHex,
+                            fallbackHex: editingDarkPalette ? "#F3F4F6" : "#111827"
+                        )
+                    }
+                    if !showTypographyFirstSection && capabilities.contains(.accentColor) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("强调色"),
+                            hex: binding.accentHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent
+                        )
+                    }
+                    if !showTypographyFirstSection && capabilities.contains(.fontScale) {
+                        fontScaleSlider(current: current, binding: binding)
+                    }
+                    if !showBoxSection && capabilities.contains(.opacity) {
+                        opacitySlider(current: current, binding: binding)
+                    }
+                    if capabilities.contains(.paddingScale) {
+                        paddingScaleSlider(current: current, binding: binding)
+                    }
+                    if capabilities.contains(.topAccent) {
+                        OptionalPrecisionColorRow(
+                            label: L10n.tr("顶部彩条色"),
+                            hex: binding.topAccentHex,
+                            fallbackHex: editingDarkPalette ? draft.dark.accent : draft.light.accent,
+                            supportsOpacity: false
+                        )
+                    }
+                    if capabilities.contains(.cornerBadge) {
+                        HStack {
+                            Text(L10n.tr("右上角标")).font(.system(size: 11.5))
+                            Spacer()
+                            TextField(L10n.tr("例如 NEW / ✨"), text: Binding(
+                                get: { current.cornerBadge ?? "" },
+                                set: { var n = current; n.cornerBadge = $0.isEmpty ? nil : $0; binding.wrappedValue = n }
+                            ))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 120)
+                        }
+                    }
+                    if capabilities.contains(.shadow) {
+                        shadowSliders(current: current, binding: binding)
+                    }
+                    if capabilities.contains(.hideable) {
+                        hideToggle(binding: binding)
+                    }
+                }
+            }
         }
+    }
+
+    private func fontScaleSlider(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("字号缩放"),
+            value: Binding(get: { current.fontScale ?? 1.0 }, set: { var n = current; n.fontScale = $0; binding.wrappedValue = n }),
+            range: 0.75...1.5,
+            step: 0.05,
+            defaultValue: 1.0,
+            format: { "\(Int(($0 * 100).rounded()))%" },
+            displayScale: 100
+        )
+    }
+
+    private func opacitySlider(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("不透明度"),
+            value: Binding(get: { current.opacity ?? 1.0 }, set: { var n = current; n.opacity = $0; binding.wrappedValue = n }),
+            range: 0.1...1.0,
+            step: 0.05,
+            defaultValue: 1.0,
+            format: { "\(Int(($0 * 100).rounded()))%" },
+            displayScale: 100
+        )
+    }
+
+    private func cornerRadiusSlider(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("独立圆角"),
+            value: Binding(get: { current.cornerRadius ?? Double(InterfaceMetrics.cardRadius) }, set: { var n = current; n.cornerRadius = $0; binding.wrappedValue = n }),
+            range: 0...32,
+            step: 1,
+            defaultValue: Double(InterfaceMetrics.cardRadius),
+            format: { "\(Int($0.rounded()))px" }
+        )
+    }
+
+    private func borderWidthSlider(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("边框粗细"),
+            value: Binding(get: { current.borderWidth ?? draft.style.cardBorderWidth }, set: { var n = current; n.borderWidth = $0; binding.wrappedValue = n }),
+            range: 0...3.0,
+            step: 0.5,
+            defaultValue: draft.style.cardBorderWidth,
+            format: { String(format: "%.1fpx", $0) }
+        )
+    }
+
+    private func paddingScaleSlider(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("内边距缩放"),
+            value: Binding(get: { current.paddingScale ?? 1.0 }, set: { var n = current; n.paddingScale = $0; binding.wrappedValue = n }),
+            range: 0.6...1.6,
+            step: 0.05,
+            defaultValue: 1.0,
+            format: { "\(Int(($0 * 100).rounded()))%" },
+            displayScale: 100
+        )
+    }
+
+    @ViewBuilder
+    private func shadowSliders(current: OneBoardElementStyleOverride, binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        PrecisionSliderRow(
+            title: L10n.tr("阴影强度"),
+            value: Binding(get: { current.shadowOpacity ?? draft.style.cardShadowOpacity }, set: { var n = current; n.shadowOpacity = $0; binding.wrappedValue = n }),
+            range: 0...0.45,
+            step: 0.02,
+            defaultValue: draft.style.cardShadowOpacity,
+            format: { "\(Int(($0 * 100).rounded()))%" },
+            displayScale: 100
+        )
+        PrecisionSliderRow(
+            title: L10n.tr("阴影扩散"),
+            value: Binding(get: { current.shadowRadius ?? draft.style.cardShadowRadius }, set: { var n = current; n.shadowRadius = $0; binding.wrappedValue = n }),
+            range: 0...28,
+            step: 1,
+            defaultValue: draft.style.cardShadowRadius,
+            format: { "\(Int($0.rounded()))px" }
+        )
+    }
+
+    private func hideToggle(binding: Binding<OneBoardElementStyleOverride>) -> some View {
+        Toggle(L10n.tr("隐藏此元素"), isOn: binding.isHidden)
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.system(size: 11.5))
     }
 
     // MARK: - 自由贴纸精调面板

@@ -50,12 +50,12 @@ def load_packages(home, source):
     target = home / "Library/Application Support/OneBoard/Plugins"
     team = live.check_signature(home / "OneBoard.app", "com.oneboard.mac")
     assert team not in {"TeamIdentifier=", "TeamIdentifier=not set"}
-    for slug, listed in CATALOG["plugins"].items():
+    for slug in CATALOG["plugins"]:
         identifier = PREFIX + slug
         expected = json.loads(
             (live.ROOT / "Plugins" / identifier / "manifest.json").read_bytes()
         )
-        assert expected["id"] == identifier and expected["version"] == listed["version"]
+        assert expected["id"] == identifier and expected.get("version")
         package = target / identifier
         if not package.exists():
             incoming = source / identifier

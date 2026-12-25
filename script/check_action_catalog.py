@@ -128,7 +128,7 @@ def inventory():
             for part in source.split("func makeSettingsViewController(")[1:]:
                 slots.update(re.findall(r'"((?:settings|finder)\.[\w.-]+)"', part.split("\n    }", 1)[0]))
         plugins[key] = {
-            "version": m["version"], "minHost": m.get("minHostVersion"), "api": m.get("pluginApiVersion"),
+            "minHost": m.get("minHostVersion"), "api": m.get("pluginApiVersion"),
             "entry": [file for file, source in sources.items() if "OneBoardNativePluginEntryPoint" in source],
             "deactivate": "func deactivate(" in text,
             "actions": groups,

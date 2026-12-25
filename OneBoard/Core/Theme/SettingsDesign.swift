@@ -322,6 +322,84 @@ public enum LiveCanvasElementKind: String, CaseIterable, Hashable, Sendable {
         case .windowBackground: return 10
         }
     }
+
+    public var prefersTypographyFirst: Bool {
+        switch self {
+        case .sectionHeader, .sectionFooter, .bodyText, .cardTitle, .cardSubtitle,
+             .pageHeader, .sidebarGroupHeader,
+             .primaryButton, .secondaryButton, .button:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var inspectorCapabilities: LiveCanvasElementCapabilities {
+        switch self {
+        case .sectionHeader, .sectionFooter, .bodyText, .cardTitle, .cardSubtitle,
+             .pageHeader, .sidebarGroupHeader:
+            return [.textColor, .fontScale, .opacity, .hideable]
+        case .divider:
+            return [.borderColor, .borderWidth, .opacity, .hideable]
+        case .toggle:
+            return [.accentColor, .opacity, .hideable]
+        case .swatchPreview:
+            return [.backgroundFill, .cornerRadius, .opacity, .hideable]
+        case .primaryButton, .secondaryButton, .button:
+            return [.textColor, .fontScale, .accentColor, .backgroundFill, .gradientEnd, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .shadow, .opacity, .hideable]
+        case .iconButton:
+            return [.accentColor, .textColor, .fontScale, .backgroundFill, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .opacity, .hideable]
+        case .icon:
+            return [.accentColor, .textColor, .fontScale, .backgroundFill, .gradientEnd, .cornerRadius, .borderColor, .borderWidth, .shadow, .opacity, .hideable]
+        case .dropdown, .segmented, .control, .statusBadge:
+            return [.textColor, .fontScale, .accentColor, .backgroundFill, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .opacity, .hideable]
+        case .input, .sidebarSearch:
+            return [.textColor, .fontScale, .accentColor, .backgroundFill, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .shadow, .opacity, .hideable]
+        case .cardRow:
+            return [.textColor, .backgroundFill, .gradientEnd, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .opacity, .hideable]
+        case .sidebarItem:
+            return [.textColor, .fontScale, .accentColor, .backgroundFill, .gradientEnd, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .shadow, .opacity, .hideable]
+        case .brandHeader:
+            return [.textColor, .fontScale, .backgroundFill, .gradientEnd, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .shadow, .opacity, .hideable]
+        case .themeSwatchCard:
+            return [.textColor, .backgroundFill, .gradientEnd, .opacity, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .topAccent, .cornerBadge, .shadow, .hideable]
+        case .settingsCard, .subCard, .pageHeaderBar, .pluginSlot:
+            return [.backgroundFill, .gradientEnd, .opacity, .blur, .cornerRadius, .borderColor, .borderWidth, .paddingScale, .topAccent, .cornerBadge, .shadow, .hideable]
+        case .sidebarContainer:
+            return [.backgroundFill, .gradientEnd, .opacity, .blur, .cornerRadius, .borderColor, .borderWidth, .shadow, .hideable]
+        case .windowBackground, .sticker:
+            return []
+        }
+    }
+}
+
+public struct LiveCanvasElementCapabilities: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let textColor      = Self(rawValue: 1 << 0)
+    public static let fontScale      = Self(rawValue: 1 << 1)
+    public static let accentColor    = Self(rawValue: 1 << 2)
+    public static let backgroundFill = Self(rawValue: 1 << 3)
+    public static let gradientEnd    = Self(rawValue: 1 << 4)
+    public static let blur           = Self(rawValue: 1 << 5)
+    public static let cornerRadius   = Self(rawValue: 1 << 6)
+    public static let borderColor    = Self(rawValue: 1 << 7)
+    public static let borderWidth    = Self(rawValue: 1 << 8)
+    public static let paddingScale   = Self(rawValue: 1 << 9)
+    public static let shadow         = Self(rawValue: 1 << 10)
+    public static let topAccent      = Self(rawValue: 1 << 11)
+    public static let cornerBadge    = Self(rawValue: 1 << 12)
+    public static let opacity        = Self(rawValue: 1 << 13)
+    public static let hideable       = Self(rawValue: 1 << 14)
+
+    public static let all: LiveCanvasElementCapabilities = [
+        .textColor, .fontScale, .accentColor,
+        .backgroundFill, .gradientEnd, .blur,
+        .cornerRadius, .borderColor, .borderWidth,
+        .paddingScale, .shadow, .topAccent, .cornerBadge,
+        .opacity, .hideable,
+    ]
 }
 
 private struct LiveCanvasPageIDKey: EnvironmentKey {
@@ -369,28 +447,73 @@ public extension EnvironmentValues {
     }
 }
 
+private struct LiveCanvasClipRectKey: EnvironmentKey {
+    static let defaultValue: CGRect? = nil
+}
+
+public extension EnvironmentValues {
+    var liveCanvasClipRect: CGRect? {
+        get { self[LiveCanvasClipRectKey.self] }
+        set { self[LiveCanvasClipRectKey.self] = newValue }
+    }
+}
+
+private struct LiveCanvasScrollViewportModifier: ViewModifier {
+    @Environment(\.isLiveThemeCanvasSelecting) private var isSelecting
+    @State private var viewportRect: CGRect? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if isSelecting {
+                    GeometryReader { geo in
+                        let frame = geo.frame(in: .named("LiveCanvasRoot"))
+                        Color.clear
+                            .onAppear { viewportRect = frame }
+                            .onChange(of: frame) { _, next in
+                                viewportRect = next
+                            }
+                    }
+                }
+            }
+            .environment(\.liveCanvasClipRect, isSelecting ? viewportRect : nil)
+    }
+}
+
+public extension View {
+    func liveCanvasScrollViewport() -> some View {
+        modifier(LiveCanvasScrollViewportModifier())
+    }
+}
+
 private struct LiveCanvasTargetModifier: ViewModifier {
     let id: String
     let kind: LiveCanvasElementKind
     let label: String?
     @Environment(\.isLiveThemeCanvasSelecting) private var isSelecting
     @Environment(\.liveCanvasPageID) private var pageID
+    @Environment(\.liveCanvasClipRect) private var clipRect
 
     func body(content: Content) -> some View {
-        if isSelecting {
-            content.background {
+        content.background {
+            if isSelecting {
                 GeometryReader { geo in
-                    let frame = geo.frame(in: .named("LiveCanvasRoot"))
+                    let rawFrame = geo.frame(in: .named("LiveCanvasRoot"))
+                    let visibleFrame: CGRect = {
+                        guard let clipRect, clipRect.width > 1, clipRect.height > 1 else {
+                            return rawFrame
+                        }
+                        return rawFrame.intersection(clipRect)
+                    }()
+                    let isVisible = !visibleFrame.isNull && visibleFrame.width > 1 && visibleFrame.height > 1
                     Color.clear.preference(
                         key: LiveCanvasTargetsPreferenceKey.self,
-                        value: frame.width > 1 && frame.height > 1
-                            ? [LiveCanvasTargetFrame(id: id, kind: kind, label: label ?? kind.localizedTitle, rect: frame, pageID: pageID)]
+                        value: isVisible
+                            ? [LiveCanvasTargetFrame(id: id, kind: kind, label: label ?? kind.localizedTitle, rect: visibleFrame, pageID: pageID)]
                             : []
                     )
                 }
             }
-        } else {
-            content
         }
     }
 }
@@ -792,6 +915,7 @@ public struct SettingsForm<Content: View>: View {
             .padding(.top, 8)
             .padding(.bottom, bottomPadding)
         }
+        .liveCanvasScrollViewport()
         .scrollIndicators(.hidden)
         .hideAppKitScrollIndicators()
         .labeledContentStyle(SettingsFieldStyle())

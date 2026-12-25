@@ -742,8 +742,18 @@ struct SettingsView: View {
     @State private var isShowingCanvasShowcase = false
     @State private var liveCanvasSelectedNode: LiveCanvasNode = .sidebar
     @State private var liveCanvasEditScope: LiveCanvasEditScope = .element
+    struct RawPluginCanvasTarget: Equatable {
+        let id: String
+        let kind: LiveCanvasElementKind
+        let label: String
+        let windowRect: CGRect
+        let pageID: String
+        let sequence: UInt64
+    }
+
     @State private var liveCanvasTargets: [LiveCanvasTargetFrame] = []
-    @State private var pluginCanvasTargetsBySource: [String: [LiveCanvasTargetFrame]] = [:]
+    @State private var pluginWindowTargetsBySource: [String: [RawPluginCanvasTarget]] = [:]
+    @State private var pluginReportSequence: UInt64 = 0
     @State private var canvasRootWindowOrigin: CGPoint = .zero
     @State private var canvasRootWindowHeight: CGFloat = 0
     @State private var hoveredCanvasTarget: LiveCanvasTargetFrame? = nil
@@ -796,8 +806,11 @@ struct SettingsView: View {
                                 lastCanvasClickPoint = nil
                                 selectedCanvasTargetIDs = []
                                 selectionBreadcrumbTargets = []
-                                pluginCanvasTargetsBySource = [:]
+                                pluginWindowTargetsBySource = [:]
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                                     NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                                 }
                             }
@@ -805,10 +818,11 @@ struct SettingsView: View {
                         onAddStickerKind: addSticker(kind:),
                         onSelectBreadcrumb: { crumb in
                             selectedStickerID = nil
-                            selectedCanvasTarget = crumb
+                            let resolved = combinedCanvasTargets.first(where: { $0.id == crumb.id }) ?? crumb
+                            selectedCanvasTarget = resolved
                             lastCanvasClickPoint = nil
-                            selectedCanvasTargetIDs = [crumb.id]
-                            liveCanvasSelectedNode = mappedCanvasNode(for: crumb.kind)
+                            selectedCanvasTargetIDs = [resolved.id]
+                            liveCanvasSelectedNode = mappedCanvasNode(for: resolved.kind)
                         }
                     )
                 }
@@ -932,6 +946,10 @@ struct SettingsView: View {
                                         selectedCanvasTargetIDs = []
                                         selectionBreadcrumbTargets = []
                                     }
+                                },
+                                onScrollWheel: {
+                                    hoveredCanvasTarget = nil
+                                    lastCanvasClickPoint = nil
                                 }
                             )
                         }
@@ -1007,11 +1025,16 @@ struct SettingsView: View {
                     }
 
                     if isSelectingNow && selectedStickerID == nil {
+                        let displayedSelectedTarget = Self.resolvedLiveTarget(
+                            for: selectedCanvasTarget,
+                            in: combinedCanvasTargets
+                        )
                         let parentTarget: LiveCanvasTargetFrame? = {
                             guard let current = selectedCanvasTarget,
                                   let idx = selectionBreadcrumbTargets.firstIndex(where: { $0.id == current.id }),
                                   idx > 0 else { return nil }
-                            return selectionBreadcrumbTargets[idx - 1]
+                            let rawParent = selectionBreadcrumbTargets[idx - 1]
+                            return combinedCanvasTargets.first(where: { $0.id == rawParent.id }) ?? rawParent
                         }()
                         let multiTargets = combinedCanvasTargets.filter { selectedCanvasTargetIDs.contains($0.id) }
                         let siblingTargets: [LiveCanvasTargetFrame] = {
@@ -1038,7 +1061,7 @@ struct SettingsView: View {
                         }()
                         LiveCanvasFineSelectionOverlay(
                             hoveredTarget: hoveredCanvasTarget,
-                            selectedTarget: selectedCanvasTarget,
+                            selectedTarget: displayedSelectedTarget,
                             affectedSiblingTargets: siblingTargets,
                             multiSelectedTargets: multiTargets,
                             parentTarget: parentTarget,
@@ -1052,10 +1075,11 @@ struct SettingsView: View {
                             },
                             onSelectParent: {
                                 if let parentTarget {
-                                    selectedCanvasTarget = parentTarget
+                                    let resolved = combinedCanvasTargets.first(where: { $0.id == parentTarget.id }) ?? parentTarget
+                                    selectedCanvasTarget = resolved
                                     lastCanvasClickPoint = nil
-                                    selectedCanvasTargetIDs = [parentTarget.id]
-                                    liveCanvasSelectedNode = mappedCanvasNode(for: parentTarget.kind)
+                                    selectedCanvasTargetIDs = [resolved.id]
+                                    liveCanvasSelectedNode = mappedCanvasNode(for: resolved.kind)
                                 }
                             },
                             onClearOverride: {
@@ -1081,7 +1105,7 @@ struct SettingsView: View {
 
                     // 选中卡片时的 Figma 圆角直拖把手
                     if isSelectingNow, selectedStickerID == nil,
-                       let target = selectedCanvasTarget,
+                       let target = Self.resolvedLiveTarget(for: selectedCanvasTarget, in: combinedCanvasTargets),
                        (target.kind == .settingsCard || target.kind == .subCard || target.kind == .themeSwatchCard),
                        target.rect.width > 40 {
                         let resolvedPage = target.pageID.isEmpty ? activePage.id : target.pageID
@@ -1166,7 +1190,7 @@ struct SettingsView: View {
                         selectedStickerID = nil
                         editingStyleClassID = nil
                         liveCanvasTargets = []
-                        pluginCanvasTargetsBySource = [:]
+                        pluginWindowTargetsBySource = [:]
                         liveCanvasEditScope = .element
                         liveCanvasHistory.reset()
                     }
@@ -1178,10 +1202,13 @@ struct SettingsView: View {
                         userInfo: ["selecting": selecting]
                     )
                     if active {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                             NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
                             NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                         }
                     }
@@ -1196,10 +1223,13 @@ struct SettingsView: View {
                     if !selecting {
                         hoveredCanvasTarget = nil
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                             NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                            NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
                             NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                         }
                     }
@@ -1208,10 +1238,12 @@ struct SettingsView: View {
                     guard let source = notification.userInfo?["source"] as? String,
                           let rawTargets = notification.userInfo?["targets"] as? [[String: Any]] else { return }
                     if rawTargets.isEmpty {
-                        pluginCanvasTargetsBySource.removeValue(forKey: source)
+                        pluginWindowTargetsBySource.removeValue(forKey: source)
                         return
                     }
-                    let converted: [LiveCanvasTargetFrame] = rawTargets.compactMap { dict in
+                    pluginReportSequence &+= 1
+                    let seq = pluginReportSequence
+                    let converted: [RawPluginCanvasTarget] = rawTargets.compactMap { dict in
                         guard let id = dict["id"] as? String,
                               let kindRaw = dict["kind"] as? String,
                               let label = dict["label"] as? String,
@@ -1220,26 +1252,22 @@ struct SettingsView: View {
                               let w = dict["w"] as? Double,
                               let h = dict["h"] as? Double,
                               let kind = LiveCanvasElementKind(rawValue: kindRaw),
-                              w > 1, h > 1 else { return nil }
+                              w > 1, h > 1,
+                              x.isFinite, y.isFinite, w.isFinite, h.isFinite else { return nil }
                         let targetPageID = (dict["pageID"] as? String) ?? activePage.id
-                        let rect = CGRect(
-                            x: x - Double(canvasRootWindowOrigin.x),
-                            y: y - Double(canvasRootWindowOrigin.y),
-                            width: w,
-                            height: h
-                        )
-                        guard Self.isPlausiblePluginTargetRect(
-                            rect,
+                        return RawPluginCanvasTarget(
+                            id: id,
                             kind: kind,
-                            canvasSize: liveCanvasSize,
-                            slotRects: []
-                        ) else { return nil }
-                        return LiveCanvasTargetFrame(id: id, kind: kind, label: label, rect: rect, pageID: targetPageID)
+                            label: label,
+                            windowRect: CGRect(x: x, y: y, width: w, height: h),
+                            pageID: targetPageID,
+                            sequence: seq
+                        )
                     }
                     if converted.isEmpty {
-                        pluginCanvasTargetsBySource.removeValue(forKey: source)
+                        pluginWindowTargetsBySource.removeValue(forKey: source)
                     } else {
-                        pluginCanvasTargetsBySource[source] = converted
+                        pluginWindowTargetsBySource[source] = converted
                     }
                 }
                 .onChange(of: isLiveCanvasInteractiveMode) { _, interactive in
@@ -1467,6 +1495,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .liveCanvasScrollViewport()
             .scrollIndicators(.hidden)
             .hideAppKitScrollIndicators()
 
@@ -2069,28 +2098,102 @@ struct SettingsView: View {
         return true
     }
 
-    private var combinedCanvasTargets: [LiveCanvasTargetFrame] {
+    static func clippedPluginTargetRect(
+        _ rect: CGRect,
+        kind: LiveCanvasElementKind,
+        canvasSize: CGSize,
+        slotRects: [CGRect]
+    ) -> CGRect? {
+        guard rect.minX.isFinite, rect.minY.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 1, rect.height > 1 else {
+            return nil
+        }
+        if canvasSize.width > 100 && canvasSize.height > 100 {
+            if rect.width >= canvasSize.width - 12 && rect.height >= canvasSize.height - 12 {
+                return nil
+            }
+        }
+        if kind == .icon && (rect.width > 160 || rect.height > 160) {
+            return nil
+        }
+        if !slotRects.isEmpty {
+            var bestRect: CGRect?
+            var bestArea: CGFloat = 0
+            for slot in slotRects {
+                let intersected = rect.intersection(slot)
+                guard !intersected.isNull, intersected.width > 1, intersected.height > 1 else { continue }
+                let area = intersected.width * intersected.height
+                if area > bestArea {
+                    bestArea = area
+                    bestRect = intersected
+                }
+            }
+            return bestRect
+        }
+        guard rect.minX >= -8, rect.minY >= -8 else {
+            return nil
+        }
+        return rect
+    }
+
+    static func resolvedLiveTarget(
+        for selected: LiveCanvasTargetFrame?,
+        in targets: [LiveCanvasTargetFrame]
+    ) -> LiveCanvasTargetFrame? {
+        guard let selected else { return nil }
+        return targets.first(where: { $0.id == selected.id })
+    }
+
+    static func mergedCanvasTargets(
+        hostTargets: [LiveCanvasTargetFrame],
+        pluginTargetsBySource: [String: [RawPluginCanvasTarget]],
+        rootOrigin: CGPoint,
+        canvasSize: CGSize
+    ) -> [LiveCanvasTargetFrame] {
         var seen = Set<String>()
         var result: [LiveCanvasTargetFrame] = []
         var slotRects: [CGRect] = []
-        for item in liveCanvasTargets {
+        for item in hostTargets {
             if seen.insert(item.id).inserted { result.append(item) }
             if item.kind == .pluginSlot { slotRects.append(item.rect) }
         }
-        for group in pluginCanvasTargetsBySource.values {
-            for item in group {
-                guard Self.isPlausiblePluginTargetRect(
-                    item.rect,
+        let sortedPluginTargets = pluginTargetsBySource.values
+            .flatMap { $0 }
+            .sorted { $0.sequence > $1.sequence }
+        for item in sortedPluginTargets {
+            let localRect = CGRect(
+                x: item.windowRect.minX - rootOrigin.x,
+                y: item.windowRect.minY - rootOrigin.y,
+                width: item.windowRect.width,
+                height: item.windowRect.height
+            )
+            guard let clippedRect = clippedPluginTargetRect(
+                localRect,
+                kind: item.kind,
+                canvasSize: canvasSize,
+                slotRects: slotRects
+            ) else { continue }
+            if seen.insert(item.id).inserted {
+                result.append(LiveCanvasTargetFrame(
+                    id: item.id,
                     kind: item.kind,
-                    canvasSize: liveCanvasSize,
-                    slotRects: slotRects
-                ) else { continue }
-                if seen.insert(item.id).inserted {
-                    result.append(item)
-                }
+                    label: item.label,
+                    rect: clippedRect,
+                    pageID: item.pageID
+                ))
             }
         }
         return result
+    }
+
+    private var combinedCanvasTargets: [LiveCanvasTargetFrame] {
+        Self.mergedCanvasTargets(
+            hostTargets: liveCanvasTargets,
+            pluginTargetsBySource: pluginWindowTargetsBySource,
+            rootOrigin: canvasRootWindowOrigin,
+            canvasSize: liveCanvasSize
+        )
     }
 
     private func handleCanvasClick(
@@ -2115,8 +2218,11 @@ struct SettingsView: View {
                 lastCanvasClickPoint = nil
                 selectedCanvasTargetIDs = []
                 selectionBreadcrumbTargets = []
-                pluginCanvasTargetsBySource = [:]
+                pluginWindowTargetsBySource = [:]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     NotificationCenter.default.post(name: .oneBoardLiveCanvasRequestRefresh, object: nil)
                 }
                 return
@@ -2222,7 +2328,7 @@ struct SettingsView: View {
     private func hitTestCanvasStack(at rootPoint: CGPoint, fallbackTargets: [LiveCanvasTargetFrame] = []) -> [LiveCanvasTargetFrame] {
         var pool = combinedCanvasTargets
         var seenIDs = Set(pool.map(\.id))
-        let hasExplicitPluginTargets = !pluginCanvasTargetsBySource.isEmpty
+        let hasExplicitPluginTargets = !pluginWindowTargetsBySource.isEmpty
         for fb in fallbackTargets {
             // 若该插件已通过 SDK 精准上报，则仅用 AX 兜底补充未被覆盖的细小元素
             if !hasExplicitPluginTargets || fb.kind != .settingsCard {

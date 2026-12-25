@@ -1298,8 +1298,11 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
         var kind = ""
         var label = ""
         var pageID = "plugin"
+        private let instanceID = UUID().uuidString
+        private var reportSourceKey: String { "\(targetID)#\(instanceID)" }
         private var lastReported: CGRect = .zero
         private var pendingReport = false
+        private var didScheduleEmptyRetry = false
         private var observers: [NSObjectProtocol] = []
 
         override init(frame frameRect: NSRect) {
@@ -1324,6 +1327,9 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
+            if window != nil {
+                installObservers()
+            }
             scheduleReport()
         }
 
@@ -1346,18 +1352,49 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
             removeObservers()
             guard let window else { return }
             let nc = NotificationCenter.default
+
+            postsFrameChangedNotifications = true
+            let selfFrameObs = nc.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: self,
+                queue: .main
+            ) { [weak self] _ in
+                self?.scheduleReport()
+            }
+            observers.append(selfFrameObs)
+
             var cursor = superview
             while let view = cursor {
-                if let clipView = view as? NSClipView {
-                    clipView.postsBoundsChangedNotifications = true
+                let ident = view.identifier?.rawValue ?? ""
+                let isPluginSlot = ident.hasPrefix("OneBoardPluginSlot:")
+                let isClipView = view is NSClipView
+                let isScrollView = view is NSScrollView
+                let isHosting = String(describing: type(of: view)).contains("Hosting")
+
+                if isClipView {
+                    view.postsBoundsChangedNotifications = true
                     let obs = nc.addObserver(
                         forName: NSView.boundsDidChangeNotification,
-                        object: clipView,
+                        object: view,
+                        queue: .main
+                    ) { [weak self] _ in
+                        self?.reportNow()
+                    }
+                    observers.append(obs)
+                }
+                if isClipView || isScrollView || isPluginSlot || isHosting {
+                    view.postsFrameChangedNotifications = true
+                    let frameObs = nc.addObserver(
+                        forName: NSView.frameDidChangeNotification,
+                        object: view,
                         queue: .main
                     ) { [weak self] _ in
                         self?.scheduleReport()
                     }
-                    observers.append(obs)
+                    observers.append(frameObs)
+                }
+                if isPluginSlot {
+                    break
                 }
                 cursor = view.superview
             }
@@ -1375,6 +1412,7 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
+                self?.didScheduleEmptyRetry = false
                 self?.lastReported = .zero
                 self?.scheduleReport()
             }
@@ -1399,6 +1437,14 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
             }
         }
 
+        private func scheduleEmptyRetryIfNeeded() {
+            guard !didScheduleEmptyRetry else { return }
+            didScheduleEmptyRetry = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                self?.reportNow()
+            }
+        }
+
         private func reportNow() {
             guard let window, let contentView = window.contentView else { return }
             let visible = bounds.intersection(visibleRect)
@@ -1407,6 +1453,7 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
                     lastReported = .zero
                     clearReport()
                 }
+                scheduleEmptyRetryIfNeeded()
                 return
             }
             let winRect = convert(visible, to: nil)
@@ -1415,8 +1462,10 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
                     lastReported = .zero
                     clearReport()
                 }
+                scheduleEmptyRetryIfNeeded()
                 return
             }
+            didScheduleEmptyRetry = false
             let flippedY = contentView.bounds.height - winRect.maxY
             let rect = CGRect(x: winRect.minX, y: flippedY, width: winRect.width, height: winRect.height)
             guard abs(rect.minX - lastReported.minX) > 0.5 ||
@@ -1428,7 +1477,7 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
                 name: Notification.Name("OneBoardLiveCanvasPluginTargetReport"),
                 object: nil,
                 userInfo: [
-                    "source": targetID,
+                    "source": reportSourceKey,
                     "targets": [[
                         "id": targetID,
                         "kind": kind,
@@ -1448,7 +1497,7 @@ private struct PluginCanvasTargetReporterView: NSViewRepresentable {
                 name: Notification.Name("OneBoardLiveCanvasPluginTargetReport"),
                 object: nil,
                 userInfo: [
-                    "source": targetID,
+                    "source": reportSourceKey,
                     "targets": [[String: Any]](),
                 ]
             )
@@ -1464,12 +1513,10 @@ public struct PluginCanvasTargetModifier: ViewModifier {
     @Environment(\.pluginCanvasPageID) private var pageID
 
     public func body(content: Content) -> some View {
-        if state.isSelecting {
-            content.background {
+        content.background {
+            if state.isSelecting {
                 PluginCanvasTargetReporterView(targetID: id, kind: kind, label: label, pageID: pageID)
             }
-        } else {
-            content
         }
     }
 }

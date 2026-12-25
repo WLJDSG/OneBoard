@@ -2,6 +2,12 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [未发布]
+
+### 主题工坊 SDK（`OneBoardPluginSDK` / `com.oneboard.plugin.theme-studio`）
+
+- 修复实时主题画布初次进入时插件元素坐标未及时上报及滚动滞后的问题：在挂载父视图时补装祖先视图监听、监听容器帧变化并在滚动视图 `boundsDidChange` 时主线程同步刷新上报，对初始空可见矩形自动延迟重试。
+
 ## [1.0.31] - 2026-12-25
 
 ### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.13）

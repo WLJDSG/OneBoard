@@ -37,6 +37,8 @@ private final class ThemeStudioViewModel: ObservableObject {
     private var canvasToggleObserver: NSObjectProtocol?
 
     init() {
+        liveCanvasEnabled = PluginLiveCanvasState.shared.isSelecting
+            || (PluginHostBridge.context?.isLiveThemeCanvasSelecting?() ?? false)
         refresh()
         observer = NotificationCenter.default.addObserver(
             forName: Notification.Name("OneBoardThemeDidChange"),

@@ -289,6 +289,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
     var onDeleteKey: (() -> Void)? = nil
     var onNudge: ((CGSize) -> Void)? = nil
     var onEscape: (() -> Void)? = nil
+    var onScrollWheel: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> InterceptorNSView {
         let view = InterceptorNSView()
@@ -317,6 +318,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
         view.onDeleteKey = onDeleteKey
         view.onNudge = onNudge
         view.onEscape = onEscape
+        view.onScrollWheel = onScrollWheel
     }
 
     final class InterceptorNSView: NSView {
@@ -331,6 +333,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
         var onDeleteKey: (() -> Void)?
         var onNudge: ((CGSize) -> Void)?
         var onEscape: (() -> Void)?
+        var onScrollWheel: (() -> Void)?
 
         private var trackingAreaRef: NSTrackingArea?
         private var keyMonitor: Any?
@@ -592,6 +595,7 @@ struct LiveCanvasHitInterceptorView: NSViewRepresentable {
         }
 
         override func scrollWheel(with event: NSEvent) {
+            onScrollWheel?()
             if let scrollView = findUnderlyingScrollView(for: event) {
                 scrollView.scrollWheel(with: event)
             } else {

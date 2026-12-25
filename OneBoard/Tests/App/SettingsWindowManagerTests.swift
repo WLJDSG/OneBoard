@@ -378,6 +378,171 @@ final class SettingsWindowManagerTests: XCTestCase {
         ))
     }
 
+    func testClippedPluginTargetRectKeepsPartialOverlapAndRejectsOffscreen() {
+        let canvasSize = CGSize(width: 780, height: 720)
+        let slotRect = CGRect(x: 240, y: 200, width: 552, height: 400)
+
+        // Partially visible card extending below slotRect should be clipped to visible intersection
+        let partial = CGRect(x: 260, y: 540, width: 220, height: 120)
+        let clipped = SettingsView.clippedPluginTargetRect(
+            partial,
+            kind: .themeSwatchCard,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        )
+        XCTAssertEqual(clipped, CGRect(x: 260, y: 540, width: 220, height: 60))
+
+        // Completely offscreen below slotRect should be rejected
+        XCTAssertNil(SettingsView.clippedPluginTargetRect(
+            CGRect(x: 260, y: 650, width: 220, height: 120),
+            kind: .themeSwatchCard,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+
+        // Full-canvas artifact should be rejected
+        XCTAssertNil(SettingsView.clippedPluginTargetRect(
+            CGRect(x: 0, y: 0, width: 780, height: 720),
+            kind: .themeSwatchCard,
+            canvasSize: canvasSize,
+            slotRects: [slotRect]
+        ))
+    }
+
+    func testResolvedLiveTargetTracksMovedRectAndHidesWhenScrolledOut() {
+        let selected = LiveCanvasTargetFrame(
+            id: "themeStudio:preset:graphite",
+            kind: .themeSwatchCard,
+            label: "石墨极客",
+            rect: CGRect(x: 420, y: 340, width: 200, height: 110)
+        )
+        let moved = LiveCanvasTargetFrame(
+            id: "themeStudio:preset:graphite",
+            kind: .themeSwatchCard,
+            label: "石墨极客",
+            rect: CGRect(x: 420, y: 260, width: 200, height: 110)
+        )
+        let other = LiveCanvasTargetFrame(
+            id: "themeStudio:preset:default",
+            kind: .themeSwatchCard,
+            label: "默认中性",
+            rect: CGRect(x: 200, y: 260, width: 200, height: 110)
+        )
+
+        let tracked = SettingsView.resolvedLiveTarget(for: selected, in: [other, moved])
+        XCTAssertEqual(tracked?.rect, moved.rect)
+
+        let hidden = SettingsView.resolvedLiveTarget(for: selected, in: [other])
+        XCTAssertNil(hidden)
+    }
+
+    func testLiveCanvasInspectorCapabilitiesMatchElementSemantics() {
+        let textKinds: [LiveCanvasElementKind] = [
+            .sectionHeader, .bodyText, .cardTitle, .cardSubtitle, .pageHeader, .sectionFooter
+        ]
+        for kind in textKinds {
+            let caps = kind.inspectorCapabilities
+            XCTAssertTrue(caps.contains(.textColor))
+            XCTAssertTrue(caps.contains(.fontScale))
+            XCTAssertTrue(caps.contains(.opacity))
+            XCTAssertTrue(caps.contains(.hideable))
+            XCTAssertFalse(caps.contains(.cornerRadius))
+            XCTAssertFalse(caps.contains(.backgroundFill))
+            XCTAssertFalse(caps.contains(.blur))
+            XCTAssertFalse(caps.contains(.topAccent))
+            XCTAssertFalse(caps.contains(.cornerBadge))
+        }
+
+        let dividerCaps = LiveCanvasElementKind.divider.inspectorCapabilities
+        XCTAssertTrue(dividerCaps.contains(.borderColor))
+        XCTAssertTrue(dividerCaps.contains(.borderWidth))
+        XCTAssertTrue(dividerCaps.contains(.opacity))
+        XCTAssertTrue(dividerCaps.contains(.hideable))
+        XCTAssertFalse(dividerCaps.contains(.cornerRadius))
+        XCTAssertFalse(dividerCaps.contains(.textColor))
+
+        let toggleCaps = LiveCanvasElementKind.toggle.inspectorCapabilities
+        XCTAssertTrue(toggleCaps.contains(.accentColor))
+        XCTAssertTrue(toggleCaps.contains(.opacity))
+        XCTAssertTrue(toggleCaps.contains(.hideable))
+        XCTAssertFalse(toggleCaps.contains(.cornerRadius))
+        XCTAssertFalse(toggleCaps.contains(.backgroundFill))
+
+        for btnKind in [LiveCanvasElementKind.primaryButton, .secondaryButton] {
+            XCTAssertTrue(btnKind.prefersTypographyFirst)
+            let caps = btnKind.inspectorCapabilities
+            XCTAssertTrue(caps.contains(.textColor))
+            XCTAssertTrue(caps.contains(.fontScale))
+            XCTAssertTrue(caps.contains(.backgroundFill))
+            XCTAssertTrue(caps.contains(.cornerRadius))
+            XCTAssertFalse(caps.contains(.blur))
+            XCTAssertFalse(caps.contains(.topAccent))
+            XCTAssertFalse(caps.contains(.cornerBadge))
+        }
+
+        let cardCaps = LiveCanvasElementKind.settingsCard.inspectorCapabilities
+        XCTAssertTrue(cardCaps.contains(.backgroundFill))
+        XCTAssertTrue(cardCaps.contains(.blur))
+        XCTAssertTrue(cardCaps.contains(.cornerRadius))
+        XCTAssertTrue(cardCaps.contains(.topAccent))
+        XCTAssertTrue(cardCaps.contains(.cornerBadge))
+        XCTAssertTrue(cardCaps.contains(.shadow))
+    }
+
+    func testMergedCanvasTargetsIsolatesInstanceSourceKeysAndPrefersLatestSequence() {
+        let slot = LiveCanvasTargetFrame(
+            id: "pluginSlot:theme:studio",
+            kind: .pluginSlot,
+            label: "插件容器",
+            rect: CGRect(x: 200, y: 180, width: 560, height: 520)
+        )
+        let targetID = "themeStudio:preset:graphite"
+        let oldSource = "\(targetID)#old"
+        let newSource = "\(targetID)#new"
+
+        var bySource: [String: [SettingsView.RawPluginCanvasTarget]] = [
+            oldSource: [
+                SettingsView.RawPluginCanvasTarget(
+                    id: targetID,
+                    kind: .themeSwatchCard,
+                    label: "石墨极客",
+                    windowRect: CGRect(x: 420, y: 340, width: 200, height: 110),
+                    pageID: "themeStudio",
+                    sequence: 1
+                )
+            ],
+            newSource: [
+                SettingsView.RawPluginCanvasTarget(
+                    id: targetID,
+                    kind: .themeSwatchCard,
+                    label: "石墨极客",
+                    windowRect: CGRect(x: 420, y: 300, width: 200, height: 110),
+                    pageID: "themeStudio",
+                    sequence: 2
+                )
+            ],
+        ]
+
+        // While both old and new instances overlap, the newer sequence wins.
+        let both = SettingsView.mergedCanvasTargets(
+            hostTargets: [slot],
+            pluginTargetsBySource: bySource,
+            rootOrigin: .zero,
+            canvasSize: CGSize(width: 800, height: 760)
+        )
+        XCTAssertEqual(both.first(where: { $0.id == targetID })?.rect, CGRect(x: 420, y: 300, width: 200, height: 110))
+
+        // When the old instance dismantles and clears its instance-scoped key, the new instance remains.
+        bySource.removeValue(forKey: oldSource)
+        let afterOldClear = SettingsView.mergedCanvasTargets(
+            hostTargets: [slot],
+            pluginTargetsBySource: bySource,
+            rootOrigin: .zero,
+            canvasSize: CGSize(width: 800, height: 760)
+        )
+        XCTAssertEqual(afterOldClear.first(where: { $0.id == targetID })?.rect, CGRect(x: 420, y: 300, width: 200, height: 110))
+    }
+
     private final class MockRunningApp: NSRunningApplication {
         let mockPID: pid_t
         let mockBundleID: String?

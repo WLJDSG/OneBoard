@@ -2055,7 +2055,6 @@
   },
   "plugins": {
     "ai-hub": {
-      "version": "1.0.11",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2095,7 +2094,6 @@
       ]
     },
     "app-uninstaller": {
-      "version": "1.0.15",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2131,7 +2129,6 @@
       "capabilities": []
     },
     "calendar": {
-      "version": "1.0.12",
       "minHost": "1.0.28",
       "api": 2,
       "entry": [
@@ -2157,7 +2154,6 @@
       "capabilities": []
     },
     "clipboard": {
-      "version": "1.0.12",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2192,7 +2188,6 @@
       ]
     },
     "file-processing": {
-      "version": "1.0.7",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2214,7 +2209,6 @@
       ]
     },
     "file-staging": {
-      "version": "1.0.13",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2248,7 +2242,6 @@
       ]
     },
     "finder-enhancements": {
-      "version": "1.0.12",
       "minHost": "1.0.33",
       "api": 2,
       "entry": [
@@ -2272,7 +2265,6 @@
       "capabilities": []
     },
     "gateway": {
-      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2310,7 +2302,6 @@
       "capabilities": []
     },
     "launcher": {
-      "version": "1.0.23",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -2341,7 +2332,6 @@
       ]
     },
     "local-intelligence": {
-      "version": "1.2.3",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -2377,7 +2367,6 @@
       ]
     },
     "mouse-scrolling": {
-      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2398,7 +2387,6 @@
       "capabilities": []
     },
     "network-capture": {
-      "version": "1.0.7",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2424,7 +2412,6 @@
       "capabilities": []
     },
     "remote-desktop": {
-      "version": "0.2.1",
       "minHost": "1.0.28",
       "api": 2,
       "entry": [
@@ -2443,7 +2430,6 @@
       "capabilities": []
     },
     "screen-memory": {
-      "version": "1.2.3",
       "minHost": "1.0.34",
       "api": 2,
       "entry": [
@@ -2470,7 +2456,6 @@
       "capabilities": []
     },
     "screenshot": {
-      "version": "1.0.22",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2519,7 +2504,6 @@
       ]
     },
     "system-status": {
-      "version": "1.0.5",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2549,7 +2533,6 @@
       "capabilities": []
     },
     "text-tools": {
-      "version": "1.0.9",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
@@ -2578,7 +2561,6 @@
       "capabilities": []
     },
     "theme-studio": {
-      "version": "1.0.4",
       "minHost": "1.0.22",
       "api": 2,
       "entry": [
@@ -2597,7 +2579,6 @@
       "capabilities": []
     },
     "todo": {
-      "version": "1.0.6",
       "minHost": "1.0.20",
       "api": 2,
       "entry": [
