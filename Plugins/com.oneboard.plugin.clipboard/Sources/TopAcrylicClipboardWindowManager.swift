@@ -23,6 +23,7 @@ final class TopAcrylicClipboardState: ObservableObject {
     @Published var scrollRequestToken: Int = 0
     @Published var isWheelScrolling: Bool = false
     @Published var quickLookEntry: ClipboardEntry?
+    weak var searchField: NSTextField?
 
     func selectByMouse(_ index: Int) {
         selectedIndex = index
@@ -96,6 +97,16 @@ struct TopClipboardDisplayItem: Identifiable {
     var id: Int64 { stableID }
 }
 
+enum TopClipboardKeyAction: Equatable {
+    case passThrough
+    case consumeNoOp
+    case closeQuickLook
+    case closePanel
+    case selectIndex(Int)
+    case pasteSelected(Int)
+    case toggleQuickLook(Int)
+}
+
 @MainActor
 final class TopAcrylicClipboardWindowManager {
     static let shared = TopAcrylicClipboardWindowManager()
@@ -106,11 +117,157 @@ final class TopAcrylicClipboardWindowManager {
     var localWheelMonitor: HorizontalWheelScrollMonitor?
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
-    let viewModel = ClipboardListViewModel()
+    let viewModel: ClipboardListViewModel
     let state = TopAcrylicClipboardState()
     var onCloseCallback: (() -> Void)?
 
-    init() {}
+    init(viewModel: ClipboardListViewModel? = nil) {
+        self.viewModel = viewModel ?? ClipboardListViewModel()
+    }
+
+    static func hasMarkedText(in window: NSWindow?) -> Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if let inputClient = responder as? NSTextInputClient, inputClient.hasMarkedText() {
+            return true
+        }
+        if let textField = responder as? NSTextField,
+           let editor = textField.currentEditor() as? NSTextInputClient,
+           editor.hasMarkedText() {
+            return true
+        }
+        return false
+    }
+
+    static func resolveKeyAction(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags = [],
+        isEditingSearch: Bool,
+        isSearchEmpty: Bool,
+        hasMarkedText: Bool,
+        isQuickLookVisible: Bool,
+        filteredCount: Int,
+        selectedIndex: Int
+    ) -> TopClipboardKeyAction {
+        if hasMarkedText {
+            return .passThrough
+        }
+
+        let flags = modifierFlags.intersection([.command, .option, .control, .shift])
+
+        switch keyCode {
+        case 53: // Esc
+            return isQuickLookVisible ? .closeQuickLook : .closePanel
+        case 123: // Left arrow
+            guard flags.isEmpty else { return .passThrough }
+            return filteredCount > 0 ? .selectIndex(max(0, selectedIndex - 1)) : .consumeNoOp
+        case 124: // Right arrow
+            guard flags.isEmpty else { return .passThrough }
+            return filteredCount > 0 ? .selectIndex(min(filteredCount - 1, selectedIndex + 1)) : .consumeNoOp
+        case 36, 76: // Return / Numpad Enter
+            guard flags.isEmpty, filteredCount > 0 else { return .passThrough }
+            return .pasteSelected(min(max(0, selectedIndex), filteredCount - 1))
+        case 49: // Space
+            guard flags.isEmpty, (isQuickLookVisible || !isEditingSearch || isSearchEmpty), filteredCount > 0 else {
+                return .passThrough
+            }
+            return .toggleQuickLook(min(max(0, selectedIndex), filteredCount - 1))
+        case 16: // Y
+            guard flags == .command, filteredCount > 0 else { return .passThrough }
+            return .toggleQuickLook(min(max(0, selectedIndex), filteredCount - 1))
+        default:
+            return .passThrough
+        }
+    }
+
+    func focusSearchField() {
+        guard let panel, panel.isVisible, quickLookPanel?.isVisible != true, let field = state.searchField else {
+            return
+        }
+        if field.currentEditor() == nil || panel.firstResponder !== field.currentEditor() {
+            panel.makeFirstResponder(field)
+        }
+    }
+
+    func handleLocalKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard event.window === panel || event.window === quickLookPanel else {
+            return event
+        }
+        if event.window === quickLookPanel {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "c":
+                    NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                    return nil
+                case "a":
+                    NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                    return nil
+                default:
+                    break
+                }
+            }
+        }
+
+        let hasMarked = Self.hasMarkedText(in: event.window) || Self.hasMarkedText(in: panel)
+        let isEditingSearch = (panel?.firstResponder is NSTextView)
+        let currentFieldText = (panel?.firstResponder as? NSTextView)?.string
+            ?? state.searchField?.stringValue
+            ?? viewModel.searchText
+        let isSearchEmpty = currentFieldText.isEmpty && viewModel.searchText.isEmpty
+        let filtered = TopAcrylicClipboardView.filteredEntries(
+            from: viewModel.entries,
+            filter: state.filter
+        )
+        let action = Self.resolveKeyAction(
+            keyCode: event.keyCode,
+            modifierFlags: event.modifierFlags,
+            isEditingSearch: isEditingSearch,
+            isSearchEmpty: isSearchEmpty,
+            hasMarkedText: hasMarked,
+            isQuickLookVisible: quickLookPanel?.isVisible == true,
+            filteredCount: filtered.count,
+            selectedIndex: state.selectedIndex
+        )
+
+        switch action {
+        case .passThrough:
+            if !isEditingSearch,
+               event.window === panel,
+               quickLookPanel?.isVisible != true,
+               let field = state.searchField,
+               event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               let ch = event.characters?.first,
+               !ch.isNewline,
+               ch.isLetter || ch.isNumber || ch.isPunctuation || ch.isSymbol {
+                if panel?.makeFirstResponder(field) == true, let editor = field.currentEditor() {
+                    editor.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+                    editor.keyDown(with: event)
+                    return nil
+                }
+            }
+            return event
+        case .consumeNoOp:
+            return nil
+        case .closeQuickLook:
+            closeQuickLook()
+            return nil
+        case .closePanel:
+            close(notify: true)
+            return nil
+        case .selectIndex(let index):
+            localWheelMonitor?.cancelAnimation()
+            state.selectByKeyboard(index)
+            return nil
+        case .pasteSelected(let index):
+            viewModel.selectFromPanel(filtered[index])
+            let directPaste = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool ?? true
+            close(notify: true, restoreFocus: !directPaste)
+            return nil
+        case .toggleQuickLook(let index):
+            toggleQuickLook(for: filtered[index])
+            return nil
+        }
+    }
 
     var isVisible: Bool { panel?.isVisible == true }
 
@@ -136,6 +293,7 @@ final class TopAcrylicClipboardWindowManager {
     func show(onClose: @escaping () -> Void) {
         if let panel, panel.isVisible {
             PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
+            focusSearchField()
             return
         }
         ClipboardPopoverHostController.shared.capturePasteTarget()
@@ -171,11 +329,9 @@ final class TopAcrylicClipboardWindowManager {
             }
         )
         PluginAuxiliaryWindowFocus.beginPresentation(window: panel, role: .transientPopover, activateApp: true)
-        panel.makeFirstResponder(nil)
-        DispatchQueue.main.async { [weak panel] in
-            if panel?.firstResponder is NSTextView {
-                panel?.makeFirstResponder(nil)
-            }
+        focusSearchField()
+        DispatchQueue.main.async { [weak self] in
+            self?.focusSearchField()
         }
         installMonitors(for: panel, viewModel: vm)
     }
@@ -301,69 +457,8 @@ final class TopAcrylicClipboardWindowManager {
             return event
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.panel || event.window === self.quickLookPanel else {
-                return event
-            }
-            if event.window === self.quickLookPanel {
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                if flags == .command {
-                    switch event.charactersIgnoringModifiers?.lowercased() {
-                    case "c":
-                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-                        return nil
-                    case "a":
-                        NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
-                        return nil
-                    default:
-                        break
-                    }
-                }
-            }
-            let filtered = TopAcrylicClipboardView.filteredEntries(
-                from: viewModel.entries,
-                filter: self.state.filter
-            )
-            let isEditingSearch = (self.panel?.firstResponder is NSTextView)
-
-            switch event.keyCode {
-            case 53: // Esc
-                if self.quickLookPanel?.isVisible == true {
-                    self.closeQuickLook()
-                } else {
-                    self.close(notify: true)
-                }
-                return nil
-            case 123 where !isEditingSearch: // Left arrow
-                if !filtered.isEmpty {
-                    self.localWheelMonitor?.cancelAnimation()
-                    self.state.selectByKeyboard(max(0, self.state.selectedIndex - 1))
-                }
-                return nil
-            case 124 where !isEditingSearch: // Right arrow
-                if !filtered.isEmpty {
-                    self.localWheelMonitor?.cancelAnimation()
-                    self.state.selectByKeyboard(min(filtered.count - 1, self.state.selectedIndex + 1))
-                }
-                return nil
-            case 36: // Enter
-                if !filtered.isEmpty {
-                    let idx = min(max(0, self.state.selectedIndex), filtered.count - 1)
-                    viewModel.selectFromPanel(filtered[idx])
-                    let directPaste = UserDefaults.standard.object(forKey: Constants.UserDefaultsKeys.directPaste) as? Bool ?? true
-                    self.close(notify: true, restoreFocus: !directPaste)
-                    return nil
-                }
-                return event
-            case 49 where !isEditingSearch: // Space
-                if !filtered.isEmpty {
-                    let idx = min(max(0, self.state.selectedIndex), filtered.count - 1)
-                    self.toggleQuickLook(for: filtered[idx])
-                    return nil
-                }
-                return event
-            default:
-                return event
-            }
+            guard let self else { return event }
+            return self.handleLocalKeyDown(event)
         }
     }
 
@@ -473,6 +568,10 @@ final class TopAcrylicClipboardWindowManager {
         quickLookPanel?.close()
         quickLookPanel = nil
         state.quickLookEntry = nil
+        if let panel, panel.isVisible {
+            panel.makeKeyAndOrderFront(nil)
+            focusSearchField()
+        }
     }
 }
 

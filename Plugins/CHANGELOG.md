@@ -2,6 +2,13 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.31] - 2026-12-25
+
+### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.13）
+
+- 修复顶部剪贴板搜索框使用中文输入法时，未选择候选词直接按回车提交英文导致剪贴板误粘贴并关闭的问题：在输入法存在组合态文本（`hasMarkedText`）时，放行回车（主键盘与小键盘）、`Esc`、`Space` 和左右方向键交由输入法处理。
+- 优化顶部剪贴板全键盘体验：呼出面板即自动聚焦搜索框（无需鼠标点击），搜索框使用原生 AppKit 输入控件保护输入法组合态；未按修饰键的左右方向键在搜索框聚焦时直接切换卡片（按 `⌥`/`⌘`/`⇧` 加方向键保留框内移动光标与选区），支持搜索态 `⌘Y` 速览及空搜索框 `Space` 速览。
+
 ## [1.0.30] - 2026-12-25
 
 ### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.3）

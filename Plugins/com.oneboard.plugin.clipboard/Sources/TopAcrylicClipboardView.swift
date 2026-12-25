@@ -197,13 +197,18 @@ struct TopAcrylicClipboardView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                TextField(L10n.tr("搜索剪贴板"), text: $viewModel.searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .frame(width: 160)
+                TopClipboardSearchInput(
+                    text: $viewModel.searchText,
+                    placeholder: L10n.tr("搜索剪贴板"),
+                    onRegisterField: { state.searchField = $0 }
+                )
+                .frame(width: 160, height: 16)
                 if !viewModel.searchText.isEmpty {
                     Button {
                         viewModel.clearSearch()
+                        if let field = state.searchField {
+                            field.window?.makeFirstResponder(field)
+                        }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
@@ -215,6 +220,12 @@ struct TopAcrylicClipboardView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Color.primary.opacity(0.07), in: Capsule())
+            .contentShape(Capsule())
+            .onTapGesture {
+                if let field = state.searchField {
+                    field.window?.makeFirstResponder(field)
+                }
+            }
 
             if !filteredEntries.isEmpty {
                 Button {
@@ -298,6 +309,65 @@ struct TopAcrylicClipboardView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+    }
+}
+
+final class TopClipboardSearchField: NSTextField, NSTextFieldDelegate {
+    var onTextChange: ((String) -> Void)?
+
+    func controlTextDidChange(_ notification: Notification) {
+        onTextChange?(stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
+            commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            return true
+        }
+        return false
+    }
+}
+
+private struct TopClipboardSearchInput: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let onRegisterField: (NSTextField) -> Void
+
+    func makeNSView(context: Context) -> TopClipboardSearchField {
+        let field = TopClipboardSearchField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 11.5)
+        field.textColor = .labelColor
+        field.placeholderString = placeholder
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.delegate = field
+        field.onTextChange = { [self] newValue in
+            if text != newValue {
+                text = newValue
+            }
+        }
+        onRegisterField(field)
+        return field
+    }
+
+    func updateNSView(_ field: TopClipboardSearchField, context: Context) {
+        field.placeholderString = placeholder
+        field.onTextChange = { [self] newValue in
+            if text != newValue {
+                text = newValue
+            }
+        }
+        if field.stringValue != text && (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            field.stringValue = text
+        }
+        onRegisterField(field)
     }
 }
 

@@ -8,4 +8,5 @@
 - `Info.plist`：`NSBundle` 主类 `OneBoardClipboardPluginEntry`
 - `build.sh`：独立编译与签名脚本
 - `Sources/`：剪贴板模型、SQLite 仓库、监控、OCR 索引、视图与插件入口
+- `Tests/`：顶部剪贴板快捷键与中文输入法组合态回归测试
 | [previews/](previews/README.md) | 插件详情页高保真界面插图 |
