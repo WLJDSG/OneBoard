@@ -243,7 +243,7 @@ test("authorizeTurn enforces auth and per-device rate limit, route requires bear
 test("routePublicRequest forwards X-OneBoard-Signed-Host only when matching env.PROXY_HOST", async () => {
   let capturedSignedHost = null;
   const fakeEnv = {
-    PROXY_HOST: "35-206-232-29.sslip.io",
+    PROXY_HOST: "signal.hhdks.top",
     SIGNAL_HUB: {
       idFromName: id => id,
       get: () => ({
@@ -257,10 +257,10 @@ test("routePublicRequest forwards X-OneBoard-Signed-Host only when matching env.
   const devID = "0123456789abcdef0123456789abcdef";
   await routePublicRequest(new Request("https://oneboard-remote-signal.example.workers.dev/v1/sessions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-OneBoard-Proxy-Host": "35-206-232-29.sslip.io" },
+    headers: { "Content-Type": "application/json", "X-OneBoard-Proxy-Host": "signal.hhdks.top" },
     body: JSON.stringify({ deviceID: devID })
   }), fakeEnv);
-  assert.equal(capturedSignedHost, "35-206-232-29.sslip.io");
+  assert.equal(capturedSignedHost, "signal.hhdks.top");
 
   capturedSignedHost = "sentinel";
   await routePublicRequest(new Request("https://oneboard-remote-signal.example.workers.dev/v1/sessions", {

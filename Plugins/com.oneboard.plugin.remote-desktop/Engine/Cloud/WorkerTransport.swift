@@ -4,7 +4,7 @@ import Foundation
 /// All credentials are scoped to one verified personal deployment. No redirects,
 /// cookies, credential storage, URL tokens, or raw failure bodies leave this type.
 final class WorkerTransport: Sendable {
-    static let builtInSignalingHost = "35-206-232-29.sslip.io"
+    static let builtInSignalingHost = "signal.hhdks.top"
 
     static var defaultEndpoint: URL? {
         #if REMOTE_POLICY_TESTS || REMOTE_EPHEMERAL_VAULT || ONEBOARD_REMOTE_UI_TESTS
