@@ -9,10 +9,11 @@ import Foundation
 final class RemoteMacCapture {
     func clearPanel() {}
     func refreshHostVisibility() {}
-    func setDetail(_ active: Bool, smooth: Bool) {}
+    func setCaptureProfile(quality: RemoteVideoQuality, maxFPS: Int32) {}
     var canFollowSpace: (() -> Bool)?
     var onExclusionUpdated: (() -> Void)?
     var excludesEngineWindows: Bool { running }
+    func ensureEngineExclusionIfNeeded() {}
     typealias Frame = @Sendable (CVPixelBuffer, CMTime) -> Void
     let canResume = true
     var acceptsPicker = false

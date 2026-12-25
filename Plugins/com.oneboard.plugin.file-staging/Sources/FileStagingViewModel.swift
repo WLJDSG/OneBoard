@@ -78,6 +78,7 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     private let repository: FileStagingRepository
     private let thumbnailQueue: FileThumbnailQueue
     private var floatingWindow: NSPanel?
+    private var localWheelMonitor: HorizontalWheelScrollMonitor?
     private var notchTimer: Timer?
     private var hoverState = NotchShelfHoverState()
     private var sharingService: NSSharingService?
@@ -125,6 +126,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
     func stopNotchMonitoring() {
         notchTimer?.invalidate()
         notchTimer = nil
+        localWheelMonitor?.invalidate()
+        localWheelMonitor = nil
     }
 
     deinit {
@@ -330,6 +333,8 @@ final class FileStagingViewModel: NSObject, ObservableObject {
         isShelfVisible = false
         syncGuideShelf()
         hoverState = NotchShelfHoverState()
+        localWheelMonitor?.invalidate()
+        localWheelMonitor = nil
         animationGeneration += 1
         let generation = animationGeneration
         guard let panel = floatingWindow else {
@@ -361,6 +366,9 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
             panel.alphaValue = 1
             panel.orderFrontRegardless()
+            if localWheelMonitor == nil {
+                localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel)
+            }
         } else {
             let hostingView = FileShelfHostingView(
                 rootView: NotchShelfView(viewModel: self, animatesPresentation: true)
@@ -396,6 +404,9 @@ final class FileStagingViewModel: NSObject, ObservableObject {
             panel.alphaValue = 1
             panel.orderFrontRegardless()
             floatingWindow = panel
+            if localWheelMonitor == nil {
+                localWheelMonitor = HorizontalWheelScrollSupport.installMonitor(for: panel)
+            }
         }
 
         let generation = animationGeneration

@@ -8,13 +8,23 @@ private final class FrameCounter: NSObject, RTCVideoRenderer {
     private let lock = NSLock()
     private var frames = 0
     private var hd = 0
+    private var qhd = 0
     private var detail = 0
     private var fullHD = 0
+    private var uhd = 0
     private var sizes = [String: Int]()
     var summary: String { lock.withLock { String(describing: sizes) } }
     var count: Int { lock.withLock { frames } }
     func count(_ quality: RemoteVideoQuality) -> Int {
-        lock.withLock { quality == .p720 ? hd : (quality == .detail ? detail : fullHD) }
+        lock.withLock {
+            switch quality {
+            case .p720: hd
+            case .p1080: fullHD
+            case .p1440: qhd
+            case .detail: detail
+            case .p2160: uhd
+            }
+        }
     }
     func setSize(_ size: CGSize) {}
     func renderFrame(_ frame: RTCVideoFrame?) {
@@ -26,7 +36,11 @@ private final class FrameCounter: NSObject, RTCVideoRenderer {
             case (320, 180): frames += 1
             case (1280, 720): hd += 1
             case (1920, 1080): fullHD += 1
-            case (2560, 1600): detail += 1
+            case (2560, 1440): qhd += 1
+            case (2560, 1600):
+                qhd += 1
+                detail += 1
+            case (3840, 2160): uhd += 1
             default: break
             }
         }
@@ -308,6 +322,65 @@ enum Loopback {
             viewer.setZoomDetail(false)
             try await wait("restore after zoom") { link.peer?.quality == .p1080 }
             print("PASS zoom 2560x1600 decode and restore")
+            if RemoteH264.ultraHigh || RemoteH264.ultraBaseline {
+                viewer.videoQuality = .p1440
+                viewer.videoFrameRate = .fps120
+                try await wait("2K 120fps negotiation", seconds: 5) {
+                    viewer.confirmedVideoQuality == .p1440 && viewer.confirmedVideoFPS == 120 &&
+                    link.peer?.quality == .p1440 && link.peer?.appliedFrameRate == 120
+                }
+                let qhdBefore = renderer.count(.p1440)
+                for index in 0..<90 {
+                    frames.push(large[index % 2], time: CMClockGetTime(CMClockGetHostTimeClock()))
+                    try await Task.sleep(for: .milliseconds(30))
+                    if renderer.count(.p1440) >= qhdBefore + 2 { break }
+                }
+                guard renderer.count(.p1440) >= qhdBefore + 2 else { throw Failure(reason: "2K 120fps decode " + renderer.summary) }
+                print("PASS 2K 2560x1600 @ 120fps negotiation and decode")
+
+                viewer.videoQuality = .p2160
+                try await wait("4K 60fps negotiation", seconds: 5) {
+                    viewer.confirmedVideoQuality == .p2160 && viewer.confirmedVideoFPS == 64 &&
+                    link.peer?.quality == .p2160 && link.peer?.appliedFrameRate == 64
+                }
+                let uhdSamples = try [hdSample(luma: 92, width: 3840, height: 2160),
+                                      hdSample(luma: 112, width: 3840, height: 2160)]
+                let uhdBefore = renderer.count(.p2160)
+                for index in 0..<90 {
+                    frames.push(uhdSamples[index % 2], time: CMClockGetTime(CMClockGetHostTimeClock()))
+                    try await Task.sleep(for: .milliseconds(40))
+                    if renderer.count(.p2160) >= uhdBefore + 2 { break }
+                }
+                guard renderer.count(.p2160) >= uhdBefore + 2 else { throw Failure(reason: "4K 60fps decode " + renderer.summary) }
+                print("PASS 4K 3840x2160 @ 60fps negotiation and decode")
+
+                viewer.videoQuality = .p1080
+                viewer.videoFrameRate = .fps60
+                try await wait("restore 1080p60", seconds: 5) {
+                    viewer.confirmedVideoQuality == .p1080 && viewer.confirmedVideoFPS == 60 &&
+                    link.peer?.quality == .p1080 && link.peer?.appliedFrameRate == 60
+                }
+            }
+            try await wait("unordered motion channel", seconds: 4) {
+                viewer.viewer?.peer?.hasMotionChannel == true && link.peer?.hasMotionChannel == true
+            }
+            var receivedBinaryMove = false
+            if let previousEventHandler = link.peer?.onEvent {
+                link.peer?.onEvent = { data in
+                    if data.first == RemoteEvent.motionPacketTag, RemoteEvent.decodeMotionBinary(data) != nil {
+                        receivedBinaryMove = true
+                    }
+                    previousEventHandler(data)
+                }
+                if let binary = RemoteEvent(kind: .move, epoch: 1, sequence: 1, x: 0.5, y: 0.5).encodeMotionBinary() {
+                    _ = viewer.viewer?.peer?.sendMotion(binary)
+                }
+                try await wait("binary motion delivery", seconds: 4) { receivedBinaryMove }
+                link.peer?.onEvent = previousEventHandler
+            } else {
+                throw Failure(reason: "missing peer event handler")
+            }
+            print("PASS unordered binary motion channel")
         }
         var pixel: CVPixelBuffer?
         let options = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary

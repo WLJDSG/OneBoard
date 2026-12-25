@@ -8,6 +8,7 @@ import Foundation
 @MainActor
 final class RemotePrivacyCurtain {
     static let defaultsKey = "remote.privacyCurtain"
+    static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 10)
 
     static var isEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: defaultsKey) }
@@ -73,7 +74,7 @@ final class RemotePrivacyCurtain {
                                    styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered,
                                    defer: false)
-        overlay.level = .screenSaver
+        overlay.level = Self.windowLevel
         overlay.ignoresMouseEvents = true
         overlay.isOpaque = true
         overlay.backgroundColor = .black

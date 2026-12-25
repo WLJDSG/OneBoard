@@ -97,7 +97,7 @@ fi
 mv "$bundle" "$out/"
 if [[ $# == 0 ]]; then
   cp manifest.json "$out/"
-  archive="$cache/Distribution/com.oneboard.plugin.remote-desktop-0.2.2.obplugin.zip"
+  archive="$cache/Distribution/com.oneboard.plugin.remote-desktop-0.2.3.obplugin.zip"
   ditto -c -k --sequesterRsrc --keepParent "$out" "$stage/package.zip"
   ditto -x -k "$stage/package.zip" "$stage/verify"
   codesign --verify --strict --deep "$stage/verify/com.oneboard.plugin.remote-desktop/RemoteDesktop.bundle"

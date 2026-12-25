@@ -306,14 +306,22 @@ struct MobileWorkspace: View {
     private var qualityMenu: some View {
         Menu {
             Picker("画质", selection: $session.videoQuality) {
-                ForEach([RemoteVideoQuality.p720, .p1080], id: \.self) { quality in
+                ForEach(RemoteVideoQuality.selectableCases, id: \.self) { quality in
                     Text(verbatim: quality.label).tag(quality)
+                }
+            }
+            Picker("帧率", selection: $session.videoFrameRate) {
+                ForEach(RemoteVideoFrameRate.allCases, id: \.self) { rate in
+                    Text(verbatim: rate.label).tag(rate)
                 }
             }
             Divider()
             if viewport.media.width > 0 {
                 Text("当前画面 \(Int(viewport.media.width), format: .number.grouping(.never)) × \(Int(viewport.media.height), format: .number.grouping(.never))")
                     .accessibilityIdentifier("remote.renderedSize")
+            }
+            if let fps = session.confirmedVideoFPS {
+                Text("当前帧率 \(fps) fps")
             }
         } label: {
             HStack(spacing: 4) {

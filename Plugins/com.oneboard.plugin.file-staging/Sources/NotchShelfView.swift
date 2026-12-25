@@ -336,6 +336,8 @@ struct NotchShelfView: View {
                                 .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
+                        .background(Color.black.opacity(0.001))
+                        .contentShape(Rectangle())
                     }
                     .scrollIndicators(.hidden)
                     .hideAppKitScrollIndicators()

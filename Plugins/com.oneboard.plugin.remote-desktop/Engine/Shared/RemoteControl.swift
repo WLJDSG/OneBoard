@@ -241,6 +241,10 @@ extension RemoteSession {
         var packet = event
         packet.epoch = link.epoch
         packet.sequence = link.sequence
+        if packet.kind == .move, link.peer?.hasMotionChannel == true, let binary = packet.encodeMotionBinary() {
+            _ = link.peer?.sendMotion(binary)
+            return
+        }
         if !link.send(packet), event.kind != .move { remove(link, "输入通道拥堵，连接已结束。") }
     }
     func handle(_ event: RemoteEvent, _ link: RemoteLink) {

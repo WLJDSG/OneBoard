@@ -2,6 +2,20 @@
 
 本文件专门记录 OneBoard 官方外部插件（`Plugins/`）每个发布版本的变更内容，与主程序 [CHANGELOG.md](../CHANGELOG.md) 物理分离；`script/release_plugins.sh` 发版时会自动提取对应版本段落同步至 `WLJDSG/OneBoard-Plugins` Release Notes。
 
+## [1.0.30] - 2026-12-25
+
+### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.3）
+
+- 修复内置设置页后台模式（`--embedded-ui` / `.accessory`）无窗口时 `SCShareableContent` 无法识别 `OneBoardRemote` 进程，导致远端四指捏合唤出启动台与命令面板不可见、且本机隐私黑屏保护失效的问题：按需建立隐藏采集锚点窗口完成自身排除与 `desktopFilter` 切换，并将隐私黑屏层级抬升至启动台之上，同时支持会话中途开启隐私黑屏时自动补装排除过滤。
+- 优化跨网与加密中继跟手性：新增无序低延迟 `motion` 数据通道与 25 字节二进制指针包、解除跨网直连与自建中继 30fps 限制（支持 60fps），将自建中继带宽上限提升至 10 Mbps，并在非局域网路径启用 `.balanced` 自适应降级；`SCStreamConfiguration.queueDepth` 维持 `3` 以保证高分辨率重配稳定。
+- 修复切换 2K 等分辨率时断开远程连接的问题：忽略 `SCStream` 缓冲区重配期间产生的 `.blank`/`.suspended` 状态帧（仅在 `.stopped` 时中断共享），并为已建立连接的 ICE `.disconnected` 状态增加 8 秒自动降码率（1–2 Mbps）恢复宽限期，恢复后自动还原原画质档位。
+- 收敛跨网直连（`wanDirect`）码率与帧率上限以防上行拥塞导致卡顿与断连：`4K@30fps / 12 Mbps`、`2K@60fps / 10 Mbps`、`1080p@120fps / 10 Mbps`；局域网直连仍保留完整 `2K@120fps / 32 Mbps` 与 `4K@64fps / 40 Mbps`。
+- 支持 2K（`2560×1600`）、4K（`3840×2160`）分辨率及 30/60/120 fps 帧率选择：协商 H.264 Level 5.2（`640c34` / `42e034`），同步更新 macOS 与 iOS 查看器菜单及 Metal 120Hz 渲染适配（`CADisableMinimumFrameDurationOnPhone`）。
+
+### 文件暂存（`com.oneboard.plugin.file-staging` v1.0.14）
+
+- 修复灵动岛暂存区存在多个文件或文件夹时无法通过鼠标滚轮横向滚动列表的问题：在暂存条区域将鼠标纵轴滚轮增量平滑转换为横向滚动，并补齐条目间隙命中区域。
+
 ## [1.0.29] - 2026-12-24
 
 ### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.2）

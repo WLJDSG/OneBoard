@@ -27,13 +27,15 @@ final class MobileMediaTests: XCTestCase {
                                   parameters: ["profile-level-id": prefix + level, "packetization-mode": "1"])
             }
             let output = RemoteH264.formats(input)
-            let canUpgrade = prefix == "640c" ? RemoteH264.high && RemoteH264.detailHigh :
-                                               RemoteH264.baseline && RemoteH264.detailBaseline
+            let canHigh = prefix == "640c" ? RemoteH264.high : RemoteH264.baseline
+            let canUltra = canHigh && (prefix == "640c" ? RemoteH264.ultraHigh : RemoteH264.ultraBaseline)
+            let canDetail = canHigh && (prefix == "640c" ? RemoteH264.detailHigh : RemoteH264.detailBaseline)
+            let targetLevel = canUltra ? "34" : (canDetail ? "33" : nil)
             for (before, codec) in zip(levels, output) {
                 let profile = codec.parameters["profile-level-id"]
                 XCTAssertEqual(codec.parameters["packetization-mode"], "1")
-                if canUpgrade && ["1f", "28", "29"].contains(before) {
-                    XCTAssertEqual(profile, prefix + "33")
+                if let targetLevel, ["1f", "28", "29"].contains(before) || (targetLevel == "34" && before == "33") {
+                    XCTAssertEqual(profile, prefix + targetLevel)
                     XCTAssertEqual(codec.parameters["level-asymmetry-allowed"], "0")
                 } else if ["29", "33", "34"].contains(before) {
                     XCTAssertEqual(profile, prefix + before)

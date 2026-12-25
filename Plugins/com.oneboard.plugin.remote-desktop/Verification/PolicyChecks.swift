@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 /// Release-build checks for the Apple adapters and their C ABI. No active
 /// mailbox, file picker, input source, permission request or network connection.
@@ -316,6 +317,36 @@ enum PolicyChecks {
         try check(RemoteVideoQuality.rate(width: 2560, height: 1600) == 60 &&
                   RemoteVideoQuality.rate(width: 3072, height: 1920) == 42 &&
                   RemoteVideoQuality.p1080.bitrate(relay: false, smooth: false) == 6_000_000, "video budgets")
+        try check((RemoteVideoQuality.p1440.size(width: 3840, height: 2160).map { $0 == (2560, 1440) } ?? false) &&
+                  (RemoteVideoQuality.p1440.size(width: 2560, height: 1600).map { $0 == (2560, 1600) } ?? false) &&
+                  (RemoteVideoQuality.p2160.size(width: 3840, height: 2160).map { $0 == (3840, 2160) } ?? false), "2K/4K sizing")
+        try check(RemoteVideoQuality.rate(width: 2560, height: 1600, level: 52, maxFPS: 120) == 120 &&
+                  RemoteVideoQuality.rate(width: 3840, height: 2160, level: 52, maxFPS: 120) == 64 &&
+                  RemoteVideoQuality.rate(width: 1920, height: 1080, level: 52, maxFPS: 120) == 120, "H.264 5.2 macroblock rates")
+        let wan60 = RemotePeer.resolveVideoProfile(requested: .p1080, requestedFPS: 120, h264Level: 52, transport: .wanDirect)
+        try check(wan60.quality == .p1080 && wan60.fps == 120 && wan60.bitrate == 10_000_000 && wan60.balancedDegradation, "WAN direct allows 1080p 120fps balanced")
+        let wan2K = RemotePeer.resolveVideoProfile(requested: .p1440, requestedFPS: 120, h264Level: 52, transport: .wanDirect)
+        try check(wan2K.quality == .p1440 && wan2K.fps == 60 && wan2K.bitrate == 10_000_000 && wan2K.balancedDegradation, "WAN direct caps 2K at 60fps/10Mbps balanced")
+        let wan4K = RemotePeer.resolveVideoProfile(requested: .p2160, requestedFPS: 120, h264Level: 52, transport: .wanDirect)
+        try check(wan4K.quality == .p2160 && wan4K.fps == 30 && wan4K.bitrate == 12_000_000 && wan4K.balancedDegradation, "WAN direct caps 4K at 30fps/12Mbps balanced")
+        let relayProfile = RemotePeer.resolveVideoProfile(requested: .p2160, requestedFPS: 120, h264Level: 52, transport: .selfHostedRelay)
+        try check(relayProfile.quality == .p1440 && relayProfile.fps == 60 && relayProfile.bitrate <= 8_000_000 && relayProfile.balancedDegradation, "self-hosted relay allows 60fps up to 2K/8Mbps balanced")
+        let managedProfile = RemotePeer.resolveVideoProfile(requested: .p2160, requestedFPS: 120, h264Level: 52, transport: .managedRelay)
+        try check(managedProfile.quality == .p1080 && managedProfile.bitrate < 4_000_000 && managedProfile.balancedDegradation, "managed relay stays capped under 4Mbps")
+        let lan4K = RemotePeer.resolveVideoProfile(requested: .p2160, requestedFPS: 120, h264Level: 52, transport: .lan)
+        try check(lan4K.quality == .p2160 && lan4K.fps == 64 && !lan4K.balancedDegradation, "LAN 4K64 preserves resolution")
+        let lan2K120 = RemotePeer.resolveVideoProfile(requested: .p1440, requestedFPS: 120, h264Level: 52, transport: .lan)
+        try check(lan2K120.quality == .p1440 && lan2K120.fps == 120 && !lan2K120.balancedDegradation, "LAN 2K120 preserves resolution")
+        let movePacket = RemoteEvent(kind: .move, epoch: 7, sequence: 42, x: 0.25, y: 0.75)
+        if let binary = movePacket.encodeMotionBinary(), let decoded = RemoteEvent.decodeMotionBinary(binary) {
+            try check(binary.count == 25 && decoded.kind == .move && decoded.epoch == 7 &&
+                      decoded.sequence == 42 && decoded.x == 0.25 && decoded.y == 0.75, "binary motion roundtrip")
+        } else {
+            try check(false, "binary motion encode/decode failed")
+        }
+        try check(RemoteEvent.decodeMotionBinary(Data(repeating: 0xFD, count: 24)) == nil &&
+                  RemoteEvent.decodeMotionBinary(Data(repeating: 0xFE, count: 25)) == nil &&
+                  RemoteEvent(kind: .move, x: .nan, y: 0.5).encodeMotionBinary() == nil, "binary motion rejects invalid input")
         try check(DesktopAction.missionControl.keyCodes == [59, 126], "Mission Control chord")
         try check(DesktopAction.spaceLeft.keyCodes == [59, 123], "Space left chord")
         try check(DesktopAction.spaceRight.keyCodes == [59, 124], "Space right chord")
@@ -339,6 +370,13 @@ enum PolicyChecks {
         try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: false, locallyDismissed: false), "curtain requires stream exclusion")
         try check(!RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: true), "curtain locally dismissed")
         try check(RemotePrivacyCurtain.shouldShow(enabled: true, hosting: true, hasApprovedViewer: true, excludesEngineWindows: true, locallyDismissed: false), "curtain active when all conditions met")
+        try check(RemotePrivacyCurtain.windowLevel.rawValue > NSWindow.Level.screenSaver.rawValue, "curtain level must stay above Launchpad overlay")
+        try check(!RemoteMacCapture.shouldInterrupt(for: .complete) &&
+                  !RemoteMacCapture.shouldInterrupt(for: .idle) &&
+                  !RemoteMacCapture.shouldInterrupt(for: .started) &&
+                  !RemoteMacCapture.shouldInterrupt(for: .blank) &&
+                  !RemoteMacCapture.shouldInterrupt(for: .suspended) &&
+                  RemoteMacCapture.shouldInterrupt(for: .stopped), "SCFrameStatus interruption policy")
 
         // Task 32: File staging path containment.
         let downloads = URL(fileURLWithPath: "/tmp/oneboard-downloads-test", isDirectory: true)

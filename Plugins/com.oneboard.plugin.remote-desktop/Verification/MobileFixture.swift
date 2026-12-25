@@ -437,8 +437,15 @@ private final class FixtureClient {
     #endif
 
     private func handle(_ bytes: Data) {
-        guard link.connected, bytes.count <= 4096,
-              let input = try? JSONDecoder().decode(RemoteEvent.self, from: bytes) else { return }
+        guard link.connected, bytes.count <= 4096 else { return }
+        let input: RemoteEvent
+        if bytes.first == RemoteEvent.motionPacketTag {
+            guard let move = RemoteEvent.decodeMotionBinary(bytes) else { return }
+            input = move
+        } else {
+            guard let decoded = try? JSONDecoder().decode(RemoteEvent.self, from: bytes) else { return }
+            input = decoded
+        }
         switch input.kind {
         case .videoQuality:
             link.setVideoQuality(input)

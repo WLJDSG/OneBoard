@@ -32,5 +32,6 @@
     <string>扫描 Mac 上的配对二维码，建立远程桌面连接。</string>
     <key>NSFaceIDUsageDescription</key>
     <string>连接已记住的 Mac 前，使用面容 ID 确认是你本人。</string>
+    <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict>
 </plist>

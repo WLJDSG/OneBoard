@@ -39,6 +39,17 @@ final class MobileViewportTests: XCTestCase {
         defer { invalid.stop() }
         XCTAssertEqual(invalid.videoQuality, .p1080)
         XCTAssertNil(invalid.confirmedVideoQuality)
+        XCTAssertEqual(invalid.videoFrameRate, .fps60)
+        invalid.videoQuality = .p2160
+        invalid.videoFrameRate = .fps120
+        let reloaded = RemoteSession(videoPreferences: store)
+        defer { reloaded.stop() }
+        XCTAssertEqual(reloaded.videoQuality, .p2160)
+        XCTAssertEqual(reloaded.videoFrameRate, .fps120)
+        store.set(-1, forKey: RemoteVideoFrameRate.preferenceKey)
+        let resetFPS = RemoteSession(videoPreferences: store)
+        defer { resetFPS.stop() }
+        XCTAssertEqual(resetFPS.videoFrameRate, .fps60)
     }
 
     @MainActor

@@ -1,4 +1,5 @@
 import Foundation
+import os
 @preconcurrency import WebRTC
 
 private final class PacketSlots: @unchecked Sendable {
@@ -16,6 +17,8 @@ private final class PacketSlots: @unchecked Sendable {
 
 @MainActor
 final class RemotePeer: NSObject {
+    private static let log = Logger(subsystem: "com.oneboard.remote", category: "peer")
+
     static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(encoderFactory: RemoteH264EncoderFactory(),
@@ -53,6 +56,8 @@ final class RemotePeer: NSObject {
     private var connection: RTCPeerConnection?
     private var events: RTCDataChannel?
     private var files: RTCDataChannel?
+    private var motion: RTCDataChannel?
+    var hasMotionChannel: Bool { motion?.readyState == .open }
     private var early: [RTCIceCandidate] = []
     private var remoteSet = false
     private var setting = false
@@ -66,8 +71,14 @@ final class RemotePeer: NSObject {
     private var output: RemoteFrames.Output?
     private var sender: RTCRtpSender?
     private(set) var smoothVideo = false
+    private(set) var targetFrameRate: Int32 = 60
+    private(set) var appliedFrameRate: Int32 = 60
     private(set) var quality = RemoteVideoQuality.p1080
     private(set) var videoBitrateLimit: Int?
+    private var seededBWE = false
+    var videoTransport: RemoteVideoTransport {
+        usingGrant ? (usingSelfHostedRelay ? .selfHostedRelay : .managedRelay) : (wan ? .wanDirect : .lan)
+    }
     private var usingGrant = false
     private var usingSelfHostedRelay = false
     private var transportLimit: Task<Void, Never>?
@@ -199,8 +210,9 @@ final class RemotePeer: NSObject {
         connection = pc
         if hasRelay, let expiresAt {
             let validFor = expiresAt.timeIntervalSinceNow - 2
+            let initialCap = selfHosted ? 10_000_000 : 4_000_000
             guard validFor > 0,
-                  pc.setBweMinBitrateBps(nil, currentBitrateBps: nil, maxBitrateBps: 4_000_000) else {
+                  pc.setBweMinBitrateBps(nil, currentBitrateBps: nil, maxBitrateBps: NSNumber(value: initialCap)) else {
                 relayStopped()
                 return
             }
@@ -232,6 +244,12 @@ final class RemotePeer: NSObject {
             }
             register(channel)
         }
+        let motionOptions = RTCDataChannelConfiguration()
+        motionOptions.isOrdered = false
+        motionOptions.maxRetransmits = 0
+        if let channel = pc.dataChannel(forLabel: "motion", configuration: motionOptions) {
+            register(channel)
+        }
         describe(offer: true)
     }
 
@@ -250,46 +268,108 @@ final class RemotePeer: NSObject {
         }
     }
 
+    static func resolveVideoProfile(requested: RemoteVideoQuality,
+                                    requestedFPS: Int32,
+                                    h264Level: UInt8,
+                                    transport: RemoteVideoTransport) -> (quality: RemoteVideoQuality, fps: Int32, bitrate: Int, balancedDegradation: Bool) {
+        let quality: RemoteVideoQuality
+        if h264Level < 40 {
+            quality = .p720
+        } else if h264Level < 51 {
+            quality = requested.rank <= RemoteVideoQuality.p1080.rank ? requested : .p1080
+        } else if transport == .managedRelay {
+            quality = requested.rank <= RemoteVideoQuality.p1080.rank ? requested : .p1080
+        } else if transport == .selfHostedRelay {
+            if requested == .detail {
+                quality = .p1080
+            } else if requested.rank > RemoteVideoQuality.p1440.rank {
+                quality = .p1440
+            } else {
+                quality = requested
+            }
+        } else if requested == .detail && transport != .lan {
+            quality = .p1080
+        } else {
+            quality = requested
+        }
+        let clampedTarget = max(Int32(30), min(Int32(120), requestedFPS))
+        let transportFPSCap: Int32
+        switch transport {
+        case .managedRelay, .selfHostedRelay:
+            transportFPSCap = 60
+        case .wanDirect:
+            transportFPSCap = quality == .p2160 ? 30 : (quality == .p1440 ? 60 : 120)
+        case .lan:
+            transportFPSCap = 120
+        }
+        let ref = quality.referenceSize
+        let fps = RemoteVideoQuality.rate(width: ref.width, height: ref.height, level: h264Level, maxFPS: min(clampedTarget, transportFPSCap))
+        let bitrate = quality.bitrate(transport: transport, fps: fps)
+        let balanced = (transport != .lan)
+        return (quality, fps, bitrate, balanced)
+    }
+
     /// The frame cap and encoder parameters belong to this transport only.
     /// A quality change never renegotiates ICE, restarts capture or touches the control lease.
     @discardableResult
-    func applyVideoQuality(_ requested: RemoteVideoQuality) -> Bool {
+    func applyVideoQuality(_ requested: RemoteVideoQuality, frameRate: Int32? = nil) -> Bool {
         guard host, ready, let pc = connection, let sender, let source, let output else { return false }
+        let reqFPS = frameRate ?? targetFrameRate
         let params = sender.parameters
         let profile = params.codecs.first { $0.name.lowercased() == "h264" }?.parameters["profile-level-id"] as? String
         let level = profile.flatMap { UInt8($0.suffix(2), radix: 16) } ?? 0
-        let value: RemoteVideoQuality = level < 40 ? .p720 :
-            (requested == .detail && (level < 51 || wan || usingGrant) ? .p1080 : requested)
-        let smooth = level >= 51 && !wan && !usingGrant
-        let ceiling = value.bitrate(relay: usingGrant, smooth: smooth)
-        if quality == value && videoBitrateLimit == ceiling { return true }
+        let transport = videoTransport
+        let resolved = Self.resolveVideoProfile(requested: requested, requestedFPS: reqFPS, h264Level: level, transport: transport)
+        if quality == resolved.quality && appliedFrameRate == resolved.fps && videoBitrateLimit == resolved.bitrate {
+            targetFrameRate = reqFPS
+            return true
+        }
         guard !params.encodings.isEmpty else { return false }
         for encoding in params.encodings {
-            encoding.maxBitrateBps = NSNumber(value: ceiling)
-            encoding.maxFramerate = NSNumber(value: smooth ? 60 : 30)
+            encoding.maxBitrateBps = NSNumber(value: resolved.bitrate)
+            encoding.maxFramerate = NSNumber(value: resolved.fps)
         }
-        params.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+        params.degradationPreference = NSNumber(value: (resolved.balancedDegradation ? RTCDegradationPreference.balanced : RTCDegradationPreference.maintainResolution).rawValue)
         sender.parameters = params
         let actual = sender.parameters.encodings
-        guard !actual.isEmpty, actual.allSatisfy({ $0.maxBitrateBps?.intValue == ceiling }) else {
+        guard !actual.isEmpty, actual.allSatisfy({ $0.maxBitrateBps?.intValue == resolved.bitrate }) else {
             videoBitrateLimit = nil
             return false
         }
-        if !usingGrant {
-            // Seed the estimate after SDP/ICE, when the transport exists. A tiny
-            // initial frame can otherwise leave an HD keyframe starved of bandwidth.
-            // Leave the minimum unset so congestion control can still back off.
-            let initial = !wan && (videoBitrateLimit == nil || value.rawValue > quality.rawValue)
-            guard pc.setBweMinBitrateBps(nil, currentBitrateBps: initial ? NSNumber(value: ceiling * 2 / 3) : nil,
-                                         maxBitrateBps: NSNumber(value: ceiling)) else {
+        let seedNow = !seededBWE || (transport == .lan && (videoBitrateLimit == nil || resolved.quality.rank > quality.rank || resolved.fps > appliedFrameRate))
+        switch transport {
+        case .lan:
+            guard pc.setBweMinBitrateBps(nil, currentBitrateBps: seedNow ? NSNumber(value: resolved.bitrate * 2 / 3) : nil,
+                                         maxBitrateBps: NSNumber(value: resolved.bitrate)) else {
                 videoBitrateLimit = nil
                 return false
             }
+            seededBWE = true
+        case .wanDirect:
+            guard pc.setBweMinBitrateBps(nil, currentBitrateBps: seedNow ? NSNumber(value: min(2_500_000, resolved.bitrate / 2)) : nil,
+                                         maxBitrateBps: NSNumber(value: resolved.bitrate)) else {
+                videoBitrateLimit = nil
+                return false
+            }
+            seededBWE = true
+        case .selfHostedRelay:
+            let relayCap = max(resolved.bitrate + 1_500_000, 10_000_000)
+            guard pc.setBweMinBitrateBps(nil, currentBitrateBps: seedNow ? NSNumber(value: min(2_500_000, resolved.bitrate / 2)) : nil,
+                                         maxBitrateBps: NSNumber(value: relayCap)) else {
+                videoBitrateLimit = nil
+                return false
+            }
+            seededBWE = true
+        case .managedRelay:
+            break
         }
-        source.select(value, for: output)
-        smoothVideo = smooth
-        quality = value
-        videoBitrateLimit = ceiling
+        source.select(resolved.quality, maxFPS: resolved.fps, for: output)
+        targetFrameRate = reqFPS
+        appliedFrameRate = resolved.fps
+        smoothVideo = resolved.fps >= 60
+        quality = resolved.quality
+        videoBitrateLimit = resolved.bitrate
+        Self.log.info("applied profile \(resolved.quality.label, privacy: .public)@\(resolved.fps, privacy: .public) bitrate=\(resolved.bitrate, privacy: .public) transport=\(String(describing: transport), privacy: .public)")
         return true
     }
 
@@ -353,6 +433,12 @@ final class RemotePeer: NSObject {
     }
 
     private func register(_ channel: RTCDataChannel) {
+        if channel.label == "motion" {
+            guard !channel.isOrdered, motion == nil else { channel.close(); return }
+            motion = channel
+            channel.delegate = self
+            return
+        }
         guard channel.isOrdered else { channel.close(); return }
         switch channel.label {
         case "events" where events == nil: events = channel
@@ -440,17 +526,35 @@ final class RemotePeer: NSObject {
     }
     #endif
 
+    @discardableResult func sendMotion(_ bytes: Data) -> Bool {
+        guard !switchingRelay, let ch = motion, ch.readyState == .open,
+              bytes.count <= 64, ch.bufferedAmount < 4096 else { return false }
+        if usingGrant && !usingSelfHostedRelay {
+            let now = ContinuousClock.now
+            if now >= budgetStart.advanced(by: .seconds(1)) { budgetStart = now; eventBytes = 0 }
+            guard eventBytes + bytes.count <= 32_768 else { return false }
+            eventBytes += bytes.count
+        }
+        return ch.sendData(RTCDataBuffer(data: bytes, isBinary: true))
+    }
+
     @discardableResult func send(_ bytes: Data, file: Bool = false) -> Bool {
         guard !switchingRelay,
               let ch = file ? files : events, ch.readyState == .open, bytes.count <= 16384,
               ch.bufferedAmount < (file ? 262144 : 65536) else { return false }
-        if usingGrant {
+        if usingGrant && !usingSelfHostedRelay {
             // Leave room for feedback, retransmissions and the remote event
             // stream. File transfer resumes on a subsequent direct transport.
             guard !file else { return false }
             let now = ContinuousClock.now
             if now >= budgetStart.advanced(by: .seconds(1)) { budgetStart = now; eventBytes = 0 }
             guard eventBytes + bytes.count <= 32_768 else { return false }
+            eventBytes += bytes.count
+        } else if usingSelfHostedRelay {
+            guard !file else { return false }
+            let now = ContinuousClock.now
+            if now >= budgetStart.advanced(by: .seconds(1)) { budgetStart = now; eventBytes = 0 }
+            guard eventBytes + bytes.count <= 65_536 else { return false }
             eventBytes += bytes.count
         }
         return ch.sendData(RTCDataBuffer(data: bytes, isBinary: true))
@@ -468,6 +572,7 @@ final class RemotePeer: NSObject {
         output = nil
         sender = nil
         videoBitrateLimit = nil
+        seededBWE = false
         timeout?.cancel()
         transportLimit?.cancel()
         disconnected?.cancel()
@@ -475,12 +580,15 @@ final class RemotePeer: NSObject {
         connection?.delegate = nil
         events?.delegate = nil
         files?.delegate = nil
+        motion?.delegate = nil
         events?.close()
         files?.close()
+        motion?.close()
         connection?.close()
         connection = nil
         events = nil
         files = nil
+        motion = nil
         early.removeAll()
         remoteSet = false
         setting = false
@@ -496,6 +604,7 @@ final class RemotePeer: NSObject {
     }
     private func fail(_ reason: String) {
         guard connection != nil else { return }
+        Self.log.error("peer fail reason=\(reason, privacy: .public) transport=\(String(describing: self.videoTransport), privacy: .public)")
         if keepsSignaling {
             // Stop all media synchronously. Let the owner drain revocation
             // before closing the authenticated signalling channel.
@@ -533,21 +642,34 @@ extension RemotePeer: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     nonisolated func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCIceConnectionState) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.connection === pc else { return }
-            if state == .disconnected && self.keepsSignaling {
+            if state == .disconnected && (self.ready || self.keepsSignaling) {
                 guard self.disconnected == nil else { return }
+                Self.log.warning("ICE disconnected; throttling video and waiting for recovery")
+                if self.host {
+                    _ = pc.setBweMinBitrateBps(nil, currentBitrateBps: NSNumber(value: 1_000_000),
+                                              maxBitrateBps: NSNumber(value: 2_000_000))
+                }
                 self.disconnected = Task { [weak self, weak pc = pc] in
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
                     guard let self, let pc, self.connection === pc, !Task.isCancelled else { return }
                     self.disconnected = nil
                     if pc.iceConnectionState == .disconnected { self.iceFailure("连接已断开") }
                 }
                 return
             }
+            let recovered = self.disconnected != nil
             self.disconnected?.cancel()
             self.disconnected = nil
             if state == .disconnected || state == .failed { self.iceFailure("连接已断开") }
             if state == .closed { self.fail("连接已断开") }
-            if state == .connected || state == .completed { self.readRoute() }
+            if state == .connected || state == .completed {
+                if recovered && self.host && self.ready {
+                    Self.log.info("ICE recovered; restoring video profile")
+                    self.videoBitrateLimit = nil
+                    self.applyVideoQuality(self.quality)
+                }
+                self.readRoute()
+            }
         }
     }
     nonisolated func peerConnection(_ pc: RTCPeerConnection, didAdd stream: RTCMediaStream) {
@@ -582,6 +704,7 @@ extension RemotePeer: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         DispatchQueue.main.async { [weak self, slots] in
             defer { slots.release() }
             guard let self, self.connection != nil, !self.switchingRelay else { return }
+            if channel === self.motion, buffer.data.count <= 64 { self.onEvent(buffer.data) }
             if channel === self.events { self.onEvent(buffer.data) }
             if channel === self.files, !self.usingGrant { self.onFile(buffer.data) }
         }

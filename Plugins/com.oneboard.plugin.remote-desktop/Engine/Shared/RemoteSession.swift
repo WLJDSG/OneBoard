@@ -31,6 +31,42 @@ struct RemoteEvent: Codable {
     var applications: [RemoteApplication]?
     var bindings: [RemoteBoardKey]?
     var region: CGRect?
+
+    static let motionPacketTag: UInt8 = 0xFD
+    static let motionPacketBytes = 25
+
+    func encodeMotionBinary() -> Data? {
+        guard kind == .move, x.isFinite, y.isFinite else { return nil }
+        var data = Data(capacity: Self.motionPacketBytes)
+        data.append(Self.motionPacketTag)
+        withUnsafeBytes(of: epoch.bigEndian) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: sequence.bigEndian) { data.append(contentsOf: $0) }
+        let fx = Float(x), fy = Float(y)
+        withUnsafeBytes(of: fx.bitPattern.bigEndian) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: fy.bitPattern.bigEndian) { data.append(contentsOf: $0) }
+        return data
+    }
+
+    static func decodeMotionBinary(_ data: Data) -> RemoteEvent? {
+        guard data.count == motionPacketBytes, data.first == motionPacketTag else { return nil }
+        let base = data.startIndex
+        func readUInt64(_ offset: Int) -> UInt64 {
+            var value: UInt64 = 0
+            for i in 0..<8 { value = (value << 8) | UInt64(data[base + offset + i]) }
+            return value
+        }
+        func readFloat(_ offset: Int) -> Float {
+            var bits: UInt32 = 0
+            for i in 0..<4 { bits = (bits << 8) | UInt32(data[base + offset + i]) }
+            return Float(bitPattern: bits)
+        }
+        let epoch = readUInt64(1)
+        let sequence = readUInt64(9)
+        let x = readFloat(17)
+        let y = readFloat(21)
+        guard x.isFinite, y.isFinite else { return nil }
+        return RemoteEvent(kind: .move, epoch: epoch, sequence: sequence, x: Double(x), y: Double(y))
+    }
 }
 
 @MainActor
@@ -130,13 +166,16 @@ final class RemoteLink: Identifiable {
         guard approved, connected, let peer, request.kind == .videoQuality,
               let base = RemoteVideoQuality(rawValue: Int(request.code)), base != .detail else { return }
         let quality: RemoteVideoQuality = request.down && base == .p1080 ? .detail : base
+        let reqFPS = Int32(request.value).map { max(Int32(30), min(Int32(120), $0)) } ?? 60
         qualityWork?.cancel()
         qualityWork = Task { [weak self, weak peer] in
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard let self, let peer, self.peer === peer, self.connected, self.approved,
-                  peer.applyVideoQuality(quality) else { return }
+                  peer.applyVideoQuality(quality, frameRate: reqFPS) else { return }
             applied()
-            self.send(.init(kind: .videoQualityApplied, sequence: request.sequence, code: UInt16(min(1080, peer.quality.rawValue))))
+            let reportedCode: UInt16 = peer.quality == .detail ? 1080 : UInt16(peer.quality.rawValue)
+            self.send(.init(kind: .videoQualityApplied, sequence: request.sequence,
+                            code: reportedCode, value: String(peer.appliedFrameRate)))
         }
     }
 }
@@ -147,11 +186,20 @@ final class RemoteSession: ObservableObject {
     @Published var status = ""
     @Published var videoTrack: RTCVideoTrack?
     @Published private(set) var confirmedVideoQuality: RemoteVideoQuality?
+    @Published private(set) var confirmedVideoFPS: Int?
     @Published var videoQuality: RemoteVideoQuality {
         didSet {
             guard oldValue != videoQuality else { return }
             videoPreferences?.set(videoQuality.rawValue, forKey: RemoteVideoQuality.preferenceKey)
             confirmedVideoQuality = nil
+            requestVideoQuality()
+        }
+    }
+    @Published var videoFrameRate: RemoteVideoFrameRate {
+        didSet {
+            guard oldValue != videoFrameRate else { return }
+            videoPreferences?.set(videoFrameRate.rawValue, forKey: RemoteVideoFrameRate.preferenceKey)
+            confirmedVideoFPS = nil
             requestVideoQuality()
         }
     }
@@ -302,6 +350,8 @@ final class RemoteSession: ObservableObject {
         self.videoPreferences = videoPreferences
         let quality = videoPreferences?.integer(forKey: RemoteVideoQuality.preferenceKey) ?? 0
         videoQuality = RemoteVideoQuality(rawValue: quality) ?? .p1080
+        let frameRate = videoPreferences?.integer(forKey: RemoteVideoFrameRate.preferenceKey) ?? 0
+        videoFrameRate = RemoteVideoFrameRate(rawValue: frameRate) ?? .fps60
         #if os(macOS)
         history = AccessRecord.load()
         capture.onExclusionUpdated = { [weak self] in
@@ -334,7 +384,10 @@ final class RemoteSession: ObservableObject {
     }
 
     private var zoomDetail = false
-    private var requestedQuality: RemoteVideoQuality { zoomDetail ? .p1080 : videoQuality }
+    private var requestedQuality: RemoteVideoQuality {
+        if zoomDetail && videoQuality.rank < RemoteVideoQuality.p1080.rank { return .p1080 }
+        return videoQuality
+    }
     func setZoomDetail(_ active: Bool) {
         guard active != zoomDetail else { return }
         zoomDetail = active
@@ -344,14 +397,17 @@ final class RemoteSession: ObservableObject {
     private func requestVideoQuality() {
         guard let link = viewer, link.approved, link.connected else { return }
         qualityRevision &+= 1
-        link.send(.init(kind: .videoQuality, sequence: qualityRevision, code: UInt16(requestedQuality.rawValue), down: zoomDetail))
+        link.send(.init(kind: .videoQuality, sequence: qualityRevision,
+                        code: UInt16(requestedQuality.rawValue), down: zoomDetail,
+                        value: String(videoFrameRate.rawValue)))
     }
 
     func refreshDetail() {
         #if os(macOS)
         let viewers = links.filter { $0.approved && $0.connected && !$0.videoPaused }
-        capture.setDetail(viewers.contains { $0.peer?.quality == .detail },
-                          smooth: viewers.contains { $0.peer?.smoothVideo == true })
+        let quality = viewers.compactMap { $0.peer?.quality }.max(by: { $0.rank < $1.rank }) ?? .p1080
+        let maxFPS = viewers.compactMap { $0.peer?.appliedFrameRate }.max() ?? 60
+        capture.setCaptureProfile(quality: quality, maxFPS: maxFPS)
         #endif
     }
 
@@ -370,8 +426,11 @@ final class RemoteSession: ObservableObject {
             publishViewerState()
             requestVideoQuality()
         } else if event.kind == .videoQualityApplied, event.sequence == qualityRevision,
-                  let applied = RemoteVideoQuality(rawValue: Int(event.code)), applied.rawValue <= requestedQuality.rawValue {
+                  let applied = RemoteVideoQuality(rawValue: Int(event.code)), applied.rank <= requestedQuality.rank {
             confirmedVideoQuality = applied
+            if let fps = Int(event.value), (15...120).contains(fps) {
+                confirmedVideoFPS = fps
+            }
         }
     }
 
@@ -762,6 +821,9 @@ final class RemoteSession: ObservableObject {
     #if os(macOS)
     func syncPrivacyCurtain() {
         let hasApproved = links.contains { $0.approved }
+        if RemotePrivacyCurtain.isEnabled && hosting && hasApproved && !capture.excludesEngineWindows {
+            capture.ensureEngineExclusionIfNeeded()
+        }
         privacyCurtain.update(hosting: hosting,
                               hasApprovedViewer: hasApproved,
                               displayID: display,
@@ -854,10 +916,12 @@ final class RemoteSession: ObservableObject {
             // Either side may open its channels first. The later callback will
             // trigger a request even if an early event was ignored by its peer.
             if self.hosting {
+                self.refreshDetail()
                 link.send(.init(kind: .videoQualityReady, value: Self.localDeviceName))
                 self.offerPairing(link)
             } else {
                 self.confirmedVideoQuality = nil
+                self.confirmedVideoFPS = nil
                 self.publishViewerState()
                 self.requestVideoQuality()
             }
@@ -892,6 +956,11 @@ final class RemoteSession: ObservableObject {
                 return
             }
             #endif
+            if data.first == RemoteEvent.motionPacketTag {
+                guard let move = RemoteEvent.decodeMotionBinary(data) else { return }
+                self.handle(move, link)
+                return
+            }
             guard let message = try? JSONDecoder().decode(RemoteEvent.self, from: data) else { return }
             switch message.kind {
             case .pairOffer, .pairReceipt, .pairResult:
@@ -924,6 +993,7 @@ final class RemoteSession: ObservableObject {
                     self.releaseAll()
                     self.controlling = false
                     self.confirmedVideoQuality = nil
+                    self.confirmedVideoFPS = nil
                     #if os(macOS)
                     if self.controller == link.id { self.revoke() }
                     #endif
@@ -939,6 +1009,7 @@ final class RemoteSession: ObservableObject {
                     self.releaseAll()
                     self.controlling = false
                     self.confirmedVideoQuality = nil
+                    self.confirmedVideoFPS = nil
                     #if os(macOS)
                     if self.controller == link.id { self.revoke() }
                     #endif
@@ -1014,6 +1085,7 @@ final class RemoteSession: ObservableObject {
             applications = []
             videoTrack = nil
             confirmedVideoQuality = nil
+            confirmedVideoFPS = nil
             route = ""
             transferStatus = ""
         }

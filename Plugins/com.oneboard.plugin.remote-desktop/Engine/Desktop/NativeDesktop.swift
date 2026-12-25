@@ -1,4 +1,5 @@
 import AppKit
+import MetalKit
 import SwiftUI
 import UniformTypeIdentifiers
 @preconcurrency import WebRTC
@@ -22,6 +23,7 @@ struct NativeDesktop: View {
                     HStack(spacing: 5) {
                         Text(session.route)
                         if let quality = session.confirmedVideoQuality { Text(verbatim: quality.label) }
+                        if let fps = session.confirmedVideoFPS { Text(verbatim: "· \(fps) fps") }
                     }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -158,8 +160,16 @@ struct NativeDesktop: View {
     @ViewBuilder private var menuItems: some View {
         Section("画质") {
             Picker("画质", selection: $session.videoQuality) {
-                Text("720p · 最高 1280 × 720").tag(RemoteVideoQuality.p720)
-                Text("1080p · 最高 1920 × 1080").tag(RemoteVideoQuality.p1080)
+                ForEach(RemoteVideoQuality.selectableCases, id: \.self) { quality in
+                    Text(quality.menuTitle).tag(quality)
+                }
+            }.pickerStyle(.inline)
+        }
+        Section("帧率") {
+            Picker("帧率", selection: $session.videoFrameRate) {
+                ForEach(RemoteVideoFrameRate.allCases, id: \.self) { rate in
+                    Text(verbatim: rate.label).tag(rate)
+                }
             }.pickerStyle(.inline)
         }
         Divider()
@@ -255,6 +265,7 @@ private struct DesktopRenderer: NSViewRepresentable {
 
     func updateNSView(_ view: DesktopCanvas, context: Context) {
         view.attach(session.videoTrack)
+        view.syncMetalFrameRate(targetFPS: session.confirmedVideoFPS ?? session.videoFrameRate.rawValue)
     }
 
     static func dismantleNSView(_ view: DesktopCanvas, coordinator: ()) {
@@ -301,7 +312,17 @@ private final class DesktopCanvas: NSView, RTCVideoViewDelegate, NSTextInputClie
         view.delegate = self
         addSubview(view)
         renderer = view
+        syncMetalFrameRate(targetFPS: session?.confirmedVideoFPS ?? session?.videoFrameRate.rawValue ?? 60)
         newTrack.add(view)
+    }
+
+    func syncMetalFrameRate(targetFPS: Int) {
+        guard let renderer, let metal = renderer.subviews.compactMap({ $0 as? MTKView }).first else { return }
+        let screenMax = window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        let preferred = max(60, min(screenMax, targetFPS >= 90 ? 120 : 60))
+        if metal.preferredFramesPerSecond != preferred {
+            metal.preferredFramesPerSecond = preferred
+        }
     }
 
     nonisolated func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {

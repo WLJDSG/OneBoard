@@ -2,6 +2,7 @@ import AppKit
 import CoreMedia
 import CoreVideo
 import Darwin
+import os
 @preconcurrency import ScreenCaptureKit
 
 enum RemoteMacCaptureError: Error {
@@ -11,6 +12,12 @@ enum RemoteMacCaptureError: Error {
 /// One display, one picker transaction and one bounded capture queue per engine.
 @MainActor
 final class RemoteMacCapture {
+    nonisolated fileprivate static let log = Logger(subsystem: "com.oneboard.remote", category: "capture")
+
+    nonisolated static func shouldInterrupt(for status: SCFrameStatus) -> Bool {
+        status == .stopped
+    }
+
     var canFollowSpace: (() -> Bool)? { didSet { refreshHostVisibility() } }
     var onExclusionUpdated: (() -> Void)?
     var excludesEngineWindows: Bool { started && excludedProcesses.contains(getpid()) }
@@ -22,25 +29,29 @@ final class RemoteMacCapture {
     private var stream: SCStream?
     private var sourceSize = CGSize.zero
     private var displayRate = 0
-    private var detailRequested = (detail: false, smooth: false)
+    private var captureTarget: (quality: RemoteVideoQuality, fps: Int32) = (.p1080, 60)
     private var detailWork: Task<Void, Never>?
 
-    func setDetail(_ active: Bool, smooth: Bool) {
-        let request = (detail: active, smooth: smooth)
-        guard started, let stream, detailRequested != request else { return }
-        detailRequested = request
+    func setCaptureProfile(quality: RemoteVideoQuality, maxFPS: Int32) {
+        let clampedFPS = max(Int32(15), min(Int32(120), maxFPS))
+        let request = (quality: quality, fps: clampedFPS)
+        guard started, let stream, captureTarget != request else { return }
+        captureTarget = request
         guard detailWork == nil else { return }
         detailWork = Task { [weak self, weak stream] in
             guard let self, let stream else { return }
             defer { if self.stream === stream { self.detailWork = nil } }
             repeat {
-                let target = self.detailRequested
-                let quality: RemoteVideoQuality = target.detail ? .detail : .p1080
-                guard let size = quality.size(width: Int(self.sourceSize.width), height: Int(self.sourceSize.height)),
+                let target = self.captureTarget
+                guard let size = target.quality.size(width: Int(self.sourceSize.width), height: Int(self.sourceSize.height)),
                       self.stream === stream, self.output?.authorized == true, !Task.isCancelled else { return }
-                do { try await stream.updateConfiguration(self.configuration(size, smooth: target.smooth)) }
-                catch { return }
-                if self.detailRequested == target { break }
+                do { try await stream.updateConfiguration(self.configuration(size, targetFPS: target.fps)) }
+                catch {
+                    let nsError = error as NSError
+                    Self.log.error("updateConfiguration failed \(size.width, privacy: .public)x\(size.height, privacy: .public)@\(target.fps, privacy: .public) domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
+                    return
+                }
+                if self.captureTarget == target { break }
             } while !Task.isCancelled
         }
     }
@@ -48,6 +59,8 @@ final class RemoteMacCapture {
     private var baseFilter: SCContentFilter?
     private var desktopFilter: SCContentFilter?
     private var showingHost = false
+    private var activeDisplayID: CGDirectDisplayID?
+    private var exclusionAnchor: NSPanel?
     private var filterWork: Task<Void, Never>?
     private var launcherLookup: Task<Void, Never>?
     private var lookup: Task<Void, Never>?
@@ -72,6 +85,43 @@ final class RemoteMacCapture {
         picker.present(using: .display)
     }
 
+    private func ensureExclusionAnchor() {
+        guard exclusionAnchor == nil, Bundle.main.bundleIdentifier != nil else { return }
+        let anchor = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                             styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered,
+                             defer: false)
+        anchor.alphaValue = 0
+        anchor.ignoresMouseEvents = true
+        anchor.sharingType = .none
+        anchor.hasShadow = false
+        anchor.hidesOnDeactivate = false
+        anchor.isReleasedWhenClosed = false
+        anchor.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        exclusionAnchor = anchor
+    }
+
+    private func fetchShareableContentWithEngine() async -> SCShareableContent? {
+        ensureExclusionAnchor()
+        let pid = getpid()
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !Task.isCancelled else { return nil }
+            if let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+               content.applications.contains(where: { $0.processID == pid }) || attempt == 1 {
+                return content
+            }
+        }
+        return nil
+    }
+
+    func ensureEngineExclusionIfNeeded() {
+        guard started, !excludesEngineWindows,
+              let id = activeDisplayID, let observer = output, let capture = stream,
+              lookup == nil, RemotePrivacyCurtain.isEnabled, CGPreflightScreenCaptureAccess() else { return }
+        installEngineExclusion(displayID: id, observer: observer, capture: capture)
+    }
+
     /// Only for a locally approved, still valid device grant resolved by full display UUID.
     /// A grant never substitutes for macOS screen capture permission and cannot open a TCC prompt.
     func resume(displayID: CGDirectDisplayID, onFrame: @escaping Frame,
@@ -88,7 +138,7 @@ final class RemoteMacCapture {
                 if let observer { self?.interrupted(observer, RemoteMacCaptureError.unsafeSession) }
                 return
             }
-            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = await self?.fetchShareableContentWithEngine()
             guard let self, let observer, self.output === observer, !Task.isCancelled else { return }
             self.lookup = nil
             guard RemoteMacSession.usable, CGPreflightScreenCaptureAccess(),
@@ -227,14 +277,13 @@ final class RemoteMacCapture {
         }
     }
 
-    private func configuration(_ size: (width: Int, height: Int), smooth: Bool = false) -> SCStreamConfiguration {
+    private func configuration(_ size: (width: Int, height: Int), targetFPS: Int32 = 60) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.width = size.width
         config.height = size.height
-        let fps: Int32 = smooth ? RemoteVideoQuality.rate(width: size.width, height: size.height) : 30
-        // Follow the compositor on a 60 Hz panel. A second 1/60 gate can skip
-        // a refresh when successive presentations land slightly early.
-        config.minimumFrameInterval = smooth && displayRate > 0 && displayRate <= Int(fps)
+        let fps = max(Int32(15), min(targetFPS, displayRate > 0 ? Int32(displayRate) : targetFPS))
+        // Follow the compositor when the panel refresh rate matches or trails the target.
+        config.minimumFrameInterval = displayRate > 0 && displayRate <= Int(fps)
             ? .zero : CMTime(value: 1, timescale: fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.queueDepth = 3
@@ -288,7 +337,7 @@ final class RemoteMacCapture {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
         }?.maximumFramesPerSecond ?? 0
         sourceSize = pixels
-        let config = configuration(size)
+        let config = configuration(size, targetFPS: captureTarget.fps)
         let capture = SCStream(filter: filter, configuration: config, delegate: observer)
         do {
             try capture.addStreamOutput(observer, type: .screen, sampleHandlerQueue: observer.queue)
@@ -311,9 +360,11 @@ final class RemoteMacCapture {
                 }
                 let notify = self.ready
                 self.ready = nil
+                self.activeDisplayID = id
                 self.started = true
                 notify?(id)
                 guard self.output === observer else { return }
+                self.refreshHostVisibility()
                 self.updateVisibility()
                 if self.baseFilter == nil, RemotePrivacyCurtain.isEnabled, CGPreflightScreenCaptureAccess() {
                     self.installEngineExclusion(displayID: id, observer: observer, capture: capture)
@@ -327,11 +378,12 @@ final class RemoteMacCapture {
                                         capture: SCStream) {
         lookup?.cancel()
         lookup = Task { [weak self, weak observer, weak capture] in
-            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = await self?.fetchShareableContentWithEngine()
             guard let self, let observer, let capture, self.output === observer, self.stream === capture,
-                  !Task.isCancelled, let content,
-                  let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+                  !Task.isCancelled else { return }
             self.lookup = nil
+            guard let content,
+                  let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
             let local = content.applications.filter {
                 $0.processID == getpid() || $0.bundleIdentifier == "com.oneboard.mac"
             }
@@ -369,12 +421,16 @@ final class RemoteMacCapture {
         launcherLookup = nil
         detailWork?.cancel()
         detailWork = nil
-        detailRequested = (detail: false, smooth: false)
+        captureTarget = (.p1080, 60)
         filterWork?.cancel()
         filterWork = nil
         showingHost = false
+        activeDisplayID = nil
         desktopFilter = nil
         baseFilter = nil
+        exclusionAnchor?.orderOut(nil)
+        exclusionAnchor?.close()
+        exclusionAnchor = nil
         excludedProcesses.removeAll()
         let callback = stopped
         ready = nil
@@ -487,7 +543,11 @@ private final class RemoteDisplayOutput: NSObject, SCContentSharingPickerObserve
         }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { interrupt(error) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        let nsError = error as NSError
+        RemoteMacCapture.log.error("stream stopped domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
+        interrupt(error)
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
                 of type: SCStreamOutputType) {
@@ -497,11 +557,13 @@ private final class RemoteDisplayOutput: NSObject, SCContentSharingPickerObserve
               let metadata = list.first, let raw = metadata[.status] as? Int,
               let status = SCFrameStatus(rawValue: raw) else { return }
         switch status {
-        case .idle, .started: return
         case .complete: break
-        default:
+        case .idle, .started, .blank, .suspended: return
+        case .stopped:
+            RemoteMacCapture.log.error("stream reported SCFrameStatus.stopped")
             interrupt(RemoteMacCaptureError.streamInterrupted)
             return
+        @unknown default: return
         }
         guard RemoteMacSession.usable, authorized else {
             interrupt(RemoteMacCaptureError.unsafeSession)

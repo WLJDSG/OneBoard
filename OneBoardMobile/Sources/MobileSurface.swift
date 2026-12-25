@@ -1,3 +1,4 @@
+import MetalKit
 import SwiftUI
 @preconcurrency import WebRTC
 
@@ -138,6 +139,7 @@ struct MobileSurface: UIViewRepresentable {
         } else { view.accessibilityValue = nil }
         #endif
         coordinator.attach(session.videoTrack, in: view)
+        coordinator.syncMetalFrameRate(targetFPS: session.confirmedVideoFPS ?? session.videoFrameRate.rawValue)
         coordinator.video?.transform = CGAffineTransform(a: viewport.zoom, b: 0, c: 0, d: viewport.zoom,
                                                         tx: viewport.offset.x, ty: viewport.offset.y)
     }
@@ -395,7 +397,17 @@ struct MobileSurface: UIViewRepresentable {
             video = renderer
             track = newTrack
             canvas.setNeedsLayout()
+            syncMetalFrameRate(targetFPS: owner.session.confirmedVideoFPS ?? owner.session.videoFrameRate.rawValue)
             newTrack.add(renderer)
+        }
+
+        func syncMetalFrameRate(targetFPS: Int) {
+            guard let video, let metal = video.subviews.compactMap({ $0 as? MTKView }).first else { return }
+            let screenMax = video.window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+            let preferred = max(60, min(screenMax, targetFPS >= 90 ? 120 : 60))
+            if metal.preferredFramesPerSecond != preferred {
+                metal.preferredFramesPerSecond = preferred
+            }
         }
 
         func detach() {

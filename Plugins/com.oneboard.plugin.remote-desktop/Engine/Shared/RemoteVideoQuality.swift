@@ -12,7 +12,9 @@ enum RemoteH264 {
 
     static let detailHigh = supports(kVTProfileLevel_H264_High_5_1, width: 3072, height: 1920)
     static let detailBaseline = supports(kVTProfileLevel_H264_Baseline_5_1, width: 3072, height: 1920)
-    private static func supports(_ profile: CFString, width: Int32 = 1920, height: Int32 = 1080) -> Bool {
+    static let ultraHigh = supports(kVTProfileLevel_H264_High_5_2, width: 3840, height: 2160, fps: 60)
+    static let ultraBaseline = supports(kVTProfileLevel_H264_Baseline_5_2, width: 3840, height: 2160, fps: 60)
+    private static func supports(_ profile: CFString, width: Int32 = 1920, height: Int32 = 1080, fps: Int = 30) -> Bool {
         guard VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) else { return false }
         var session: VTCompressionSession?
         guard VTCompressionSessionCreate(allocator: nil, width: width, height: height,
@@ -21,7 +23,7 @@ enum RemoteH264 {
               let session else { return false }
         defer { VTCompressionSessionInvalidate(session) }
         return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr &&
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 30 as NSNumber) == noErr &&
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as NSNumber) == noErr &&
             VTCompressionSessionPrepareToEncodeFrames(session) == noErr
     }
 
@@ -30,11 +32,11 @@ enum RemoteH264 {
             var fields = codec.parameters
             guard let id = fields["profile-level-id"]?.lowercased(),
                   id.count == 6, let current = UInt8(id.suffix(2), radix: 16),
-                  current == 31 || current == 40 || current == 41 else { return codec }
+                  current == 31 || current == 40 || current == 41 || current == 51 else { return codec }
             let level: UInt8
             switch id.prefix(4) {
-            case "640c" where high: level = detailHigh ? 51 : 40
-            case "42e0" where baseline: level = detailBaseline ? 51 : 40
+            case "640c" where high: level = ultraHigh ? 52 : (detailHigh ? 51 : 40)
+            case "42e0" where baseline: level = ultraBaseline ? 52 : (detailBaseline ? 51 : 40)
             default: return codec
             }
             guard level > current else { return codec }
@@ -61,10 +63,71 @@ final class RemoteH264DecoderFactory: NSObject, RTCVideoDecoderFactory {
     }
 }
 
-enum RemoteVideoQuality: Int, CaseIterable, Sendable {
-    case p720 = 720, p1080 = 1080, detail = 1920
+enum RemoteVideoTransport: Sendable {
+    case lan
+    case wanDirect
+    case selfHostedRelay
+    case managedRelay
+}
 
-    var label: String { "\(rawValue)p" }
+enum RemoteVideoFrameRate: Int, CaseIterable, Sendable {
+    case fps30 = 30
+    case fps60 = 60
+    case fps120 = 120
+
+    var label: String { "\(rawValue) fps" }
+    static let preferenceKey = "remote.videoFrameRate.v1"
+}
+
+enum RemoteVideoQuality: Int, CaseIterable, Sendable {
+    case p720 = 720
+    case p1080 = 1080
+    case p1440 = 1440
+    case detail = 1920
+    case p2160 = 2160
+
+    static let selectableCases: [RemoteVideoQuality] = [.p720, .p1080, .p1440, .p2160]
+
+    var rank: Int {
+        switch self {
+        case .p720: 0
+        case .p1080: 1
+        case .p1440: 2
+        case .detail: 3
+        case .p2160: 4
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .p720: "720p"
+        case .p1080: "1080p"
+        case .p1440: "2K"
+        case .detail: "3K"
+        case .p2160: "4K"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .p720: "720p · 最高 1280 × 720"
+        case .p1080: "1080p · 最高 1920 × 1080"
+        case .p1440: "2K · 最高 2560 × 1600"
+        case .detail: "3K · 最高 3072 × 1920"
+        case .p2160: "4K · 最高 3840 × 2160"
+        }
+    }
+
+    var referenceSize: (width: Int, height: Int) {
+        switch self {
+        case .p720: (1280, 720)
+        case .p1080: (1920, 1080)
+        case .p1440: (2560, 1600)
+        case .detail: (3072, 1920)
+        case .p2160: (3840, 2160)
+        }
+    }
+
     static let preferenceKey = "remote.videoQuality.v1"
     static var preferences: UserDefaults? {
         #if ONEBOARD_REMOTE_UI_TESTS
@@ -78,9 +141,9 @@ enum RemoteVideoQuality: Int, CaseIterable, Sendable {
     // orientation-aware box. NV12 and H.264 need even pixel dimensions.
     func size(width: Int, height: Int) -> (width: Int, height: Int)? {
         guard width >= 2, height >= 2, width <= Int(Int32.max), height <= Int(Int32.max) else { return nil }
-        let long = self == .p720 ? 1280 : (self == .detail ? 3072 : 1920)
-        let maxWidth = width >= height ? long : rawValue
-        let maxHeight = width >= height ? rawValue : long
+        let ref = referenceSize
+        let maxWidth = width >= height ? ref.width : ref.height
+        let maxHeight = width >= height ? ref.height : ref.width
         let w = min(width, maxWidth, width * maxHeight / height)
         let h = min(height, maxHeight, height * maxWidth / width)
         guard w >= 2, h >= 2 else { return nil }
@@ -89,16 +152,56 @@ enum RemoteVideoQuality: Int, CaseIterable, Sendable {
 
     // H.264 level 5.1 permits 983040 16x16 macroblocks per second.
     static func rate(width: Int, height: Int) -> Int32 {
+        rate(width: width, height: height, level: 51, maxFPS: 60)
+    }
+
+    static func rate(width: Int, height: Int, level: UInt8, maxFPS: Int32) -> Int32 {
         let blocks = ((width + 15) / 16) * ((height + 15) / 16)
-        return Int32(min(60, 983040 / max(1, blocks)))
+        let budget: Int
+        if level >= 52 {
+            budget = 2_073_600
+        } else if level >= 51 {
+            budget = 983_040
+        } else {
+            budget = 245_760
+        }
+        let cap = max(Int32(15), min(Int32(120), maxFPS))
+        return max(Int32(15), min(cap, Int32(budget / max(1, blocks))))
     }
 
     // Reserve feedback and data-channel headroom below the relay's 4 Mbps cap.
     func bitrate(relay: Bool, smooth: Bool = true) -> Int {
-        switch self {
-        case .p720: return relay ? 2_500_000 : (smooth ? 5_000_000 : 3_000_000)
-        case .detail: return relay ? 3_500_000 : (smooth ? 24_000_000 : 14_000_000)
-        case .p1080: return relay ? 3_500_000 : (smooth ? 12_000_000 : 6_000_000)
+        bitrate(transport: relay ? .managedRelay : .lan, fps: smooth ? 60 : 30)
+    }
+
+    func bitrate(transport: RemoteVideoTransport, fps: Int32) -> Int {
+        let highFPS = fps >= 90
+        let smooth = fps >= 60
+        switch transport {
+        case .managedRelay:
+            return self == .p720 ? 2_500_000 : 3_500_000
+        case .selfHostedRelay:
+            switch self {
+            case .p720: return smooth ? 4_000_000 : 2_800_000
+            case .p1080: return highFPS ? 8_000_000 : (smooth ? 6_500_000 : 4_000_000)
+            case .p1440, .detail, .p2160: return smooth ? 8_000_000 : 5_500_000
+            }
+        case .wanDirect:
+            switch self {
+            case .p720: return highFPS ? 5_000_000 : (smooth ? 3_500_000 : 2_000_000)
+            case .p1080: return highFPS ? 10_000_000 : (smooth ? 6_500_000 : 4_000_000)
+            case .p1440: return smooth ? 10_000_000 : 6_500_000
+            case .detail: return smooth ? 10_000_000 : 6_500_000
+            case .p2160: return 12_000_000
+            }
+        case .lan:
+            switch self {
+            case .p720: return highFPS ? 8_000_000 : (smooth ? 5_000_000 : 3_000_000)
+            case .p1080: return highFPS ? 20_000_000 : (smooth ? 12_000_000 : 6_000_000)
+            case .p1440: return highFPS ? 32_000_000 : (smooth ? 22_000_000 : 12_000_000)
+            case .detail: return smooth ? 24_000_000 : 14_000_000
+            case .p2160: return smooth ? 40_000_000 : 22_000_000
+            }
         }
     }
 }
@@ -113,6 +216,7 @@ final class RemoteFrames: @unchecked Sendable {
         private let onFirstEncoded: (@Sendable () -> Void)?
         private let lock = NSLock()
         private var size: (Int32, Int32)?
+        private var maxFPS: Int32 = 60
         private var pending = false
         private var reportedFirstEncoded = false
 
@@ -124,28 +228,42 @@ final class RemoteFrames: @unchecked Sendable {
             capturer = RTCVideoCapturer(delegate: source)
         }
 
+        fileprivate func setMaxFPS(_ fps: Int32) {
+            let clamped = max(Int32(15), min(Int32(120), fps))
+            let adaptSize: (Int32, Int32)? = lock.withLock {
+                guard maxFPS != clamped else { return nil }
+                maxFPS = clamped
+                return size
+            }
+            if let adaptSize {
+                source.adaptOutputFormat(toWidth: adaptSize.0, height: adaptSize.1, fps: clamped)
+            }
+        }
+
         fileprivate func push(_ frame: RTCVideoFrame) {
             let dimensions = (frame.width, frame.height)
-            let (send, notifyFirst) = lock.withLock { () -> (Bool, Bool) in
-                guard !pending else { return (false, false) }
+            let (send, notifyFirst, adaptFPS) = lock.withLock { () -> (Bool, Bool, Int32?) in
+                guard !pending else { return (false, false, nil) }
                 if let size {
                     guard dimensions != size else {
                         let first = !reportedFirstEncoded
                         if first { reportedFirstEncoded = true }
-                        return (true, first)
+                        return (true, first, nil)
                     }
                     pending = true
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         self.resize(self)
                     }
-                    return (false, false)
+                    return (false, false, nil)
                 }
                 size = dimensions
-                source.adaptOutputFormat(toWidth: frame.width, height: frame.height, fps: RemoteVideoQuality.rate(width: Int(frame.width), height: Int(frame.height)))
                 let first = !reportedFirstEncoded
                 if first { reportedFirstEncoded = true }
-                return (true, first)
+                return (true, first, maxFPS)
+            }
+            if let adaptFPS {
+                source.adaptOutputFormat(toWidth: frame.width, height: frame.height, fps: adaptFPS)
             }
             if send {
                 source.capturer(capturer, didCapture: frame)
@@ -177,11 +295,12 @@ final class RemoteFrames: @unchecked Sendable {
         }
     }
 
-    @MainActor func select(_ quality: RemoteVideoQuality, for output: Output) {
+    @MainActor func select(_ quality: RemoteVideoQuality, maxFPS: Int32 = 60, for output: Output) {
         lock.withLock {
             guard let index = outputs.firstIndex(where: { $0.output === output }) else { return }
             outputs[index].quality = quality
         }
+        output.setMaxFPS(maxFPS)
     }
 
     @MainActor func detach(_ output: Output) {
