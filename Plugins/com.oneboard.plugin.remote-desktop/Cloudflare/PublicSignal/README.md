@@ -6,6 +6,7 @@
 - **零注册、自证身份**：每台设备拥有独立的 SQLite Durable Object（按 `deviceID = hex(SHA-256(Ed25519 公钥)[0..<16])` 隔离）。登录时核验 `publicKey` 哈希与 `deviceID` 一致，并用 Ed25519 签名验证一次性 `nonce`，服务端无需提前登记设备，也无法伪造或读取他人的收件箱。
 - **端到端密文**：仅转发客户端 `AES-GCM` 加密后的有界握手包（≤ 64 KiB、TTL 90 秒、每台设备最多暂存 128 帧 / 1 MiB）。
 - **无敏感日志**：禁用 `observability`，不记录 IP、明文身份、屏幕画面或配对信息。
+- **多域名平滑切换与迁移下发**：`PROXY_HOST` 支持逗号分隔多个域名（例如 `signal.hhdks.top,signal2.hhdks.top`），命中 `X-OneBoard-Proxy-Host` 时透传 `X-OneBoard-Signed-Host` 供新旧入口并行过渡；可选配置 `SIGNED_ENDPOINTS_JSON`（≤ 8 KiB）后，`GET /v1/endpoints` 会以 `no-store` 原样下发 Ed25519 签名的入口清单，未配置时返回 404。
 
 | 文件 | 职责 |
 | --- | --- |

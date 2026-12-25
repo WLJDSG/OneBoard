@@ -8,6 +8,14 @@
 
 - 修复实时主题画布初次进入时插件元素坐标未及时上报及滚动滞后的问题：在挂载父视图时补装祖先视图监听、监听容器帧变化并在滚动视图 `boundsDidChange` 时主线程同步刷新上报，对初始空可见矩形自动延迟重试。
 
+## [1.0.32] - 2026-12-26
+
+### 远程桌面（`com.oneboard.plugin.remote-desktop` v0.2.4）
+
+- 内置跨网加密信令入口迁移至 `signal.hhdks.top`（移除旧 `sslip.io` 入口），同步更新 macOS 远程桌面插件与 `OneBoardMobile` 移动端。
+- 新增 Ed25519 签名远程信令入口清单（`remote-endpoints.json`）解析、防回滚缓存与连接失败自动多源刷新切换（主入口 `/v1/endpoints` → 插件仓库 Release → 默认入口 `/v1/endpoints`），后续更换信令域名无需重打包双端。
+- `PublicSignal` Worker 的 `PROXY_HOST` 支持逗号分隔多域名过渡白名单，并新增可选 `GET /v1/endpoints` 下发接口（`SIGNED_ENDPOINTS_JSON`）。
+
 ## [1.0.31] - 2026-12-25
 
 ### 剪贴板（`com.oneboard.plugin.clipboard` v1.0.13）

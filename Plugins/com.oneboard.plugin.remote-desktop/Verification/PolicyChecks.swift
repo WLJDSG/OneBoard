@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ScreenCaptureKit
 
@@ -545,6 +546,54 @@ enum PolicyChecks {
         // silently falls back to the platform's default redirect behavior.
         let callback = NSSelectorFromString("URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:")
         try check(WorkerTransport.NoRedirect().responds(to: callback), "redirect delegate selector")
+        // Signed remote signaling endpoint verification, rejection and anti-rollback.
+        for badHost in ["", "localhost", "foo.localhost", "nas.local", "svc.internal",
+                        "router.home.arpa", "box.lan", "x.invalid", "x.test", "x.example",
+                        "203.0.113.10", "127.0.0.1", "signal", "-bad.hhdks.top", "bad-.hhdks.top"] {
+            try check(SignalingEndpointResolver.validatedPublicHost(badHost) == nil, "unsafe public host " + badHost)
+        }
+        try check(SignalingEndpointResolver.validatedPublicHost("Signal.HHDKS.top") == "signal.hhdks.top", "normalized public host")
+        let epKey = Curve25519.Signing.PrivateKey()
+        let epResolver = SignalingEndpointResolver(storageKey: nil, publicKeyData: epKey.publicKey.rawRepresentation)
+        let epNow: Int64 = 1_700_000_000_000
+        func makeSignedEndpoints(version: Int, issuedAt: Int64, hosts: [String], signer: Curve25519.Signing.PrivateKey = epKey) throws -> Data {
+            let payload = SignedEndpointsManifest.canonicalPayload(version: version, issuedAt: issuedAt, hosts: hosts)
+            let sig = try signer.signature(for: payload).base64EncodedString()
+            return try JSONEncoder().encode(SignedEndpointsManifest(
+                format: SignedEndpointsManifest.expectedFormat,
+                version: version,
+                issuedAt: issuedAt,
+                hosts: hosts,
+                signature: sig
+            ))
+        }
+        let v2Data = try makeSignedEndpoints(version: 2, issuedAt: epNow, hosts: ["signal2.hhdks.top", "signal.hhdks.top"])
+        let wrongKeyData = try makeSignedEndpoints(version: 3, issuedAt: epNow, hosts: ["evil.hhdks.top"], signer: Curve25519.Signing.PrivateKey())
+        try check(!epResolver.applyVerified(wrongKeyData, nowMs: epNow), "reject wrong signer")
+        let futureData = try makeSignedEndpoints(version: 3, issuedAt: epNow + 90_000_000, hosts: ["signal3.hhdks.top"])
+        try check(!epResolver.applyVerified(futureData, nowMs: epNow), "reject future issuedAt")
+        let localHostData = try makeSignedEndpoints(version: 3, issuedAt: epNow, hosts: ["mac.local"])
+        try check(!epResolver.applyVerified(localHostData, nowMs: epNow), "reject local host")
+        let ipHostData = try makeSignedEndpoints(version: 3, issuedAt: epNow, hosts: ["203.0.113.10"])
+        try check(!epResolver.applyVerified(ipHostData, nowMs: epNow), "reject IP host")
+        let tamperedObj = SignedEndpointsManifest(
+            format: SignedEndpointsManifest.expectedFormat,
+            version: 2,
+            issuedAt: epNow,
+            hosts: ["evil.hhdks.top"],
+            signature: try JSONDecoder().decode(SignedEndpointsManifest.self, from: v2Data).signature
+        )
+        try check(!epResolver.applyVerified(try JSONEncoder().encode(tamperedObj), nowMs: epNow), "reject tampered host")
+        try check(epResolver.applyVerified(v2Data, nowMs: epNow), "accept valid v2 endpoints")
+        try check(epResolver.primaryHost == "signal2.hhdks.top", "primaryHost updated to v2")
+        try check(epResolver.isTrustedHost("signal2.hhdks.top"), "v2 host trusted")
+        try check(epResolver.isTrustedHost(SignalingEndpointResolver.builtInDefaultHost), "default host stays trusted")
+        let v1Data = try makeSignedEndpoints(version: 1, issuedAt: epNow, hosts: ["old.hhdks.top"])
+        try check(!epResolver.applyVerified(v1Data, nowMs: epNow), "reject rollback to v1")
+        try check(!epResolver.applyVerified(v2Data, nowMs: epNow), "reject duplicate v2")
+        let v3Data = try makeSignedEndpoints(version: 3, issuedAt: epNow, hosts: ["signal3.hhdks.top"])
+        try check(epResolver.applyVerified(v3Data, nowMs: epNow), "accept newer v3")
+        try check(epResolver.primaryHost == "signal3.hhdks.top", "primaryHost updated to v3")
         let bytes = Data([0xfb, 0xff, 0xf0])
         try check(bytes.remoteBase64URL == "-__w" && Data(remoteBase64URL: "-__w") == bytes, "base64url")
         for invalid in ["+//w", "-__w=", "!", "Zg==", "Zh"] {

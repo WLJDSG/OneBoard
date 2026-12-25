@@ -210,7 +210,7 @@ struct RelayChecks {
 }
 SWIFT
 nice -n 10 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx15.0" -parse-as-library \
-    "$here/RemoteMailbox.swift" "$here/WorkerTransport.swift" "$here/RelayLease.swift" "$here/RelayCoordinator.swift" \
+    "$here/RemoteMailbox.swift" "$here/SignalingEndpointResolver.swift" "$here/WorkerTransport.swift" "$here/RelayLease.swift" "$here/RelayCoordinator.swift" \
     "$work/RelayChecks.swift" -o "$work/RelayChecks"
 "$work/RelayChecks"
 echo "Remote desktop relay lease offline checks passed."

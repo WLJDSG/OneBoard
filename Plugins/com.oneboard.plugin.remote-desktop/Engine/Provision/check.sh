@@ -102,7 +102,7 @@ struct ProvisionChecks {
 SWIFT
 nice -n 10 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx15.0" -parse-as-library \
     "$here"/Cloudflare*.swift "$here/InvitationPackage.swift" "$here/PersonalServiceStore.swift" \
-    "$here/../Cloud/RemoteMailbox.swift" "$here/../Cloud/WorkerTransport.swift" \
+    "$here/../Cloud/RemoteMailbox.swift" "$here/../Cloud/SignalingEndpointResolver.swift" "$here/../Cloud/WorkerTransport.swift" \
     "$work/ProvisionChecks.swift" -o "$work/ProvisionChecks"
 "$work/ProvisionChecks" "$repo/.build-work/remote/WorkerInvitation"
 echo "Cloudflare provisioning offline checks passed."

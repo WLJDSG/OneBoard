@@ -166,6 +166,14 @@ export async function issueTurnCredentials(deviceID, env, now = Date.now()) {
   };
 }
 
+export function parseProxyHosts(raw) {
+  if (typeof raw !== "string") return [];
+  return raw
+    .split(",")
+    .map(item => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export async function routePublicRequest(request, env) {
   try {
     const url = new URL(request.url);
@@ -173,6 +181,18 @@ export async function routePublicRequest(request, env) {
       const hasTurn = typeof env?.TURN_HOST === "string" && env.TURN_HOST.trim().length > 0 &&
         typeof env?.TURN_SECRET === "string" && env.TURN_SECRET.trim().length >= 16;
       return json({ version: 1, mode: "public-signal", relay: hasTurn ? "fallback-turn" : "disabled" });
+    }
+    if (request.method === "GET" && url.pathname === "/v1/endpoints") {
+      const signed = typeof env?.SIGNED_ENDPOINTS_JSON === "string" ? env.SIGNED_ENDPOINTS_JSON.trim() : "";
+      ensure(signed.length > 0 && enc.encode(signed).byteLength <= MAX_BODY_BYTES, 404, "ENDPOINTS_NOT_CONFIGURED");
+      return new Response(signed, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff"
+        }
+      });
     }
     ensure(url.protocol === "https:" && !url.search && !request.headers.has("Origin"), 403, "NATIVE_CLIENT_REQUIRED");
 
@@ -186,15 +206,15 @@ export async function routePublicRequest(request, env) {
         ensure(headerDevice === deviceID, 400, "DEVICE_MISMATCH");
       }
       const stub = env.SIGNAL_HUB.get(env.SIGNAL_HUB.idFromName(deviceID));
-      const proxyHost = typeof env?.PROXY_HOST === "string" ? env.PROXY_HOST.trim().toLowerCase() : "";
+      const proxyHosts = parseProxyHosts(env?.PROXY_HOST);
       const requestedProxy = (request.headers.get("X-OneBoard-Proxy-Host") || "").trim().toLowerCase();
       const forwardHeaders = {
         "Content-Type": "application/json",
         "X-OneBoard-Device": deviceID,
         "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "local"
       };
-      if (proxyHost && requestedProxy === proxyHost) {
-        forwardHeaders["X-OneBoard-Signed-Host"] = proxyHost;
+      if (requestedProxy && proxyHosts.includes(requestedProxy)) {
+        forwardHeaders["X-OneBoard-Signed-Host"] = requestedProxy;
       }
       const forward = new Request(url.toString(), {
         method: "POST",

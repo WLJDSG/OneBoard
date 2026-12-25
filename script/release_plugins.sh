@@ -21,6 +21,8 @@ INITIAL_CATALOG=0
 SELECTED_PLUGINS=()
 REVOKED_IDS=()
 REMOVE_IDS=()
+REMOTE_ENDPOINTS_HOSTS=""
+REMOTE_ENDPOINTS_VERSION=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -46,6 +48,14 @@ while [ "$#" -gt 0 ]; do
             ;;
         --remove-plugin)
             REMOVE_IDS+=("${2:?missing value for --remove-plugin}")
+            shift 2
+            ;;
+        --remote-endpoints-hosts)
+            REMOTE_ENDPOINTS_HOSTS="${2:?missing value for --remote-endpoints-hosts}"
+            shift 2
+            ;;
+        --remote-endpoints-version)
+            REMOTE_ENDPOINTS_VERSION="${2:?missing value for --remote-endpoints-version}"
             shift 2
             ;;
         --initial-catalog)
@@ -173,6 +183,33 @@ for rem in "${REMOVE_IDS[@]+"${REMOVE_IDS[@]}"}"; do
 done
 
 python3 "$ROOT_DIR/script/build_plugin_catalog.py" "${ARGS[@]}"
+
+REMOTE_ENDPOINTS_OUT="$WORK_DIR/dist/remote-endpoints.json"
+REMOTE_KEY_ARGS=()
+if [ -n "${PLUGIN_SIGNING_PRIVATE_KEY:-}" ]; then
+    REMOTE_KEY_ARGS+=(--private-key-env PLUGIN_SIGNING_PRIVATE_KEY)
+elif [ -f "$KEY_FILE" ]; then
+    REMOTE_KEY_ARGS+=(--private-key-file "$KEY_FILE")
+fi
+if [ -n "$REMOTE_ENDPOINTS_HOSTS" ]; then
+    EP_VER="${REMOTE_ENDPOINTS_VERSION:-1}"
+    python3 "$ROOT_DIR/script/sign_remote_endpoints.py" \
+        --hosts "$REMOTE_ENDPOINTS_HOSTS" \
+        --version "$EP_VER" \
+        --output "$REMOTE_ENDPOINTS_OUT" \
+        --verify-public-key-plist "$ROOT_DIR/OneBoard/Resources/Info.plist" \
+        "${REMOTE_KEY_ARGS[@]}"
+elif [ "$INITIAL_CATALOG" -eq 0 ] && gh release download --repo "$REPO" --pattern "remote-endpoints.json" --output "$REMOTE_ENDPOINTS_OUT" >/dev/null 2>&1 && test -s "$REMOTE_ENDPOINTS_OUT"; then
+    echo "Preserved existing remote-endpoints.json from latest release of $REPO"
+else
+    EP_VER="${REMOTE_ENDPOINTS_VERSION:-1}"
+    python3 "$ROOT_DIR/script/sign_remote_endpoints.py" \
+        --hosts "signal.hhdks.top" \
+        --version "$EP_VER" \
+        --output "$REMOTE_ENDPOINTS_OUT" \
+        --verify-public-key-plist "$ROOT_DIR/OneBoard/Resources/Info.plist" \
+        "${REMOTE_KEY_ARGS[@]}"
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "Dry run complete. Artifacts staged in $WORK_DIR/dist:"

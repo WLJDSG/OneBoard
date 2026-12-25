@@ -83,6 +83,8 @@ final class RemoteLink: Identifiable {
     var usingWorker = false
     var triedCloud = false
     var triedWorker = false
+    var triedEndpointHosts: Set<String> = []
+    var refreshedEndpoints = false
     var fallbackDevice: SavedRemote?
     let pipe = SignalPipe()
     let transfer = RemoteTransfer()
@@ -540,6 +542,19 @@ final class RemoteSession: ObservableObject {
         device.worker ?? WorkerTransport.defaultEndpoint
     }
 
+    func nextBuiltInWorkerURL(excluding tried: Set<String>) -> URL? {
+        #if REMOTE_POLICY_TESTS || REMOTE_EPHEMERAL_VAULT || ONEBOARD_REMOTE_UI_TESTS
+        return nil
+        #else
+        for host in SignalingEndpointResolver.shared.activeHosts where !tried.contains(host) {
+            if let url = URL(string: "https://" + host) {
+                return url
+            }
+        }
+        return nil
+        #endif
+    }
+
     func connectCloud(_ device: SavedRemote, userInitiated: Bool = true) {
         guard !device.host, !hosting, links.isEmpty else { return }
         let canUseWAN = CloudMailbox.isConfigured || resolvedWorkerURL(for: device) != nil
@@ -618,11 +633,21 @@ final class RemoteSession: ObservableObject {
                     link.usingWorker = false
                     link.pipe.startCloud(material, host: self.hosting)
                 } else if route == .worker, let url = workerURL {
+                    let targetURL: URL
+                    if device.worker == nil {
+                        Task { _ = await SignalingEndpointResolver.shared.refreshIfNeeded(force: false) }
+                        targetURL = self.nextBuiltInWorkerURL(excluding: link.triedEndpointHosts) ?? url
+                    } else {
+                        targetURL = url
+                    }
                     let key = try await pairingVault.identity().signer
                     guard self.active(link), !Task.isCancelled else { return }
                     link.triedWorker = true
                     link.usingWorker = true
-                    link.pipe.startCloud(material, host: self.hosting, worker: (url, key, device.signingPublic))
+                    if device.worker == nil, let host = targetURL.host?.lowercased() {
+                        link.triedEndpointHosts.insert(host)
+                    }
+                    link.pipe.startCloud(material, host: self.hosting, worker: (targetURL, key, device.signingPublic))
                 } else {
                     self.remove(link, Self.classifyTransportFailure(wan: true, usingWorker: link.usingWorker,
                                                                    approved: false, message: ""))
@@ -681,6 +706,38 @@ final class RemoteSession: ObservableObject {
                 self.deadline(link, seconds: 90)
                 self.startCloud(link, device: device)
                 return
+            }
+            if link.wan, !link.approved, link.usingWorker,
+               let device = link.fallbackDevice, device.worker == nil,
+               message != MailboxFailure.revoked.rawValue {
+                if self.nextBuiltInWorkerURL(excluding: link.triedEndpointHosts) != nil {
+                    self.status = "主信令入口不可用，正在切换备用入口…"
+                    link.triedWorker = false
+                    self.startCloud(link, device: device)
+                    return
+                }
+                if !link.refreshedEndpoints {
+                    link.refreshedEndpoints = true
+                    self.status = "正在刷新远程信令入口…"
+                    Task { [weak self, weak link] in
+                        _ = await SignalingEndpointResolver.shared.refreshIfNeeded(force: true)
+                        guard let self, let link, self.active(link), !link.connected, !link.approved else { return }
+                        if self.nextBuiltInWorkerURL(excluding: link.triedEndpointHosts) != nil {
+                            self.status = "已更新信令入口，正在重连…"
+                            link.triedWorker = false
+                            self.startCloud(link, device: device)
+                        } else {
+                            let reason = Self.classifyTransportFailure(
+                                wan: link.wan,
+                                usingWorker: link.usingWorker,
+                                approved: link.approved,
+                                message: message
+                            )
+                            self.remove(link, reason)
+                        }
+                    }
+                    return
+                }
             }
             if link.wan, !link.approved, let device = link.fallbackDevice,
                let backup = Self.nextCrossNetworkTransport(

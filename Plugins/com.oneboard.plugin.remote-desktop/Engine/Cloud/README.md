@@ -5,6 +5,7 @@
 - `RemoteMailbox.swift` 定义启动、发送和停止的接口，核对地址，限制每个邮箱待发密文最多 128 条、1 MiB、90 秒。
 - `CloudMailbox.swift` 通过 CloudKit 私有库的 `RemoteInvitesV1` 专用区域交换 `EnvelopeV1`，按页读取变更，切换 iCloud 账号或停止时丢弃内存游标和待发消息。
 - `WorkerMailbox.swift` 管理个人 Worker 的设备授权、WSS 连接、密文路由和接收回执。同一设备的多个会话共享票据和连接，最后一个会话退出时关闭。
+- `SignalingEndpointResolver.swift` 校验并缓存 Ed25519 签名的 `remote-endpoints.json` 信令入口清单（内置 `signal.hhdks.top` 兜底），支持防回滚与连接失败时多源刷新切换（主入口 `/v1/endpoints` → 插件仓库 Release → 默认入口 `/v1/endpoints`）。
 - `WorkerTransport.swift` 校验个人 Worker 地址，完成一次性挑战签名、短票据请求和 WSS 握手。拒绝重定向，禁用持久化缓存和 Cookie。
 - `RelayLease.swift` 负责单次会话的本机费用同意、短期凭证、续签、状态复核和退出清理。
 - `RelayCoordinator.swift` 核对实号验收签名，协调配对双方在直连失败、凭证续期和恢复直连时切换 ICE 连接。
